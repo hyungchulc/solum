@@ -408,11 +408,59 @@ export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; 
   return { settings: settings as unknown as SolumSettings, unread };
 }
 
+/** Whether a value is the same as what Solum starts with. Key order of two objects says nothing. */
+function sameSetting(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameSetting(item, b[index]));
+  const left = Object.entries(a as Record<string, unknown>), right = Object.entries(b as object);
+  return left.length === right.length && left.every(([key, value]) => Object.hasOwn(b as object, key) && sameSetting(value, (b as Record<string, unknown>)[key]));
+}
+
+const defaultOf = (path: string): unknown => {
+  const [section, field] = path.split(".") as [string, string];
+  return (DEFAULT_SOLUM_SETTINGS[section as SettingsSection] as unknown as Record<string, unknown>)[field];
+};
+
+/** Whether a setting has the value that a new workspace has (#939). Such a value is no choice and stays in no row. */
+export const isDefaultSetting = (path: string, value: unknown): boolean => {
+  const [section, field] = path.split(".") as [string, string];
+  const fields = DEFAULT_SOLUM_SETTINGS[section as SettingsSection] as unknown as Record<string, unknown> | undefined;
+  return !!fields && Object.hasOwn(fields, field) && sameSetting(value, fields[field]);
+};
+
+/** The settings that older versions also kept under another name, see `OLD_SETTINGS`. */
+const oldNamedPaths = () => new Set(Object.values(OLD_SETTINGS).flatMap(({ paths }) => paths));
+
+/** Stores a choice, or takes its row out when the value is what Solum starts with, so that no row looks like a choice (#939). */
+function storeChoice(db: OneDb, path: string, value: unknown): void {
+  if (!isDefaultSetting(path, value)) { db.setSetting(path, value); return; }
+  // The folder of backups is remembered beside the database too; OneDb forgets it when it is written as empty.
+  if (path === "advanced.backupDir") db.setSetting(path, value);
+  db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(path);
+}
+
+/** Only the fields of a patch that differ from what Solum starts with. */
+function chosenFieldsOnly(patch: SettingsPatch): SettingsPatch {
+  return Object.fromEntries(Object.entries(patch).flatMap(([section, fields]) => {
+    const kept = Object.entries(fields as Record<string, unknown>).filter(([field, value]) => !isDefaultSetting(`${section}.${field}`, value));
+    return kept.length ? [[section, Object.fromEntries(kept)]] : [];
+  })) as SettingsPatch;
+}
+
+/**
+ * Only a value that differs from what Solum starts with is stored, each in a row of its own. A value that is the default is taken
+ * out, so that no row looks like a choice the user made and better defaults still reach everyone (#939). A setting that an older
+ * name can fill stays as an explicit row even when it has the default, so that the old name of another value cannot take its place.
+ */
 function store(db: OneDb, patch: SettingsPatch) {
   const next = mergeSettings(getSettings(db), patch) as unknown as Record<string, Record<string, unknown>>;
+  const keep = oldNamedPaths();
   for (const path of settingPaths(patch)) {
     const [section, field] = path.split(".") as [string, string];
-    db.setSetting(path, next[section]![field]);
+    const value = next[section]![field];
+    if (isDefaultSetting(path, value) && !keep.has(path)) storeChoice(db, path, value);
+    else db.setSetting(path, value);
   }
 }
 
@@ -474,22 +522,22 @@ function clearLearnsChoices(db: OneDb): void {
   const learns = new Set<string>(OPENCODE_LEARNS), without = (list: unknown) => Array.isArray(list) ? list.filter((name) => !learns.has(name)) : list;
   const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
   const list = db.getSetting("models.providerPriority");
-  if (Array.isArray(list)) db.setSetting("models.providerPriority", without(list));
+  if (Array.isArray(list)) storeChoice(db, "models.providerPriority", without(list));
   const provider = db.getSetting("models.defaultProvider");
-  if (typeof provider === "string" && learns.has(provider)) db.setSetting("models.defaultProvider", DEFAULT_SOLUM_SETTINGS.models.defaultProvider);
+  if (typeof provider === "string" && learns.has(provider)) storeChoice(db, "models.defaultProvider", DEFAULT_SOLUM_SETTINGS.models.defaultProvider);
   const overrides = db.getSetting("models.taskOverrides");
-  if (object(overrides)) db.setSetting("models.taskOverrides", Object.fromEntries(Object.entries(overrides).map(([role, model]) => [role, typeof model === "string" && learns.has(model) ? "" : model])));
+  if (object(overrides)) storeChoice(db, "models.taskOverrides", Object.fromEntries(Object.entries(overrides).map(([role, model]) => [role, typeof model === "string" && learns.has(model) ? "" : model])));
   const roles = db.getSetting("models.roles");
-  if (object(roles)) db.setSetting("models.roles", Object.fromEntries(Object.entries(roles).map(([role, value]) => [role, object(value) && Array.isArray(value.order) ? { ...value, order: without(value.order) } : value])));
+  if (object(roles)) storeChoice(db, "models.roles", Object.fromEntries(Object.entries(roles).map(([role, value]) => [role, object(value) && Array.isArray(value.order) ? { ...value, order: without(value.order) } : value])));
   const tiers = db.getSetting("models.tierModels");
   if (object(tiers)) {
     const short = new Set(OPENCODE_LEARNS.map((id) => id.replace(/^opencode\//, "")));
-    db.setSetting("models.tierModels", Object.fromEntries(Object.entries(tiers).filter(([id]) => !learns.has(id)).map(([id, of]) => [id,
+    storeChoice(db, "models.tierModels", Object.fromEntries(Object.entries(tiers).filter(([id]) => !learns.has(id)).map(([id, of]) => [id,
       object(of) ? Object.fromEntries(Object.entries(of).filter(([, name]) => !(typeof name === "string" && short.has(name.trim())))) : of])));
   }
   // A yes to another version of the terms than the one that is read now does not count.
   const consent = db.getSetting("models.learnsConsent");
-  if (object(consent)) db.setSetting("models.learnsConsent", Object.fromEntries(Object.entries(consent).filter(([, version]) => version === OPENCODE_TERMS_VERSION)));
+  if (object(consent)) storeChoice(db, "models.learnsConsent", Object.fromEntries(Object.entries(consent).filter(([, version]) => version === OPENCODE_TERMS_VERSION)));
 }
 
 /** Moves the choices that versions before the settings schema stored under names of their own to where they are now. */
@@ -515,7 +563,9 @@ export function moveOldSettings(db: OneDb): void {
         continue;
       }
       // Write outside validation catch: a failed database write rolls back the whole migration transaction.
-      if (checked) store(db, checked);
+      // A value that is the default of today was no choice of the old alias either, so it leaves no row (#939).
+      const chosen = checked && chosenFieldsOnly(checked);
+      if (chosen && settingPaths(chosen).length) store(db, chosen);
       db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     }
     if (!db.getSetting(LEARNS_CLEARED)) {
@@ -525,7 +575,7 @@ export function moveOldSettings(db: OneDb): void {
     // Nobody has chosen them, so a version that can run one must not find it on a list and start it. Once, because that will be a choice.
     if (db.getSetting(LIST_CLEARED)) return;
     const list = db.getSetting("models.providerPriority");
-    if (Array.isArray(list)) db.setSetting("models.providerPriority", list.filter((name) => !NEVER_ASKED.includes(name)));
+    if (Array.isArray(list)) storeChoice(db, "models.providerPriority", list.filter((name) => !NEVER_ASKED.includes(name)));
     db.setSetting(LIST_CLEARED, true);
   });
 }
@@ -537,4 +587,173 @@ export const computerLanguage = (): Language => languageFor(process.env.SOLUM_LA
 export function appLanguage(db: OneDb): Language {
   const { language } = getSettings(db).general;
   return language === "system" ? computerLanguage() : language;
+}
+
+/**
+ * The settings whose default moved since the whole-section settings table of 28 December wrote every field into every workspace (#939).
+ * `adopt` ones only change how Solum looks when it starts and how long a model thinks, so the default of today takes over; `ask` ones
+ * choose where messages go, who may act, or what is deleted, so the old value stays until the user says yes.
+ */
+export const FIRST_DAY_DEFAULTS = [
+  { path: "general.defaultLandingView", old: "Home", takeOver: "adopt" },
+  { path: "models.reasoningEffort", old: "medium", takeOver: "adopt" },
+  { path: "advanced.dataRetentionDays", old: 365, takeOver: "ask" },
+  { path: "privacy.gateStrictness", old: "strict", takeOver: "ask" },
+  { path: "models.routingMode", old: "auto", takeOver: "ask" },
+  { path: "models.defaultProvider", old: "codex", takeOver: "ask" },
+  { path: "models.taskOverrides", old: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "ollama" }, takeOver: "ask" },
+] as const satisfies readonly { path: string; old: unknown; takeOver: "adopt" | "ask" }[];
+
+/** The paths of `FIRST_DAY_DEFAULTS`, in the order the line names them. */
+const FIRST_DAY_PATHS: readonly string[] = FIRST_DAY_DEFAULTS.map(({ path }) => path);
+/** The settings that the migration of the old section table merges with the defaults and sorts. */
+const EXCLUSION_SETTINGS: ReadonlySet<string> = new Set(["privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords"]);
+
+/** Solum's own note that the first-day defaults were taken out, what it changed, and what it still asks. Not a setting. */
+export const FIRST_DAY_DEFAULTS_KEY = "settings.firstDayDefaults";
+
+export interface FirstDayDefaultsOffer { path: string; from: unknown; to: unknown }
+/** What the line above the page tells once, after an older workspace took over the defaults of today (#939). */
+export interface FirstDayDefaultsNotice { adopted: string[]; offers: FirstDayDefaultsOffer[] }
+interface FirstDayDefaultsNote { at: string; adopted: string[]; offers: FirstDayDefaultsOffer[]; seen: boolean }
+
+function readFirstDayNote(sqlite: OneDb["sqlite"]): FirstDayDefaultsNote | undefined {
+  const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(FIRST_DAY_DEFAULTS_KEY) as { value?: string } | undefined;
+  if (!row?.value) return undefined;
+  try {
+    const stored = JSON.parse(row.value) as Partial<FirstDayDefaultsNote> | null;
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return undefined;
+    const adopted = Array.isArray(stored.adopted) ? stored.adopted.filter((path): path is string => typeof path === "string") : [];
+    const offers = Array.isArray(stored.offers) ? stored.offers.filter((offer): offer is FirstDayDefaultsOffer =>
+      !!offer && typeof offer === "object" && typeof (offer as FirstDayDefaultsOffer).path === "string"
+      && Object.hasOwn(offer, "from") && Object.hasOwn(offer, "to")) : [];
+    return { at: typeof stored.at === "string" ? stored.at : "", adopted, offers, seen: stored.seen === true };
+  } catch { return undefined; }
+}
+
+/** The line to show once, or nothing when it was shown or an older workspace had no default that moved. */
+export function firstDayDefaultsNotice(db: Pick<OneDb, "sqlite">): FirstDayDefaultsNotice | undefined {
+  const note = readFirstDayNote(db.sqlite);
+  if (!note || note.seen || (!note.adopted.length && !note.offers.length)) return undefined;
+  return { adopted: [...note.adopted], offers: note.offers.map((offer) => ({ ...offer })) };
+}
+
+/** The fields the whole-section table wrote, by their current name, with the time each row of it had. */
+function legacySectionFields(sqlite: OneDb["sqlite"]): Map<string, { value: unknown; updatedAt: string }[]> {
+  const found = new Map<string, { value: unknown; updatedAt: string }[]>();
+  const backups = sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'settings_legacy_backup%'").all() as { name: string }[];
+  for (const { name } of backups) {
+    const quoted = `"${name.replaceAll('"', '""')}"`;
+    const columns = new Set((sqlite.prepare(`PRAGMA table_info(${quoted})`).all() as { name: string }[]).map(({ name: column }) => column));
+    if (!columns.has("section") || !columns.has("value_json")) continue;
+    const at = columns.has("updated_at") ? "updated_at" : "'' AS updated_at";
+    for (const row of sqlite.prepare(`SELECT section, value_json, ${at} FROM ${quoted}`).all() as { section?: unknown; value_json?: unknown; updated_at?: unknown }[]) {
+      const section = typeof row.section === "string" ? row.section.trim() : "";
+      if (!section) continue;
+      const raw = typeof row.value_json === "string" ? row.value_json : JSON.stringify(row.value_json ?? null);
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { continue; }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const updatedAt = typeof row.updated_at === "string" ? row.updated_at : "";
+      for (const [field, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!field) continue;
+        const key = `${section}.${field}`;
+        found.set(key, [...found.get(key) ?? [], { value, updatedAt }]);
+      }
+    }
+  }
+  return found;
+}
+
+/** When the whole-section table had no time, the migration wrote every row of the section with one and the same time. */
+function stampedWithItsSection(sqlite: OneDb["sqlite"], path: string, updatedAt: string): boolean {
+  const section = path.split(".")[0]!, rows = sqlite.prepare("SELECT updated_at FROM settings WHERE key LIKE ?").all(`${section}.%`) as { updated_at: string }[];
+  return rows.filter((row) => row.updated_at === updatedAt).length >= 2;
+}
+
+/**
+ * One time, for a workspace that came from the whole-section settings table (#939): take out the rows that still hold the default the
+ * build of the first day wrote and were not changed since. Then what nobody chose is the default of today again. A setting about
+ * privacy, permissions or what is deleted keeps its old value and is asked about in the line; the row of a safe one is taken out and
+ * the new default shows. A note in the settings says it was done, so it happens once.
+ */
+export function moveFirstDayDefaults(db: OneDb): void {
+  db.transaction(() => {
+    if (db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(FIRST_DAY_DEFAULTS_KEY)) return;
+    const legacy = legacySectionFields(db.sqlite), rowOf = db.sqlite.prepare("SELECT value, updated_at FROM settings WHERE key = ?");
+    const forget = db.sqlite.prepare("DELETE FROM settings WHERE key = ?"), byPath = new Map<string, typeof FIRST_DAY_DEFAULTS[number]>(FIRST_DAY_DEFAULTS.map((entry) => [entry.path, entry]));
+    const adopted: string[] = [], offers: FirstDayDefaultsOffer[] = [];
+    for (const [path, fields] of legacy) {
+      const [section, field] = path.split(".") as [string, string];
+      const defaults = DEFAULT_SOLUM_SETTINGS[section as SettingsSection] as unknown as Record<string, unknown> | undefined;
+      // A field that this Solum does not have any more is left to the backup table.
+      if (!defaults || !Object.hasOwn(defaults, field)) continue;
+      const row = rowOf.get(path) as { value?: string; updated_at?: string } | undefined;
+      if (!row?.value) continue;
+      let value: unknown;
+      try { value = JSON.parse(row.value); } catch { continue; }
+      // What the migration wrote, and unchanged since: the time of that whole-section row, and its value. The migration merges
+      // and sorts the three exclusion lists with the defaults of its time, so their value alone may read another order.
+      const sortableList = EXCLUSION_SETTINGS.has(path);
+      const writtenByMigration = fields.some((item) => (sameSetting(item.value, value) || sortableList)
+        && (item.updatedAt ? item.updatedAt === row.updated_at : stampedWithItsSection(db.sqlite, path, row.updated_at!)));
+      if (!writtenByMigration) continue;
+      const asDefault = isDefaultSetting(path, value) || sortableList && Array.isArray(value) && sameSetting([...value].sort(), [...defaultOf(path) as string[]].sort());
+      const entry = byPath.get(path);
+      if (!entry) {
+        // A field whose default of the first day is still the default of today, or reads the same (Reduce motion false is system):
+        // it leaves no row and nothing to say. Any other value was chosen by hand and stays. While an older name of the same
+        // setting is still waiting for `moveOldSettings`, the row stays as the canonical choice that the old name may not override.
+        const olderNameWaiting = Object.entries(OLD_SETTINGS).some(([key, { paths }]) => paths.includes(path) && rowOf.get(key) !== undefined);
+        if (!olderNameWaiting && (asDefault || path === "appearance.reducedMotion" && value === false)) forget.run(path);
+        continue;
+      }
+      // Only the default of that first day. Something the user chose before the migration has another value and stays.
+      if (!sameSetting(value, entry.old)) continue;
+      if (entry.takeOver === "adopt") {
+        forget.run(path);
+        adopted.push(path);
+      } else {
+        const to = defaultOf(path);
+        if (!sameSetting(entry.old, to)) offers.push({ path, from: entry.old, to });
+      }
+    }
+    // In the order of the table: the first page and thinking first, then what asks.
+    offers.sort((a, b) => FIRST_DAY_PATHS.indexOf(a.path) - FIRST_DAY_PATHS.indexOf(b.path));
+    db.setSetting(FIRST_DAY_DEFAULTS_KEY, { at: new Date().toISOString(), adopted, offers, seen: adopted.length === 0 && offers.length === 0 } satisfies FirstDayDefaultsNote);
+  });
+}
+
+/**
+ * Answers the line about the defaults of today (#939): take over the new default of a setting that asked, keep the old one, or close
+ * the line. The line is shown once; once answered or closed it does not come again. Accepting writes the new default, and because it
+ * is what Solum starts with, its row is taken out.
+ */
+export function answerFirstDayDefaults(db: OneDb, raw: unknown): { settings: SolumSettings; notice?: FirstDayDefaultsNotice; changed: boolean } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("An answer about the new defaults must be an object.");
+  const body = raw as Record<string, unknown>;
+  if (body.close !== undefined && typeof body.close !== "boolean") throw new TypeError("close must be true or false.");
+  for (const name of ["accept", "keep"] as const) if (body[name] !== undefined && typeof body[name] !== "string") throw new TypeError(`${name} must be the name of a setting.`);
+  if (body.accept === undefined && body.keep === undefined && body.close !== true) throw new TypeError("Say what to do with the new defaults.");
+  return db.transaction(() => {
+    const note = readFirstDayNote(db.sqlite);
+    if (!note) return { settings: getSettings(db), changed: false };
+    let changed = false;
+    for (const name of ["accept", "keep"] as const) {
+      const path = body[name] as string | undefined;
+      if (path === undefined) continue;
+      const offer = note.offers.find((item) => item.path === path);
+      if (!offer) throw new TypeError(`No new default waits for an answer at ${path}.`);
+      if (name === "accept") {
+        const [section, field] = path.split(".") as [string, string];
+        putSettings(db, { [section]: { [field]: offer.to } } as SettingsPatch);
+        changed = true;
+      }
+      note.offers = note.offers.filter((item) => item.path !== path);
+    }
+    if (body.close === true || note.offers.length === 0) note.seen = true;
+    db.setSetting(FIRST_DAY_DEFAULTS_KEY, note);
+    const settings = getSettings(db), notice = firstDayDefaultsNotice(db);
+    return { settings, changed, ...(notice && { notice }) };
+  });
 }
