@@ -199,6 +199,16 @@ describe("native OCR write boundary", () => {
     expect(commit(writer.begin(allowed)!, "syntheticheron", allowed)).not.toBeNull();
   });
 
+  it("keeps a window without a title under the name of its app, and still needs the identity of the screen", async () => {
+    arm();
+    expect(writer.begin({ ...context, windowIdentity: "" })).toBeNull();
+    expect(writer.begin({ ...context, visibleWindowTitles: [""] })).toBeNull();
+    const untitled = { ...context, windowTitle: "", visibleWindowTitles: [] };
+    const ticket = writer.begin(untitled);
+    expect(ticket).not.toBeNull();
+    expect(commit(ticket!, "syntheticheron", untitled)).toMatchObject({ type: "capture", title: "Notes", body: "syntheticheron" });
+  });
+
   it("bounds persistent title and OCR sizes and rejects oversized metadata", async () => {
     arm();
     const large = "x".repeat(1024 * 1024 + 1);

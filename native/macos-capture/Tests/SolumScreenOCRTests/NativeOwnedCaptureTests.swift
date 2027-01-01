@@ -3,26 +3,27 @@ import CoreText
 import XCTest
 @testable import SolumScreenOCR
 
-@MainActor private final class Source: OwnedWindowCaptureSource {
+@MainActor private final class Source: OwnedDisplayCaptureSource {
     var context=ScreenCaptureContext(activeApp:CaptureApp(name:"Editor",bundleID:"example.editor"),windowTitle:"Fixture",
         windowIdentity:"fixture:1",displayID:1,visibleApps:[],visibleNotificationApps:[],visibleWindowTitles:["Fixture"],hasCompleteSourceInventory:true)
     var permitted=true
     var image:CGImage
+    var menuBarRows=0
     var calls=0
     var contextReads=0
     var afterGrant:(()->Void)?
     var afterPixels:(()->Void)?
     init(image:CGImage){self.image=image}
     func hasPermission()->Bool{permitted&&awake}
-    func currentContext() async throws -> ScreenCaptureContext?{contextReads+=1;return context}
+    func currentContext(privacy:ScreenCapturePrivacy) async throws -> ScreenCaptureContext?{contextReads+=1;return context}
     var awake=true
     func screenAllowed()->Bool{permitted}
     func acquireOwned(expected:ScreenCaptureContext,privacy:ScreenCapturePrivacy,
-                      authorize:@MainActor () async -> Bool,secureAllowed:@MainActor () -> Bool) async throws->CGImage?{
+                      authorize:@MainActor () async -> Bool,secureAllowed:@MainActor () -> Bool) async throws->CapturedScreen?{
         guard secureAllowed(),await authorize()else{return nil}
         afterGrant?()
         guard hasPermission(),secureAllowed()else{return nil}
-        calls+=1;afterPixels?();return image
+        calls+=1;afterPixels?();return CapturedScreen(image:image,menuBarRows:menuBarRows)
     }
 }
 @MainActor final class NativeOwnedCaptureTests:XCTestCase{
@@ -151,12 +152,31 @@ import XCTest
         let other=await owner.capture(policy:bank,fresh:true,authorize:{_ in true})
         XCTAssertNil(taken(other))
     }
-    func testALargePictureIsMadeSmaller() throws {
+    func testALargeScreenKeepsEveryPixelAndFitsThePipe() throws {
         let canvas=try XCTUnwrap(CGContext(data:nil,width:3840,height:1200,bitsPerComponent:8,bytesPerRow:0,
             space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
         canvas.setFillColor(CGColor(gray:1,alpha:1));canvas.fill(CGRect(x:0,y:0,width:3840,height:1200))
         let data=try XCTUnwrap(CapturePicture.jpeg(try XCTUnwrap(canvas.makeImage())))
-        let small=try XCTUnwrap(NSBitmapImageRep(data:data))
-        XCTAssertEqual(small.pixelsWide,1920);XCTAssertEqual(small.pixelsHigh,600)
+        let picture=try XCTUnwrap(NSBitmapImageRep(data:data))
+        XCTAssertLessThanOrEqual(data.count,CapturePicture.limit)
+        XCTAssertEqual(picture.pixelsWide,3840);XCTAssertEqual(picture.pixelsHigh,1200)
+    }
+    func testTheMenuBarIsLeftOutOfTheStoredPicture() async throws {
+        let source=Source(image:try image());source.menuBarRows=20
+        let owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        _=await owner.prepare(policy:policy())
+        let sample=taken(await owner.capture(policy:policy(),fresh:false,authorize:{_ in true}))
+        let data=try XCTUnwrap(sample?.picture.flatMap{Data(base64Encoded:$0)})
+        let picture=try XCTUnwrap(NSBitmapImageRep(data:data))
+        XCTAssertEqual(picture.pixelsWide,900);XCTAssertEqual(picture.pixelsHigh,160)
+    }
+    func testTheSameScreenMeansTheSameAppsBesideIt() {
+        let source=Source(image:try image())
+        let other=CaptureApp(name:"Beside",bundleID:"example.beside")
+        let beside=ScreenCaptureContext(activeApp:source.context.activeApp,windowTitle:source.context.windowTitle,
+            windowIdentity:source.context.windowIdentity,displayID:1,visibleApps:[other],visibleNotificationApps:[],
+            visibleWindowTitles:source.context.visibleWindowTitles,hasCompleteSourceInventory:true)
+        XCTAssertTrue(source.context.isSameWindow(as:source.context))
+        XCTAssertFalse(source.context.isSameWindow(as:beside),"an app that came or went makes another screen")
     }
 }

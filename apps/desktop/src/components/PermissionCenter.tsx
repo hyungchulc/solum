@@ -81,7 +81,7 @@ function useTexts(data: ViewProps['data']) {
       case 'forest': return [t(CHATS[item.chats ?? 'none'])]
       case 'cli': return [t(item.level === 'free' ? 'For a message in the chat where you have chosen it, it uses its own tools and asks nobody.' : 'For a message in the chat, it uses its own tools and checks itself what is safe.')]
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
-      case 'capture': return [t('Solum keeps pictures and text of the window in front, unless you pause it.')]
+      case 'capture': return [t('Solum keeps pictures and text of the whole screen in use, unless you pause it.')]
       case 'speech-program': return [t('Solum starts this program with all your rights to turn recordings into text, as long as it is the same file.')]
       case 'meetings': return item.id !== 'meetings:notice' ? [t('A meeting that you record has the sound of the call app too.')]
         : [t('Solum looks whether a call app uses the microphone, and offers to record.'), ...(item.name ? [t('It records calls of these without asking: {apps}', { apps: item.name })] : [])]

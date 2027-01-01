@@ -612,7 +612,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <PrivateModeTry/>
         </Group>
         {can.capture&&<Group title={t('Capture of the screen')} hint={t(RECORDING)}>
-          <ScreenRecording first={data.capture} refresh={onData}>{field('connections','captureIntervalSec','Capture interval (sec)',undefined,'A window that has not changed is not kept again.')}</ScreenRecording>
+          <ScreenRecording first={data.capture} refresh={onData}>{field('connections','captureIntervalSec','Capture interval (sec)',undefined,'A screen that has not changed is not kept again.')}</ScreenRecording>
         </Group>}
         <Group title={t('Captured text')} hint={t(can.capture?'For what Solum takes from the screen. Your own notes and chats and the transcripts of meetings are never changed.':'For the captures of an import. Your own notes and chats and the transcripts of meetings are never changed.')}>
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures.')}

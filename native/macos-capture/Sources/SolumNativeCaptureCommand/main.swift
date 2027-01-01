@@ -11,7 +11,7 @@ import SolumScreenOCR
         // ScreenCaptureKit needs the connection to the window server that this makes. No icon in the Dock and no menu.
         _=NSApplication.shared.setActivationPolicy(.prohibited)
         if role==["--meeting-v1"] {await runMeetingProtocol(currentAuthority:{parent.current()});return}
-        await runOwnedCaptureProtocol(NativeOwnedCapture(source:MacWindowCaptureSource(),secureState:{NativeSecureFieldProbe.read()},
+        await runOwnedCaptureProtocol(NativeOwnedCapture(source:MacDisplayCaptureSource(),secureState:{NativeSecureFieldProbe.read()},
             currentAuthority:{parent.current()},request:{_=CGRequestScreenCaptureAccess()}))
     }
 }

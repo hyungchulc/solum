@@ -28,7 +28,7 @@ final class CallSound: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
 
     func start(programs: [String]) async -> Bool {
-        guard CGPreflightScreenCaptureAccess(), !MacWindowCaptureSource.locked(),
+        guard CGPreflightScreenCaptureAccess(), !MacDisplayCaptureSource.locked(),
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
               let display = content.displays.first else { return false }
         let apps = content.applications.filter { MicrophoneUse.belongs($0.bundleIdentifier, to: programs) }
@@ -71,7 +71,7 @@ final class CallSound: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
         checked += samples.count
         if checked >= Self.rate {
             checked = 0
-            if MacWindowCaptureSource.locked() || !CGPreflightScreenCaptureAccess() { end() }
+            if MacDisplayCaptureSource.locked() || !CGPreflightScreenCaptureAccess() { end() }
         }
     }
 

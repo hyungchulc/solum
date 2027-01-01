@@ -26,7 +26,7 @@ struct MeetingPiece: Encodable {
 struct MeetingEnd: Encodable { var type = "ended" }
 
 /// Somebody can be at this computer: no locked screen, and the display is not asleep.
-func isAwake() -> Bool { !MacWindowCaptureSource.locked() && CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+func isAwake() -> Bool { !MacDisplayCaptureSource.locked() && CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
 
 /// The other role of the helper (`--meeting-v1`). It tells which of the asked programs use the microphone, and gives the sound of the asked
 /// program after `listen`. It never opens the microphone and takes no picture. Everything ends with the pipe.

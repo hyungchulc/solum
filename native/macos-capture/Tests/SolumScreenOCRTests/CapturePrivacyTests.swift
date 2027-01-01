@@ -41,6 +41,16 @@ final class CapturePrivacyTests: XCTestCase {
         XCTAssertFalse(off.preflight(context()))
     }
 
+    func testAWindowWithoutATitleIsAllowedAndTheRulesTellAppsAndTitlesApart() {
+        XCTAssertTrue(rules.preflight(context(title: "")))
+        XCTAssertTrue(rules.excludesApp(name: "Bank", bundleID: "example.bank"))
+        XCTAssertTrue(rules.excludesApp(name: "Something", bundleID: "com.agilebits.onepassword"))
+        XCTAssertFalse(rules.excludesApp(name: "Editor", bundleID: "example.editor"))
+        XCTAssertTrue(rules.excludesTitle("Private Browsing - Shop"))
+        XCTAssertFalse(rules.excludesTitle(""))
+        XCTAssertFalse(rules.excludesTitle("Plan"))
+    }
+
     func testPostOCRFilterMatchesShortRulesAsWordsAndSupportsKorean() {
         XCTAssertTrue(rules.permitsRecognizedText("footprint report"))
         XCTAssertFalse(rules.permitsRecognizedText("Your OTP is invented"))

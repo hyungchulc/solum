@@ -8,13 +8,17 @@ import { StatusPill, useAction, type ViewProps } from './ui'
 
 const EVERY = 3000
 /** Beside every switch, so that nobody says yes without it. */
-export const RECORDING: MessageKey = 'Every few seconds, Solum keeps a picture of the window in front and the text in it, in your workspace on this computer, until you delete it or for the days that you set under Advanced. Never kept: sound, excluded apps and, unless you change that, anything while an app reports a password field. Keys and passwords that it recognizes are taken out of the text, but not out of the picture. The recording sends nothing by itself. An AI that you ask later can get what fits, as from your other records.'
+export const RECORDING: MessageKey = 'Every few seconds, Solum keeps a picture of the whole screen that you are using and the text in it, in your workspace on this computer, until you delete it or for the days that you set under Advanced. Never kept: sound, excluded apps and, unless you change that, anything while an app reports a password field. Keys and passwords that it recognizes are taken out of the text, but not out of the picture. The recording sends nothing by itself. An AI that you ask later can get what fits, as from your other records.'
+/** Asked once of a workspace that recorded the window in front before the whole screen was recorded (#955). */
+export const SCOPE_WAIT: MessageKey = 'So far Solum kept a picture of one window. To go on, it needs your yes once to recording the whole screen that you are using.'
+export const ALLOW_SCREEN: MessageKey = 'Record the whole screen'
 const WHY: Record<CaptureWait, MessageKey> = {
   starting: 'It is starting.',
   permission: 'macOS does not allow it yet.',
   incognito: 'Solum is incognito. It goes on when you leave that.',
   disk: 'The disk is almost full. It goes on when there is room.',
   helper: 'The part of the app that looks at the screen does not answer. Solum tries it again by itself.',
+  scope: SCOPE_WAIT,
 }
 export const SCREEN_HOW: MessageKey = 'Switch Solum on in System Settings, under Screen Recording. If it is on there already, as after an update, switch it off and on again. If macOS wants to open Solum again, let it.'
 
@@ -69,8 +73,11 @@ export function ScreenRecording({ first, children, refresh }: { first: CaptureSt
       <div className="flex items-center gap-2"><State status={status}/>
       <button id="capture-switch" type="button" role="switch" className="mac-switch" aria-label={t('Record the screen')} aria-checked={on} disabled={busy} onClick={() => void turn(!on)}><span/></button></div>
     </Row>
-    {on && <Row label={t('Pause')} hint={t('It stays so until you go on, also after Solum starts again. The menu bar has the same button.')}>
+    {on && status.why !== 'scope' && <Row label={t('Pause')} hint={t('It stays so until you go on, also after Solum starts again. The menu bar has the same button.')}>
       <button type="button" className="btn" disabled={busy} onClick={() => void pause(status.state !== 'paused')}>{t(status.state === 'paused' ? 'Resume capture' : 'Pause capture')}</button>
+    </Row>}
+    {status.why === 'scope' && <Row label={t(ALLOW_SCREEN)}>
+      <button type="button" className="btn primary" disabled={busy} onClick={() => void turn(true)}>{t(ALLOW_SCREEN)}</button>
     </Row>}
     <Row label={t('Permission of macOS')} hint={t(status.permission === 'missing' ? SCREEN_HOW : 'macOS gives it to Solum together with the programs that Solum starts, such as AI programs and your tools. After an update it can ask again.')}>
       <div className="flex flex-wrap items-center justify-end gap-2"><StatusPill tone={status.permission === 'allowed' ? 'success' : on && status.permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[status.permission])}</StatusPill>
@@ -96,6 +103,7 @@ export function RecordingOffer({ settingsLink, stored }: { /** Only the main win
   const missing = status.why === 'permission'
   return <>
     <p role="status">{t(status.state === 'recording' ? 'Solum records the screen. The first capture is here in a moment.' : status.state === 'paused' ? 'Capture paused' : missing ? SCREEN_HOW : WHY[status.why!])}</p>
+    {status.why === 'scope' && <button type="button" className="btn primary" disabled={busy} onClick={() => void turn(true)}>{t(ALLOW_SCREEN)}</button>}
     {missing && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>{settingsLink && <> <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</>}
     {error && <p role="alert">{error}</p>}
   </>
