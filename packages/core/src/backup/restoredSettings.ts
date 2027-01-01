@@ -230,6 +230,8 @@ export const RESTORED: {
     "models.programs": "now",
     // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
     "models.learnsCleared": "now", "auto.listCleared": "now",
+    // That the question about keeping the examples was answered comes back with the examples that the backup has.
+    "examples.prompt": "back",
     // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
     "incognito.session": "now",
   },

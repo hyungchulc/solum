@@ -10,6 +10,7 @@ import { CONSIDER_WIDGET_RULE,planWidget,WIDGET_RULES,type HomeWidgetOffer } fro
 import { HomeSources,parseWideCall,questionFacts,SOURCE_RULES,WIDE_RULES,type SourceCall,type SourceFilter } from "./homeSources.js";
 import { PROJECT_RULES,projectIn } from "./homeProjects.js";
 import { connectedRules,type HomeConnected } from "./homeConnected.js";
+import { changeNow, computerZone, phoneQuestionFacts, validTimeZone, wallClock } from "./questionClock.js";
 
 const MAX_CALLS=6, MAX_QUERY=400;
 /** The rules and the numbers that go with a final answer. */
@@ -117,7 +118,7 @@ export interface HomeReadResult {
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
  * tools. No MCP connector receives search results, a connected service or a memory plugin is asked only when the user has allowed that one, and only what may go to this chat is taken. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;/** Facts of this moment in the main conversation (#952): the last message here and what was finished since. */moment?:string;/** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952). */quick?:boolean;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;widgetOffer?:()=>HomeWidgetOffer|undefined;live?:AnswerLive},signal:AbortSignal,
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;/** Facts of this moment in the main conversation (#952): the last message here and what was finished since. */moment?:string;/** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952). */quick?:boolean;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;widgetOffer?:()=>HomeWidgetOffer|undefined;live?:AnswerLive;/** The IANA time zone of the phone that asked, when it named one. */timeZone?:string;/** When the question was written, when it waited for its turn. */writtenAt?:string},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
@@ -126,12 +127,12 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     if(pinnedName!==undefined&&(pinnedName!==name||selectedEffort!==effort))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     candidateRoute={name,effort};checkedDestination=undefined;
   };
-  const day=new Date(),localDay=[day.getFullYear(),day.getMonth()+1,day.getDate()].map((value,index)=>String(value).padStart(index===0?4:2,"0")).join("-");
+  const askedAt=new Date(question.writtenAt??""),at=Number.isNaN(askedAt.getTime())?new Date():askedAt,computer=computerZone(),zone=question.timeZone&&validTimeZone(question.timeZone)?question.timeZone:computer,clock=wallClock(at,zone),phoneZone=zone!==computer,day=at,localDay=clock.date;
   // A question that has to stay here is one that came with that, not one that a local model happens to answer.
   const sources=new HomeSources(db,hub,()=>assert(),()=>stopped(),!!question.onDevice,question.allow,question.connected),{records,memories,snippets,kept,steps,current}=sources,connected=question.connected;
   // The facts of this moment go only where a short line of Solum's own could: the main conversation's own answer, never for a message to somebody else, an evaluation or a quick question.
   const moment=question.moment&&question.directReply&&!question.situation&&!question.quick&&question.usedFor!=="answer_eval"&&task!=="quick_lookup"&&getSettings(db).general.personalTouches?question.moment:undefined;
-  const facts=questionFacts(question.fromEarlierDay?"":question.message,day)+(moment?`\n${moment}`:"");
+  const facts=(question.fromEarlierDay?questionFacts("",day):phoneZone?phoneQuestionFacts(question.message,day,zone,computer):questionFacts(question.message,day))+(moment?`\n${moment}`:"");
   const memoryAvailable=!sources.refused&&!hub.unavailableDir(hub.activeKind);
   const stopped=()=>told(ModelError,"The memory or model settings changed while the answer was being prepared. Nothing more was sent.",undefined,"stopped");
   const assert=()=>{signal.throwIfAborted();guard();if(!current()||question.continuity&&!question.continuity.current())throw stopped();};
@@ -214,7 +215,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   /** The description of a widget, for the message alone and what it changes. It goes on until that is right, a few times at most. A model on this computer may do it, too. */
   const considerWidget=async(offer:HomeWidgetOffer):Promise<{proposal:NonNullable<ToolStep["widgetProposal"]>}|{directReply:NonNullable<HomeReadResult["directReply"]>}|undefined>=>{
     let last:Awaited<ReturnType<typeof askAlone>>|undefined;
-    const now=new Date(),planned=await planWidget({message:question.message,current:offer.current,now:`${now.toLocaleDateString("en",{weekday:"long"})}, ${localDay}`},async payload=>{
+    const planned=await planWidget({message:question.message,current:offer.current,now:`${clock.weekday}, ${localDay}`},async payload=>{
       if(modelId===LOCAL_MODEL)return;
       last=await askAlone("plan_widget",WIDGET_RULES,payload,offer.current&&[{kind:"widget",names:[offer.current.title]}]);
       return modelId===LOCAL_MODEL?undefined:last.reply;
@@ -371,8 +372,8 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       directReply={...planned,reply:"Nothing was saved. A note needs an explicit direct request with the exact words to keep."};break;
     }
     if(maySaveNote&&considered==="change"){
-      const now=new Date(),reply=await decideAlone("change_record",CHANGE_RULES,{now:`${localDay}T${[now.getHours(),now.getMinutes()].map(part=>String(part).padStart(2,"0")).join(":")}`,weekday:now.toLocaleDateString("en",{weekday:"long"})});assert();
-      const change=reply===undefined?{refused:"notHere" as const}:plannedChange(db,question.message,reply);
+      const {now,weekday}=changeNow(day,zone),reply=await decideAlone("change_record",CHANGE_RULES,{now,weekday});assert();
+      const change=reply===undefined?{refused:"notHere" as const}:plannedChange(db,question.message,reply,question.timeZone&&validTimeZone(question.timeZone)?zone:undefined);
       // The person asked Solum to leave its personal touches out. The switch in Settings goes off, and stays off.
       if("made" in change&&change.made==="preference"){
         updateSettings(db,{general:{personalTouches:false}});

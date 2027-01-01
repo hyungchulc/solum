@@ -290,12 +290,13 @@ describe('Settings window integration',()=>{
   })
   it('opens a deterministic URL tab and ignores invalid tabs',async()=>{
     expect(settingsTabFromUrl('?settings=bogus')).toBeUndefined()
+    expect(settingsTabFromUrl('?settings=about')).toBe('about')
     window.history.replaceState({},'','/?settings=models')
     render(<App/>);await screen.findByRole('dialog')
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
-  it('renders all nine tabs, changes panels, and supports vertical keyboard navigation',()=>{
-    modal();expect(screen.getAllByRole('tab')).toHaveLength(9)
+  it('renders all ten tabs, changes panels, and supports vertical keyboard navigation',()=>{
+    modal();expect(screen.getAllByRole('tab')).toHaveLength(10)
     for(const item of settingsTabs){tab(item.title);expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(`settings-tab-${item.id}`)}
     fireEvent.keyDown(screen.getByRole('tab',{name:'Advanced'}),{key:'Home'})
     expect(document.activeElement).toBe(screen.getByRole('tab',{name:'General'}))
@@ -527,7 +528,7 @@ describe('Settings window integration',()=>{
       tab(item.title)
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
-    expect((screen.getAllByRole('tab')).length).toBe(9)
+    expect((screen.getAllByRole('tab')).length).toBe(10)
     expect(disabled).toEqual([])
     for(const path of STAGED_SETTINGS)expect(document.getElementById('settings-'+path.replace('.','-')),path).toBeNull()
   })

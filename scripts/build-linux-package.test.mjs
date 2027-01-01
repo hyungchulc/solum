@@ -53,6 +53,12 @@ function fixture(t, fault = '') {
     const script = bin === process.execPath && args[0].split('/').at(-1);
     if (script === 'stage-node.mjs') { put(join(args[3], 'bin/node'), `#!/bin/sh\necho v${NODE_RELEASE.version}\n`, 0o755); put(join(args[3], 'LICENSE')); put(join(args[3], 'runtime.json'), '{}'); return; }
     if (script === 'stage-daemon.mjs') { put(join(args[1], 'daemon/dist/server.js'), 'server'); return; }
+    if (script === 'stage-licenses.mjs') {
+      put(join(args[1], 'OFL-Inter.txt'), 'Copyright (c) 2016 The Inter Project Authors\nSIL OPEN FONT LICENSE Version 1.1\n');
+      put(join(args[1], 'OFL-Pretendard.txt'), 'Copyright (c) 2021, Kil Hyung-jin\nSIL OPEN FONT LICENSE Version 1.1\n');
+      put(join(args[1], 'third-party-notices.json'), JSON.stringify({ texts: { a: 'SIL OPEN FONT LICENSE Version 1.1', b: 'SIL OPEN FONT LICENSE Version 1.1' }, groups: [{ id: 'fonts', components: [{ name: 'Inter', text: 'a' }, { name: 'Pretendard', text: 'b' }] }, { id: 'node' }, { id: 'web' }, { id: 'rust' }, { id: 'daemon' }] }));
+      return;
+    }
     if (bin === 'pnpm') return;
     return execFileSync(bin, args, options);
   };
@@ -78,7 +84,7 @@ test('each kind has the app, Node and solumd in its place, and says what it is',
   // As dpkg would install it.
   const installed = join(root, 'installed');
   execFileSync('dpkg-deb', ['-x', join(output, packages[0].name), installed]);
-  for (const path of ['usr/bin/solum-desktop', 'usr/lib/Solum/runtime/bin/node', 'usr/lib/Solum/daemon/daemon/dist/server.js']) assert.ok(existsSync(join(installed, path)), path);
+  for (const path of ['usr/bin/solum-desktop', 'usr/lib/Solum/runtime/bin/node', 'usr/lib/Solum/daemon/daemon/dist/server.js', 'usr/lib/Solum/licenses/OFL-Inter.txt', 'usr/lib/Solum/licenses/OFL-Pretendard.txt', 'usr/lib/Solum/licenses/third-party-notices.json']) assert.ok(existsSync(join(installed, path)), path);
   assert.equal(readFileSync(join(installed, 'usr/lib/Solum/package-kind'), 'utf8'), 'deb\n');
   // The tools of the AppImage need no FUSE and leave Node whole. Cargo writes no path of this computer.
   assert.equal(state.env.APPIMAGE_EXTRACT_AND_RUN, '1'); assert.equal(state.env.NO_STRIP, '1');
@@ -111,7 +117,7 @@ test('only on Linux on x64, one at a time, with known arguments', async t => {
 });
 test('the overlay gives every kind its own word', () => {
   const { bundle } = linuxOverlay('.stage', 'Solum', ['deb', 'appimage'], kind => `/stage/kinds/${kind}`);
-  assert.deepEqual(bundle, { resources: { '.stage/runtime': 'runtime', '.stage/daemon': 'daemon' }, linux: {
+  assert.deepEqual(bundle, { resources: { '.stage/runtime': 'runtime', '.stage/daemon': 'daemon', '.stage/licenses': 'licenses' }, linux: {
     deb: { files: { '/usr/lib/Solum/package-kind': '/stage/kinds/deb' }, depends: ['libsecret-tools'] },
     appimage: { files: { '/usr/lib/Solum/package-kind': '/stage/kinds/appimage' } },
   } });

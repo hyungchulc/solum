@@ -1,5 +1,5 @@
-// What a package of Solum has in it on every system: the app, the pinned Node, solumd. The builds for the
-// single systems (build-mac-local.mjs, build-linux-package.mjs, build-linux-local.mjs) put it together with this.
+// What a package of Solum has in it on every system: the app, the pinned Node, solumd, and the licences.
+// The builds for the single systems (build-mac-local.mjs, build-linux-package.mjs, build-linux-local.mjs) put it together with this.
 import { createHash } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rm } from 'node:fs/promises';
@@ -8,8 +8,14 @@ import { basename, join, resolve } from 'node:path';
 import { NODE_RELEASE } from './stage-node.mjs';
 
 export const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-/** The folders beside the app that every system has. A Mac has one more. */
-export const PARTS = Object.freeze(['runtime', 'daemon']);
+/** The folders beside the app that every system has. A Mac has more. */
+export const PARTS = Object.freeze(['runtime', 'daemon', 'licenses']);
+
+/** The original licence texts of the bundled fonts, which the finished package has to hold whole. */
+export const LICENCE_MARKERS = Object.freeze([
+  ['licenses/OFL-Inter.txt', /Copyright \(c\) 2016 The Inter Project Authors/, /SIL OPEN FONT LICENSE Version 1\.1/],
+  ['licenses/OFL-Pretendard.txt', /Copyright \(c\) 2021, Kil Hyung-jin/, /SIL OPEN FONT LICENSE Version 1\.1/],
+]);
 
 // Windows gets its Node as a zip, with the program under another name.
 export const nodeArchiveName = target => `node-v${NODE_RELEASE.version}-${target}.${target.startsWith('win-') ? 'zip' : 'tar.gz'}`;
@@ -82,6 +88,27 @@ export function stageParts({ repoDir, target, archive, into, run }) {
   const options = { cwd: repoDir, stdio: 'inherit' };
   run(process.execPath, [join(repoDir, 'scripts', 'stage-node.mjs'), target, archive, join(into, 'runtime')], options);
   run(process.execPath, [join(repoDir, 'scripts', 'stage-daemon.mjs'), join(into, 'daemon')], options);
+  run(process.execPath, [join(repoDir, 'scripts', 'stage-licenses.mjs'), join(into, 'licenses')], options);
+}
+
+/** Looks into a package folder for both font texts and the third-party notice list, whole (#953). */
+export async function checkLicenceFiles(root) {
+  for (const [name, ...markers] of LICENCE_MARKERS) {
+    const info = await infoOf(join(root, name));
+    if (!info?.isFile() || !info.size) throw new Error(`Required licence file is missing: ${name}`);
+    const text = await readFile(join(root, name), 'utf8');
+    for (const marker of markers) if (!marker.test(text)) throw new Error(`Licence file is not the original text: ${name}`);
+  }
+  const noticesPath = join(root, 'licenses/third-party-notices.json');
+  if (!(await infoOf(noticesPath))?.isFile()) throw new Error('Required licence file is missing: licenses/third-party-notices.json');
+  const notices = JSON.parse(await readFile(noticesPath, 'utf8'));
+  for (const id of ['fonts', 'node', 'web', 'rust', 'daemon']) if (!notices.groups?.some(group => group.id === id)) throw new Error(`The third-party notices have no ${id} group.`);
+  const fonts = notices.groups.find(group => group.id === 'fonts').components;
+  for (const name of ['Inter', 'Pretendard']) {
+    const font = fonts.find(component => component.name === name);
+    const text = font && notices.texts?.[font.text];
+    if (!text || !/SIL OPEN FONT LICENSE Version 1\.1/.test(text)) throw new Error(`The third-party notices lack the licence text of ${name}.`);
+  }
 }
 
 /** Every staged file and directory with its bytes, not only a few names. */
@@ -99,6 +126,7 @@ export async function partsManifest(root, target, parts = PARTS) {
   for (const name of parts) await walk(join(root, name), name);
   const executable = entries.get(nodeProgram(target));
   if (!executable?.size || !executable.executable || !entries.get('runtime/LICENSE')?.size || !entries.get('runtime/runtime.json')?.size || !entries.get('daemon/daemon/dist/server.js')?.size) throw new Error('Required staged runtime or daemon resources are missing or invalid.');
+  if (parts.includes('licenses')) await checkLicenceFiles(root);
   return entries;
 }
 export function assertManifest(expected, actual) {

@@ -5,6 +5,7 @@ import { useApi } from '../workspace'
 import { partsOf, rollup, type Rollup } from '../../../../packages/core/src/db/recordViews'
 import { useI18n } from '../i18n'
 import { colors, recordTypes, shortDate, statuses, type useAction } from './ui'
+import { ExampleBadge, isExample } from './Examples'
 
 const SHOWN=8
 
@@ -32,7 +33,7 @@ export function RecordLinks({record,records,busy,run,open}:{
   const link=(other:OneDbRecord,included:boolean,on:boolean)=>run('link',()=>included?api.linkRecord(other.id,record.id,on):api.linkRecord(record.id,other.id,on))
   const list=(items:OneDbRecord[],included:boolean)=><ul className="space-y-1">{items.map(other=><li key={other.id} className="flex items-center gap-2">
     <span className="size-2 rounded-full shrink-0" style={{background:colors[other.status]}} role="img" aria-label={t(statuses[other.status])}/>
-    <button type="button" className="text-left break-words min-w-0 mr-auto hover:text-accent" disabled={busy||!open} title={open?undefined:t('Save your changes before you open it.')} onClick={()=>open?.(other)}>{other.title}</button>
+    <button type="button" className="text-left break-words min-w-0 mr-auto hover:text-accent" disabled={busy||!open} title={open?undefined:t('Save your changes before you open it.')} onClick={()=>open?.(other)}>{other.title}{isExample(other)&&<ExampleBadge/>}</button>
     <span className="muted">{t(recordTypes[other.type])}</span>
     <button type="button" className="icon" disabled={busy} aria-label={t('Remove the link to {title}',{title:other.title})} onClick={()=>void link(other,included,false)}><X/></button>
   </li>)}</ul>
@@ -46,7 +47,7 @@ export function RecordLinks({record,records,busy,run,open}:{
           onKeyDown={e=>{if(e.key==='Enter') e.preventDefault()}}/>
         <button type="button" className="icon" aria-label={t('Close')} onClick={()=>setAdding(false)}><X/></button></div>
       <ul className="max-h-48 overflow-y-auto">{found.slice(0,SHOWN).map(other=><li key={other.id}><button type="button" className="w-full text-left p-1.5 rounded-md hover:bg-accent-soft break-words" disabled={busy}
-        onClick={async()=>{if(await link(other,including,true)) setQuery('')}}>{other.title} <span className="muted">{t(recordTypes[other.type])}</span></button></li>)}</ul>
+        onClick={async()=>{if(await link(other,including,true)) setQuery('')}}>{other.title}{isExample(other)&&<ExampleBadge/>} <span className="muted">{t(recordTypes[other.type])}</span></button></li>)}</ul>
       {!found.length?<p className="muted">{t('No matching records')}</p>:found.length>SHOWN&&<p className="muted">{t('{count} more. Type to narrow it down.',{count:found.length-SHOWN})}</p>}
     </div>:<button type="button" className="btn" disabled={busy} onClick={()=>setAdding(true)}><Link2/>{t('Link a record')}</button>}
   </section>
