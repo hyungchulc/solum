@@ -1,6 +1,6 @@
 # Official APIs for a key of the user's own
 
-What Solum relies on when it asks OpenAI, Anthropic, xAI or Google with a key of the user's own (#516). Read on 2026-12-30 in the public documentation of each company. **No request was sent to any of them for it**, so what stands here is what they write, and the tests use a server of this computer in their place.
+What Solum relies on when it asks OpenAI, Anthropic, xAI or Google with a key of the user's own (#516). Read on 2026-12-30 in the public documentation of each company. **No request was sent to any of them for it**, so what stands here is what they write, and the tests use a server of this computer in their place. The row on images was read on 2026-12-31 in the same list pages and in the vision page of Anthropic and the image understanding page of xAI.
 
 | | OpenAI | Anthropic | xAI | Google (Gemini) |
 | --- | --- | --- | --- | --- |
@@ -14,11 +14,13 @@ What Solum relies on when it asks OpenAI, Anthropic, xAI or Google with a key of
 | **Cost** | Not reported | Not reported | `cost_in_usd_ticks`, 10^10 to the dollar [13] | Not reported |
 | **When to try again** | `retry-after-ms`, `retry-after` [14] | `retry-after`, not on every 429 [15] | `retry-after` when it is there | `retryDelay` in the error |
 | **Not to store it** | `store: false` | No switch | `store: false` | `store: false`, which switches off logs of the project |
+| **An image** | Not said in the list | The list's `capabilities.image_input.supported === true`; `image` block (base64 JPEG) before the text [16] | The list's `input_modalities` includes `image`; `input_image` with a `data:image/jpeg;base64,…` URL [17] | Not said in the list |
 
 ## What follows from it
 
 - **Levels** go out only where the company names them for that model. Anthropic and xAI do so in the list. OpenAI and Google do so only on their pages, so their models stand in a list in `apiProviders.ts` (`OPENAI_LEVELS`, `GEMINI_LEVELS`), only with low, medium and high. Any other model of theirs decides itself, also Gemini 2.5, which has a budget in tokens instead.
 - **What writes no text** is left out by its name at OpenAI (`NO_TEXT`), because that list says nothing else. One that is missed is refused by the company.
+- **An image** (#520) goes only to a model whose company's own list says it takes one: Anthropic's `capabilities.image_input.supported === true` and xAI's `input_modalities` including `image`. OpenAI's and Google's lists do not say it, so their models are not given a picture. Claude's Messages API takes an `image` content block with a base64 source, and Claude works best with the image before the text; xAI's Responses API takes an `input_image` with an `image_url` data URL.
 - **A used-up credit** is told apart from a rate limit by the codes of [the page of OpenAI](https://developers.openai.com/api/docs/guides/error-codes) and by the words of the others. It has no time at which it ends.
 - **An answer without its last event** counts as broken off, also when the connection was closed in good order.
 
@@ -44,3 +46,5 @@ What Solum relies on when it asks OpenAI, Anthropic, xAI or Google with a key of
 [13]: https://docs.grok.com/developers/cost-tracking
 [14]: https://developers.openai.com/api/docs/guides/rate-limits
 [15]: https://platform.claude.com/docs/en/api/rate-limits
+[16]: https://platform.claude.com/docs/en/build-with-claude/vision
+[17]: https://docs.grok.com/developers/model-capabilities/images/understanding

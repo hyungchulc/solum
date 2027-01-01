@@ -7,4 +7,5 @@ export const HOME_CHANGE_TEXTS = {
   several: "Nothing was changed. More than one record fits this name. Write its whole title, or open it in One DB.",
   already: "Nothing was changed. It is so already.",
   notHere: "Nothing was changed. This chat cannot change records from here.",
+  touchesOff: "Personal touches are off. You can turn them on again in Settings → General.",
 } as const;
