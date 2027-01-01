@@ -3,7 +3,7 @@ import http, { type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { updateSettings } from "@solum/core";
+import { getSettings, updateSettings } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { MEMORY_WAIT } from "./homeSources.js";
@@ -267,7 +267,8 @@ describe("a memory plugin (#741)", () => {
   });
 
   it("is searched once it is allowed, and the yes ends with the plugin, with another one of that name, and for a question that stays here", async () => {
-    const at = await plugin(PLUGIN), allow = () => call("PATCH", "/api/settings", { memory: { homePlugin: "custom:fixture" } }), yes = () => ctx.db.getSetting("memory.homePlugin");
+    // The choice as it counts: the default of today is no row (#939).
+    const at = await plugin(PLUGIN), allow = () => call("PATCH", "/api/settings", { memory: { homePlugin: "custom:fixture" } }), yes = () => getSettings(ctx.db).memory.homePlugin;
     expect((await allow()).status).toBe(200);
     script({ tool: "search_everything", queries: ["zebra"] }, answer("In Busan [M1]."));
     const { data } = await ask("Where is the zebra?");
