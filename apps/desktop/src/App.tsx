@@ -7,6 +7,7 @@ import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
 import { IncognitoBar, useHeldWords } from './components/Incognito'
 import { UpdateNotice } from './components/Updates'
+import { CaptureNotice } from './components/ScreenRecording'
 import { OfflineNotice } from './components/OfflineNotice'
 import { RecoveryScreen, RecoveryNotice } from './components/RecoveryScreen'
 import { useTheme } from './theme'
@@ -202,6 +203,15 @@ export default function App() {
   const [answer,setAnswer] = useState(0)
   /** Both only while the small window can show what they do. Without it, a key pressed in another app would do something unseen. */
   const can=data?.computer??anyComputer
+  const openCaptureSettings = useCallback(() => {
+    setSettingsPlace('capture-switch')
+    setSettingsTab('privacy')
+  }, [])
+  useEffect(() => {
+    if (!can.capture || !data?.settings.general.onboardingCompleted || waiting || firstRun || setup) return
+    window.addEventListener('solum:capture-settings', openCaptureSettings)
+    return () => window.removeEventListener('solum:capture-settings', openCaptureSettings)
+  }, [can.capture, data?.settings.general.onboardingCompleted, waiting, firstRun, setup, openCaptureSettings])
   const overApps=can.globalKeys&&can.smallWindows&&!!data&&!waiting&&!firstRun&&!data.incognito?.session
   const nativeCaptions=useDeviceShortcut(captionsDevice,data?.settings.general.captionsShortcut,overApps)
   const nativeAnswer=useDeviceShortcut(answerDevice,data?.settings.general.answerShortcut,overApps&&nativeCaptions.enabled)
@@ -845,7 +855,7 @@ export default function App() {
             if(next==='Stop'){setStopAsked(count=>count+1);return}
             if(next==='Log'){openLog();return}
             if(next==='Models'){setSettingsTab('models');return}
-            if(next==='Storage'){setSettingsTab('advanced');return}
+            if(next==='Capture'){openCaptureSettings();return}if(next==='Storage'){setSettingsTab('advanced');return}
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true)
             if(next==='Scheduler'&&recordId&&jobId)setShownRun({jobId,runId:recordId})
@@ -859,6 +869,7 @@ export default function App() {
       <div className="workspace-body">
         <main id="main-content" tabIndex={-1} className="content-canvas" data-page={page} aria-label={displayPage}>
           <OfflineNotice/>
+          {data.capture?.supported && data.capture.state !== 'off' && <CaptureNotice key={data.workspaceKey} first={data.capture} openSettings={openCaptureSettings}/>}
           <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('general')}}/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
           <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
@@ -895,7 +906,7 @@ export default function App() {
           <Pages page={page}><HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
           </div>
           <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>setSetup('memory')}
-            go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
+            go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Capture'){openCaptureSettings();return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
             writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}</Pages>
           </div>

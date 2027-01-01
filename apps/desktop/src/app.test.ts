@@ -600,6 +600,21 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
+  it.each(['notice', 'tray'])('opens the recording switch from a blocked capture %s', async source => {
+    const data = fixture()
+    data.capture = { supported: true, state: 'waiting', why: 'permission', permission: 'missing' }
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(data)
+    vi.spyOn(api, 'capture').mockResolvedValue(data.capture)
+    vi.spyOn(api, 'capturePermission').mockResolvedValue(data.capture)
+    render(h(App))
+    const settings = await screen.findByRole('button', { name: 'Open the settings for it' })
+    if (source === 'notice') fireEvent.click(settings)
+    else act(() => { window.dispatchEvent(new Event('solum:capture-settings')) })
+    const modal = within(await screen.findByRole('dialog', { name: 'Settings' }))
+    expect(document.activeElement).toBe(modal.getByRole('switch', { name: 'Record the screen' }))
+    expect(api.capturePermission).not.toHaveBeenCalledWith(true)
+  })
+
   it('opens Settings at the models of Ollama from Home, and at the tab the next time', async () => {
     const data=fixture()
     vi.spyOn(api,'bootstrap').mockResolvedValue({...data,settings:mergeSettings(data.settings,{models:{routingMode:'manual',defaultProvider:'ollama/gemma3:4b'}})})

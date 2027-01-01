@@ -4,6 +4,9 @@ import { isNativeQuickCapture } from './nativeQuickCapture'
 
 export interface TrayLabels {
   statusIdle: string
+  statusWaiting: string
+  statusPermission: string
+  captureSettings: string
   statusRecording: string
   /** Of the screen. */
   statusCapturing: string
@@ -30,6 +33,9 @@ export interface TrayLabels {
 export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
   return {
     statusIdle: t('Idle'),
+    statusWaiting: t('Waiting'),
+    statusPermission: t('Recording needs your permission'),
+    captureSettings: t('Open the settings for it'),
     statusRecording: t('Recording'),
     statusCapturing: t('Recording the screen'),
     statusAgents: t('Running agents'),
