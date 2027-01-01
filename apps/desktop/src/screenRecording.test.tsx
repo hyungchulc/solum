@@ -50,14 +50,19 @@ it('is off, and only looks what macOS allows without asking the user', async () 
   expect([screen.queryByRole('button', { name: 'Pause capture' }), screen.getByText('the interval').tagName]).toEqual([null, 'P'])
 })
 
-it('asks macOS when it is switched on, says how to allow it, and goes on by itself after that', async () => {
+it('keeps consent separate from macOS permission, and goes on by itself after a grant', async () => {
   await panel(); send.mockClear(); await flip()
-  expect(asked()).toEqual(['PATCH capture {"on":true}', 'POST capture/permission {"ask":true}'])
+  expect(asked()).toEqual(['PATCH capture {"on":true}'])
   expect(refresh).toHaveBeenCalledOnce()
   expect(pills()).toEqual(['Recording needs your permission', 'Not allowed'])
   expect(screen.queryByRole('button', { name: 'Pause capture' })).toBeNull()
   screen.getByText('macOS does not allow it yet.'); screen.getByText(/Switch Solum on in System Settings, under Screen Recording/)
-  expect(screen.getByRole('link', { name: 'Open System Settings' }).getAttribute('href')).toMatch(/Privacy_ScreenCapture$/)
+  expect(screen.queryByRole('link', { name: 'Open System Settings' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Ask macOS' })).toBeNull()
+  const go = vi.fn()
+  window.addEventListener('solum:device-permissions', go, { once: true })
+  fireEvent.click(screen.getByRole('button', { name: 'Permissions of this computer' }))
+  expect(go).toHaveBeenCalledOnce()
   // The user was there, and comes back.
   now = { ...now, permission: 'allowed' }; send.mockClear()
   await act(async () => { window.dispatchEvent(new Event('focus')) })
