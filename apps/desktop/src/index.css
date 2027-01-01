@@ -1038,7 +1038,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .setup-brand > .muted { margin-inline-start:auto; font:var(--type-caption); }
 .setup-header h2 { font:var(--type-title1); outline:none; }
 .setup-progress { display:flex; gap:8px; padding:0; margin:0; list-style:none; }
-.setup-progress li { position:relative; flex:1; display:flex; align-items:center; gap:8px; min-width:0; padding-block-end:9px; font:var(--type-body); color:var(--label-secondary); }
+.setup-progress li { position:relative; flex:1; display:flex; align-items:center; gap:8px; min-width:0; padding-block:5px; font:var(--type-body); color:var(--label-secondary); }
 .setup-progress li::after { content:""; position:absolute; inset:auto 0 0; height:3px; background:var(--separator); border-radius:4px; }
 .setup-progress li > span { display:grid; place-items:center; width:1.75em; height:1.75em; flex:none; border-radius:50%; background:var(--fill-subtle); font:var(--type-caption); font-weight:600; }
 .setup-progress li[aria-current] { color:var(--label-primary); font-weight:600; }
@@ -1051,7 +1051,6 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .setup-welcome { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100%; text-align:center; gap:12px; }
 .setup-welcome h1 { font:var(--type-largeTitle); font-size:clamp(1.7em,4.6vw,2.5em); line-height:1.22; letter-spacing:-0.025em; outline:none; text-wrap:balance; }
 .setup-welcome p { max-width:26em; font-size:1.14em; line-height:1.5; text-wrap:balance; }
-.setup-welcome:lang(ko) { word-break:keep-all; }
 .setup-welcome .welcome-art { flex:none; width:min(100%,440px,68dvh); height:auto; margin-block-end:12px; }
 .welcome-art {
   --art-sky:#9acff1;

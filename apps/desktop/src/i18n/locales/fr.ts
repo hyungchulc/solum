@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const fr: LoadedTexts = {
+  "Welcome to Solum": "Bienvenue dans Solum",
   "Choose one memory for this workspace.": "Choisissez une mémoire pour cet espace de travail.",
   "Replace {from} with {to}?": "Remplacer {from} par {to} ?",
   "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "Les nouvelles notes et les recherches utiliseront {to}. Les notes existantes et les modifications en attente resteront dans {from}. Rien ne sera copié ni supprimé.",

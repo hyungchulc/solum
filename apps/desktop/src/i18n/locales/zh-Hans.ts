@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Welcome to Solum": "欢迎使用 Solum",
   "Choose one memory for this workspace.": "请为此工作区选择一个记忆系统。",
   "Replace {from} with {to}?": "将 {from} 替换为 {to}？",
   "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "新笔记和搜索将使用 {to}。已有笔记和待处理的更改会保留在 {from} 中。不会复制或删除任何内容。",
