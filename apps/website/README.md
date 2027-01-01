@@ -13,8 +13,8 @@ Part of [#174](https://github.com/hyungchulc/solum/issues/174). The site is depl
 | `/compare/`, `/ko/compare/` | Comparison with Notion and Obsidian, with sources and the day they were checked |
 | `/privacy/`, `/ko/privacy/` | Privacy and data page |
 | `/license/`, `/ko/license/` | License summary |
-| `/docs/`, `/ko/docs/` | Docs index: install, connect AI tools, Memory Forest, backup and restore, updates, privacy |
-| `/docs/install/` … `/docs/privacy/`, `/ko/docs/…` | Six guides written from the facts in `README.md` and `docs/` on `main` |
+| `/docs/`, `/ko/docs/` | Docs index: install, connect AI tools, Memory Forest, backup and restore, updates, privacy, what Solum collects |
+| `/docs/install/` … `/docs/collect/`, `/ko/docs/…` | Seven guides written from the facts in `README.md` and `docs/` on `main`; `/docs/collect/` also follows `packages/core/src/telemetry/schema.ts`, checked by `test/collect.test.ts` |
 | `/changelog/`, `/ko/changelog/` | Development history, dated from the first-parent `git log` of `main` |
 | `/robots.txt`, `/sitemap.xml`, `/llms.txt` | For search engines and AI assistants |
 | `/og-en.png`, `/og-ko.png` | Open Graph images |
