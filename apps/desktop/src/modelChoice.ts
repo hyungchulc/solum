@@ -39,6 +39,11 @@ export const everyModel = (data: Pick<Bootstrap, 'models' | 'homeModels'>) => da
 /** Whether it is one of Ollama, or Ollama as such. */
 export const isOllama = (id: string) => id === 'ollama' || id.startsWith('ollama/')
 
+export { isLanguageModel } from '../../../packages/core/src/models/modelsHere'
+
+/** The value of a saved setting can name a model that is absent on this computer. */
+export const hasModelSelection = (id: string) => !!id && id !== 'solum-local'
+
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 type Named = readonly Pick<Bootstrap['models'][number], 'id' | 'name' | 'account'>[]
 /** With the account behind it, where the id names one: "Claude (Work)". What an account was called is known only as long as it is there. */

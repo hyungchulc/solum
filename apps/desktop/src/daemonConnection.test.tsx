@@ -123,6 +123,29 @@ describe('packaged native connection',()=>{
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('resumes the exact revision, preserves unchanged references and rejects unrelated patches',async()=>{
+    packaged();await authorize()
+    const recordsRevision='10000000-0000-4000-8000-000000000000',resumeRevision='20000000-0000-4000-8000-000000000000'
+    const previous={workspaceKey:fixture,recordsRevision,resumeRevision,records:[{id:'note'}],captures:{total:4,listed:1},settings:{},models:[],speaksHere:true} as unknown as import('./api').Bootstrap
+    const delta={workspaceKey:fixture,recordsRevision,resumeFrom:resumeRevision,resumeRevision,changed:{},removed:[]}
+    invoke.mockResolvedValueOnce(json(delta))
+    expect(await api.bootstrap(previous,true)).toBe(previous)
+    expect(invoke.mock.calls.at(-1)?.[1].request.path).toBe('/api/bootstrap?recordsRevision='+recordsRevision+'&resumeRevision='+resumeRevision)
+    const change={...delta,resumeRevision:'30000000-0000-4000-8000-000000000000',changed:{models:[{id:'fresh'}]},removed:['speaksHere']}
+    invoke.mockResolvedValueOnce(json(change))
+    const next=await api.bootstrap(previous,true)
+    expect(next.models).toEqual(change.changed.models)
+    expect(next.records).toBe(previous.records)
+    expect(next.settings).toBe(previous.settings)
+    expect(next).not.toHaveProperty('speaksHere')
+    for(const invalid of [{workspaceKey:'other'},{recordsRevision:'wrong'},{resumeFrom:'unrelated'},{changed:{records:[]}},{removed:['captures']}]){
+      invoke.mockResolvedValueOnce(json({...change,...invalid}))
+      invoke.mockResolvedValueOnce(json({workspaceKey:'other',records:[],captures:{total:0,listed:0}}))
+      expect(await api.bootstrap(previous,true)).toMatchObject({workspaceKey:'other',records:[]})
+      expect(invoke.mock.calls.at(-1)?.[1].request.path).toBe('/api/bootstrap')
+    }
+  })
+
   it('reuses exact accepted records only, keeps fresh status and falls back to full for mismatched workspace',async()=>{
     const fetch=packaged();await authorize()
     const previous={workspaceKey:fixture,recordsRevision:'10000000-0000-4000-8000-000000000000',records:[{id:'note'}],captures:{total:4,listed:1}} as unknown as import('./api').Bootstrap

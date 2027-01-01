@@ -99,6 +99,20 @@ describe("how a program is started by the choice of the user (#525)", () => {
     expect(existsSync(looksFile())).toBe(false);
   });
 
+  it("keeps search off in both permission modes using the help already measured for each start", async () => {
+    install("codex", { help: HELP.codex + "      --web-search <MODE>\n          [possible values: disabled, live]\n" });
+    await auto("codex"); await ask("codex");
+    await bypass("codex"); await ask("codex");
+    expect(readFileSync(looksFile(), "utf8")).toBe("version\nhelp\n".repeat(4));
+    const [automatic, unrestricted] = runs();
+    expect(automatic.args).toContain("--approve-for-me");
+    expect(unrestricted.args).toContain("--dangerously-bypass-approvals-and-sandbox");
+    for (const { args } of runs()) {
+      expect(args.join(" ")).toContain("--web-search disabled");
+      expect(args.join(" ")).not.toContain("web_search=");
+    }
+  });
+
   it("puts the flags of the choice in place of those that lock it down, and leaves the rest", async () => {
     install("claude"); install("codex"); install("agy");
     await auto("claude"); await auto("codex");

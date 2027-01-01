@@ -1,3 +1,4 @@
+import { onWindowFocus } from './windowFocus'
 import { useEffect, useState } from 'react'
 import type { AppleContactsStatus, CalendarAccountInfo, McpServerInfo } from './api'
 import { appleConnectionClient } from './appleConnections'
@@ -82,8 +83,8 @@ export function useConnectionSummaries(visible:boolean,appleApps:boolean,managed
       void api.mcpServers().then(({servers})=>{if(mine===generation)setServers(servers)},()=>{if(mine===generation)setServers([])})
     }
     look()
-    window.addEventListener('focus',look)
-    return ()=>{generation++;window.removeEventListener('focus',look)}
+    const stopFocus=onWindowFocus(look,60_000)
+    return ()=>{generation++;stopFocus()}
   },[api,visible,appleApps,managed])
   return {summaries,servers}
 }

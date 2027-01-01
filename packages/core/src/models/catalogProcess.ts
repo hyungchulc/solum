@@ -3,6 +3,7 @@ import {tmpdir} from "node:os";
 import {delimiter,join} from "node:path";
 import {endTree,inGroup} from "../processTree.js";
 import {startProgram} from "../startProgram.js";
+import {buildProbeArgs} from "./cliCapabilityProbe.js";
 import {programNames} from "./commandFiles.js";
 import {chosenProgram} from "./programChoice.js";
 
@@ -48,13 +49,17 @@ export async function catalogIdentity(path:string):Promise<CatalogIdentity|undef
 /** These are fixed CLI metadata commands, never a prompt or a sign-in. Keep
  * output bounded, temporary working directory, no shell, no raw output logs.
  * The AGY list is an account catalog read; callers gate it after setup. */
-export async function metadataCommand(executable:string,command:"claude-help"|"agy-help"|"agy-models"|"grok-models"|"version"):Promise<{stdout:string;stderr:string}|undefined>{
+export async function metadataCommand(executable:string,command:"codex-help"|"codex-version"|"claude-help"|"agy-help"|"agy-models"|"grok-models"|"version"):Promise<{stdout:string;stderr:string}|undefined>{
   let cwd:string;try{cwd=await mkdtemp(join(tmpdir(), "solum-model-catalog-"));}catch{return;}
-  const args=command==="agy-models"||command==="grok-models"?["models"]:command==="version"?["--version"]:["--help"];
+  const codex=command==="codex-help"||command==="codex-version";
+  const args=codex?buildProbeArgs("codex")![command==="codex-help"?"help":"version"]:command==="agy-models"||command==="grok-models"?["models"]:command==="version"?["--version"]:["--help"];
   try{
     return await new Promise(resolve=>{
       const child=startProgram(executable,args,{cwd,stdio:["ignore","pipe","pipe"],windowsHide:true,detached:inGroup(),
-        env:{...process.env,...((command==="claude-help"||command==="version")&&{DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"}),...((command==="grok-models"||command==="version")&&{GROK_MEMORY:"0",GROK_DISABLE_AUTOUPDATER:"1",GROK_SUBAGENTS:"0",GROK_GOAL:"0",GROK_WEB_FETCH:"0",GROK_WRITE_FILE:"0",GROK_SANDBOX:"read-only"})}});
+        env:codex?{
+          ...Object.fromEntries(Object.entries(process.env).filter(([name])=>/^(PATH|PATHEXT|SystemRoot|WINDIR|TEMP|TMP|TMPDIR|LANG)$/i.test(name))),
+          HOME:cwd,USERPROFILE:cwd,CODEX_HOME:cwd,
+        }:{...process.env,...((command==="claude-help"||command==="version")&&{DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"}),...((command==="grok-models"||command==="version")&&{GROK_MEMORY:"0",GROK_DISABLE_AUTOUPDATER:"1",GROK_SUBAGENTS:"0",GROK_GOAL:"0",GROK_WEB_FETCH:"0",GROK_WRITE_FILE:"0",GROK_SANDBOX:"read-only"})}});
       let done=false,bytes=0,stdout:Buffer[]=[],stderr:Buffer[]=[];
       const finish=(good:boolean,terminate=false)=>{if(done)return;done=true;clearTimeout(timer);if(terminate)endTree(child);
         if(!good){resolve(undefined);return;}

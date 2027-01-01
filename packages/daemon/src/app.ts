@@ -1,3 +1,5 @@
+import { bootstrapResume } from "./bootstrapResume.js";
+import { displayModels } from "./displayModels.js";
 import { bootstrapRecords } from "./bootstrapRecords.js";
 import { isSpokenSound, NativeSpeechService, SPOKEN_REQUEST_BYTES } from "./nativeSpeechOwner.js";
 import { tidySpeechCopies } from "./speechCopies.js";
@@ -19,8 +21,8 @@ import {
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
+  getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -58,6 +60,7 @@ import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settle
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
+import { displayModelSignIns, noteModelSignIn } from "./modelSignInDisplay.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { PictureQuestion, type AskPicture, type PictureConsentTo } from "./pictureQuestion.js";
 import { problemReport } from "./problemReport.js";
@@ -388,6 +391,9 @@ export async function createSolumContext(
       if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
     }
     storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
+    // Older workspaces that never chose what their first build put in get today's defaults, one time (#939). Before the old
+    // names are moved, while the rows of the whole-section table still have the time the migration gave them.
+    moveFirstDayDefaults(db);
     moveOldSettings(db);
     // A new workspace stays empty. The examples are put in only when they are asked for (or by a test fixture).
     if (!storedRecovery && !restoredAtStartup && options.seedDemo === true) seedExamples(db);
@@ -817,29 +823,34 @@ const securityStatus = ({ db }: SolumContext) => ({
 const HOME_MODEL_CACHE_MS=30_000;
 const modelInventory=new WeakMap<SolumContext,{models:ModelProviderInfo[];checkedAt:number;setup:boolean}>();
 const observingModels=new WeakMap<SolumContext,{setup:boolean;promise:Promise<ModelProviderInfo[]>}>();
-function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
+const observingDisplay = new WeakMap<SolumContext,{setup:boolean;promise:Promise<ModelProviderInfo[]>}>();
+function observeModels(ctx:SolumContext,display=false):Promise<ModelProviderInfo[]>{
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
-  const pending=observingModels.get(ctx);if(pending?.setup===setup)return pending.promise;
+  const active=display?observingDisplay:observingModels;
+  const pending=active.get(ctx);if(pending?.setup===setup)return pending.promise;
   const next=(async()=>{
-    const detected=await detectAvailableModels();
-    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
-    const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup})];
-    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
-    modelInventory.set(ctx,{models,checkedAt:performance.now(),setup});return models;
+    const raw=await detectAvailableModels();
+    const detected=display?await displayModels(ctx,raw):raw;
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
+    const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup,displayScope:display?ctx:undefined})];
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
+    if(display)modelInventory.set(ctx,{models,checkedAt:performance.now(),setup});
+    return models;
   })();
-  observingModels.set(ctx,{setup,promise:next});
-  void next.finally(()=>{if(observingModels.get(ctx)?.promise===next)observingModels.delete(ctx);}).catch(()=>{});
+  active.set(ctx,{setup,promise:next});
+  void next.finally(()=>{if(active.get(ctx)?.promise===next)active.delete(ctx);}).catch(()=>{});
   return next;
 }
 /** The names of those that are there and that Auto may ask. */
 function autoMayAsk(db: OneDb, models: ModelProviderInfo[]): string {
-  const { providerPriority, taskOverrides, roles } = getSettings(db).models;
+  const { models: { providerPriority, taskOverrides, roles, learnsConsent }, memory: { embeddingModel } } = getSettings(db);
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
-  return models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
+  return models.filter(model => model.available && isLanguageModel(model, embeddingModel) && listed.includes(model.id)
+    && (!model.learns || hasLearnConsent(learnsConsent, model.id) || hasLearnOnce(db, model.id))).map(model => model.name).join(", ");
 }
 function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
   // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
-  const models = [...withAccounts(detected), ...new ApiKeys(db).models()];
+  const models = displayModelSignIns(db, [...withAccounts(detected), ...new ApiKeys(db).models()]);
   const names = autoMayAsk(db, models);
   const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
     ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
@@ -857,7 +868,7 @@ async function listModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
 async function recentModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
-  return observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:observeModels(ctx);
+  return observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:observeModels(ctx,true);
 }
 async function homeModelChoices(call:RouteCall){
   const {ctx}=call;
@@ -1121,12 +1132,15 @@ async function bootstrap({ ctx, query }: RouteCall) {
     };
   }
   const { dashboards, evaluated } = listDashboards(ctx);
-  const [homeModels, memory, schedule] = await Promise.all([
-    listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
+  const [inventory, memory, schedule] = await Promise.all([
+    query.resumeRevision ? recentModels(ctx) : observeModels(ctx,true), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
+  const homeModels=modelChoices(ctx.db,inventory);
   const models=homeModels.filter(model=>!model.provider);
   const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
-  return {
+  // What an older workspace took over from today's defaults, said once (#939).
+  const defaultsNotice = firstDayDefaultsNotice(ctx.db);
+  return bootstrapResume(ctx.db,query.resumeRevision,{
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
     workspaceFilesystem: ctx.workspaceFilesystem,
@@ -1149,6 +1163,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
     capture: captureStatus(ctx),
     settings: getSettings(ctx.db),
+    ...(defaultsNotice && { defaultsNotice }),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
     computer: { ...computerAbilities(process.platform, process.env), ...(ctx.localSpeech && process.platform !== "darwin" && { speech: ctx.localSpeech.current() }) },
@@ -1160,7 +1175,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     limits: providerLimitSnapshot(ctx.db),
     providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     ...securityStatus(ctx),
-  };
+  });
 }
 
 function recordFields(body: Input) {
@@ -2733,13 +2748,32 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   return { settings };
 }
 
+/** Answers the line about the defaults of today (#939): take one over, keep the old one, or close it. */
+async function answerSettingsDefaults({ ctx, body }: RouteCall) {
+  const answered = answerFirstDayDefaults(ctx.db, body);
+  if (answered.changed) {
+    if (answered.settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
+    forgetVectors(ctx, answered.settings);
+    new SentLog(ctx.db).tidy();
+    ctx.chatQueue.settle();
+    await ctx.followSettings();
+    kickMeaning(ctx, true);
+    void ctx.keepAwake?.look();
+  }
+  return { settings: answered.settings, ...(answered.notice && { defaultsNotice: answered.notice }) };
+}
+
 function changeExclusions({ ctx, body }: RouteCall) {
   const rules = (body.exclusionRules ?? body) as unknown as ExclusionRules;
-  updateSettings(ctx.db, { privacy: {
+  const checked = validateSettingsPatch({ privacy: {
     excludeApps: rules.excludeApps,
     excludeNotificationApps: rules.excludeNotifications?.apps,
     excludeNotificationKeywords: rules.excludeNotifications?.keywords,
-  } } satisfies SettingsPatch);
+  } });
+  // A page that saves all three lists leaves no row for the ones that still have the default (#939).
+  const current = getSettings(ctx.db).privacy, fields = checked.privacy as Record<string, unknown>;
+  const changed = Object.fromEntries(Object.entries(fields).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(current[field as keyof typeof current])));
+  if (Object.keys(changed).length) updateSettings(ctx.db, { privacy: changed } as SettingsPatch);
   // A word or app excluded now takes the vectors made of it out of the index without waiting for the next search.
   kickMeaning(ctx, true);
   return { exclusionRules: exclusionRules(ctx.db) };
@@ -3351,8 +3385,11 @@ function undoTasks({ ctx, params, body }: RouteCall) {
   return undoMeetingTasks(ctx.db, params[0]!, ids.map((id, index) => ({ id, updatedAt: times[index]! })), UI_ACTOR);
 }
 
-async function modelSignIn({ params, signal }: RouteCall) {
-  return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
+async function modelSignIn({ ctx, params, signal }: RouteCall) {
+  const id = params[0]!;
+  const result = found(await checkSignIn(id, { signal }), "Model with a sign-in");
+  if (!signal.aborted) noteModelSignIn(ctx.db, [{ id, signedIn: result.signedIn }]);
+  return result;
 }
 
 /** Looks for CLIs and agents. This does not start a sign-in command. */
@@ -3406,14 +3443,14 @@ const stopInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
 };
 
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
-  return {
-    connections: await detectOnboardingConnections({
-      inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
-      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
-      checkSignIn,
-      signal,
-    }),
-  };
+  const connections = await detectOnboardingConnections({
+    inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
+    inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
+    checkSignIn,
+    signal,
+  });
+  if (checkSignIn && !signal.aborted) noteModelSignIn(ctx.db, connections.clis);
+  return { connections };
 }
 
 /** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
@@ -4494,6 +4531,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
+  route("POST", "/api/settings/first-day-defaults", answerSettingsDefaults),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),

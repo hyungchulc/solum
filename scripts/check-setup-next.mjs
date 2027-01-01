@@ -158,13 +158,25 @@ try {
     await page.keyboard.press("Enter");
     await secondPageShown("Enter");
 
-    // Enter in a field of the first page, such as a model tile, goes there too and saves nothing.
-    await firstPage();
-    const field = page.locator(".setup-models input[type=radio]:enabled").first();
-    if (await field.count() === 0) throw new Error(`${engine}: the first page has no enabled model field`);
-    await field.focus();
-    await page.keyboard.press("Enter");
-    await secondPageShown("Enter in a field");
+    // CI has no signed-in AI. Exercise Enter on a real model tile without depending on the host's accounts.
+    const bootstrapPath = url => url.pathname === "/api/bootstrap";
+    const offerLocalModel = async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.models = [...json.models.filter(model => model.id !== "apple-intelligence"),
+        { id: "apple-intelligence", name: "Apple Intelligence", kind: "local", available: true, note: "" }];
+      await route.fulfill({ response, json });
+    };
+    await page.route(bootstrapPath, offerLocalModel);
+    try {
+      await firstPage();
+      const field = page.getByRole("radio", { name: /Apple Intelligence/ });
+      await field.focus({ timeout: 5_000 });
+      await page.keyboard.press("Enter");
+      await secondPageShown("Enter in a field");
+    } finally {
+      await page.unroute(bootstrapPath, offerLocalModel);
+    }
 
     // 4. The space bar on Next goes there too, and a second press saves nothing.
     await firstPage();

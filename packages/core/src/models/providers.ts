@@ -18,7 +18,8 @@ import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } 
 import { ollamaCapabilities, parseOllamaTags } from "./ollamaInventory.js";
 import {findExecutable,catalogIdentity,type CatalogIdentity} from "./catalogProcess.js";
 import { accountIn, OWN_LOGIN, withoutAccount } from "./accountIds.js";
-import { accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
+import { codexDiagnostic, codexSearchArgs, codexSignedOut } from "./codexSearch.js";
+import { accountById, accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
 import { accountProblem, accountSignIn, forgetAccountCheck } from "./accountStatus.js";
 import {GROK_CONTROL_ENV,cachedGrok,grokArgsFor,grokEnvironment,grokIdentity,grokLoginPath,probeGrok,signedInFromGrok,type GrokEvidence} from "./grokCompatibility.js";
 import {grokCompatibilityText} from "./grokCompatibilityText.js";
@@ -460,7 +461,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     name: "Codex",
     args: [
       "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-      "--sandbox", "read-only", "-c", 'web_search="disabled"',
+      "--sandbox", "read-only", "--web-search", "disabled",
       ...CODEX_OFF,
       "-",
     ],
@@ -471,7 +472,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     web: {
-      args: (args) => args.map((arg) => (arg === 'web_search="disabled"' ? 'web_search="live"' : arg)),
+      args: (args) => args.map((arg, index) => args[index - 1] === "--web-search" ? "live" : arg),
       words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
         : item?.type !== "web_search" ? [OTHER_TOOL] : type === "item.completed" ? [String(item.query ?? "")] : []),
     },
@@ -823,6 +824,10 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   let metadata:CatalogIdentity|undefined;
+  if (command === "codex") {
+    metadata = await catalogIdentity(path);
+    if (!metadata) throw Object.assign(told(ModelError, "The model executable changed after catalog verification. No request was sent."), { unsent: true as const });
+  }
   const grokCommand = command === "grok" || command === "cursor-agent";
   let grokEvidence: GrokEvidence | undefined;
   if (grokCommand) {
@@ -883,7 +888,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
     const rawBase = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
     // What this Grok version does not declare, and what its environment covers instead, is left out of the command (#941).
-    const base = grokCommand && grokEvidence ? grokArgsFor(grokEvidence, rawBase) : rawBase;
+    const base = command === "codex" && metadata ? codexSearchArgs(rawBase, metadata)
+      : grokCommand && grokEvidence ? grokArgsFor(grokEvidence, rawBase) : rawBase;
     const chosen = model ?? request.model;
     const insertAt = grokCommand ? 0 : 1;
     const args = base.toSpliced(insertAt, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
@@ -922,7 +928,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         && !eventsOf(stdout).some((event) => event.type === "text" || event.type === "end")) continue;
       break;
     }
-    const { code, stderr } = outcome!;
+    const { code, stderr: diagnostics } = outcome!;
+    const stderr = command === "codex" ? codexDiagnostic(diagnostics) : diagnostics;
     if (pieces) stdout += pieces.rest();
     if (start) start.exitCode = code;
     const events = eventsOf(stdout);
@@ -1223,6 +1230,9 @@ export async function askModel(
     if (start?.signal.aborted) return told(ModelError, "{name} was stopped, because you took back what it may do. What it had done until then stays.", { name }, "stopped");
     if (error instanceof ModelError) {
       const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
+      if (modelId === "codex" && !isLimit && !error.answered && codexSignedOut(error.message)) return account
+        ? told(ModelError, "Nobody is signed in to the account “{name}”. Sign in to it in the settings, under Models.", { name: accountById(account.id)?.name ?? name })
+        : told(ModelError, "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.", { name, command: "codex login" });
       // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
       return !isLimit && !error.answered && saysNotReached(error.message) ? notReached(name, reasonOf(error))
         : told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
