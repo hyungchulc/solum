@@ -3299,6 +3299,11 @@ async function migrateSample({ ctx, body }: RouteCall) {
   }
 }
 
+/** Suggestions run on the local index, never on a model, and never save a query. */
+function searchByWords({ ctx, body }: RouteCall) {
+  return new RecordSearch(ctx.db).searchSoon(reqString(body, "query"), { ...searchFilters(body), limit: 50, patienceMs: 50 });
+}
+
 /** Ranked search over records. `save` keeps it in the search history, which searching while typing should not do. */
 async function searchRecords({ ctx, body }: RouteCall) {
   const query = reqString(body, "query");
@@ -4158,6 +4163,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/storage/use", ({ ctx }) => spaceUse(ctx.db, ctx.disk.read)),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
+  route("POST", "/api/search/words", searchByWords),
   route("POST", "/api/search/session", startsPrograms(({ctx,body,signal})=>{
     requireSearchWorkspace(ctx,body.workspaceKey);
     const expected=optString(body,"memoryInstance");
@@ -4855,8 +4861,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   res.on("close", () => gone.abort());
   const answer = async () => {
     if (!ctx.recoveryOnly) await ctx.followSettings();
-    // Pages and records that changed since the last pass are picked up after any request, at most every wake interval.
-    if (!ctx.recoveryOnly) kickMeaning(ctx);
+    // Background indexing must not be scheduled by a keystroke in the word-only search.
+    if (!ctx.recoveryOnly && match.handler !== searchByWords) kickMeaning(ctx);
     // What begins in an incognito session ends with it, so that no later part of it is written down like any other request.
     const signal = !ctx.recoveryOnly && isIncognito(ctx.db) ? AbortSignal.any([gone.signal, ctx.incognito.signal]) : gone.signal;
     try {

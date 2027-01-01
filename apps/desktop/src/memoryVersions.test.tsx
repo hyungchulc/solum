@@ -132,24 +132,49 @@ it('deletes only the text that was on the screen', async () => {
   expect(within(screen.getByRole('group', { name: 'Delete this page' })).queryByRole('button', { name: 'Delete' })).toBeNull()
 })
 
+it('shows no cleanup actions for an empty page history and an empty memory', async () => {
+  changes = []
+  vi.mocked(api.planForget).mockResolvedValue({ ...plan(false), versions: 0, proposals: 0, deletedPages: 0, pages: 0 })
+  await open()
+  expect(api.planForget).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Earlier versions'))
+  await screen.findByText('No earlier versions.')
+  fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
+  await screen.findByText('No deleted pages.')
+  expect(api.planForget).toHaveBeenCalledWith('one')
+  expect(screen.queryByRole('button', { name: /Clear .*history|Delete permanently/ })).toBeNull()
+  expect(api.forgetPageVersions).not.toHaveBeenCalled()
+})
+
+it('keeps the all-pages action for live pages with history, and refreshes the plan before confirmation', async () => {
+  await open()
+  fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
+  await screen.findByText('No deleted pages.')
+  const button = await screen.findByRole('button', { name: 'Clear all page history…' })
+  vi.mocked(api.planForget).mockResolvedValue({ ...plan(false), versions: 8 })
+  fireEvent.click(button)
+  await screen.findByText(/Earlier versions: 8/)
+  expect(api.forgetPageVersions).not.toHaveBeenCalled()
+})
+
 it('says what goes and what it cannot reach before anything is removed for good', async () => {
   await open()
   await history()
-  press('Remove earlier versions for good')
-  const one = within(await screen.findByRole('group', { name: 'Remove for good' })), text = () => screen.getByRole('group', { name: 'Remove for good' }).textContent!
-  for (const part of ['Remove the earlier versions of 02-ltm/plan.md for good?', 'Earlier versions: 2', 'with what the agents gave as evidence: 2', 'search by meaning', 'Solum cannot reach these: backups from before', 'other devices', 'Earlier versions of other pages', 'still wait for you keep their text until you decide: 1', 'before-restore-20300101-000000']) expect(text()).toContain(part)
+  press('Clear this page’s history…')
+  const one = within(await screen.findByRole('group', { name: 'Permanent deletion' })), text = () => screen.getByRole('group', { name: 'Permanent deletion' }).textContent!
+  for (const part of ['Permanently delete the history of 02-ltm/plan.md?', 'Earlier versions: 2', 'with what the agents gave as evidence: 2', 'search by meaning', 'Solum cannot reach these: backups from before', 'other devices', 'Earlier versions of other pages', 'still wait for you keep their text until you decide: 1', 'before-restore-20300101-000000']) expect(text()).toContain(part)
   expect(text()).not.toContain('Deleted pages')
   expect(holds).toEqual([])
-  fireEvent.click(one.getByRole('button', { name: 'Yes, delete for good' }))
-  await screen.findByText('Earlier versions removed for good: 2.')
+  fireEvent.click(one.getByRole('button', { name: 'Delete permanently' }))
+  await screen.findByText('Earlier versions deleted permanently: 2.')
   expect(api.forgetPageVersions).toHaveBeenCalledWith({ instance: 'one', path, digest: 'd1' })
-  await screen.findByText('No earlier version of this page is kept.')
+  await screen.findByText('No earlier versions.')
 
   fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
-  fireEvent.click(await screen.findByRole('button', { name: 'Remove earlier versions of all pages for good' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Clear all page history…' }))
   await waitFor(() => expect(text()).toContain('Deleted pages, which cannot come back after this: 1'))
-  expect(text()).toContain('all pages of this memory')
-  fireEvent.click(within(screen.getByRole('group', { name: 'Remove for good' })).getByRole('button', { name: 'Yes, delete for good' }))
+  expect(text()).toContain('all pages in this memory')
+  fireEvent.click(within(screen.getByRole('group', { name: 'Permanent deletion' })).getByRole('button', { name: 'Delete permanently' }))
   await waitFor(() => expect(api.forgetPageVersions).toHaveBeenLastCalledWith({ instance: 'one', path: undefined, digest: 'd1' }))
 })
 
@@ -174,12 +199,12 @@ it('keeps a text that is not saved away from all of this', async () => {
 
 it('speaks of versions and not of captures, also in Korean and when nothing is there to remove', async () => {
   await open(); await history(); act(() => initializeI18n().setPreference('ko'))
-  fireEvent.click((await screen.findAllByRole('button', { name: '이전 버전 영구 삭제' }))[0]!)
+  fireEvent.click((await screen.findAllByRole('button', { name: '이 페이지 기록 지우기…' }))[0]!)
   const asking = await screen.findByRole('group', { name: '영구 삭제' })
   expect(asking.textContent).toContain('가장 오래된 버전은 2098년')
   fireEvent.click(within(asking).getByRole('button', { name: '취소' }))
   vi.mocked(api.planForget).mockResolvedValue({ ...plan(true), versions: 0, proposals: 0, oldest: undefined, waiting: 0, setAside: [] })
-  fireEvent.click(screen.getAllByRole('button', { name: '이전 버전 영구 삭제' })[0]!)
+  fireEvent.click(screen.getAllByRole('button', { name: '이 페이지 기록 지우기…' })[0]!)
   const none = await screen.findByRole('group', { name: '영구 삭제' })
   expect([none.textContent!.includes('삭제할 이전 버전이 없습니다.'), none.textContent!.includes('캡처')]).toEqual([true, false])
 })

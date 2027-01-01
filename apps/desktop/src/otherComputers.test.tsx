@@ -153,7 +153,7 @@ describe('Solum on a computer that is no Mac', () => {
       const all = seen.join('\n')
       if (locale === 'en') expect(ONLY_THERE.exec(all)?.[0], name).toBeUndefined()
       expect(macTexts.map(t).filter(text => all.includes(text)), name + locale).toEqual([])
-      for (const promise of ['Nothing is captured yet', 'What Solum captures from the screen appears here in the order of its time.', 'Record the screen', 'Only the Mac app can record the screen.', 'Permission of macOS', 'Capture interval (sec)', 'Apple device connections',
+      for (const promise of ['No captures yet', 'Set up screen recording', 'Record the screen', 'Only the Mac app can record the screen.', 'Permission of macOS', 'Capture interval (sec)', 'Apple device connections',
         'Skip capture while a password field is active', 'Shrink old capture pictures (days)', 'Pictures and text of the whole screen in use, while recording is on.', 'Transcript and summary after a recording', 'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.', 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.'] as const)
         expect(all.includes(t(promise)), `${name} ${locale}: ${promise}`).toBe(false)
       cleanup(); await settle()
@@ -176,7 +176,7 @@ describe('Solum on a computer that is no Mac', () => {
     screen.getByText('Only the Mac app can record the screen.'); expect(screen.queryByRole('switch', { name: 'Record the screen' })).toBeNull()
     expect(screen.getByText('Screen Recording')).toBeTruthy()
     fireEvent.keyDown(document.body, { key: 'Escape' }); fireEvent.click(button('Timeline'))
-    expect(await screen.findByRole('heading', { name: 'Nothing is captured yet' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'No captures yet' })).toBeTruthy()
   })
 
   it('says in Setup nothing of a capture or of a Mac', async () => {
