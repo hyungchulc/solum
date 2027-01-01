@@ -584,6 +584,8 @@ describe('command palette in the app', () => {
     await openPalette()
     fireEvent.change(input(), { target: { value: 'switch memory' } })
     fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(swap).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('checkbox'))
     act(() => { for (let i = 0; i < 3; i++) fireEvent.keyDown(input(), { key: 'Enter' }) })
     expect(swap).toHaveBeenCalledTimes(1)
     fireEvent.change(input(), { target: { value: 'run now' } })
