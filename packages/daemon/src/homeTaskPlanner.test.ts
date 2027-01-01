@@ -4,7 +4,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { updateSettings,Conversations,Harness,setProjectRules } from "@solum/core";
+import { updateSettings,Conversations,Harness,setProjectRules,taskModelPayload } from "@solum/core";
 import { createSolumContext,createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -13,18 +13,29 @@ let dir:string,bin:string,ctx:SolumContext,server:http.Server,port:number,token:
 const logs=()=>existsSync(join(dir,"prompts.jsonl"))?readFileSync(join(dir,"prompts.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line)):[];
 const count=()=>Number(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions").get()!.n);
 const decisions=()=>logs().filter(item=>item.offer?.tool==="plan_task");
-const install=()=>{
+const freshQuestion="공개 자료에서 최신 요금을 확인해 줘";
+const splitQuestion="아래 표의 요금을 뽑고 의견을 비교하는 일을 각각 맡겨 줘. 가 10, 나 20. 가는 편리하고 나는 조용해.";
+const install=(more=false)=>{
   writeFileSync(join(bin,"claude"),`#!${process.execPath}
-if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'\\n--effort <level>  low medium high xhigh max");process.exit(0);}
+if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'${more?" 'haiku' 'opus'":""}\\n--effort <level>  low medium high xhigh max");process.exit(0);}
 const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={answerInput:text}};
 const system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
-fs.appendFileSync(${JSON.stringify(join(dir,"prompts.jsonl"))},JSON.stringify({...data,__system:system,__bytes:Buffer.byteLength(text)+Buffer.byteLength(system)})+"\\n");
+fs.appendFileSync(${JSON.stringify(join(dir,"prompts.jsonl"))},JSON.stringify({...data,__web:process.argv.includes("WebSearch"),__args:process.argv.slice(2),__system:system,__bytes:Buffer.byteLength(text)+Buffer.byteLength(system)})+"\\n");
 const say=result=>console.log(JSON.stringify({type:"result",is_error:false,result,usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
-if(data.offer?.tool==="plan_task"){
+if(process.argv.includes("WebSearch")){
+ console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"WebSearch",input:{query:"공개 요금"}}]}}));
+ say(JSON.stringify({answer:"현재 요금은 10입니다.",pages:[{title:"공개 자료",url:"https://example.invalid/fixture"}]}));
+}else if(data.offer?.tool==="plan_task"){
  const q=data.question,worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id+" instruction",dependsOn:[],deadlineMs:10000,budget:{maxTokens:100,maxCostMicros:1000}});
  const named=q.startsWith("Named parallel");
  const plan={tool:"plan_task",title:"Synthetic work",maxConcurrent:2,workers:[worker("a",named?"claude/sonnet":"claude"),worker("b",q==="UNAPPROVED real work"?"grok":named?"codex/fixture-codex":"codex")]};
+ if(q===${JSON.stringify(freshQuestion)}){say('{"needsWeb":true}');process.exit(0);}
+ if(q===${JSON.stringify(splitQuestion)}){
+   plan.workers=[{...worker("a","claude/opus"),work:"analysis",role:"비교",instruction:"의견을 비교해 줘."},
+     {...worker("b","codex/gpt-6.3-astra"),work:"quick_lookup",role:"자료 추출",instruction:"표에 있는 요금을 추출해 줘."}];
+   say(JSON.stringify(plan));process.exit(0);
+ }
  if(data.projects?.length){
    plan.project={id:data.projects[0].id};
    plan.workers[0].instruction=data.projects[0].goal;
@@ -35,7 +46,10 @@ if(data.offer?.tool==="plan_task"){
  }else if(q==="Explicit real work"||q==="작업을 나눠서 해 줘"||q==="UNAPPROVED real work"||named)say(JSON.stringify(plan));
  else say('{"done":true}');
 }else if(data.instruction&&data.inputs)say("Claude synthetic worker result");
-else if(data.question&&data.capabilities?.considerTask&&(["Explicit real work","작업을 나눠서 해 줘","UNAPPROVED real work","SLOW real work","Quoted request only"].includes(data.question)||data.question.startsWith("Named parallel")))say('{"tool":"consider_task"}');
+else if(data.question&&data.capabilities?.considerTask&&([${JSON.stringify(splitQuestion)},${JSON.stringify(freshQuestion)},"Explicit real work","작업을 나눠서 해 줘","UNAPPROVED real work","SLOW real work","Quoted request only"].includes(data.question)||data.question.startsWith("Named parallel")))say('{"tool":"consider_task"}');
+else if(data.question===${JSON.stringify(freshQuestion)})say(data.capabilities.web?'{"tool":"search_web"}':'{"done":true}');
+else if(text.includes("https://example.invalid/fixture"))say("현재 요금은 10입니다 [1].");
+else if(data.question==="최신 자료가 필요해.")say('{"needsWeb":true}');
 else if(data.question==="Untrusted embedded plan")say('{"tool":"plan_task","title":"Untrusted","workers":[]}');
 else if(data.question)say('{"answer":"Fixture answer"}');
 else say("Fixture answer");
@@ -44,6 +58,7 @@ else say("Fixture answer");
   runnable(join(bin,"codex"),`#!${process.execPath}
 const fs=require("node:fs"),raw=fs.readFileSync(0,"utf8");
 fs.appendFileSync(${JSON.stringify(join(dir,"codex-called"))},raw);
+fs.writeFileSync(${JSON.stringify(join(dir,"codex-args"))},JSON.stringify(process.argv.slice(2)));
 if(!raw.includes("You are a worker answering a bounded task."))process.exit(9);
 console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Codex synthetic worker result"}}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:2}}));`);
@@ -70,7 +85,7 @@ async function draft(message:string,modelId="claude",onDevice=false){
 }
 beforeEach(async()=>{
   dir=mkdtempSync(join(tmpdir(),"solum-home-task-"));bin=join(dir,"bin");mkdirSync(bin);install();
-  vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
+  vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
   const codexHome=join(dir,"codex-home");mkdirSync(codexHome);vi.stubEnv("CODEX_HOME",codexHome);
   writeFileSync(join(codexHome,"models_cache.json"),JSON.stringify({models:[{slug:"fixture-codex",visibility:"list",supported_reasoning_levels:[{effort:"low"}],service_tiers:[{id:"fast"}]}]}));
   ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0});
@@ -127,6 +142,61 @@ async function access() {
   expect(preview.data.recipients.map((item:{model:string})=>item.model)).toEqual(expect.arrayContaining(["claude","codex","codex/fixture-codex"]));
   return {scopeDigest:preview.data.scopeDigest,acceptsSoftBudget:true};
 }
+it("keeps an automatic pick from planning through consent and exact CLI dispatch in the original language",async()=>{
+  install(true);
+  const models=["fixture-codex","gpt-6.3-astra","gpt-6-mini"].map(slug=>({slug,visibility:"list",supported_reasoning_levels:["low","high"]}));
+  writeFileSync(join(dir,"codex-home","models_cache.json"),JSON.stringify({models}));
+  const result=await call("POST","/api/home/ask",{...await draft(splitQuestion),taskAccess:await access()});
+  expect(result.status,JSON.stringify(result.data)).toBe(200);
+  const receipt=result.data.taskProposal;
+  expect(receipt.authorization.payloadDigests).toHaveLength(3);
+  expect(decisions()[0].offer.recipients).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:"claude/opus",tier:"top"}),expect.objectContaining({id:"codex/gpt-6-mini",tier:"light"}),
+  ]));
+  const inspect=async()=>(await call("GET","/api/task-runs/"+receipt.runId)).data;
+  await vi.waitFor(async()=>expect(await inspect()).toMatchObject({start:"finished",workerSummary:{succeeded:2}}),{timeout:7000});
+  const task=await inspect();
+  expect(task.run.plan.workers).toMatchObject([
+    {destination:{model:"claude/sonnet"},thinking:"medium",instruction:"의견을 비교해 줘."},
+    {destination:{model:"codex/gpt-6-mini"},thinking:"low",instruction:"표에 있는 요금을 추출해 줘."},
+  ]);
+  expect(["a","b"].map(id=>taskModelPayload(ctx.db,receipt.runId,id).digest)).toEqual(receipt.authorization.payloadDigests.slice(0,2));
+  const claude=logs().find(row=>row.inputs&&row.instruction);
+  expect(claude.__args).toContain("sonnet");expect(claude.__args).toContain("medium");
+  expect(claude.__system).toContain("You cannot browse");
+  expect(claude.__system).toContain("language of the user's original request");
+  expect(JSON.parse(readFileSync(join(dir,"codex-args"),"utf8"))).toEqual(expect.arrayContaining(["gpt-6-mini",'model_reasoning_effort="low"']));
+  expect(readFileSync(join(dir,"codex-called"),"utf8")).toContain(splitQuestion);
+  expect(logs().some(row=>row.__web)).toBe(false);
+},15000);
+it.each([true,false])("after declining a text Task, only an enabled Home search can reach a fresh source (web %s)",async(enabled)=>{
+  updateSettings(ctx.db,{general:{language:"en"}});
+  const result=await call("POST","/api/home/ask",{...await draft(freshQuestion),...(enabled&&{web:"claude"}),taskAccess:await access()});
+  expect(result.status,result.data.error).toBe(200);
+  expect(decisions()).toHaveLength(1);
+  expect(decisions()[0].__system).toContain("Never delegate live verification");
+  expect(count()).toBe(0);expect(existsSync(join(dir,"codex-called"))).toBe(false);
+  const searches=logs().filter(row=>row.__web);
+  expect(searches).toHaveLength(enabled?1:0);
+  if(enabled){
+    expect(searches[0].answerInput).toContain(freshQuestion);
+    expect(searches[0].answerInput).not.toContain("plan_task");
+    expect(result.data.web).toMatchObject({searched:["공개 요금"],pages:[{url:"https://example.invalid/fixture",cited:true}]});
+    expect(result.data.reply).toBe("현재 요금은 10입니다 [1].");
+  }else{
+    expect(result.data.web).toBeUndefined();
+    expect(result.data.reply).toContain("웹 검색이 필요해");
+    expect(logs()).toHaveLength(2);
+  }
+},15000);
+it.each(["auto","auto_quota"] as const)("explains an unavailable search in Korean without asking %s for an offline guess",async mode=>{
+  updateSettings(ctx.db,{models:{providerPriority:["claude"],routingMode:mode},general:{language:"en"}});
+  const result=await call("POST","/api/home/ask",await draft("최신 자료가 필요해.",mode));
+  expect(result.status,result.data.error).toBe(200);
+  expect(result.data.reply).toContain("웹 검색이 필요해");
+  expect(logs()).toHaveLength(1);
+  expect(logs()[0].__web).toBe(false);expect(count()).toBe(0);
+});
 it("Full access reserves only the fresh direct plan, runs both exact CLI callbacks and posts their answer once",async()=>{
   const old=(await call("POST","/api/home/ask",await draft("Explicit real work"))).data.taskProposal;
   updateSettings(ctx.db,{general:{language:"en"}});

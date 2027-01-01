@@ -25,3 +25,17 @@ export const TASK_PROPOSED: Record<Language, string> = {
   de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
   sv: "Nu finns ett uppgiftsförslag i Tasks. Ingen utförare har börjat än. Granska och godkänn exakt vad varje utförare får och vart det skickas innan du kör det.",
 };
+
+/** A current fact still needs a source, and no web search ran for this request. */
+export const HOME_WEB_REQUIRED: Record<Language, string> = {
+  en: "I couldn’t verify the latest information. Try again with web search enabled or share the current source text.",
+  ko: "최신 정보를 확인하려면 웹 검색이 필요해. 웹 검색을 켜고 다시 요청하거나 최신 자료를 붙여 넣어 줘.",
+  ja: "最新情報を確認するにはウェブ検索が必要です。ウェブ検索をオンにしてもう一度試すか、最新の資料を貼り付けてください。",
+  "zh-Hans": "我需要搜索网页才能核实最新信息。请开启网页搜索后重试，或粘贴最新资料。",
+  "zh-Hant": "我需要搜尋網頁才能核實最新資訊。請開啟網頁搜尋後再試，或貼上最新資料。",
+  es: "Necesito buscar en la web para verificar la información actual. Activa la búsqueda web y vuelve a intentarlo o pega aquí el texto actualizado.",
+  "pt-BR": "Preciso pesquisar na web para verificar as informações atuais. Ative a pesquisa na web e tente de novo ou cole o texto atualizado aqui.",
+  fr: "J’ai besoin d’une recherche web pour vérifier les dernières informations. Active la recherche web et réessaie, ou colle ici le texte à jour.",
+  de: "Um aktuelle Angaben zu prüfen, brauche ich eine Websuche. Aktiviere die Websuche und frag noch einmal oder füge den aktuellen Text hier ein.",
+  sv: "Jag behöver söka på webben för att kontrollera de senaste uppgifterna. Slå på webbsökning och försök igen eller klistra in aktuell information här.",
+};
