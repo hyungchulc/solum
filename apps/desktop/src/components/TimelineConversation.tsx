@@ -14,7 +14,7 @@ import {newestAsked,useDecision,useHomeSend,useLiveAnswer,useNextMessages,useWen
 import {useChatScroll} from '../useChatScroll'
 import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
-import {useI18n} from '../i18n'
+import {useI18n,type MessageKey} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {AskedOn,HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
 import {useMyTools} from './ChatTools'
@@ -23,11 +23,13 @@ import type {SourceDoor} from './ContextSources'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {ChatAnswer} from './ChatAnswer'
 import {errorMessage} from './ui'
+import {ContextMenuArea} from '../contextMenu'
+import {messageMenuItems,quoted,taskFromText} from '../contextMenus'
 
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark:Mark)=>Promise<boolean>)|undefined>}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,refresh,retryLocal,useRemote}=canonical
   const live=useLiveAnswer(canonical),next=useNextMessages(canonical),byItself=useWentOutByItself(snapshot)
@@ -64,6 +66,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const unasked=(id:string)=>currentInventory?.models.find(item=>item.id===id)?.learns===true
   const needsYes=!!model&&unasked(model)
   const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
+  // What the model gets of the marked part, as the choice in Settings stands now.
+  const pictureNote: MessageKey = pictureChoice==='always' ? 'The model gets the text of the whole screen and where the marked part is. A model that can see pictures also gets the picture of the marked part, on this computer and outside it.'
+    : pictureChoice==='text_only' ? 'The model gets only the text of the whole screen and where the marked part is. The picture of the marked part is not sent.'
+    : pictureChoice==='local_only' ? 'The model gets the text of the whole screen and where the marked part is. Only a model on this computer that can see pictures gets the picture of the marked part; a model outside this computer gets nothing of it.'
+    : pictureChoice==='never' ? 'The model gets the text of the whole screen and where the marked part is. No model gets the picture of the marked part.'
+    : 'The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures gets the picture of the marked part; a model outside this computer asks you first.'
   const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
   // The same help as on Home. solumd leaves the web out when that is off in the settings.
   const mine=useMyTools('chat',true,true)
@@ -140,9 +148,20 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       marked.current=!!mark
     })
   }
-  useEffect(()=>{if(takeMark)takeMark.current=take})
+  useEffect(()=>{if(takeMark)takeMark.current=take;return()=>{if(takeMark)takeMark.current=undefined}})
   // On to the question, which cannot have the focus while the files are added.
   useEffect(()=>{if(!pending&&marked.current){marked.current=false;field.current?.focus();field.current?.select()}},[pending])
+  /** Reply puts the message in the field as a quote, and sends nothing before the user sends it. */
+  const replyTo=(text:string)=>{
+    editDraft(now=>({value:now.value.trimEnd()?now.value.trimEnd()+'\n\n'+quoted(text)+'\n\n':quoted(text)+'\n\n',...(localOnly&&{onDevice:true})}))
+    field.current?.focus()
+  }
+  const makeTaskOf=(text:string)=>{
+    const record=taskFromText(text)
+    if(!record)return
+    void api.create(record).then(()=>refresh(),problem=>{if(alive.current)setFailure(errorMessage(problem))})
+  }
+  const messageMenu=(text:string)=>messageMenuItems({t,text,onReply:replyTo,onMakeTask:makeTaskOf})
   const drew=useRef(false)
   useEffect(()=>{if(drew.current&&!drawing&&document.activeElement===document.body)drawButton.current?.focus();drew.current=drawing},[drawing])
   const fileOf=(id:string)=>[...draft.attachments,...added].find(item=>item.id===id),fileNames=(id:string)=>fileOf(id)?.name??t('Attachment')
@@ -156,12 +175,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const exchange=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {(!snapshot?.active||byItself)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
-        {!!(currentExchange.message||currentExchange.files.length)&&<div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></div>}
-        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}}/>
+        {!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></ContextMenuArea>}
+        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}} menu={messageMenu}/>
       </div>}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div className="timeline-conversation-turn"><HomeTurn active={snapshot.active} live={live} several={!!next.items.length} identity={identity} nameOf={friendly} model={snapshot.active.modelId?friendly(snapshot.active.modelId):snapshot.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')}
-        deciding={deciding} decide={decision=>void decide(decision)} stopping={pending} cancel={()=>void action(()=>api.cancelHome(snapshot.active!.id))} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand}/></div>}
+        deciding={deciding} decide={decision=>void decide(decision)} stopping={pending} cancel={()=>void action(()=>api.cancelHome(snapshot.active!.id))} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand} messageMenu={messageMenu}/></div>}
       <NextMessages next={next} nameOf={friendly}/>
     </div>
   const compose=<form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();void send()}}>
@@ -171,7 +190,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
       {moment?.text&&!has&&<button type="button" className="btn justify-self-start" disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><Paperclip size={14} aria-hidden="true"/>{t('Ask about this moment: {moment}',{moment:moment.name})}</button>}
       {onDraw&&moment?.text&&moment.picture&&<button ref={drawButton} type="button" className="btn justify-self-start" aria-pressed={drawing} disabled={!ready||pending||conflict} title={t('Draw around a part of the picture to ask about it. It is sent only when you ask.')} onClick={()=>onDraw(!drawing)}><Pencil size={14} aria-hidden="true"/>{t('Draw to ask')}</button>}
-      {(drawing||withPart)&&<p className="muted">{t('The model gets the text of the whole screen and where the marked part is. It does not get the picture.')}</p>}
+      {(drawing||withPart)&&<p className="muted">{t(pictureNote)}</p>}
       <textarea ref={field} className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
       <div className="actions">
         {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}

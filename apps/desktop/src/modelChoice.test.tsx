@@ -103,7 +103,10 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     fireEvent.click(radio('Quota'));await saved();expect(stored.models.routingMode).toBe('quota')
   })
   it('gives each role a model, a level that this model has, a range and an order of its own',async()=>{
-    modal();await select('Chat','claude');await select('Summarizing','codex')
+    modal();
+    // #948: the role's row and the line below it call it the same thing.
+    expect(screen.getByRole('combobox',{name:'Main model'})).toBeTruthy();expect(screen.queryByRole('combobox',{name:'Chat'})).toBeNull();
+    await select('Main model','claude');await select('Summarizing','codex')
     expect(stored.models.taskOverrides).toMatchObject({chat:'claude',summary:'codex',coding:''})
     const more=(name:string)=>{const details=screen.getByText(name).closest('details')!;details.open=true;fireEvent(details,new Event('toggle'))}
     more('More for Main model')

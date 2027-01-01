@@ -163,7 +163,7 @@ it('keeps the chat when the inspector fails, beside Home and beside the others',
 })
 
 describe('a dialog that fails', () => {
-  it.each([['SettingsModal', /^Settings/], ['CommandPalette', /Open command palette/], ['QuickCapture', 'Quick capture'], ['Timeline', 'Timeline'], ['HelpWindow', 'Help: Home']] as const)('can be closed, and the window works on: %s', async (name, opener) => {
+  it.each([['SettingsModal', /^Settings/], ['CommandPalette', /Open command palette/], ['QuickCapture', 'Quick note'], ['Timeline', 'Timeline'], ['HelpWindow', 'Help: Home']] as const)('can be closed, and the window works on: %s', async (name, opener) => {
     state.broken.add(name); await start(); await press(opener)
     const dialog = screen.getByRole('dialog', { name: 'Something went wrong' })
     expect(document.activeElement).toBe(within(dialog).getByText(FAILED))
@@ -208,7 +208,7 @@ it('can close a small window of its own, also with Escape, and makes the report 
 
 it('shows the timeline window and the quick capture window with the sentence, and closes them', async () => {
   const ready = vi.spyOn(nativeTimelineWindow, 'ready').mockResolvedValue(), close = vi.spyOn(nativeTimelineWindow, 'close').mockResolvedValue(), hide = vi.spyOn(nativeQuickCapture, 'hide').mockResolvedValue(undefined as never)
-  vi.spyOn(api, 'timelineContext').mockResolvedValue({ workspaceKey: 'key', shortcut: 'Command+Shift+Space', language: 'en', homeLocalOnly: false, defaultModel: 'auto', identity: { assistantName: '', assistantIcon: 'solum' }, appearance: DEFAULT_SOLUM_SETTINGS.appearance })
+  vi.spyOn(api, 'timelineContext').mockResolvedValue({ workspaceKey: 'key', shortcut: 'Command+Shift+Space', language: 'en', homeLocalOnly: false, defaultModel: 'auto', pictureOutside: '', identity: { assistantName: '', assistantIcon: 'solum' }, appearance: DEFAULT_SOLUM_SETTINGS.appearance })
   state.broken.add('Timeline').add('QuickCapture')
   render(<NativeTimelineWindow/>); await settle()
   expect(document.activeElement).toBe(sentence()); expect(ready).toHaveBeenCalledOnce()

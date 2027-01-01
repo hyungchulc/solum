@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TimelineFrame, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
@@ -7,6 +7,7 @@ import type { Api } from './api'
 import { CurrentFramePicture, joinHistory, Timeline } from './components/Timeline'
 import { noteTimelineMoment, OVERLAY_PLACE_MS } from './overlayPlace'
 import { WorkspaceApi } from './workspace'
+import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
 const start = new Date(2026, 11, 1, 9).getTime()
 /** One capture every ten seconds, and a day without any after number 300. */
@@ -522,3 +523,28 @@ describe('latest pending large timeline picture',()=>{
     expect(container.querySelector('img')?.getAttribute('src')).toBe(url('new C'))
   })
 })
+
+it('gives the picture on the timeline Copy text, Ask about this and Delete on a right click', async () => {
+  stopMenu = installContextMenu({ development: false, onRefresh: vi.fn() })
+  all = history(20)
+  const writeText = vi.fn(async () => undefined), remove = vi.fn(async () => ({ deleted: true }))
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture, remove } as unknown as Api}><ContextMenuLayer/><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
+  await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
+  const screenArea = screen.getByRole('figure').querySelector('.timeline-screen')!
+  const event = createEvent.contextMenu(screenArea, { clientX: 5, clientY: 6 })
+  fireEvent(screenArea, event)
+  expect(event.defaultPrevented).toBe(true)
+  expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Copy text', 'Ask about this', 'Delete'])
+  // There is no conversation beside this timeline to ask in, so that item does nothing yet.
+  expect(screen.getByRole('menuitem', { name: 'Ask about this' }).getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Copy text' }))
+  expect(writeText).toHaveBeenCalledWith('Screen 19')
+  const around = asked.length
+  fireEvent(screenArea, createEvent.contextMenu(screenArea))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+  await waitFor(() => expect(remove).toHaveBeenCalledWith('c19'))
+  await waitFor(() => expect(asked.length).toBe(around + 1))
+})
+let stopMenu: (() => void) | undefined
+afterEach(() => { stopMenu?.(); stopMenu = undefined })

@@ -20,7 +20,7 @@ export function RegisteredMemoryCatalog({memoryStatuses,activeMemorySystem}:Cata
         const unavailable = problem!==undefined || unavailableDir!==undefined
         const label = name || memoryNames[kind]
         const Icon = custom ? Plug : kind==='memory-forest' ? Trees : BookOpen
-        return <article key={kind} aria-label={label} className="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
+        return <article key={kind} aria-label={label} className="flex flex-wrap items-center gap-3 py-3">
           <Icon className="text-accent shrink-0"/>
           <div className="min-w-0 flex-1 break-words">
             <h3>{label}</h3>

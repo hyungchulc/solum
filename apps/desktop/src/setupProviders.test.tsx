@@ -1,0 +1,273 @@
+// @vitest-environment jsdom
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import { PROGRAM_NAMES } from '../../../packages/core/src/models/programNames'
+import { API_VENDOR_IDS } from '../../../packages/core/src/models/apiVendors'
+import { APPLE_MODEL } from '../../../packages/core/src/models/modelsHere'
+import { api, type Bootstrap, type OnboardingConnections } from './api'
+import { OnboardingModal } from './components/OnboardingModal'
+import { SettingsModal } from './components/SettingsModal'
+import { HomeModelControls } from './components/HomeModelControls'
+import { brand, brandOfModel, PROGRAM_BRANDS } from './components/ProgramBrand'
+import { initializeI18n, LOCALES, SUPPORTED_LOCALES } from './i18n'
+
+type ProgramKey = 'claude' | 'codex' | 'agy' | 'grok' | 'cursor-agent' | 'opencode'
+type State = 'ready' | 'signed-out' | 'installed'
+const PROGRAMS: readonly { key: ProgramKey; id: string; name: string; display: string }[] = [
+  { key: 'claude', id: 'claude', name: 'Claude', display: 'Claude Code' },
+  { key: 'codex', id: 'codex', name: 'Codex', display: 'Codex' },
+  { key: 'agy', id: 'agy', name: 'Gemini', display: 'Antigravity' },
+  { key: 'grok', id: 'grok', name: 'Grok', display: 'Grok CLI' },
+  { key: 'cursor-agent', id: 'cursor-agent', name: 'Grok Build', display: 'Grok Build' },
+  { key: 'opencode', id: 'opencode', name: 'OpenCode', display: 'OpenCode' },
+]
+
+function fixture(state: Partial<Record<ProgramKey, State>> = {}) {
+  const models: Bootstrap['models'] = [
+    { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Offline workspace tools; no language model.' },
+    { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: 'Picks for each message and says why. It may ask Claude Code, Codex.' },
+    { id: 'quota', name: 'Quota', kind: 'builtin', available: true, note: 'Picks by what is left of your subscriptions and when that expires, and says why. It may ask Claude Code, Codex.' },
+    { id: 'auto_quota', name: 'Auto + Quota', kind: 'builtin', available: true, note: 'Auto picks how strong a model answers, and Quota picks whose. It may ask Claude Code, Codex.' },
+  ]
+  const clis: OnboardingConnections['clis'] = []
+  for (const program of PROGRAMS) {
+    const status = state[program.key]
+    const installed = !!status
+    if (program.key === 'opencode') {
+      if (installed) {
+        models.push({ id: 'opencode/model-one', name: 'Model One (OpenCode)', kind: 'cli', command: 'opencode', available: true, note: '' })
+        clis.push({ id: 'opencode/model-one', name: 'Model One (OpenCode)', command: 'opencode', installed: true, runnable: true, signedIn: status === 'ready' ? true : status === 'signed-out' ? false : null, note: '' })
+      } else {
+        models.push({ id: 'opencode', name: 'OpenCode', kind: 'cli', command: 'opencode', available: false, note: 'Command unavailable on PATH.' })
+        clis.push({ id: 'opencode', name: 'OpenCode', command: 'opencode', installed: false, runnable: false, signedIn: null, note: 'Command unavailable on PATH.' })
+      }
+      continue
+    }
+    const runnable = installed && program.key !== 'grok'
+    const available = installed && runnable
+    const shownName = program.key === 'cursor-agent' ? installed ? 'Grok Build' : 'Cursor' : program.name
+    models.push({ id: program.id, name: shownName, kind: 'cli', command: program.id, installed, available, note: installed ? `Runs through the ${program.id} command.` : 'Command unavailable on PATH.' })
+    clis.push({
+      id: program.id, name: shownName, command: program.id, installed, runnable,
+      signedIn: status === 'ready' ? true : status === 'signed-out' || status === 'installed' ? false : null,
+      note: installed ? `Runs through the ${program.id} command.` : 'Command unavailable on PATH.',
+    })
+  }
+  const settings = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  settings.general.onboardingCompleted = false
+  const data = {
+    settings, workspaceDir: '/w', workspaceKey: 'key', models,
+    memoryStatuses: [], memoryProposals: [], activeMemorySystem: 'memory-forest',
+    exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } },
+    budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
+    databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC', savedViews: [], captures: { total: 0, listed: 0 }, records: [], dashboards: [], evaluatedDashboards: [],
+  } as unknown as Bootstrap
+  const connections: OnboardingConnections = {
+    clis, ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' }, agents: [], inboxOpen: false, signInChecked: true,
+  }
+  return { data, connections }
+}
+
+function open(state: Partial<Record<ProgramKey, State>>, firstRun = true) {
+  const { data, connections } = fixture(state)
+  vi.spyOn(api, 'onboarding').mockResolvedValue({ connections })
+  vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections })
+  vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
+  const verified = structuredClone(data); verified.settings.general.onboardingCompleted = true
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(verified)
+  const updateSettings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: verified.settings })
+  const complete = vi.fn(), close = vi.fn()
+  render(<OnboardingModal data={data} refresh={vi.fn()} defaultModel="solum-local" firstRun={firstRun} close={close} complete={complete} />)
+  return { data, verified, updateSettings, complete, close }
+}
+
+const region = (name: string) => screen.getByRole('region', { name })
+const radioOf = (label: Element | null) => label!.querySelector('input') as HTMLInputElement
+/** The tiles that are shown at once, outside the “More” disclosure. */
+const shownTiles = (scope: HTMLElement) => [...scope.querySelectorAll('label.setup-provider')].filter(label => !label.closest('details')).map(radioOf)
+/** The tiles under “More”: the programs that are not installed. */
+const moreTiles = (scope: HTMLElement) => [...scope.querySelectorAll('details label.setup-provider')].map(radioOf)
+const labelText = (radio: HTMLInputElement) => radio.closest('label')!.querySelector('strong')!.textContent
+const assetPath = (url: string) => resolve(process.cwd(), 'src', url.replace(/^.*?\/src\//, ''))
+/** The logo files that are kept in the app, by their maker's file name. */
+const logoFiles = () => {
+  const root = resolve(process.cwd(), 'src/assets/program-logos')
+  return Object.fromEntries((readdirSync(root, { recursive: true }) as string[]).filter(name => name.endsWith('.svg')).map(name => [name.split(/[\\/]/).pop()!, resolve(root, name)]))
+}
+const finish = async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })); fireEvent.click(screen.getByRole('button', { name: 'Finish setup' })) }
+
+beforeEach(() => {
+  act(() => initializeI18n().setPreference('en'))
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+describe('program catalogue (issue 946)', () => {
+  it('has a maker logo or a written reason for every known program, and every reason and file is recorded in docs', () => {
+    const doc = readFileSync(resolve(process.cwd(), '../../docs/program-logos.md'), 'utf8')
+    const known = [...Object.keys(PROGRAM_NAMES).filter(id => id !== 'cursor' && id !== 'opencode'), 'cursor-agent', 'opencode', 'ollama', APPLE_MODEL, 'solum-local', ...API_VENDOR_IDS]
+    for (const id of known) {
+      const brandId = brandOfModel(id)
+      expect(brandId, id).toBeTruthy()
+      const entry = brand(brandId!)
+      expect(entry.name.trim(), id).not.toBe('')
+      // Solum Local is Solum's own mark, not a maker's logo.
+      if (id === 'solum-local') continue
+      if (entry.logo) {
+        expect(doc, id).toContain(entry.logo.lightFile)
+        expect(doc, id).toContain(entry.logo.darkFile)
+        expect(entry.logo.lightFile, id).not.toBe(entry.logo.darkFile)
+        for (const [url, file] of [[entry.logo.light, entry.logo.lightFile], [entry.logo.dark, entry.logo.darkFile]] as const) {
+          // Vite inlines small SVG files as a data URL, which the Content Security Policy allows (img-src 'self' data:).
+          expect(url.startsWith('data:image/svg+xml') || existsSync(assetPath(url)), url).toBe(true)
+          const kept = logoFiles()[file]
+          expect(kept, file).toBeTruthy()
+          const svg = readFileSync(kept!, 'utf8')
+          expect(svg).toMatch(/^(?:<\?xml[^>]*>\s*)?<svg/)
+          expect(svg).not.toMatch(/<script|javascript:|onload=|href="http|xlink:href/i)
+          if (url.startsWith('data:')) expect(decodeURIComponent(url.replace(/^data:[^,]*,/, ''))).toMatch(/^(?:<\?xml[^>]*>\s*)?<svg/)
+        }
+      } else {
+        expect(entry.whyNoLogo, id).toBeTruthy()
+        expect(doc, id).toContain(entry.whyNoLogo!)
+      }
+    }
+    // A cursor-agent that says it is Grok Build is Grok Build, with the xAI mark; one that says Cursor has its own name.
+    expect(brandOfModel('cursor-agent', 'Grok Build')).toBe('grok-build')
+    expect(brand('grok-build').logo?.darkFile).toBe('spacex-symbol-white.svg')
+    expect(brandOfModel('cursor-agent', 'Cursor')).toBe('cursor-cli')
+    expect(brand('cursor-cli').logo).toBeUndefined()
+    expect(brand('claude').logo).toBeUndefined()
+    expect(brand('claude').whyNoLogo).toMatch(/Anthropic/)
+    // Every entry of the catalogue has a light and dark logo file in the same maker folder, or a reason.
+    for (const entry of PROGRAM_BRANDS) {
+      if (entry.id === 'solum-local') continue
+      if (entry.logo) expect(logoFiles()[entry.logo.lightFile], entry.id).toBeTruthy()
+      else expect(entry.whyNoLogo, entry.id).toBeTruthy()
+    }
+  })
+})
+
+describe('the first page of Setup in three groups', () => {
+  it('with no program installed, shows all programs under More, Solum Local chosen, and no Auto or Quota choice', async () => {
+    open({})
+    const programs = region('Your AI programs')
+    await waitFor(() => expect(within(programs).getByText('More')).toBeTruthy())
+    expect(screen.getByRole('heading', { name: 'Your AI programs' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'On this computer' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Which one answers?' })).toBeNull()
+    // Installed and signed in come first, so with none installed every program is under More.
+    expect(shownTiles(programs)).toEqual([])
+    const tiles = moreTiles(programs)
+    // The six programs of the issue in the catalogue's order, then Cursor CLI, which cursor-agent is when it says Cursor.
+    expect(tiles.map(labelText)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok CLI', 'Grok Build', 'Cursor CLI', 'OpenCode'])
+    expect(tiles.every(tile => tile.disabled)).toBe(true)
+    expect((within(region('On this computer')).getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('with one program installed and signed in, chooses that one and saves it as always the same', async () => {
+    const { updateSettings, complete } = open({ claude: 'ready' })
+    await waitFor(() => expect((screen.getByRole('radio', { name: /^Claude Code/ }) as HTMLInputElement).checked).toBe(true))
+    expect(screen.queryByRole('heading', { name: 'Which one answers?' })).toBeNull()
+    expect(shownTiles(region('Your AI programs')).map(labelText)).toEqual(['Claude Code'])
+    await finish()
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ general: { onboardingCompleted: true }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
+  })
+
+  it('with five programs installed and signed in, lists them in order with logos, starts on Auto with Claude Code chosen, and saves both switches as Auto + Quota', async () => {
+    const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    const auto = () => screen.getByRole('checkbox', { name: 'Auto' }) as HTMLInputElement
+    await waitFor(() => expect(auto().checked).toBe(true))
+    const programs = region('Your AI programs')
+    const tiles = shownTiles(programs)
+    expect(tiles.map(labelText)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok Build', 'OpenCode'])
+    expect(tiles[0]!.checked).toBe(true)
+    // Same logo or name alone everywhere: Claude Code has no logo (written reason), the others show the maker's file.
+    const tile = (name: string) => tiles.find(tile => labelText(tile) === name)!.closest('label')!
+    expect(tile('Claude Code').querySelector('img')).toBeNull()
+    expect(tile('Codex').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('codex')
+    expect(tile('Codex').querySelector('img.for-light')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_Black.svg')
+    expect(tile('Codex').querySelector('img.for-dark')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_White.svg')
+    expect(tile('Antigravity').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('antigravity')
+    expect(tile('Grok Build').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('grok-build')
+    expect(tile('OpenCode').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('opencode')
+    const quota = screen.getByRole('checkbox', { name: 'Quota' }) as HTMLInputElement
+    expect(quota.checked).toBe(false)
+    fireEvent.click(quota)
+    expect(screen.getByText('Auto + Quota')).toBeTruthy()
+    await finish()
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ models: { routingMode: 'auto_quota' } })
+  })
+
+  it('turns Auto and Quota off when a program is chosen, because that one is then always the one that answers', async () => {
+    const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    const auto = () => screen.getByRole('checkbox', { name: 'Auto' }) as HTMLInputElement
+    await waitFor(() => expect(auto().checked).toBe(true))
+    fireEvent.click(screen.getByRole('radio', { name: /^Codex/ }))
+    expect(auto().checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: 'Quota' }) as HTMLInputElement).checked).toBe(false)
+    await finish()
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ models: { routingMode: 'manual', defaultProvider: 'codex' } })
+  })
+})
+
+describe('same logo, name and order in Settings and the pickers', () => {
+  it('shows the same program names, logos and order in Settings → Models', async () => {
+    const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    data.settings.general.onboardingCompleted = true
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(data)
+    vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data.settings })
+    vi.spyOn(api, 'modelSuggestionsSummary').mockResolvedValue({ count: 0, byProvider: {}, requiresConsent: 0, baseline: false, checkedAt: '2026-12-30T03:00:00Z', enabled: true, mutedProviders: [] })
+    vi.spyOn(api, 'resetSettings').mockResolvedValue({ settings: data.settings })
+    render(<SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={vi.fn()} />)
+    const section = screen.getByRole('heading', { name: 'Detected CLI providers' }).closest('section')!
+    const group = within(section)
+    const names = [...section.querySelectorAll('.settings-row label .program-name')].map(node => node.textContent)
+    expect(names).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok CLI', 'Grok Build', 'OpenCode'])
+    const marks = section.querySelectorAll('.program-name .program-mark')
+    expect([...marks].map(mark => mark.getAttribute('data-logo'))).toEqual(['codex', 'antigravity', 'grok-cli', 'grok-build', 'opencode'])
+    expect(group.getByText('Codex')).toBeTruthy()
+  })
+
+  it('uses the same names and order, with the mark of the chosen program, in the model pickers', async () => {
+    const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    const models = data.models.filter(model => model.id !== 'solum-local' && model.id !== 'opencode/model-one')
+    const view = render(<HomeModelControls models={models} picked="codex" defaultModel="claude" disabled={false} change={vi.fn()} />)
+    const provider = screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement
+    const picker = [...provider.options].filter(option => option.value && option.value !== '__no_ai__')
+    expect(picker.map(option => option.value)).toEqual(['claude', 'codex', 'agy', 'grok', 'cursor-agent', 'auto', 'quota', 'auto_quota'])
+    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
+    expect(view.container.querySelector('.home-model-controls .program-mark')?.getAttribute('data-logo')).toBe('codex')
+  })
+})
+
+describe('a note is never cut with an ellipsis', () => {
+  it('has no line clamp on the setup tiles and wraps long notes', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8')
+    const rule = css.match(/\.setup-provider-note\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(rule).not.toBe('')
+    expect(rule).not.toMatch(/-webkit-line-clamp|text-overflow:\s*ellipsis|-webkit-box-orient|overflow:\s*hidden/)
+    expect(rule).toMatch(/overflow-wrap:\s*anywhere/)
+    expect(css).not.toMatch(/\.setup-provider-note[^{]*\{[^}]*-webkit-line-clamp/)
+  })
+
+  it('translates the three headings and the hints in all ten languages', async () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const entry = LOCALES[locale]
+      if (entry.load && !entry.messages) entry.messages = await entry.load()
+      expect(entry.messages?.['Your AI programs'], locale).toBeTruthy()
+      expect(entry.messages?.['Which one answers?'], locale).toBeTruthy()
+      expect(entry.messages?.['More'], locale).toBeTruthy()
+      expect(entry.messages?.['These need no account. Solum Local cannot answer questions.'], locale).toBeTruthy()
+      expect(entry.messages?.['With Auto and Quota off, the one you choose above answers every message.'], locale).toBeTruthy()
+    }
+  })
+})

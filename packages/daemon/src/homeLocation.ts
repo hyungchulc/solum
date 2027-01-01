@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AppleLocation, isIncognito, NOWHERE, OLD_MS, positionOf, positionText, told, withoutPosition, type AnswerLive, type Destination, type Nowhere, type SentPart, type ToolCall, type ToolStep, type ToolYes } from "@solum/core";
+import { AppleLocation, isIncognito, NOWHERE, OLD_MS, positionOf, positionText, told, withoutPosition, type AnswerLive, type Destination, type Nowhere, type PictureConsent, type SentPart, type ToolCall, type ToolStep, type ToolYes } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { allow, type Call } from "./appleNotes.js";
 import { refuse } from "./refuse.js";
@@ -49,6 +49,8 @@ export interface WaitingRun {
   allowAlways(id: string, warned: boolean, yes?: ToolYes): void;
   /** Checks what comes with the answer, before the question is closed. A refused one leaves it open. */
   take?(id: string, approved: boolean, body: Input): void;
+  /** The picture of the question that is still open, for the window to show; undefined for any other question, or once it is answered or closed. */
+  openPicture?(): PictureConsent | undefined;
   close(): void;
 }
 
