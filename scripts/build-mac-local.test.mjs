@@ -228,7 +228,16 @@ test('explicit signed package fake: exact nested roles, outer last, verified bef
   assert.deepEqual(entitlements.slice(1,-1),[false,false]);
   assert.equal(entitlements.at(-1),fileURLToPath(new URL('../apps/desktop/src-tauri/Entitlements.plist',import.meta.url)));
   assert.ok(f.commands.indexOf(signatures.at(-1))<f.commands.findIndex(c=>c[0]==='hdiutil'));
-  assert.equal(f.commands.filter(c=>c[0].endsWith('/verify-signature')).length,7);
+  const checks=f.commands.filter(c=>c[0]==='/usr/bin/codesign'&&c.includes('-R'));
+  const verifications=f.commands.filter(c=>c[0].endsWith('/verify-signature'));
+  assert.equal(checks.length,7);
+  assert.equal(verifications.length,7);
+  for(const [i,check] of checks.entries()) {
+    const [,target,requirement]=verifications[i];
+    assert.match(requirement,/^anchor apple generic and identifier "dev\.solum\.app/);
+    assert.ok(requirement.endsWith(' and certificate leaf = H"'+signedArgs[1]+'"'));
+    assert.deepEqual(check.slice(1),['--verify','--strict','-R','='+requirement,target]);
+  }
   f.preserved();
 });
 for(const variant of ['capture-sign-failure','capture-static-refusal'])test('signed package refusal '+variant,onUnix, async t=>{

@@ -327,7 +327,7 @@ pnpm dlx @tauri-apps/cli@2.13.1 build --debug --bundles app
 
 On Linux on x64, `pnpm build:linux:local` makes a folder with the app, its Node and its `solumd`, and `pnpm build:linux:package` an unsigned `.deb`, AppImage and `.rpm`. See [docs/daemon-packaging.md](docs/daemon-packaging.md#linux).
 
-In development, the native window uses a separately running `solumd`. The packaged app starts its own ([docs/daemon-packaging.md](docs/daemon-packaging.md)). On a Mac, `pnpm release:mac:local` builds it.
+In development, the native window uses a separately running `solumd`. The packaged app starts its own ([docs/daemon-packaging.md](docs/daemon-packaging.md)). On a Mac, `pnpm release:mac:local` builds it. For a [team-signed local build](docs/daemon-packaging.md), install the copy inside the verified DMG.
 
 The native app also places a menu bar icon on macOS and a system tray icon on Windows and Linux. Click the icon for the status and the quick actions. Closing the window does not quit Solum while that icon is present; use **Quit Solum** in the menu. Browser development has no menu bar or tray icon. Live status and pause or resume use the development daemon in development, and the app's own one in the packaged app. The Mac app also has the usual menus at the top of the screen, in the language chosen in Solum, with **Settings…** (⌘,) and **Solum Help**.
 
