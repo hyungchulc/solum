@@ -13,6 +13,8 @@
  * file too, so nothing here may need Node at run time.
  */
 
+import { ANSWER_DRAWING_INSTRUCTION } from "./answerDrawing.js";
+
 export const ANNOTATION_VERSION = 1;
 
 /** Most of anything that a selection can hold. They bound what a model can be sent and what is kept while drawing. */
@@ -349,6 +351,7 @@ export function buildAnnotationContext(annotation: ScreenAnnotation): Annotation
   const prompt = [
     INSTRUCTIONS,
     ...(clean.text ? [] : [ONLY_PICTURE]),
+    ANSWER_DRAWING_INSTRUCTION,
     `Selection, as JSON:\n${JSON.stringify(data)}`,
     askedByDefault ? NO_QUESTION : `The user's question, as a JSON string:\n${JSON.stringify(question)}`,
   ].join("\n\n");
