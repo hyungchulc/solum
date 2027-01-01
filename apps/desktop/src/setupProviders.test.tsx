@@ -178,7 +178,7 @@ describe('the first page of Setup in three groups', () => {
     expect(await screen.findByText(/No AI on this computer is signed in yet/)).toBeTruthy()
     await finish()
     await waitFor(() => expect(complete).toHaveBeenCalledOnce())
-    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ general: { onboardingCompleted: true } })
+    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ general: { onboardingCompleted: true, memoryChoiceOffered: true } })
   })
 
   it('saves a signed-in program only after the person chooses it', async () => {

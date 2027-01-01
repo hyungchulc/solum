@@ -1285,7 +1285,7 @@ describe('desktop workflow preservation', () => {
     expect(settings).not.toHaveBeenCalled()
     answer(detected(clis,true))
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
   it('starts with a real model on this computer and keeps routing opt-in', async () => {
