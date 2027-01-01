@@ -79,7 +79,7 @@ import XCTest
         for (input,focus,state) in [
             (true,nil,.secure),(false,nil,.clear),(true,.nothing,.secure),(false,.nothing,.clear),(false,.noAnswer,.unknown),
             (false,.control(role:"AXTextField",subrole:secure),.secure),(false,.control(role:secure,subrole:nil),.secure),
-            (false,.control(role:"AXTextArea",subrole:nil),.clear),(false,.control(role:nil,subrole:nil),.clear),
+            (false,.control(role:"AXTextArea",subrole:nil),.clear),(false,.control(role:nil,subrole:nil),.unknown),
         ] as [(Bool,NativeSecureFieldProbe.Focus?,NativeSecureFieldState)] {
             XCTAssertEqual(NativeSecureFieldProbe.classify(secureInput:input,focus:focus),state)
         }

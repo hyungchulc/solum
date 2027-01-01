@@ -33,12 +33,24 @@ it('only says that it is for the Mac app where it is not there', () => {
 it('is one switch until it is on, and nothing asks for a permission before a press', async () => {
   show(); expect(screen.getAllByRole('switch').map(item => [item.getAttribute('aria-label'), item.getAttribute('aria-checked')])).toEqual([['Quick write', 'false']])
   fireEvent.click(screen.getByRole('switch')); expect(change).toHaveBeenCalledExactlyOnceWith('quickWrite', true)
-  cleanup(); invoke.mockImplementation(async command => command === 'quick_write_accessibility' ? false : true); show({ quickWrite: true })
+  cleanup(); invoke.mockImplementation(async command => command === 'quick_write_accessibility' ? { scope: 'none', pane: 'override' } : true); show({ quickWrite: true })
   await screen.findByText('Not allowed'); expect(invoke.mock.calls.map(([command]) => command)).toEqual(['quick_write_accessibility'])
+  screen.getByText('System & App Protection Override')
+  screen.getByText(/add it with “\+”.*Choose Apps.*Override System Protections/)
   fireEvent.click(screen.getAllByRole('button', { name: 'Open System Settings' })[0]!); await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('quick_write_settings', { pane: 'accessibility' }))
-  invoke.mockImplementation(async () => true); fireEvent.focus(window); await screen.findByText('Allowed')
+  invoke.mockImplementation(async () => ({ scope: 'some', pane: 'override' })); fireEvent.focus(window); await screen.findByText('Only some apps')
+  invoke.mockImplementation(async () => ({ scope: 'all', pane: 'override' })); fireEvent.focus(window); await screen.findByText('All apps')
+  expect(screen.queryByText(/Choose Apps/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Open the list' })); expect(openApps).toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText('Look at the text first'), { target: { value: 'long' } }); expect(change).toHaveBeenLastCalledWith('quickWritePreview', 'long')
+})
+
+it.each([['accessibility', 'Accessibility'], ['control', 'Device Control and Data Access']])('explains the older %s pane', async (pane, name) => {
+  invoke.mockImplementation(async () => ({ scope: 'none', pane }))
+  show({ quickWrite: true })
+  await screen.findByText(name)
+  screen.getByText(/Turn on Solum/)
+  expect(screen.queryByText(/Choose Apps/)).toBeNull()
 })
 
 it('records three shortcuts, and refuses the one of Quick Ask', async () => {
@@ -69,5 +81,11 @@ it('has the Mac app listen only while it is on and the workspace is ready, and p
 it('asks the Mac app by the names that it has', async () => {
   invoke.mockImplementation(async () => []); await nativeQuickWrite.events(); await nativeQuickWrite.read(3, true); await nativeQuickWrite.show(3, 'preview'); await nativeQuickWrite.insert(3, 'a'); await nativeQuickWrite.copy('a'); await nativeQuickWrite.close(3)
   expect(invoke.mock.calls).toEqual([['quick_write_events', {}], ['quick_write_read', { ticket: 3, around: true }], ['quick_write_show', { ticket: 3, stage: 'preview' }], ['quick_write_insert', { ticket: 3, text: 'a' }], ['quick_write_copy', { text: 'a' }], ['quick_write_close', { ticket: 3 }]])
+  await nativeQuickWrite.check(3)
+  expect(invoke).toHaveBeenLastCalledWith('quick_write_read', { ticket: 3, around: false, checkOnly: true })
+  for (const invalid of [true, false, null, { pane: 'control' }, { pane: 'other', scope: 'all' }]) {
+    invoke.mockResolvedValueOnce(invalid)
+    expect(await quickWriteAccessibility()).toBeUndefined()
+  }
   invoke.mockRejectedValueOnce(new Error('no')); expect(await quickWriteAccessibility()).toBeUndefined()
 })

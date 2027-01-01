@@ -34,6 +34,8 @@ class Desk {
     } else this.queue.push({ action, down, at: Date.now(), ticket: this.ticket })
   }
   native: QuickWriteNative = {
+    accessibility: async () => ({ pane: 'override', scope: this.trusted ? 'all' : 'some' }),
+    check: async () => this.refusal(),
     events: async () => this.queue.splice(0),
     read: async (_, around) => {
       this.reads.push(around)
@@ -126,7 +128,7 @@ describe('dictation', () => {
       const before = desk = new Desk(); cleanup(); open(); await pass()
       voice.words = 'hello'; await down('dictate'); await pass(900); happens(); await up('dictate'); await pass(60)
       expect(screen.getByRole('status').textContent).toMatch(note); expect([before.typed, before.board]).toEqual([[], ['hello']])
-      if (!before.trusted) { await click('Open Accessibility settings'); expect(before.opened).toEqual(['accessibility']) }
+      if (!before.trusted) { await click('Open System Settings'); expect(before.opened).toEqual(['accessibility']) }
       await click('Close'); expect(before.working).toBe(false)
     }
   })
@@ -203,7 +205,12 @@ describe('a text of a model', () => {
     general.quickWriteContext = false; await hold('write', 'say yes'); expect([desk.reads, backend.write.mock.calls[0]![0].window]).toEqual([[false], ''])
   })
   it('does without what it may not read, and is copied then', async () => {
-    desk.trusted = false; await press('write'); expect([desk.reads, screen.getByRole('status').textContent]).toEqual([[], 'macOS does not let Solum see or change text in other apps yet. Allow it under Accessibility.'])
+    desk.trusted = false; await press('write'); expect([desk.reads, screen.getByRole('status').textContent]).toEqual([[], 'macOS does not let Solum read text in this app.'])
+    screen.getByText('System & App Protection Override')
+    screen.getByText(/add it with “\+”.*Choose Apps.*Override System Protections/)
+    expect([desk.shown.at(-1), desk.opened]).toEqual(['permission', []])
+    await click('Open System Settings'); await pass(4 * NOTE_MS)
+    expect(desk.opened).toEqual(['accessibility'])
     await click('Close'); await hold('write', 'a haiku'); await click('Insert'); expect([desk.typed, desk.board]).toEqual([[], ['Thursday works for me.']])
   })
 })
@@ -217,6 +224,31 @@ describe('Quick write', () => {
       expect(screen.getByRole('status').textContent).toMatch(note); expect(desk.reads).toEqual([]); await up(action); await pass(NOTE_MS); untouched()
     }
     general.quickWrite = false; await down('dictate'); untouched(); expect(voice.started).toEqual([])
+  })
+  it('rechecks without reading text before listening, even when access is denied', async () => {
+    desk.trusted = false
+    desk.native.check = async () => 'secure'
+    await down('dictate'); await pass(NOTE_MS)
+    expect([desk.reads, voice.started, backend.keep.mock.calls]).toEqual([[], [], []])
+    untouched()
+  })
+  it('does not lose the password check while retrying a failed workspace connection', async () => {
+    desk.secure = true
+    backend.state.mockRejectedValueOnce(new Error('Offline'))
+    await down('dictate'); desk.secure = false; await click('Try again')
+    expect(screen.getByRole('status').textContent).toMatch(/password field/)
+    expect([desk.reads, voice.started]).toEqual([[], []])
+  })
+  it('stops on a failed field check before reading or recording a request', async () => {
+    desk.native.read = async () => { throw new Error('No answer') }
+    await down('write'); await pass(TAP_MS)
+    expect(screen.getByRole('status').textContent).toMatch(/could not check/)
+    expect([voice.started, backend.write.mock.calls, backend.keep.mock.calls]).toEqual([[], [], []])
+  })
+  it('does not keep a text if the user moved into a password field', async () => {
+    await down('dictate'); await pass(900); desk.secure = true; voice.words = 'hello'
+    await up('dictate'); await pass(60)
+    expect([desk.typed, desk.board, backend.keep.mock.calls]).toEqual([[], ['hello'], []])
   })
   it('is cancelled by Escape at every step, without a trace in the other app', async () => {
     const escape = async () => { if (desk.shown.at(-1) === 'status') await down('cancel'); else { fireEvent.keyDown(document.body, { key: 'Escape' }); await pass() } }

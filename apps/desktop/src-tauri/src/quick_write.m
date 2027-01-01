@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import "SolumAXTrust.h"
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,12 +45,21 @@ bool solum_qw_activate(int pid) {
         return app ? [app activateWithOptions:0] : false;
     }
 }
-/// `ask` puts Solum on the list in System Settings, and only after a press of its button.
-bool solum_qw_trusted(bool ask) {
+int32_t solum_qw_pane(void) {
+    if (@available(macOS 27.3, *)) return 2;
+    if (@available(macOS 27.0, *)) return 1;
+    return 0;
+}
+int32_t solum_qw_trust(const char *bundle) {
     @autoreleasepool {
-        if (!ask) return AXIsProcessTrusted();
+        return SolumAXCheck(bundle ? [NSString stringWithUTF8String:bundle] : nil);
+    }
+}
+void solum_qw_request_legacy_access(void) {
+    if (@available(macOS 27.3, *)) return;
+    @autoreleasepool {
         NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt : @YES};
-        return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
     }
 }
 bool solum_qw_secure_input(void) { return IsSecureEventInputEnabled(); }
@@ -91,8 +101,28 @@ static id application(int pid) {
     if (everything) AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)everything, 0.25f);
     return CFBridgingRelease(AXUIElementCreateApplication((pid_t)pid));
 }
-static bool is_secure(id element) {
-    return [words(element, kAXSubroleAttribute) isEqualToString:(__bridge NSString *)kAXSecureTextFieldSubrole];
+// A missing optional subrole is common. A failed request (including a revoked grant) is not.
+static bool inspect(id element, int pid, NSString **role, NSString **subrole) {
+    if (!element || IsSecureEventInputEnabled()) return false;
+    AXUIElementRef item = (__bridge AXUIElementRef)element;
+    pid_t owner = 0;
+    if (AXUIElementGetPid(item, &owner) != kAXErrorSuccess || owner != pid) return false;
+    *role = words(element, kAXRoleAttribute);
+    if (!(*role).length) return false;
+    CFTypeRef value = NULL;
+    AXError result = AXUIElementCopyAttributeValue(item, kAXSubroleAttribute, &value);
+    if (result == kAXErrorNoValue || result == kAXErrorAttributeUnsupported) return true;
+    if (result != kAXErrorSuccess) return false;
+    *subrole = CFBridgingRelease(value);
+    return [*subrole isKindOfClass:[NSString class]];
+}
+static bool secure(NSString *role, NSString *subrole) {
+    NSString *password = (__bridge NSString *)kAXSecureTextFieldSubrole;
+    return [role isEqualToString:password] || [subrole isEqualToString:password];
+}
+static bool readable(id element, int pid) {
+    NSString *role = nil, *subrole = nil;
+    return inspect(element, pid, &role, &subrole) && !secure(role, subrole);
 }
 
 /// What has the focus in that app. NULL in `role` when the app does not tell.
@@ -100,19 +130,21 @@ void solum_qw_focus(int pid, char **role, char **subrole, bool *writable) {
     @autoreleasepool {
         *writable = false;
         id app = application(pid), element = app ? element_of(app, kAXFocusedUIElementAttribute) : nil;
-        if (!element) return;
-        *role = given(words(element, kAXRoleAttribute));
-        *subrole = given(words(element, kAXSubroleAttribute));
+        NSString *kind = nil, *detail = nil;
+        if (!inspect(element, pid, &kind, &detail)) return;
+        *role = given(kind);
+        *subrole = given(detail);
+        if (secure(kind, detail)) return;
         Boolean settable = false;
         if (AXUIElementIsAttributeSettable((__bridge AXUIElementRef)element, kAXValueAttribute, &settable) == kAXErrorSuccess) *writable = settable;
     }
 }
 
 /// What is selected, and what is in the field. Nothing of a password field.
-void solum_qw_selected(int pid, long most, char **selection, long most_draft, char **draft) {
+bool solum_qw_selected(int pid, long most, char **selection, long most_draft, char **draft) {
     @autoreleasepool {
         id app = application(pid), element = app ? element_of(app, kAXFocusedUIElementAttribute) : nil;
-        if (!element || is_secure(element)) return;
+        if (!readable(element, pid)) return false;
         NSString *text = words(element, kAXSelectedTextAttribute);
         // One more than is allowed, so that whoever reads it knows that it is too long.
         if ((long)text.length > most + 1) text = [text substringToIndex:(NSUInteger)(most + 1)];
@@ -121,16 +153,17 @@ void solum_qw_selected(int pid, long most, char **selection, long most_draft, ch
         // The cursor is usually at the end of what is being written.
         if ((long)value.length > most_draft) value = [value substringFromIndex:value.length - (NSUInteger)most_draft];
         *draft = given(value);
+        return true;
     }
 }
 
-typedef struct { long nodes; long characters; CFAbsoluteTime until; } Budget;
+typedef struct { int pid; long nodes; long characters; CFAbsoluteTime until; } Budget;
 
 static void gather(id element, id focused, int depth, long most, Budget *left, NSMutableArray<NSString *> *found) {
     if (depth > 60 || --left->nodes < 0 || left->characters <= 0 || CFAbsoluteTimeGetCurrent() > left->until) return;
-    NSString *role = words(element, kAXRoleAttribute);
-    // The field that is written in is read on its own, and no password field is.
-    if ((focused && CFEqual((__bridge CFTypeRef)element, (__bridge CFTypeRef)focused)) || is_secure(element)) return;
+    if (CFEqual((__bridge CFTypeRef)element, (__bridge CFTypeRef)focused)) return;
+    NSString *role = nil, *detail = nil;
+    if (!inspect(element, left->pid, &role, &detail) || secure(role, detail)) return;
     BOOL label = [role isEqualToString:(__bridge NSString *)kAXStaticTextRole];
     BOOL field = [role isEqualToString:(__bridge NSString *)kAXTextAreaRole] || [role isEqualToString:(__bridge NSString *)kAXTextFieldRole];
     if (label || field) {
@@ -158,10 +191,11 @@ char *solum_qw_window(int pid, long most) {
         id window = element_of(app, kAXFocusedWindowAttribute) ?: element_of(app, kAXMainWindowAttribute);
         if (!window) return NULL;
         id focused = element_of(app, kAXFocusedUIElementAttribute);
+        if (!readable(focused, pid) || !readable(window, pid)) return NULL;
         NSMutableArray<NSString *> *found = [NSMutableArray array];
         NSString *title = words(window, kAXTitleAttribute);
         if (title.length) [found addObject:title];
-        Budget left = {3000, most * 4, CFAbsoluteTimeGetCurrent() + 0.8};
+        Budget left = {pid, 3000, most * 4, CFAbsoluteTimeGetCurrent() + 0.8};
         gather(window, focused, 0, most, &left, found);
         return given([found componentsJoinedByString:@"\n"]);
     }
@@ -270,18 +304,20 @@ static CGKeyCode key_of_v(void) {
     CFRelease(source);
     return found;
 }
-bool solum_qw_paste(void) {
+bool solum_qw_paste(int pid) {
     if (![NSThread isMainThread]) return false;
     CGKeyCode key = key_of_v();
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
     CGEventRef down = CGEventCreateKeyboardEvent(source, key, true);
     CGEventRef up = CGEventCreateKeyboardEvent(source, key, false);
-    bool made = down && up;
+    NSRunningApplication *front = [NSWorkspace sharedWorkspace].frontmostApplication;
+    bool made = down && up && front.processIdentifier == pid &&
+        SolumAXCheck(front.bundleIdentifier) == SolumAXTrustAllowed && !IsSecureEventInputEnabled();
     if (made) {
         CGEventSetFlags(down, kCGEventFlagMaskCommand);
         CGEventSetFlags(up, kCGEventFlagMaskCommand);
-        CGEventPost(kCGSessionEventTap, down);
-        CGEventPost(kCGSessionEventTap, up);
+        CGEventPostToPid(pid, down);
+        CGEventPostToPid(pid, up);
     }
     if (down) CFRelease(down);
     if (up) CFRelease(up);
