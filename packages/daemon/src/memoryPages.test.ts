@@ -107,7 +107,7 @@ describe("memory pages", () => {
 
   it("does not send a graph if the user switches systems while outlines are loading", async () => {
     vi.spyOn(ctx.memoryHub.active as { outlinesSoon(): Promise<object> }, "outlinesSoon").mockImplementationOnce(async () => {
-      await ctx.memoryHub.switchSystem("llm-wiki");
+      await ok("POST", "/api/memory/switch", { kind: "llm-wiki", replace: ctx.memoryHub.instance() });
       return { pages: [{ path: "04-stm/private.md", title: "Private", layer: "stm" }] };
     });
     const { status, data } = await get("pages", { soon: "true" });
