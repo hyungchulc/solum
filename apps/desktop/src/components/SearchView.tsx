@@ -10,6 +10,7 @@ import { StillIndexing } from './StillIndexing'
 import { MEANING_PROBLEMS } from './meaningProblem'
 import type { MeaningProblem } from '../../../../packages/core/src/memory/meaningOptions'
 import { dateOf, EmptyState, errorMessage, memoryNames, recordTypes, useAction, type ViewProps } from './ui'
+import { ExampleBadge, isExample } from './Examples'
 
 type MemoryResult = {scope:string;instance?:string;hits:MemorySearchHit[];problem?:string;skipped?:boolean}
 type Result = {query:string; filters?:RecordSearchFilters; hits:RecordSearchHit[]; searchedAt?:string; memory?:MemoryResult; recordProblem?:string; indexing?:number; meaningProblem?:MeaningProblem}
@@ -163,7 +164,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
         {record && openCapture && hit.type==='capture' && Number.isFinite(Date.parse(hit.at)) && <button className="btn" onClick={()=>openCapture(hit)}>{t('Open in Timeline')}</button>}
         {record && <BookmarkButton record={record} busy={!!changing} run={run}/>}
       </div>
-      <p className="muted">{[t(recordTypes[hit.type]),hit.app,day(hit.at),hit.repeats&&t('Repeats')].filter(Boolean).join(' · ')}</p>
+      <p className="muted flex flex-wrap items-center gap-1.5">{[t(recordTypes[hit.type]),hit.app,day(hit.at),hit.repeats&&t('Repeats')].filter(Boolean).join(' · ')}{record && isExample(record) && <ExampleBadge/>}</p>
       {hit.excerpt && <p className="mt-2 break-words">{hit.excerpt}</p>}
     </li>
   })}</ol>
@@ -227,7 +228,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
       </section>
       <section className="card space-y-3"><h2>{t('Bookmarks')}</h2>
         {bookmarks.length ? <ul>{bookmarks.map(record=><li key={record.id} className="flex items-center gap-2 py-1">
-          <button className="flex-1 min-w-0 text-left break-words hover:text-accent" onClick={()=>setEditing(record)}>{record.title}<span className="block muted">{t(recordTypes[record.type])}</span></button>
+          <button className="flex-1 min-w-0 text-left break-words hover:text-accent" onClick={()=>setEditing(record)}>{record.title}{isExample(record) && <ExampleBadge/>}<span className="block muted">{t(recordTypes[record.type])}</span></button>
           <BookmarkButton record={record} busy={!!changing} run={run}/>
         </li>)}</ul> : <p className="muted">{t('Mark a record with the star to find it here. Bookmarked captures are never deleted on their own.')}</p>}
       </section>

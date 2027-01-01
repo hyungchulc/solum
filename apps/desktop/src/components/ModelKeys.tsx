@@ -47,7 +47,7 @@ function Company({info,changed,setup}:{info:ApiKeyInfo;changed:(keys:ApiKeyInfo[
   // One that the company lists no more stays in sight, or nobody could take it out.
   const all = [...models,...chosen.filter(id=>!models.some(model=>model.id===id)).map(id=>({id,name:t('{name}: not offered any more',{name:id})}))]
   return <article className="settings-list space-y-3" aria-label={name}>
-    <div className="flex items-center gap-2 flex-wrap"><h4>{name}</h4>
+    <div className="settings-list-head"><h4>{name}</h4>
       <StatusPill tone={ready&&checkedAt?'success':'neutral'}>{t(!hasKey?'No key':!ready?'Your yes is needed again':checkedAt?'Key checked':'Key not checked yet')}</StatusPill>
       <span className="ml-auto flex gap-2 flex-wrap">
         {ready && <button type="button" className="btn" disabled={!!busy} aria-label={t('Check the key for {name}',{name})} onClick={()=>void check()}>{t(busy==='check'?'Checking':'Check the key')}</button>}

@@ -62,5 +62,7 @@ export const termContext: Record<string, readonly MessageKey[]> = {
     "File the daily record of the forest",
     "{name} keeps this forest: it writes the daily record and files it.",
     "Nobody keeps this forest: no daily record is written, and nothing is filed.",
+    "Another agent keeps this forest: it writes the daily record and files it.",
+    "The record of {when} is there, and it is not from Solum. Somebody else seems to keep this forest.",
   ]
 }

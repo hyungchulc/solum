@@ -178,6 +178,9 @@ export const RESTORED: {
       // What private mode takes out. On, and each name of either, is less.
       privateMode: onWins, privateLocalOnly: onWins, privateNames: both(privacy.privateNames),
       keepSentText: offWins, sentRetentionDays: keepsLonger,
+      // A choice given here, with a question that showed the model and the company that gets the picture. A backup is no new yes:
+      // a restore keeps this computer's choice, and a new computer (whose choice is empty) asks again (#520).
+      pictureOutside: "now",
       // An answer that was given here, with the question. One of a backup is no yes for this computer.
       telemetryAsked: "now", telemetryShare: "now", telemetryCollectionAuthorized: "now",
     },
@@ -232,6 +235,8 @@ export const RESTORED: {
     "models.programs": "now",
     // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
     "models.learnsCleared": "now", "auto.listCleared": "now",
+    // That the question about keeping the examples was answered comes back with the examples that the backup has.
+    "examples.prompt": "back",
     // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
     "incognito.session": "now",
   },

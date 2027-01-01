@@ -27,6 +27,7 @@ import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {Disclosure,StatusPill} from './ui'
+import {useContextMenu,type ContextMenuItem} from '../contextMenu'
 
 /** Older chats hold this text. */
 const OLD_NO_AI='No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
@@ -71,7 +72,7 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:Where[];failed:Where[];w
 }
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
-export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
+export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays,menu}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
   /** Puts the question back into the box, and sends nothing. */
@@ -79,9 +80,12 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   /** Only for an answer that is saved. */
   rating?:ReactNode
   /** The turn goes to no AI elsewhere. */
-  stays?:boolean}) {
+  stays?:boolean
+  /** The right-click menu of the message, with the text it shows. */
+  menu?:(text:string)=>readonly ContextMenuItem[]}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
   const text=answerText(answer,t,locale)
+  const contextMenu=useContextMenu(()=>menu?menu(text):[])
   // An account can stand behind a model, and such a pair has no row of its own.
   const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
@@ -103,7 +107,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const tools=answer.tools?.filter(step=>!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
-  return <article className="message-assistant chat-answer">
+  return <article ref={contextMenu.ref} onContextMenu={contextMenu.onContextMenu} className="message-assistant chat-answer">
     <AnswerHeader identity={identity} model={nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     {text&&<Markdown text={answer.unfinished?closeMarkdown(text):text} citations={citationActions}/>}
     {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}

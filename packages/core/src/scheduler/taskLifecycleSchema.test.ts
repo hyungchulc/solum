@@ -32,7 +32,7 @@ it("makes proposals stale for every setting about who gets a Task, what may leav
   expect(stale.sort()).toEqual([
     "models.autoDifficulty", "models.autoFallbackOnRateLimit", "models.autoTaskProposals", "models.dailyTokenLimits", "models.defaultProvider", "models.learnsConsent", "models.monthlyBudgetUsd", "models.openaiAuthMode",
     "models.providerPriority", "models.quotaTurns", "models.reasoningEffort", "models.reserves", "models.roles", "models.routingMode", "models.taskOverrides", "models.tierModels", "models.tokenCapDay", "models.tokenCapMonth", "models.tokenLimits", "models.whenOffline",
-    "privacy.flagSuspiciousDirectives", "privacy.gateStrictness", "privacy.homeLocalOnly", "privacy.homeWebSearch", "privacy.meetingAutoSummary", "privacy.privateLocalOnly", "privacy.privateMode", "privacy.privateNames", "privacy.telemetryCollectionAuthorized", "privacy.telemetryShare",
+    "privacy.flagSuspiciousDirectives", "privacy.gateStrictness", "privacy.homeLocalOnly", "privacy.homeWebSearch", "privacy.meetingAutoSummary", "privacy.pictureOutside", "privacy.privateLocalOnly", "privacy.privateMode", "privacy.privateNames", "privacy.telemetryCollectionAuthorized", "privacy.telemetryShare",
     "usage.resetDayOfMonth",
   ].sort());
   expect(moves("privacy.somethingNew")).toEqual([true, true, true]);

@@ -168,7 +168,7 @@ export class DueReminders {
     const rows = this.db.sqlite.prepare(`SELECT id, type, ${FIRST} AS due, end_at, created_at, provenance, json_extract(properties, '$.answer') AS answer, json_extract(properties, '$.alarms') AS alarms,
         COALESCE(json_extract(properties, '$.calendarTask'), json_extract(properties, '$.calendarEvent')) AS outside,
         (SELECT MAX(at) FROM record_changes c WHERE c.record_id = r.id AND (c.action = 'restore' OR json_type(c.before, CASE r.type WHEN 'task' THEN '$.due_at' ELSE '$.start_at' END) IS NOT NULL OR json_type(c.before, '$.status') IS NOT NULL)) AS changed_at
-      FROM records r WHERE type IN ('task', 'event') AND ${OPEN} AND json_extract(properties, '$.demo') IS NULL AND ${which}`).all(...values) as Row[];
+      FROM records r WHERE type IN ('task', 'event') AND ${OPEN} AND NOT (json_extract(r.properties, '$.demo') IS 1 AND r.created_at = r.updated_at) AND ${which}`).all(...values) as Row[];
     const placeOf = this.places();
     return rows.flatMap((row): DueCandidate[] => {
       const id = row.id as string, places = placeOf(row.type as DueCandidate["type"], id);

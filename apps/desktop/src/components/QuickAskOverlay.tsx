@@ -12,7 +12,7 @@ import {errorMessage} from './ui'
 /** Compact presentation of the shared conversation, not a separate chat or
  * an application search performed with the chat text. Only explicit Apps
  * mode queries the bounded native app search, never an external model. */
-export function QuickAskOverlay({workspaceKey,identity,policyLocalOnly,modelDefault,close}:{workspaceKey:string;identity?:Identity;policyLocalOnly:boolean;modelDefault:string;close:()=>void}) {
+export function QuickAskOverlay({workspaceKey,identity,policyLocalOnly,modelDefault,pictureChoice,close}:{workspaceKey:string;identity?:Identity;policyLocalOnly:boolean;modelDefault:string;pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;close:()=>void}) {
   const {t}=useI18n()
   const [mode,setMode]=useState<'ask'|'apps'>('ask')
   const modeNow=useRef(mode);modeNow.current=mode
@@ -91,7 +91,7 @@ export function QuickAskOverlay({workspaceKey,identity,policyLocalOnly,modelDefa
     {/* Keep the canonical owner mounted while browsing local apps. This
         retains its save/close guard and any active assistant exchange. */}
     <div className="quick-ask-assistant" ref={ask} hidden={mode!=='ask'}>
-      <TimelineConversation workspaceKey={workspaceKey} identity={identity} policyLocalOnly={policyLocalOnly} modelDefault={modelDefault}
+      <TimelineConversation workspaceKey={workspaceKey} identity={identity} policyLocalOnly={policyLocalOnly} modelDefault={modelDefault} pictureChoice={pictureChoice}
         nativeOverlay quickAsk beforeClose={beforeClose} onExpandHome={()=>nativeTimelineWindow.expandHome(workspaceKey)}/>
     </div>
     {mode==='apps'&&<div className="quick-ask-apps">

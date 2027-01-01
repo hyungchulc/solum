@@ -9,7 +9,7 @@ import { beginIncognito } from "../incognito/session.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
-import { FOREST_AGENT_KEY, ForestAgent } from "./forestAgent.js";
+import { ANOTHER_KEEPER, FOREST_AGENT_KEY, ForestAgent } from "./forestAgent.js";
 import { changesBetween, ForestUndo, snapshot } from "./forestCopy.js";
 import { lockForest } from "./forestLock.js";
 import { ForestPasses, yesTo, type PassCall } from "./forestPasses.js";
@@ -728,5 +728,54 @@ describe.skipIf(!python)("who keeps the forest", () => {
     const answers = { root, name: "solum", main: false, conversations: "all", earlier: false, keeper: "other" } as const;
     await agent.apply(answers, (await agent.preview(answers)).digest);
     await expect(agent.previewKeeper()).rejects.toThrow("Only your main agent can keep the forest");
+  });
+
+  it("counts the answer Another agent when no agent is written down as its keeper", async () => {
+    const agent = new ForestAgent(db);
+    const answers = { root, name: "solum", main: true, conversations: "all", earlier: false, keeper: "other" } as const;
+    await agent.apply(answers, (await agent.preview(answers)).digest);
+    // Nobody wrote itself down there, yet the user said that another agent keeps it.
+    expect([agent.keeperState(), passes.keeper()]).toEqual([{ self: false, other: true }, { self: false, other: true }]);
+    await expect(go()).rejects.toThrow("Another agent keeps this forest now, so Solum does not. Only one agent may do that.");
+    const preview = await agent.previewKeeper();
+    expect(preview.from).toEqual({ id: ANOTHER_KEEPER });
+    expect(preview.recent).toBeUndefined();
+    await expect(agent.keep(preview.digest)).rejects.toThrow("Another agent keeps this forest. Taking that over needs a yes of its own.");
+    await expect(agent.keep(preview.digest, "solum")).rejects.toThrow("Another agent keeps this forest. Taking that over needs a yes of its own.");
+    const next = await agent.keep(preview.digest, ANOTHER_KEEPER);
+    expect([next.keeper, agent.keeperState(), passes.keeper()]).toEqual(["this", { name: "Solum", self: true }, { name: "Solum", self: true }]);
+  });
+
+  it("names the record of yesterday from somebody else before it takes over, whatever was answered", async () => {
+    const agent = new ForestAgent(db);
+    const day = (offset: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short" }).format(new Date(Date.now() + offset * 86_400_000));
+    const yesterday = day(-1);
+    page(`05 daily/${yesterday}.md`, `<!-- block: fern ${yesterday}T09:15 -->\n\n## 09:15 fern\n\nKept the kiln.\n`);
+    const answers = { root, name: "solum", main: true, conversations: "all", earlier: false, keeper: "nobody" } as const;
+    await agent.apply(answers, (await agent.preview(answers)).digest);
+    expect(agent.keeperState()).toBeUndefined();
+    const preview = await agent.previewKeeper();
+    expect(preview.recent).toEqual({ day: yesterday, by: "fern", when: "yesterday" });
+    expect(preview.from).toEqual({ id: ANOTHER_KEEPER });
+    await expect(agent.keep(preview.digest)).rejects.toThrow("Another agent keeps this forest. Taking that over needs a yes of its own.");
+    // A record of a later night comes in before Solum takes it over, so what was shown is no longer what it would do.
+    const today = day(0);
+    page(`05 daily/${today}.md`, `- ${today} 10:00 — noted by fern\n`);
+    await expect(agent.keep(preview.digest, ANOTHER_KEEPER)).rejects.toThrow("Stale preview");
+    const next = await agent.keep((await agent.previewKeeper()).digest, ANOTHER_KEEPER);
+    expect(next.keeper).toBe("this");
+  });
+
+  it("does not take Solum's own record, an old one or a page without an author as somebody else keeping it", async () => {
+    const agent = new ForestAgent(db);
+    const day = (offset: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short" }).format(new Date(Date.now() + offset * 86_400_000));
+    page(`05 daily/${day(-1)}.md`, `<!-- block: solum ${day(-1)}T09:15 -->\n\nOwn record.\n`);
+    page(`05 daily/${day(0)}.md`, "Somebody wrote this without a name.\n");
+    page(`05 daily/${day(-9)}.md`, `<!-- block: fern ${day(-9)}T09:15 -->\n\nOld one.\n`);
+    const answers = { root, name: "solum", main: true, conversations: "all", earlier: false, keeper: "nobody" } as const;
+    await agent.apply(answers, (await agent.preview(answers)).digest);
+    const preview = await agent.previewKeeper();
+    expect([preview.recent, preview.from]).toEqual([undefined, undefined]);
+    expect((await agent.keep(preview.digest)).keeper).toBe("this");
   });
 });

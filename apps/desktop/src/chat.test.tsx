@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type OneDbRecord, type Rated, type SavedEvalCase } from './api'
 import { NO_AI_TEXTS } from '../../../packages/core/src/models/noAi'
@@ -8,6 +8,7 @@ import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
 import { changeProse } from '../../../packages/core/src/markdown'
 import { homeConversationFixture, homeTurnFixture, homeSnapshot, mockHome, type HomeSnapshot } from './homeTestFixture'
+import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); try { window.localStorage.clear() } catch { /* No storage in this page. */ } })
 const show = (text:string) => render(<Markdown text={text}/>).container.querySelector('.markdown')!
@@ -464,5 +465,33 @@ describe('Canonical Home conversation',()=>{
     render(<HomeView {...props} selectModel={vi.fn()}/>);await screen.findByText('Legacy waiting');expect(screen.getByText('Legacy held')).toBeTruthy()
     expect(sendButton().disabled).toBe(true);fireEvent.click(sendButton());expect(daemon.ask).not.toHaveBeenCalled()
     expect(back).not.toHaveBeenCalled();expect(hold).not.toHaveBeenCalled()
+  })
+
+  it('gives a message on a right click Copy, Reply and Make a task of it, and sends nothing by itself',async()=>{
+    const stop=installContextMenu({development:false,onRefresh:vi.fn()})
+    try{
+      const writeText=vi.fn(async()=>undefined)
+      Object.defineProperty(navigator,'clipboard',{value:{writeText},configurable:true})
+      const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('Question to me',{reply:'The answer text'})]})
+      const create=vi.spyOn(api,'create').mockResolvedValue({record:{id:'t1'}} as never)
+      render(<><ContextMenuLayer/><HomeView {...props} selectModel={vi.fn()}/></>)
+      await screen.findByText('The answer text')
+      const question=screen.getByText('Question to me').closest('.message-user')!
+      fireEvent(question,createEvent.contextMenu(question))
+      expect(screen.getAllByRole('menuitem').map(item=>item.textContent)).toEqual(['Copy','Reply','Make a task of it'])
+      // Reply quotes the message in the field, and sends nothing.
+      fireEvent.click(screen.getByRole('menuitem',{name:'Reply'}))
+      await waitFor(()=>expect(box().value).toBe('> Question to me\n\n'))
+      expect(document.activeElement).toBe(box());expect(daemon.ask).not.toHaveBeenCalled()
+      // The answer has the same menu, and a task is made of what it says.
+      const answer=screen.getByText('The answer text').closest('.message-assistant')!
+      fireEvent(answer,createEvent.contextMenu(answer))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Copy'}))
+      expect(writeText).toHaveBeenCalledWith('The answer text')
+      fireEvent(answer,createEvent.contextMenu(answer))
+      fireEvent.click(screen.getByRole('menuitem',{name:'Make a task of it'}))
+      await waitFor(()=>expect(create).toHaveBeenCalledWith({type:'task',title:'The answer text',body:'',status:'inbox',tags:[],provenance:'user_direct'}))
+      expect(daemon.ask).not.toHaveBeenCalled()
+    }finally{stop()}
   })
 })

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SHARE_ENV, Worker } from "node:worker_threads";
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordTrash } from "../db/recordTrash.js";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { WELCOME_NOTE } from "../memory/memoryForest.js";
 import { searchFor } from "../models/likeHome.testProgram.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { setSafeMode } from "../recovery/recovery.js";
@@ -207,6 +208,12 @@ describe("runJobNow", () => {
   });
 
   describe("highlights of the nights", () => {
+    // A new memory seeds today's daily page from the real clock; a fixture below may be for today, so take that page out
+    // first and let the fixtures be the only notes of their days.
+    beforeEach(() => {
+      const daily = join(hub.active.rootDir, "05-daily");
+      for (const name of readdirSync(daily)) if (readFileSync(join(daily, name), "utf8") === WELCOME_NOTE) rmSync(join(daily, name));
+    });
     const night = async (day: number) => {
       vi.useFakeTimers({ now: Date.UTC(2027, 0, day, 2), toFake: ["Date"] });
       try { return await engine.runJobNow("nightly_maintenance", hub); } finally { vi.useRealTimers(); }
