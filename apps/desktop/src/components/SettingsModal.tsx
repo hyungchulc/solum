@@ -60,7 +60,10 @@ import { RecoveryPanel } from './RecoveryPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { createLoginItemController, nativeLoginItem, type LoginItemResult } from '../loginItem'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
-import { DevicePermissions } from './DevicePermissions'
+import { DevicePermissions, DevicePermissionLink, PermissionSummary } from './DevicePermissions'
+import { appleConnectionClient } from '../appleConnections'
+import { readNativePermissions } from '../devicePermissions'
+import { permissionEvent, reopenForPermissions } from '../macPermissions'
 import { useComputer } from '../computer'
 import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
@@ -184,12 +187,21 @@ function NativeNoticeSetting() {
   return <Row label={label} id="native-notices" hint={t('Off by default. Only a generic message is shown, while Solum is open. Your operating system may block delivery.')}>
     <button id="native-notices" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={enabled} disabled={busy} onClick={async()=>{
       setBusy(true);setError(undefined)
+      if(!enabled&&appleConnectionClient.here()){
+        const {notifications}=await readNativePermissions()
+        if(notifications!=='granted'&&notifications!=='limited'){
+          setBusy(false)
+          window.dispatchEvent(new Event(permissionEvent))
+          return
+        }
+      }
       const result=await nativeNotices.setEnabled(!enabled)
       setEnabled(nativeNotices.enabled())
       if(result==='denied') setError('Notification permission was not granted. Check system settings.')
       if(result==='unavailable') setError('System notifications could not be enabled or saved. They are off for this session.')
       setBusy(false)
     }}><span/></button>
+    {appleConnectionClient.here()&&<DevicePermissionLink/>}
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
@@ -263,6 +275,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
   const can = useComputer(), hears = can.system === 'mac' || voiceSpeech.supported()
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [permissions,setPermissions] = useState(initialPlace==='device-permissions')
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -353,7 +366,16 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
     // From the menu of the app, while another tab is open here.
     const toUpdates=()=>goTo('general','check-for-updates')
     window.addEventListener('solum:check-updates',toUpdates)
-    return ()=>window.removeEventListener('solum:check-updates',toUpdates)
+    const toPermissions=()=>navigate(()=>{
+      const find=()=>document.getElementById('device-permissions')
+      if(tab==='privacy'&&permissions){find()?.focus();return}
+      focusOn(find)
+      setPermissions(true)
+      setTab('privacy')
+      setReset(undefined)
+    })
+    window.addEventListener(permissionEvent,toPermissions)
+    return ()=>{window.removeEventListener('solum:check-updates',toUpdates);window.removeEventListener(permissionEvent,toPermissions)}
   })
   const languageNames = new Intl.DisplayNames([locale], { type: 'language' })
   const { voices } = useSyncExternalStore(speaker.watch, speaker.get), voiceNow = settings.general.voiceAnswerVoice
@@ -641,6 +663,16 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions,...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
+        {appleConnectionClient.here() ? <div id="device-permissions" tabIndex={-1}>
+          <Group title={t('What Solum may use on this Mac')}>
+            {permissions ? <>
+              <DevicePermissions disabled={busy} reopen={<button type="button" className="btn" onClick={()=>navigate(()=>{
+                void reopenForPermissions(data.workspaceKey).catch(()=>setError(t('Desktop action could not be completed.')))
+              })}>{t('Open again')}</button>}/>
+              <button type="button" className="btn" onClick={()=>setPermissions(false)}>{t('Done')}</button>
+            </> : <PermissionSummary/>}
+          </Group>
+        </div> : <Group title={t('Permissions of this computer')}><DevicePermissions/></Group>}
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
         <Group title={t('Home chat privacy')}>
           {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or external tools. Private turns and drafts stay private even after switching this off. Waiting messages are held.')}
@@ -683,7 +715,6 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures.')}
           {can.capture&&field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It works where an app tells the system that it is a password field, as most apps and browsers do. Some tell it all the time, such as Terminal with Secure Keyboard Entry, and are then never captured.')}
         </Group>
-        <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} id={`settings-privacy-${key}`} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>

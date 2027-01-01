@@ -35,6 +35,8 @@ mod mac_language;
 mod media_permissions;
 #[cfg(target_os = "macos")]
 mod speech_permission;
+#[cfg(target_os = "macos")]
+mod device_permissions;
 #[cfg(desktop)]
 mod native_captions;
 #[cfg(desktop)]
@@ -274,11 +276,23 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             speech_permission::request_speech_recognition,
             #[cfg(target_os = "macos")]
+            device_permissions::device_permission_status,
+            #[cfg(target_os = "macos")]
+            device_permissions::device_permission_action,
+            #[cfg(target_os = "macos")]
+            device_permissions::request_mail_automation,
+            #[cfg(target_os = "macos")]
+            device_permissions::request_notes_automation,
+            #[cfg(target_os = "macos")]
+            device_permissions::reopen_for_permissions,
+            #[cfg(target_os = "macos")]
             media_permissions::microphone_permission,
             #[cfg(target_os = "macos")]
             media_permissions::request_microphone_permission,
             #[cfg(target_os = "macos")]
             apple_connections::check_apple_mail_read_permission,
+            #[cfg(target_os = "macos")]
+            apple_connections::check_apple_notes_read_permission,
             #[cfg(target_os = "macos")]
             apple_connections::request_apple_connection_permission,
             #[cfg(target_os = "macos")]

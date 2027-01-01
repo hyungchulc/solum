@@ -3,33 +3,49 @@ import { ArrowRight, ArrowLeft, Check, Cloud, X } from 'lucide-react'
 import { brand, brandOfModel, ProgramMark, type BrandId } from './ProgramBrand'
 import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { useApi } from '../workspace'
+import { appleConnectionClient } from '../appleConnections'
+import { reopenForPermissions } from '../macPermissions'
+import { nativeNotices } from '../nativeNotices'
+import { SetupPermissions, type SetupFeatures } from './SetupPermissions'
 import { useI18n, type MessageKey } from '../i18n'
 import { DEFAULT_SOLUM_SETTINGS, isChoosing } from '../../../../packages/core/src/settings/settings'
 import { startAuto } from '../../../../packages/core/src/settings/presets'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import type { ExclusionRules } from '../../../../packages/core/src/types'
-import type { OnboardingConnections } from '../api'
+import type { MemoryFolderLook, OnboardingConnections } from '../api'
 import { ExclusionEditor } from './SecurityView'
 import { usesManagedDaemon } from '../daemonConnection'
-import { Disclosure, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
+import { Disclosure, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 import { ConnectAi } from './ConnectAi'
 import { SetupKey } from './ModelKeys'
 import { providerOfChoice } from './HomeModelControls'
-import { useSetupMemory } from './SetupMemory'
+import { MemoryAbout } from './MemoryAbout'
+import { AddPlugin } from './MemoryManagement'
+import { MemoryServices, type RegisterMemory } from './MemoryServices'
 import { everyModel, hasModelSelection, isLanguageModel } from '../modelChoice'
 import { onDeviceDefault, setupModelAvailable, setupRouteModels } from '../onboardingModels'
+import { isImeEvent } from '../commandPalette'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
-import { isImeEvent } from '../commandPalette'
 
-const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
+const basicSteps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
 /** A press that comes right after the last step appears is the second half of the press that brought it there (issue 935), not a wish to finish. */
 const FOOTER_SETTLE_MS = 350
 
+const FOLDERS = {
+  'agent-forest': 'This is an Agent Memory Forest with {count} pages. Solum only reads it.', 'memory-forest': 'This is a Memory Forest of Solum with {count} pages.', 'llm-wiki': 'This is an LLM Wiki with {count} pages.',
+  empty: 'This folder is empty. Solum begins the memory that you picked above in it.', other: 'This folder holds other things and {count} Markdown files, so it cannot be connected as it is. “A folder of Markdown notes” further down can use it where it is.',
+} as const satisfies Record<MemoryFolderLook['is'],MessageKey>
+
 const sameRules = (left: ExclusionRules, right: ExclusionRules) => JSON.stringify(left) === JSON.stringify(right)
+
+const memoryIdentity = (data: ViewProps['data'], kind: ViewProps['data']['activeMemorySystem']) => {
+  const status = data.memoryStatuses.find(item=>item.kind===kind)
+  return status ? [status.kind,status.instance,status.rootDir,status.unavailableDir,status.pluginDir] : undefined
+}
 
 const modelPreference = (settings: ViewProps['data']['settings']) =>
   JSON.stringify([settings.models.routingMode,settings.models.defaultProvider])
@@ -90,17 +106,21 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
 }) {
   const api = useApi()
   const {t,locale} = useI18n()
-  const [step,setStep] = useState(startAt==='memory'?steps.length-1:0)
+  const steps: readonly MessageKey[] = appleConnectionClient.here() ? [...basicSteps,'What Solum may use on this Mac'] : basicSteps
+  const [features,setFeatures] = useState<SetupFeatures>({})
+  const permissionExit = useRef<'later'|'restart'|undefined>(undefined)
+  const [step,setStep] = useState(startAt==='memory'?1:0)
   /** False for a moment after the last page appears, so that a double press on Next cannot finish Setup (issue 935). */
   const [settled,setSettled] = useState(startAt!=='memory')
   useEffect(()=>{
-    if(step!==steps.length-1||settled)return
+    if(settled)return
     const timer=setTimeout(()=>setSettled(true),FOOTER_SETTLE_MS)
     return ()=>clearTimeout(timer)
   },[step,settled])
   const [initialIdentity] = useState(()=>assistantIdentity(data.settings.general))
   const [identity,setIdentity] = useState(initialIdentity)
   const identityName = normalizeAssistantName(identity.assistantName)
+  const [kind,setKind] = useState(data.activeMemorySystem)
   const startMode = isChoosing(defaultModel) ? defaultModel : 'manual'
   const startChosen = isChoosing(defaultModel) ? data.settings.models.defaultProvider : defaultModel
   const suggestLocal = suggest && startMode === 'manual' && !hasModelSelection(startChosen)
@@ -117,15 +137,16 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   /** A pick of a model whose terms say that what is sent to it may learn, waiting for its answer. */
   const [asking,setAsking] = useState<ViewProps['data']['models'][number]>()
   const [askError,setAskError] = useState('')
+  const [folder,setFolder] = useState('')
   const [histories,setHistories] = useState(false)
+  const [looked,setLooked] = useState<MemoryFolderLook>(), folderNow = useRef('')
   const [found,setFound] = useState<OnboardingConnections>()
   const [detecting,setDetecting] = useState(false)
   const [detectError,setDetectError] = useState('')
-  const {run,busy,error,clear} = useAction(refresh)
-  const memory = useSetupMemory(data,!!busy)
+  const {run,busy,error,clear} = useAction(refresh), folderLook = useAction()
   const formId=useId(), scroll=useRef<HTMLDivElement>(null), heading=useRef<HTMLHeadingElement>(null)
   useEffect(()=>{if(scroll.current)scroll.current.scrollTop=0;heading.current?.focus({preventScroll:true})},[step])
-  const opened = useRef({ workspace: data.workspaceKey, chosen: startChosen, route: startMode, priority: data.settings.models.providerPriority, savedModel: modelPreference(data.settings), rules: data.exclusionRules })
+  const opened = useRef({ memoryIdentities: new Map(data.memoryStatuses.map(item=>[item.kind,memoryIdentity(data,item.kind)])), workspace: data.workspaceKey, chosen: startChosen, route: startMode, priority: data.settings.models.providerPriority, savedModel: modelPreference(data.settings), memory: data.activeMemorySystem, rules: data.exclusionRules })
   const alive = useRef(true)
   const completionSaved=useRef(false)
   const pending = useRef<AbortController | undefined>(undefined)
@@ -160,14 +181,23 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   }, [])
 
   const finish = async (rules: ExclusionRules) => {
+    const exit=permissionExit.current
+    permissionExit.current=undefined
+    const enable=step===2&&exit!=='later'?features:{}
     if (identityName===undefined) return false
     let verified:ViewProps['data']|undefined
     const verify=async()=>{
       verified=await api.bootstrap()
       if(!alive.current||verified.workspaceKey!==opened.current.workspace||!verified.settings.general.onboardingCompleted)throw new Error(t('Setup completion could not be verified. Try again.'))
     }
+    const finishFeatures=async()=>{
+      if(enable.notifications&&!nativeNotices.enabled()&&await nativeNotices.setEnabled(true)!=='enabled')
+        throw new Error(t('System notifications could not be enabled or saved. They are off for this session.'))
+      if(enable.screen)await api.changeCapture({on:true})
+      if(exit==='restart')await reopenForPermissions(data.workspaceKey)
+    }
     const ok = await run('finish', async () => {
-      if(firstRun&&completionSaved.current){await verify();return}
+      if(firstRun&&completionSaved.current){await verify();await finishFeatures();return}
       // Finish uses one fresh inventory, also when it was pressed before the sign-in check finished.
       await checked.current
       const fresh = await api.bootstrap()
@@ -181,12 +211,19 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       const rulesEdited = !sameRules(rules, opened.current.rules)
       const modelEdited = chosen !== opened.current.chosen
       const routeEdited = chosenRoute !== opened.current.route
+      const memoryEdited = kind !== opened.current.memory
+      const folderEdited = folder.trim() !== ''
       if (rulesEdited && !sameRules(fresh.exclusionRules, opened.current.rules)) throw new Error('Exclusions changed while Setup was open. Setup was not saved.')
       if ((modelEdited || routeEdited) && modelPreference(fresh.settings) !== opened.current.savedModel) throw new Error('The default model changed while Setup was open. Setup was not saved.')
       if (modelEdited && !everyModel(fresh).some(item=>item.id===chosen&&isLanguageModel(item,fresh.settings.memory?.embeddingModel)&&setupModelAvailable(item,known.current))) throw new Error(t('The selected model is no longer available. Choose another.'))
       if (beginRouting && JSON.stringify(fresh.settings.models.providerPriority)!==JSON.stringify(opened.current.priority)) throw new Error('The default model changed while Setup was open. Setup was not saved.')
       if (beginRouting && (afterCheck.length < 2 || afterCheck.some(id=>!routeModels.some(item=>item.id===id)))) throw new Error(t('The selected model is no longer available. Choose another.'))
-      await memory.save(fresh)
+      if ((memoryEdited || folderEdited) && (fresh.activeMemorySystem !== opened.current.memory
+        || JSON.stringify(memoryIdentity(fresh,opened.current.memory)) !== JSON.stringify(opened.current.memoryIdentities.get(opened.current.memory))
+        || JSON.stringify(memoryIdentity(fresh,kind)) !== JSON.stringify(opened.current.memoryIdentities.get(kind))))
+        throw new Error('The memory system changed while Setup was open. Setup was not saved.')
+      if (folder.trim()) await api.connect(kind, folder.trim())
+      else if (memoryEdited) await api.switchMemory(kind)
       if (rulesEdited) await api.saveRules(rules)
       const answered = !modelEdited && !routeEdited ? undefined : {
         routingMode: chosenRoute,
@@ -195,7 +232,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         ...(beginRouting && { providerPriority: afterCheck }),
       }
       const saved=await api.updateSettings({
-        general: { onboardingCompleted: true, memoryChoiceOffered: true, ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
+        general: { onboardingCompleted: true, memoryChoiceOffered: true, ...(enable.accessibility?{quickWrite:true}:{}), ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
         ...(answered ? { models: answered } : {}),
       })
       if(firstRun){
@@ -203,11 +240,26 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         completionSaved.current=true
         await verify()
       }
+      await finishFeatures()
     })
     if(ok&&alive.current){if(firstRun&&verified)complete?.(verified,histories);else if(!firstRun)close()}
     return ok
   }
 
+  const chosen=data.memoryStatuses.find(status=>status.kind===kind)
+  const registerMemory:RegisterMemory=job=>run('plugin',async()=>{
+    const {kind:added}=await job(),fresh=await api.bootstrap()
+    if(!alive.current||fresh.workspaceKey!==opened.current.workspace)return
+    opened.current.memoryIdentities.set(added,memoryIdentity(fresh,added))
+    setKind(added);setFolder('');setLooked(undefined)
+  })
+  const lookAtFolder=()=>folderLook.run('look',async()=>{
+    const path=folder.trim(),found=await api.lookAtMemoryFolder(path)
+    if(!alive.current||folderNow.current!==path)return
+    setLooked(found)
+    // The folder says what it is. An empty one can become the kind that is picked.
+    if(found.kind&&(found.is!=='empty'||kind.startsWith('custom:')))setKind(found.kind)
+  })
   const cards = modelCards(data.models, found, embeddingModel)
   const localIds = new Set(data.models.filter(item=>item.kind==='local').map(item=>item.id))
   const ollama=cards.filter(card=>card.id.startsWith('ollama/')&&localIds.has(card.id))
@@ -270,7 +322,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     }}/>}
     {step===0 && <div className="space-y-4" onKeyDown={event=>{
       // Enter in a field of this page goes on to the next one, as it would in a form, and saves nothing (issue 935).
-      if(event.key!=='Enter'||event.defaultPrevented||isImeEvent(event)||event.repeat||busy||keyWaits)return
+      if(event.key!=='Enter'||event.defaultPrevented||isImeEvent(event)||event.repeat||!settled||busy||keyWaits)return
       if(!(event.target as HTMLElement).matches('input[type=radio],input[type=checkbox]'))return
       event.preventDefault();setSettled(false);setStep(step+1)
     }}>
@@ -280,6 +332,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       {detectError&&<p role="alert">{detectError}</p>}
       {found?.signInChecked&&!detecting&&!cards.some(card=>card.available)&&<p role="status">{t('No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.')}</p>}
       <fieldset className="setup-models"><legend>{t('Default model')}</legend>
+        <p className="muted">{t('Choose a default language model. Solum Local is an offline fallback, not a language model.')}</p>
         <section className="setup-group" aria-label={t('Your AI programs')}>
           <h3 className="setup-group-heading">{t('Your AI programs')}</h3>
           {!!herePrograms.length&&<div className="setup-provider-grid">{herePrograms.map(({brand:brandId,card})=>tile(card,brandId?brand(brandId).name:card.name,brandId))}</div>}
@@ -329,22 +382,55 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         {usesManagedDaemon()?<p className="muted">{t('The app always keeps its workspace in this folder. For a copy on another disk, choose a folder for backups in Settings, Advanced.')}</p>
           :<Disclosure title={t('Workspace configuration')}><p className="muted">{t('To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.')}</p></Disclosure>}
       </div>
-      {memory.picker}
+      <fieldset className="space-y-2">
+        <legend className="mb-2">{t('Memory system')}</legend>
+        {data.memoryStatuses.map(({kind:id,name})=><label key={id} className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer memory-choice">
+          <input type="radio" name="memory" className="accent-accent" checked={kind===id} onChange={()=>setKind(id)}/>
+          <span>{name??memoryNames[id]}<span className="block muted">{t(id==='memory-forest'?'Organize notes automatically by memory layer.':id==='llm-wiki'?'Keep a wiki of linked Markdown pages.':'A memory plugin that you added.')}</span></span>
+        </label>)}
+      </fieldset>
+      <p className="muted">{looked?.is==='agent-forest'||chosen?.readOnly ? t('Solum only reads this folder and leaves it as it is. The night work there is done elsewhere.') : t('Solum’s nightly run does its night work on this memory.')}</p>
+      {/* A connected folder can be another kind of memory than the one of that name in the workspace. */}
+      {folder.trim()?!looked&&<p className="muted">{t('Look at the folder to see what this memory can do there.')}</p>
+        :<MemoryAbout about={chosen?.about} label={t('What {name} can do',{name:chosen?.name??memoryNames[kind]})}/>}
+      <p className="muted">{t('Only one memory is in use at a time. The others stay as they are, with what waits there for your yes, and you can switch back.')}</p>
+      <div className="flex items-end gap-2">
+        <label className="flex-1">{t('Connect an existing memory folder (optional)')}
+          <input className="field" value={folder} disabled={!!busy} onChange={e=>{folderNow.current=e.target.value.trim();setFolder(e.target.value);setLooked(undefined);folderLook.clear()}} placeholder={t('Absolute folder path')}/>
+        </label>
+        <button type="button" className="btn" disabled={!!busy||!!folderLook.busy||!folder.trim()||!!looked} onClick={()=>void lookAtFolder()}>{t(folderLook.busy?'Looking…':'Look at this folder')}</button>
+      </div>
+      {folderLook.error&&<p role="alert">{folderLook.error}</p>}
+      {looked&&<div role="group" aria-label={t('What is in this folder')} className="card space-y-2">
+        <p>{t(FOLDERS[looked.is],{count:looked.more?`${looked.pages}+`:looked.pages})}</p>
+        {!!looked.adds.length&&<p className="muted">{t('Connecting it adds what is missing, and changes no page: {names}',{names:looked.adds.join(', ')})}</p>}
+        {looked.kind&&<MemoryAbout about={looked.about} label={t('What is in this folder')}/>}
+      </div>}
+      <MemoryServices memoryStatuses={data.memoryStatuses} busy={!!busy} register={registerMemory}/>
+      <Disclosure title={t('Use a folder of Markdown notes, or a memory plugin such as Mem0')}>
+        <div className="space-y-3">
+        <AddPlugin busy={!!busy} add={(dirPath,digest)=>registerMemory(()=>api.addMemoryPlugin(dirPath,undefined,digest))}/>
+        </div>
+      </Disclosure>
       {firstRun&&<label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-accent" checked={histories} disabled={!!busy} onChange={e=>setHistories(e.target.checked)}/>
         <span>{t('Then show me how earlier conversations can come into the memory')}<span className="block muted">{t('Those with Claude Code and Codex on this computer. Nothing is read before you choose it there, and you find it later in Settings, Memory.')}</span></span></label>}
       <Disclosure title={t('What Solum filters')}>
-        <p className="muted">{t('Review what Solum filters before saving content to {memory}.',{memory:memory.name})}</p>
+        <p className="muted">{t('Review what Solum filters before saving content to {memory}.',{memory:data.memoryStatuses.find(status=>status.kind===kind)?.name??memoryNames[kind]})}</p>
         <ExclusionEditor rules={opened.current.rules} busy={!!busy} formId={formId} save={rules=>{ void finish(rules) }} children={null}/>
       </Disclosure>
     </div>
+    {step===2&&<SetupPermissions data={data} formId={formId} busy={!!busy} invalid={!settled||identityName===undefined||!!busy||installing||looked?.is==='other'}
+      features={features} change={setFeatures} restart={()=>{permissionExit.current='restart'}}/>}
     </div>
     <footer className="setup-footer">
       {error&&<p role="alert" className="setup-save-error">{error}</p>}
-      <div className="setup-footer-actions">
-        <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
+      <div className="setup-footer-actions flex-wrap">
+        {step===2&&<button key="later" type="submit" form={formId} className="btn" disabled={!settled||identityName===undefined||!!busy||installing||looked?.is==='other'}
+          onClick={()=>{permissionExit.current='later'}}>{t('Later')}</button>}
+        <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setSettled(false);setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
         {step<steps.length-1
-          ?<button key="next" type="button" className="btn primary" disabled={!!busy||!!keyWaits} onClick={()=>{setSettled(false);setStep(step+1)}}>{t('Next')}<ArrowRight/></button>
-          :<button key="finish" type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||!settled||!memory.valid||memory.busy} onClick={event=>{if(event.detail>1||!settled)event.preventDefault()}}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
+          ?<button key={step+" next"} type="button" className="btn primary" disabled={!settled||!!busy||!!keyWaits} onClick={()=>{setSettled(false);setStep(step+1)}}>{t('Next')}<ArrowRight/></button>
+          :<button key="finish" type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||!settled||looked?.is==='other'} onClick={event=>{if(event.detail>1||!settled)event.preventDefault()}}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
       </div>
     </footer>
   </SetupFrame>

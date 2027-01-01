@@ -322,3 +322,42 @@ describe('a note is never cut with an ellipsis', () => {
     }
   })
 })
+
+describe('Mac setup permission step', () => {
+  it.each(['Later', 'Finish setup', 'Finish setup and open again'])('keeps Setup unsaved until %s and requires no grant', async exit => {
+    const { appleConnectionClient } = await import('./appleConnections')
+    const permissions = await import('./macPermissions')
+    vi.spyOn(appleConnectionClient, 'here').mockReturnValue(true)
+    vi.spyOn(permissions, 'readMacPermissions').mockResolvedValue([
+      { id: 'screen', name: 'Screen & System Audio Recording', purpose: 'Record the screen', state: 'missing' },
+    ])
+    const ask = vi.spyOn(permissions, 'askPermission').mockResolvedValue(undefined)
+    const reopen = vi.spyOn(permissions, 'reopenForPermissions').mockResolvedValue(undefined)
+    vi.spyOn(api, 'capturePermission').mockResolvedValue({ state: 'off', supported: true, permission: 'missing' })
+    const change = vi.spyOn(api, 'changeCapture').mockRejectedValue(Error('unexpected recording'))
+    const { complete, updateSettings } = open({})
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', false))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByRole('heading', { name: 'What Solum may use on this Mac' })).toBeTruthy()
+    expect(updateSettings).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+    if (exit === 'Finish setup and open again') {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Allow' })) })
+      expect(ask).toHaveBeenCalledOnce()
+    }
+    await waitFor(() => expect(screen.getByRole('button', { name: exit })).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('button', { name: exit }))
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(updateSettings).toHaveBeenCalledOnce()
+    expect(change).not.toHaveBeenCalled()
+    if (exit === 'Finish setup and open again') {
+      expect(reopen).toHaveBeenCalledExactlyOnceWith('key')
+      expect(updateSettings.mock.invocationCallOrder[0]).toBeLessThan(reopen.mock.invocationCallOrder[0])
+    } else {
+      expect(ask).not.toHaveBeenCalled()
+      expect(reopen).not.toHaveBeenCalled()
+    }
+  })
+})
