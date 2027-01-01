@@ -239,7 +239,8 @@ async function quotaOf(id: string, signal: AbortSignal): Promise<QuotaStatus | u
     // It named its account with these numbers. When that is another one than before, they are of the one that is there now.
     const at = new Date(), since = accountChangedAt(id), began = asked.toISOString();
     let whole = answer.data !== undefined;
-    const readings = whole ? PARSERS[answer.grokBuild ? "grok" : program](answer.data, at, () => { whole = false; }).map((row) => ({ ...row, model: id })) : [];
+    const parse = answer.grokPlan ? cursorQuota : PARSERS[answer.grokBuild ? "grok" : program];
+    const readings = whole ? parse(answer.data, at, () => { whole = false; }).map((row) => ({ ...row, model: id })) : [];
     return { model: id, ...(name !== undefined && { name }), at: at.toISOString(), asked: since > began ? since : began, signedIn: answer.signedOut ? false : apart ? readings.length ? true : null : problem ? null : signedIn,
       // Without a number of its own, what Claude has reported with its answers is still the best that is known.
       supported: program !== "claude" || readings.length > 0, readings, ...(since && { since }),
