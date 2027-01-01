@@ -71,7 +71,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     : pictureChoice==='text_only' ? 'The model gets only the text of the whole screen and where the marked part is. The picture of the marked part is not sent.'
     : pictureChoice==='local_only' ? 'The model gets the text of the whole screen and where the marked part is. Only a model on this computer that can see pictures gets the picture of the marked part; a model outside this computer gets nothing of it.'
     : pictureChoice==='never' ? 'The model gets the text of the whole screen and where the marked part is. No model gets the picture of the marked part.'
-    : 'The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures gets the picture of the marked part; a model outside this computer asks you first.'
+    : "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures gets the picture of the marked part. A model outside this computer, such as an official API model whose company’s model list says it takes images, asks you first."
   const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
   // The same help as on Home. solumd leaves the web out when that is off in the settings.
   const mine=useMyTools('chat',true,true)
