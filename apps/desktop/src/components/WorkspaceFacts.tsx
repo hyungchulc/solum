@@ -1,6 +1,8 @@
 import { endpoint, type Bootstrap } from '../api'
 import { usesManagedDaemon } from '../daemonConnection'
 import { useI18n, type MessageKey } from '../i18n'
+import { everyModel, hasModelSelection } from '../modelChoice'
+import { modelLabel } from './ModelPicker'
 import { Disclosure, Mark, memoryNames, MetricWidget } from './ui'
 
 /** What can happen to a workspace on this disk, and what to do. solumd says it in English for its log. */
@@ -22,7 +24,7 @@ export function WorkspaceFacts({data,modelId}:{data:Bootstrap;modelId:string}) {
     <MetricWidget label={t('Records')} value={data.records.filter(({type})=>type!=='capture').length}/>
     <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
     <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
-    <div className="inspector-property"><span>{t('Model')}</span><strong>{(data.homeModels??data.models).find(model=>model.id===modelId)?.name??modelId}</strong></div>
+    <div className="inspector-property"><span>{t('Model')}</span><strong>{hasModelSelection(modelId)?modelLabel(modelId,everyModel(data),t):t('No model')}</strong></div>
     <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{usesManagedDaemon()?t('Authenticated native connection'):endpoint}</p></Disclosure>
   </>
 }
