@@ -85,7 +85,8 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 - Ranked search over records. A Korean word is found with any particle or none (회의, 회의는, 회의에서), also one of one syllable (집을 finds 집 and 집에서, here and in the memory search). What stands behind a number, such as 시, 원 or 개, is not taken for such a word. After a large import it answers at once from what is indexed by then, and says how many new records are still missing.
 - **All results in one place.** In the command palette, **Show all results** (⌘↵, or Ctrl+Enter) opens everything that your words are in: records with filters, and pages of the active memory with the reasons why each was found. **Search records and memory** opens the same page with your recent searches, which show again what they found then without a new search, and with your bookmarks. **Back** leads to where you were. Nothing of it asks a model, and in incognito no search is kept.
-- **Find a moment in the timeline.** The timeline looks for words that were on the screen or were said, also in its window over the other apps, and goes to that moment.
+- **Find a moment in the timeline.** Press ⌘F on Mac or Ctrl+F on Windows to open the field over the picture. Type words you saw or heard. Press ↓ to select a match and Enter to jump to it. Esc goes back to where you were. In the main window, matching records follow the moments.
+- **Quick Ask on Mac.** The field opens over your other apps and grows with the results or answer. Type an app name, then press ↓ to select a match and Enter to open it. In both fields, Enter without a selection asks Home. Press ↑ in the empty field to continue in Home. Suggestions stay local and out of search history. The words in the field are still your shared Home draft.
 - Ask a question about your records and get an answer that names its sources.
 - Bookmarks. Bookmarked captures are never removed by cleanup.
 

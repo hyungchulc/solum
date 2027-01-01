@@ -110,17 +110,25 @@ export function RecordingOffer({ settingsLink, stored }: { /** Only the main win
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (last) stored() }, [last])
   if (!status?.supported) return status ? <p>{t('Only the Mac app can record the screen.')}</p> : null
-  if (status.state === 'off') return <>
-    <p>{t(RECORDING)}</p>
-    <button type="button" className="btn primary" disabled={busy} onClick={() => void turn(true)}>{t('Record the screen')}</button>
-    {error && <p role="alert">{error}</p>}
-  </>
+  if (status.state === 'off') return <RecordingSetup busy={busy} start={() => void turn(true)} error={error}/>
   const missing = status.why === 'permission'
   return <>
     {missing && <strong>{t(NEEDS_PERMISSION)}</strong>}
     <p role="status">{t(status.state === 'recording' ? FIRST_CAPTURE : status.state === 'paused' ? 'Capture paused' : missing ? SCREEN_HOW : WHY[status.why!])}</p>
     {status.why === 'scope' && <button type="button" className="btn primary" disabled={busy} onClick={() => void turn(true)}>{t(ALLOW_SCREEN)}</button>}
     {missing && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>{settingsLink && <> <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</>}
+    {error && <p role="alert">{error}</p>}
+  </>
+}
+
+function RecordingSetup({ busy, start, error }: { busy: boolean; start: () => void; error?: string }) {
+  const { t } = useI18n(), [open, setOpen] = useState(false)
+  return <>
+    <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(value => !value)}>{t('Set up screen recording')}</button>
+    {open && <>
+      <p className="recording-disclosure">{t(RECORDING)}</p>
+      <button type="button" className="btn primary" disabled={busy} onClick={start}>{t('Record the screen')}</button>
+    </>}
     {error && <p role="alert">{error}</p>}
   </>
 }
