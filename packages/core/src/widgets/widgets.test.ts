@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb, type CreateRecordInput } from "../db/oneDb.js";
 import type { WidgetPart, WidgetSpec } from "../types.js";
+import { UsageLog } from "../models/usage.js";
+import { localWidgetPlan } from "./local.js";
 import { widgetAdds } from "./adds.js";
 import { changedByHand, checkedWidget, linesOf, readWidget } from "./description.js";
 import { readyWidget } from "./ready.js";
@@ -14,7 +16,39 @@ const spec = (...parts: object[]) => ({ version: 1, title: "Mine", size: "medium
 const bills = spec({ kind: "check_list", query: { types: ["task"], tags: ["bills"], when: { by: "due", in: "this_month" }, sort: "due", limit: 10 } });
 const problems = (value: unknown) => { const read = readWidget(value); return "problems" in read ? read.problems.join("\n") : ""; };
 
+describe("local card commands", () => {
+  it.each([
+    ["이번 주 모델별 사용량 카드 만들어 줘", "this_week", "model"],
+    ["Usage 카드가 보고 싶어", "last_7_days", "total"],
+    ["홈에서 모델별 사용량을 보고 싶어요", "last_7_days", "model"],
+    ["다음을 보여 주는 위젯을 만들어 줘: 오늘 토큰 사용량", "today", "total"],
+    ["I want to see Usage on my dashboard", "last_7_days", "total"],
+    ["Show this week’s usage by model on my dashboard", "this_week", "model"],
+    ["Please make me a card showing daily requests over the last 30 days", "last_30_days", "day"],
+    ["Add a widget for usage by model this month", "this_month", "model"],
+    ["Create a usage card by model for this week", "this_week", "model"],
+    ["I'd like a daily usage card for the past 7 days on my dashboard", "last_7_days", "day"],
+    ["今週のモデル別使用量のカードを作って", "this_week", "model"],
+  ])("understands %s", (message, period, groupBy) => {
+    expect(localWidgetPlan(message)).toMatchObject({ widget: { parts: [{ kind: "usage", period, groupBy }] } });
+  });
+  it.each(["Explain how to make a usage card", "Show my usage", "Usage dashboard is wrong", 'Add a card that says "show usage"', "Create a usage card for last year", "Make a card for today's usage by model and by day", "Don't create a usage card", "모델별 사용량 카드 지워줘", "다른 앱 사용량 카드 만들어줘"])("leaves the ordinary planner in charge of %s", (message) => {
+    expect(localWidgetPlan(message)).toBeUndefined();
+  });
+  it("offers other data and distinguishes a missing source", () => {
+    expect(localWidgetPlan("Show overdue tasks on my dashboard")).toMatchObject({ widget: { parts: [{ kind: "check_list", query: { when: { in: "overdue" } } }] } });
+    expect(localWidgetPlan("날씨 카드 만들어 줘")).toEqual({ refused: "noData" });
+  });
+});
+
 describe("the description of a widget", () => {
+  it("accepts only usage settings and calls out changes of scope", () => {
+    const usage = { kind: "usage", period: "today", groupBy: "total" };
+    for (const bad of [{ period: "forever" }, { groupBy: "message" }, { groupBy: undefined }, { query: { limit: 3 } }, { tokens: 12 }, { code: "run" }])
+      expect(problems(spec({ ...usage, ...bad }))).not.toBe("");
+    expect(widgetAdds(spec(usage), spec({ ...usage, period: "this_week" }))).toEqual(["usage"]);
+    expect(widgetAdds(spec(usage), spec({ ...usage, groupBy: "model" }))).toEqual(["usage"]);
+  });
   it("takes every part, and gives it back as it is", () => {
     const all = spec(
       { kind: "kpi", title: "Late", tone: "destructive", query: { types: ["task"], when: { by: "due", in: "overdue" }, limit: 1 } }, { kind: "record_list", query: { types: ["note"], words: "rent flat", sort: "changed", limit: 5 } },
@@ -90,6 +124,32 @@ describe("in One DB", () => {
   const add = (input: Partial<CreateRecordInput> & { title: string }) => db.createRecord({ type: "task", status: "todo", provenance: "user_direct", ...input });
   const value = (part: object) => widgetValues(db, checkedWidget(spec(part)), now).parts[0]! as WidgetPartValues & Record<string, any>;
   const titles = (query: object, kind: WidgetPart["kind"] = "record_list") => value({ kind, query: { limit: 20, ...query } }).records.map(({ title }: { title: string }) => title);
+
+  it("reads the local calendar and only exposes the requested aggregate, also on a new workspace and after restart", () => {
+    const usage = { kind: "usage", period: "this_week", groupBy: "model" };
+    const schema = () => db.sqlite.prepare("SELECT name FROM sqlite_master WHERE name='model_usage'").get();
+    const before = schema();
+    expect(value(usage)).toMatchObject({ total: { calls: 0 }, rows: [] });
+    expect(schema()).toEqual(before);
+    const log = new UsageLog(db);
+    function record(model: string, day: number, source: "measured" | "estimated" | "unknown", hour = 0) {
+      log.record({ model, at: new Date(2030, 4, day, hour).toISOString(), task: "SECRET", reason: "SECRET", status: source === "unknown" ? "error" : "ok",
+        inputTokens: source === "unknown" ? 0 : 10, cachedInputTokens: source === "unknown" ? 0 : 6, outputTokens: source === "unknown" ? 0 : 7, durationMs: 5, usageSource: source, costUsd: 1 });
+    }
+    record("outside", 12, "measured", 23); record("one", 13, "estimated"); record("one", 15, "measured", 12);
+    record("two", 15, "unknown"); record("future", 15, "measured", 13);
+    const result = value(usage);
+    expect(result.total).toEqual({ calls: 3, failures: 1, tokens: 34, estimatedCalls: 1, unknownCalls: 1 });
+    expect(result.rows).toMatchObject([{ label: "one", calls: 2, tokens: 34, estimatedCalls: 1 }, { label: "two", calls: 1, unknownCalls: 1 }]);
+    expect(JSON.stringify(result)).not.toMatch(/SECRET|outside|future|cost|cached|duration/i);
+    const daily = value({ ...usage, groupBy: "day" });
+    expect(daily.rows).toMatchObject([{ label: "2030-05-13", calls: 1 }, { label: "2030-05-15", calls: 2 }]);
+    expect(value({ ...usage, period: "this_month" }).total.calls).toBe(4);
+    expect(value({ ...usage, period: "today", groupBy: "total" })).toMatchObject({ total: { calls: 2 }, rows: [] });
+    const saved = new MadeWidgets(db).add({ widget: spec(usage) });
+    db.close(); db = new OneDb({ workspaceDir: dir });
+    expect(widgetValues(db, new MadeWidgets(db).get(saved.id)!.widget, now).parts[0]).toEqual(result);
+  });
 
   it("finds by kind, status, priority, tag and words of the title", () => {
     add({ title: "Pay the rent", tags: ["Home"], priority: "high" }); add({ title: "Pay the phone", tags: ["work"], status: "in_progress" }); add({ title: "Old", status: "done" }); add({ title: "Gone", status: "archived" });

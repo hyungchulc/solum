@@ -10,6 +10,8 @@ import type { RecordStatus, RecordType, WidgetButton, WidgetPart, WidgetQuery, W
  */
 export const WIDGET_VERSION = 1;
 export const WIDGET_LIMITS = { parts: 6, buttons: 3, listed: 20, days: 31, title: 60, label: 40, text: 500, question: 300, words: 80, tag: 60, choices: 10, problems: 8, /** Saved ones, so that all of them have a place on the first screen. */ saved: 16 } as const;
+export const USAGE_PERIODS = ["today", "this_week", "this_month", "last_7_days", "last_30_days"] as const satisfies readonly WidgetPart["period"][];
+export const USAGE_GROUPS = ["total", "model", "day"] as const satisfies readonly WidgetPart["groupBy"][];
 export const WIDGET_SIZES = ["small", "medium", "large"] as const satisfies readonly WidgetSpec["size"][];
 export const WIDGET_TONES = ["neutral", "info", "success", "warning", "destructive"] as const satisfies readonly WidgetPart["tone"][];
 /** What is on the screen is not among them: a title of a capture is what a window showed. */
@@ -25,6 +27,7 @@ const IN = ["overdue", "today", "tomorrow", "this_week", "this_month", "next_day
 /** What each kind has beside `kind`, `title` and `tone`, and which of that it cannot do without. */
 const KINDS: Record<WidgetPart["kind"], { needs?: (keyof WidgetPart)[]; may?: (keyof WidgetPart)[] }> = {
   kpi: { needs: ["query"] }, record_list: { needs: ["query"] }, check_list: { needs: ["query"] }, progress: { needs: ["query"] },
+  usage: { needs: ["period", "groupBy"] },
   chart: { needs: ["query"], may: ["style"] }, clock: { may: ["zone"] }, countdown: { may: ["to", "query"] }, text: { needs: ["text"] }, buttons: { needs: ["buttons"] },
 };
 export const WIDGET_KINDS = Object.keys(KINDS) as WidgetPart["kind"][];
@@ -112,6 +115,8 @@ export function readWidget(value: unknown): WidgetReading {
     const title = given.title === undefined ? undefined : line(given.title, `${where}.title`, WIDGET_LIMITS.title), tone = given.tone === undefined ? undefined : oneOf(given.tone, `${where}.tone`, WIDGET_TONES);
     const has = (name: keyof WidgetPart) => given[name] !== undefined && (needs.includes(name) || may.includes(name));
     const read: WidgetPart = { kind, ...(title && { title }), ...(tone && { tone }) };
+    if (has("period")) read.period = oneOf(given.period, `${where}.period`, USAGE_PERIODS);
+    if (has("groupBy")) read.groupBy = oneOf(given.groupBy, `${where}.groupBy`, USAGE_GROUPS);
     if (has("query")) read.query = query(given.query, `${where}.query`, kind);
     if (kind === "chart") read.style = given.style === undefined ? "bar" : oneOf(given.style, `${where}.style`, ["bar", "line"] as const);
     if (has("zone")) read.zone = typeof given.zone === "string" && isZone(given.zone) ? given.zone : wrong(`${where}.zone`, 'this must be the name of a time zone, such as "Asia/Tokyo".');
