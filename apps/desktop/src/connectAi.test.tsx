@@ -50,7 +50,7 @@ describe('Setup without an AI', () => {
     vi.spyOn(api, 'onboarding').mockImplementation(async () => more(false)); vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => more(true))
   }
 
-  it('chooses the first free model of OpenCode that needs no yes, and starts no sign-in for it', async () => {
+  it('offers a free OpenCode model without preselecting it or starting sign-in', async () => {
     const has: Record<string, boolean> = {}; others(has)
     const models = [{ id: 'opencode/one', name: 'One (OpenCode)', kind: 'cli', available: true, note: '', learns: true }, { id: 'opencode/two', name: 'Two (OpenCode)', kind: 'cli', available: true, note: '' }]
     const full = () => ({ ...data(), models: [...data().models, ...(has.opencode ? models : [])] }) as Bootstrap
@@ -75,7 +75,7 @@ describe('Setup without an AI', () => {
     // Cursor's page is the page of Grok Build by now, so the button does not promise Cursor alone.
     expect(screen.getByText(/Its page can lead to Grok Build now/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Get Cursor CLI' }).getAttribute('href')).toBe('https://example.com/cursor')
-    expect((screen.getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
+    expect(signIn).not.toHaveBeenCalled(); expect(screen.queryByRole('radio', { checked: true })).toBeNull()
   })
 
   it('installs one after a press on its name, goes on to the sign-in, and chooses it', async () => {

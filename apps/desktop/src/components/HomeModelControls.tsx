@@ -4,7 +4,7 @@ import type {Bootstrap,Effort} from '../api'
 import {useI18n} from '../i18n'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {EffortPicker} from './ModelPicker'
-import {EFFORT_NAMES,effortsFor,MODE_NAMES} from '../modelChoice'
+import {EFFORT_NAMES,effortsFor,hasModelSelection,isLanguageModel,MODE_NAMES} from '../modelChoice'
 import {OPENCODE_TERMS_VERSION} from '../../../../packages/core/src/models/openCodeTerms'
 import {LearnConsentDialog,needsLearnConsent,type LearnAnswer,type LearnChoice} from './LearnConsent'
 import {errorMessage} from './ui'
@@ -49,7 +49,7 @@ export function providerOfChoice(models:readonly Choice[],id:string):string {
   return models.find(item=>item.id===id)?.provider??id
 }
 export function availabilityOfChoice(models:readonly Choice[],id:string):boolean {
-  return id!=='solum-local'&&models.some(item=>item.id===id&&item.available)
+  return models.some(item=>item.id===id&&item.available&&(isChoosing(id)||isLanguageModel(item)))
 }
 
 /** Both Home surfaces use the exact same draft selection. Menus only project
@@ -71,7 +71,10 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   const id=picked||defaultModel
   const selected=choices.find(c=>c.id===id)
   const provider=providerOfChoice(choices,id)
-  const providers=choices.filter(c=>!variant(c)&&!c.account&&c.id!=='solum-local')
+  const providers=choices.filter(c=>!variant(c)&&!c.account&&isLanguageModel(c))
+  const routes=setting?[]:choices.filter(c=>isChoosing(c.id))
+  const unselected=!hasModelSelection(id)
+  const choicesOfProvider=[...providers,...routes]
   const options=named(choices,provider)
   const standard=options.filter(c=>c.serviceTier!=='fast')
   const families=agyFamilies(standard)
@@ -116,15 +119,16 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   }
   const canVersion=!!selected&&!isChoosing(provider)&&selected.kind==='cli'
   const name=(item:Choice)=>isChoosing(item.id)?t(MODE_NAMES[item.id]):item.id.includes('/')||item.id.includes('@')?item.name:brandNameOf(item.id,item.name)
-  const providersInOrder=byBrand(providers)
+  const option=(item:Choice)=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!picked&&item.id===provider?' · '+t('Default'):''}{!item.available?' · '+t('Unavailable'):''}</option>
   return <>
   <div className="home-model-controls" role="group" aria-label={setting?.label??t('Answer model')}>
-    <span className="program-picker-mark"><MarkOfModel id={provider==='solum-local'?'solum-local':provider} name={selected?.name} size={16}/></span>
-    <select className="field model-picker home-model-provider" id={setting?.id} aria-label={setting?.label??t('Chat model')} title={t('Provider')} value={provider==='solum-local'?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||providers.some(item=>item.id===next&&item.available))choose(next)}}>
-      {provider==='solum-local'&&<option value="__no_ai__" disabled>{t('No model')}</option>}
-      {provider!=='solum-local'&&!providers.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
-      {providersInOrder.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!picked&&item.id===provider?' · '+t('Default'):''}{!item.available?' · '+t('Unavailable'):''}</option>)}
-      {picked&&defaultModel!=='solum-local'&&<option value="">{t('Use settings default')}</option>}
+    {!unselected&&<span className="program-picker-mark"><MarkOfModel id={provider} name={selected?.name} size={16}/></span>}
+    <select className="field model-picker home-model-provider" id={setting?.id} aria-label={setting?.label??t('Chat model')} title={t('Provider')} value={unselected?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||choicesOfProvider.some(item=>item.id===next&&item.available))choose(next)}}>
+      {unselected&&<option value="__no_ai__" disabled>{t(setting?'Choose a model':'No model')}</option>}
+      {!unselected&&!choicesOfProvider.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
+      {byBrand(providers).map(option)}
+      {!!routes.length&&<optgroup label={t('Routing mode')}>{routes.map(option)}</optgroup>}
+      {picked&&hasModelSelection(defaultModel)&&<option value="">{t('Use settings default')}</option>}
     </select>
     {canVersion&&<select key={"version:"+provider} className="field model-picker home-model-version" aria-label={t('Model version')} title={[selectedFamily?.name??base?.name??selected?.name,fastHint].filter(Boolean).join('\n')} aria-description={fastHint} value={selectedFamily?.representative.id??base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
       onChange={event=>{const next=event.target.value;if(!next||versions.some(item=>item.id===next&&item.available))chooseVersion(next)}}>
