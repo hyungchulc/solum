@@ -22,7 +22,7 @@ export function localWidgetAnswer(message: string, offerForTurn: () => HomeWidge
 }
 
 /** For the planner that knows the conversation. It can only say that the message should be looked at alone. */
-export const CONSIDER_WIDGET_RULE = `Only emit {"tool":"consider_widget"} with no other fields if capabilities.makeWidget is true and the CURRENT direct user message itself asks for a widget, a card or a small view that stays on the first screen and shows something ("make me a widget that shows …"), including a request to see something on the dashboard, such as usage by model, or asks to change the widget that Solum has just shown in this chat ("smaller", "the overdue ones too"). Another call describes it from that message alone, Solum shows it with the real data, and nothing is saved before the yes of the user. Never claim that a widget was made, added or changed.`;
+export const CONSIDER_WIDGET_RULE = `Emit only {"tool":"consider_widget"} if capabilities.makeWidget is true and the CURRENT direct user message asks to show something on the dashboard (e.g. usage by model), create a widget or card on the first screen, or change the widget just shown here ("smaller", "the overdue ones too"). A separate call uses only that message. Solum previews real data and saves only on confirmation. Never claim you created or changed a widget.`;
 
 /**
  * The model that writes the description gets the message of the user, today's date and, for a change, the description that is there. No

@@ -313,7 +313,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       ...(question.situation&&{situation:question.situation}),
       ...(steps.length&&{observations:steps.map(({tool,outcome,text})=>({tool,outcome,text}))}),
       ...(where&&{location:where.note}),
-      capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},...(connected?.sources.length&&{connected:connected.list}),web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,saveNote:maySaveNote,changeRecords:maySaveNote}});
+      capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},...(connected?.sources.length&&{connected:connected.list}),web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,makeWidget:mayMakeWidget,saveNote:maySaveNote,changeRecords:maySaveNote}});
     // One short line of its own at the end when the moment is there (#952), only in the main conversation's own answer, never for a message to somebody else, an evaluation or a quick question.
     const touches=question.directReply&&!question.situation&&!question.quick&&question.usedFor!=="answer_eval"&&!question.answerApart?.(modelId)?personalTouchesRule(db,task):undefined;
     const rules=(question.situation?READ_ONLY_RULES:question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES)+(!question.onDevice&&!question.situation?CONSIDER_PERSONAL_TOUCHES:"")+(touches?`\n\n${touches}`:"")+(question.askWhere?LOCATION_RULES:"")+(connected?connectedRules(connected.sources):""),prompt=promptOf(earlier);
@@ -330,7 +330,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
         const live=question.live&&(allowsDirect&&!question.answerApart?.(id)?liveThrough(question.live,said=>homeAnswerSoFar(said)??""):liveSteps(question.live));
         // Only now is it certain who gets it. A smaller window takes fewer of the earlier messages; the work list goes before the history does.
         const window=await windowOf(id),bare=promptOf([]),budget=window===undefined?Infinity:window-Math.min(16_000,Math.floor(window/4));
-        const without=fitHistory(earlier,window,tokensOf(base+bare)),withList=workNote?fitHistory(earlier,window,tokensOf(base+workNote+bare)):without;
+        const without=fitHistory(earlier,window,tokensOf(base+bare),"json"),withList=workNote?fitHistory(earlier,window,tokensOf(base+workNote+bare),"json"):without;
         // The list is left out before any earlier message is, and when it would not fit in the window beside the rules and the question.
         const note=workNote&&tokensOf(base+workNote+bare)<=budget&&JSON.stringify(withList)===JSON.stringify(without)?workNote:"",fitted=note?withList:without,system=cover?base:base+note,sentPrompt=promptOf(fitted);
         tail=note;

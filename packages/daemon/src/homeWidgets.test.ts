@@ -130,6 +130,7 @@ describe("a widget from the chat", () => {
     expect((await call("GET", "/api/bootstrap")).data.dashboards.map(({ title }: { title: string }) => title)).not.toContain("Bills");
     // The model that wrote it got the wish and the day, and nothing of what the widget shows.
     expect(asked()).toHaveLength(2);
+    expect(JSON.parse(asked()[0]!).capabilities.makeWidget).toBe(true);
     expect(asked()[1]).toContain('"message":"Make me a widget with my bills that I can check off"');
     expect(asked().join()).not.toContain("SECRET BILL");
     expect(new SentLog(ctx.db).list({}).entries[0]!.parts).toEqual([{ kind: "message" }, { kind: "tool_list", names: ["plan_widget"] }]);
