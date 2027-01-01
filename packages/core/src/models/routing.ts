@@ -572,7 +572,7 @@ export async function runRouted(
     skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }), ...(asked && { asked }) });
     reasons.push({ key: "{name}: {reason}", params: { name: accountLabel(model), reason } });
   };
-  await prepareGroups(db, asked, need(), models, now(), picked);
+  await prepareGroups(db, asked, need(), models, now(), picked ?? undefined);
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
   const passOver = (attempt: Attempt, { reason, limit, only }: Refusal) => {
     done.add(only ? key(attempt) : attempt.id);
