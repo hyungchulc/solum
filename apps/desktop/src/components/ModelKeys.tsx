@@ -75,7 +75,7 @@ function Company({info,changed,setup}:{info:ApiKeyInfo;changed:(keys:ApiKeyInfo[
 }
 
 /** The user's own keys, as solumd says that they are. */
-function useKeys() {
+export function useModelKeys() {
   const api = useApi(), [keys,setKeys] = useState<ApiKeyInfo[]>(), [error,setError] = useState('')
   useEffect(()=>{
     let here = true
@@ -87,7 +87,7 @@ function useKeys() {
 
 /** The second way to a model beside the programs: the official API of its company, with a key of the user's own. */
 export function ModelKeys({changed}:{changed?:()=>void|Promise<void>}) {
-  const {t} = useI18n(), {keys,setKeys,error} = useKeys()
+  const {t} = useI18n(), {keys,setKeys,error} = useModelKeys()
   return <Group title={t('Your own API keys')} hint={t('Only if you have an account for developers at one of these companies: you need none for the programs above. A key stays in the secure storage of this computer and goes only to its own company. Auto uses such a model only when you put it in its list. Most of these companies do not report what an answer has cost, so the monthly budget in dollars does not see it. Set a limit in tokens below, and a spending limit at the company.')}>
     {keys?.map(info=><Company key={info.slot} info={info} changed={next=>{ setKeys(next);void changed?.() }}/>)}
     {error && <p role="alert">{error}</p>}
@@ -96,7 +96,7 @@ export function ModelKeys({changed}:{changed?:()=>void|Promise<void>}) {
 
 /** The same in Setup, for one company at a time, and Setup goes on with a model of it. */
 export function SetupKey({model,pick,gone,pending,changed}:ForSetup & {gone:()=>void;changed:()=>unknown}) {
-  const {t} = useI18n(), {keys,setKeys,error} = useKeys(), [slot,setSlot] = useState(''), [waits,setWaits] = useState<'typed'|'busy'>(), info = keys?.find(one=>one.slot===slot)
+  const {t} = useI18n(), {keys,setKeys,error} = useModelKeys(), [slot,setSlot] = useState(''), [waits,setWaits] = useState<'typed'|'busy'>(), info = keys?.find(one=>one.slot===slot)
   const now = useRef(model);now.current = model
   useEffect(()=>pending(waits),[pending,waits])
   const next = async (all:ApiKeyInfo[]) => {

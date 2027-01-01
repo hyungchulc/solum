@@ -231,7 +231,10 @@ describe('why a model was asked',()=>{
       calls:[{id:'1',at:'2026-12-29T00:00:00Z',model:'claude',task:'chat',mode:'quota',reason:'It is its turn.',why:[{key:'It is its turn.'}],status:'ok',inputTokens:1,cachedInputTokens:0,outputTokens:1,usageSource:'measured',durationMs:1}],
       quota:[{model:'claude',reserve:10,why:{key:'Your subscriptions take turns.'}},{model:'grok',reserve:10,why:{key:'Your subscriptions take turns.'}},{model:'codex',reserve:25,why:{key:'Only the {reserve}% that you keep is left.',params:{reserve:25}}}]} as unknown as UsageReport
     vi.spyOn(api,'usage').mockResolvedValue(report)
-    const view=render(<UsageView data={fixture()} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
+    vi.spyOn(api, 'modelKeys').mockResolvedValue([])
+    const data = fixture()
+    for (const model of data.models) if (['codex', 'claude'].includes(model.id)) model.signedIn = true
+    const view=render(<UsageView data={data} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
     expect(await screen.findByText('Number 1 for Quota now.')).toBeTruthy()
     // One that is not installed has no place.
     expect(screen.getByText('Number 2 for Quota now.').closest('p')!.textContent).toBe('Number 2 for Quota now. Only the 25% that you keep is left. Reserve: 25%.')
