@@ -22,6 +22,7 @@ export const zhHant: LoadedTexts = {
   "Find your location when you ask.": "在你提出要求時取得你的位置。",
   "Allow Automation for Apple Mail. This checks permission only.": "允許自動化控制 Apple 郵件。這裡僅檢查權限。",
   "Use BlueBubbles for iMessage. Solum does not read the Messages database.": "請透過 BlueBubbles 使用 iMessage。Solum 不會讀取訊息資料庫。",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum 無法註冊{name}快速鍵。其他應用程式可能已在使用這個快速鍵。",
   "System & App Protection Override": "覆蓋系統與App防護",
   "Device Control and Data Access": "裝置控制與資料取用",
   "All apps": "所有App",

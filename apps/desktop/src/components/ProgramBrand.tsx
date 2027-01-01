@@ -54,7 +54,7 @@ export const PROGRAM_BRANDS: readonly ProgramBrand[] = [
     whyNoLogo: "Anthropic's Trademark Guidelines allow its marks only as specifically permitted and in materials approved beforehand, and name marketing@anthropic.com for that approval; until it is given, only the name is used." },
   { id: 'codex', name: 'Codex', group: 'program', order: 2,
     logo: { light: openaiLight, dark: openaiDark, lightFile: 'OAI_OpenAI-Blossom_Black.svg', darkFile: 'OAI_OpenAI-Blossom_White.svg' } },
-  { id: 'antigravity', name: 'Antigravity', group: 'program', order: 3,
+  { id: 'antigravity', name: 'Antigravity CLI', group: 'program', order: 3,
     logo: { light: antigravityLight, dark: antigravityDark, lightFile: 'antigravity-symbol-one-color.svg', darkFile: 'antigravity-symbol-one-color-reverse.svg' } },
   { id: 'grok-cli', name: 'Grok CLI', group: 'program', order: 4,
     logo: { light: spacexsiLight, dark: spacexsiDark, lightFile: 'spacex-symbol-black.svg', darkFile: 'spacex-symbol-white.svg', scale: 1.28 } },
@@ -107,7 +107,7 @@ export function programRowsByBrand<T extends { id: string; name?: string; availa
 export function brandOfModel(id: string, name?: string): BrandId | undefined {
   const base = id.split(/[/@]/)[0] ?? id
   if (base === 'cursor-agent') return name === 'Grok Build' ? 'grok-build' : 'cursor-cli'
-  if (base === 'grok') return 'grok-cli'
+  if (base === 'grok') return name === 'Grok Build' ? 'grok-build' : 'grok-cli'
   if (base === 'claude') return 'claude'
   if (base === 'codex') return 'codex'
   if (base === 'agy') return 'antigravity'

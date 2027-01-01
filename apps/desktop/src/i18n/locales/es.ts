@@ -22,6 +22,7 @@ export const es: LoadedTexts = {
   "Find your location when you ask.": "Consulta tu ubicación cuando lo pidas.",
   "Allow Automation for Apple Mail. This checks permission only.": "Permite la automatización de Apple Mail. Aquí solo se comprueba el permiso.",
   "Use BlueBubbles for iMessage. Solum does not read the Messages database.": "Usa BlueBubbles para iMessage. Solum no lee la base de datos de Mensajes.",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum no pudo registrar el atajo de {name}. Es posible que otra aplicación ya lo use.",
   "System & App Protection Override": "Anulación de las protecciones del sistema y las apps",
   "Device Control and Data Access": "Control del dispositivo y acceso a datos",
   "All apps": "Todas las apps",
