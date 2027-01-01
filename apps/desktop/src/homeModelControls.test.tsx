@@ -37,7 +37,7 @@ describe('shared exact model selector',()=>{
     render(<Controls defaultModel="codex"/>)
     expect(select('Chat model').value).toBe('codex')
     expect(select('Chat model').textContent).not.toContain('Workspace default')
-    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['auto','codex','claude'])
+    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['claude','codex','auto'])
     expect([...select('Model version').options].map(item=>item.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
     expect(screen.queryByRole('button',{name:'Fast mode'})).toBeNull()
     expect(screen.getByTestId('selection').textContent).toBe('{}')
@@ -137,7 +137,7 @@ describe('shared exact model selector',()=>{
       agy('fixture-flash-low','Fixture Flash (Low)'),agy('fixture-flash-high','Fixture Flash (High)'),
       agy('fixture-single-xhigh','Fixture single'),agy('fixture-pro-fast','Fixture Fast'),agy('ordinary-model','Ordinary')]
     render(<Controls initial="agy" choices={choices}/>)
-    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['auto','codex','claude','agy',''])
+    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['claude','codex','agy','auto',''])
     fireEvent.change(select('Thinking'),{target:{value:'high'}})
     expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy","effort":"high"}')
     expect([...select('Model version').options].map(item=>[item.value,item.textContent])).toEqual([
@@ -243,7 +243,7 @@ describe('shared exact model selector',()=>{
     const picker=(every:Entry[])=><ModelPicker models={models.filter(row=>!row.provider)} every={every} label="Model" picked="" defaultModel="codex/fixture-one" disabled={false} onChange={()=>{}}/>
     const {rerender}=render(picker(models))
     expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: Fixture One',false])
-    expect([...select('Model').options].map(item=>item.value)).toEqual(['','solum-local','auto','codex','claude'])
+    expect([...select('Model').options].map(item=>item.value)).toEqual(['','claude','codex','solum-local','auto'])
     rerender(picker([]))
     expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: codex/fixture-one · Unavailable',true])
   })
