@@ -1,5 +1,4 @@
-/** Where the user was in the Timeline or Quick Ask window. That window is destroyed when it closes, and it closes as soon as
- * another app gets the focus, so its own state cannot keep this. Ids, counts and times only, never words, for this computer. */
+/** Each opening has a new reader. Keep ids, counts and times only, never words, on this computer. */
 export const OVERLAY_PLACE_MS=30*60_000
 const askKey='solum.overlay-ask',momentKey='solum.timeline-moment'
 export type OverlayAsk={conversation:string|null;turns:number;at:number}

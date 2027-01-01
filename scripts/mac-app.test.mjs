@@ -79,8 +79,7 @@ test('a page that has to go on while its window is hidden is not put to sleep', 
   assert.equal(main.backgroundThrottling, 'disabled');
   const asleep = native.flatMap(({ name, text }) => [...text.matchAll(/WebviewWindowBuilder::new\([\s\S]*?\.build\(\)/g)]
     .filter(([made]) => /\.visible\(false\)/.test(made) && !/\.background_throttling\(/.test(made)).map(() => name));
-  // Made new each time, and shown at once.
-  assert.deepEqual(asleep, ['native_timeline.rs']);
+  assert.deepEqual(asleep, []);
 });
 
 test('the main window leaves full screen before it is hidden', () => {
