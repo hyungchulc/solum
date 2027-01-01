@@ -11,14 +11,17 @@ import type { OneDbRecord, SolumSettings } from "../types.js";
 
 export interface NativeCaptureApp { name: string; bundleId: string }
 
-/** Metadata from the trusted native window owner, not reconstructed from OCR or accepted from REST/MCP. */
+/** Metadata from the trusted native screen owner, not reconstructed from OCR or accepted from REST/MCP. */
 export interface NativeCaptureContext {
   activeApp: NativeCaptureApp;
+  /** The title of the window in focus on the display in use. Empty for a window without a title. */
   windowTitle: string;
   windowIdentity: string;
   displayId: number;
+  /** The apps whose windows remain in the picture of the display, after Solum, Notification Center and excluded apps are cut out. */
   visibleApps: NativeCaptureApp[];
   visibleNotificationApps: NativeCaptureApp[];
+  /** The titles of the windows that remain in the picture. */
   visibleWindowTitles: string[];
   hasCompleteSourceInventory: boolean;
   /**
@@ -77,7 +80,7 @@ const knownApp = (app: NativeCaptureApp) => !!app && isNonempty(app.name) && isN
 /** A complete inventory and unchanged source identity are required at both ends of the native handoff. */
 function fingerprint(context: NativeCaptureContext): string | null {
   if (!context || context.hasCompleteSourceInventory !== true || !knownApp(context.activeApp) ||
-      !isNonempty(context.windowTitle) || !isNonempty(context.windowIdentity) ||
+      typeof context.windowTitle !== "string" || !isNonempty(context.windowIdentity) ||
       !Number.isSafeInteger(context.displayId) || context.displayId <= 0 ||
       !Array.isArray(context.visibleApps) || !Array.isArray(context.visibleNotificationApps) ||
       !Array.isArray(context.visibleWindowTitles) || !context.visibleWindowTitles.every(isNonempty)) return null;
@@ -230,7 +233,9 @@ export class NativeCaptureWriter {
         if (!settings) return null;
         const timestamp = new Date(capturedAt).toISOString();
         const clean = (text: string) => (settings.privacy.scrubCaptures ? removeSecrets(text) : { text, removed: 0 });
-        const title = clean(sample.context.windowTitle), body = clean(sample.text), secretsRemoved = title.removed + body.removed;
+        // A window without a title is kept under the name of its app.
+        const heading = sample.context.windowTitle.trim() ? sample.context.windowTitle : sample.context.activeApp.name;
+        const title = clean(heading), body = clean(sample.text), secretsRemoved = title.removed + body.removed;
         const { id } = this.db.createRecord({
           type: "capture", provenance: "ocr", title: title.text, body: body.text,
           startAt: timestamp, tags: ["native-screen"],
