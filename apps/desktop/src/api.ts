@@ -1263,6 +1263,8 @@ export const api = {
   /** Runs on this computer only. Both keep the search in the history. */
   createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
   rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
+  searchWords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal) =>
+    request<{hits:RecordSearchHit[];indexing?:number}>('search/words','POST',{...filters,query,save:false},signal),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
     request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number; meaningProblem?:MeaningProblem}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */

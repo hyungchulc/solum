@@ -5,7 +5,7 @@ import { useI18n, type MessageKey } from '../i18n'
 import { homeError, homeReason } from '../homeError'
 import { type AttachmentMeta, type Bootstrap, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
-import { Disclosure, errorMessage, type ViewProps } from './ui'
+import { errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
@@ -16,7 +16,7 @@ import { VoiceInput } from './VoiceInput'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { isOllama,MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
-import { DashboardSummaryDisclosure, HomeDashboardFallback } from './DashboardSummaryDisclosure'
+import { DashboardSummaryDisclosure } from './DashboardSummaryDisclosure'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
 import { OlderChatsWindow } from './OlderChats'
@@ -305,10 +305,6 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         </div>}
       </div>
     {hasInspector&&inspector&&createPortal(<Part kind="inspector" visible={visible}><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId} refresh={refresh}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</Part>,inspector)}
-    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}><Part kind="inspector">
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
-      <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId} refresh={refresh}/>
-    </Part></HomeDashboardFallback>}
   </div>
 }
 
@@ -451,8 +447,5 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         </div>}
       </div>
     {hasInspector&&inspector&&createPortal(<Part kind="inspector" visible={visible}><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></Part>,inspector)}
-    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}><Part kind="inspector">
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
-    </Part></Disclosure></div>}
   </div>
 }
