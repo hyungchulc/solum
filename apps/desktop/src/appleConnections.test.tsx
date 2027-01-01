@@ -94,7 +94,7 @@ describe('Apple connection permissions',()=>{
   it('keeps the last rows when a passive check fails and waits for a fresh grant before verifying',async()=>{
     const allowed=rows.map(row=>row.service==='calendar'?{...row,permission:'allowed' as const}:row)
     const status=vi.fn().mockResolvedValue(allowed)
-    const client:AppleConnectionClient={here:()=>true,status,request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}
+    const client:AppleConnectionClient={here:()=>true,status,request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),notesPreflight:vi.fn(),mailPreflight:vi.fn()}
     render(<AppleConnections services={appleServices} client={client}/>)
     const verify=await screen.findByRole('button',{name:'Check available lists'}) as HTMLButtonElement
     status.mockRejectedValueOnce(new Error('offline'))
