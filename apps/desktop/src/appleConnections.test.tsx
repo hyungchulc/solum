@@ -87,6 +87,20 @@ describe('Apple connection permissions',()=>{
     invoke.mockResolvedValue(-1)
     await expect(client.verify('contacts')).rejects.toThrow('Invalid')
   })
+  it('keeps the last rows when a passive check fails and waits for a fresh grant before verifying',async()=>{
+    const allowed=rows.map(row=>row.service==='calendar'?{...row,permission:'allowed' as const}:row)
+    const status=vi.fn().mockResolvedValue(allowed)
+    const client:AppleConnectionClient={here:()=>true,status,request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}
+    render(<AppleConnections services={appleServices} client={client}/>)
+    const verify=await screen.findByRole('button',{name:'Check available lists'}) as HTMLButtonElement
+    status.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.focus(window)
+    await waitFor(()=>expect(verify.disabled).toBe(true))
+    expect(screen.getByRole('button',{name:'Check available lists'})).toBe(verify)
+    fireEvent.focus(window)
+    await waitFor(()=>expect(verify.disabled).toBe(false))
+    expect(client.verify).not.toHaveBeenCalled()
+  })
   it('refreshes lost permission on focus, clears historic counts and opens only the chosen OS settings pane',async()=>{
     const allowed=rows.map(row=>row.service==='calendar'?{...row,permission:'allowed' as const}:row)
     const denied=rows.map(row=>row.service==='calendar'?{...row,permission:'denied' as const}:row)

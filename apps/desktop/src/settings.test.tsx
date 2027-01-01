@@ -578,6 +578,33 @@ describe('Settings window integration',()=>{
     const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'});await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))}
 
 
+    it('keeps the selected model, draft, focus and refresh icon through twenty returns',async()=>{
+      const fresh={...fixture(),recordsRevision:'10000000-0000-4000-8000-000000000000',resumeRevision:'20000000-0000-4000-8000-000000000000'}
+      vi.mocked(api.bootstrap).mockResolvedValue(fresh)
+      await open()
+      select('Chat model','codex')
+      const field=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+      fireEvent.change(field,{target:{value:'half a sentence'}})
+      field.focus()
+      const button=screen.getByRole('button',{name:'Refresh workspace'}) as HTMLButtonElement
+      const initial=vi.mocked(api.bootstrap).mock.calls.length
+      const now=Date.now(),clock=vi.spyOn(Date,'now')
+      for(let n=1;n<=20;n++){
+        clock.mockReturnValue(now+n*30_000)
+        await act(async()=>{
+          window.dispatchEvent(new Event('focus'))
+          window.dispatchEvent(new Event('focus'))
+        })
+        expect(button.disabled).toBe(false)
+        expect(field.value).toBe('half a sentence')
+        expect(document.activeElement).toBe(field)
+        expect(picker().value).toBe('codex')
+      }
+      expect(api.bootstrap).toHaveBeenCalledTimes(initial+10)
+      expect(api.bootstrap).toHaveBeenLastCalledWith(fresh,true)
+      await act(async()=>{fireEvent.click(button)})
+      expect(api.bootstrap).toHaveBeenLastCalledWith(fresh,false)
+    })
     it('ignores stale model storage and lets Settings choose the default when no explicit shared model was selected',async()=>{
       localStorage.setItem('solum.model','codex');await open()
       expect(shown()).toBe('No model');blocked()

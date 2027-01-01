@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Laptop } from 'lucide-react'
 import type { AgentEntryPreview, LocalAgentsState } from '../api'
@@ -36,8 +37,8 @@ export function LocalAgents({ enabled, refresh, workspaceKey }: { enabled: boole
   useEffect(() => {
     void look()
     const again = () => { if (!document.hidden) void look() }, timer = setInterval(again, LOOK_MS)
-    window.addEventListener('focus', again)
-    return () => { newest.current++; clearInterval(timer); window.removeEventListener('focus', again) }
+    const stopFocus = onWindowFocus(again)
+    return () => { newest.current++; clearInterval(timer); stopFocus() }
   }, [look])
   // The keyboard and a screen reader follow to what became of it.
   useEffect(() => { if (done) status.current?.focus() }, [done])

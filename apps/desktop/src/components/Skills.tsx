@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Search } from 'lucide-react'
 import type { SkillFinds, SkillPreview, SkillRequest, SkillResult, SkillSource, SkillsState } from '../api'
@@ -226,8 +227,8 @@ export function SkillsPanel({focus}:{focus:(options?:FocusOptions)=>void}) {
     const read = () => api.skills().then(({state})=>{ if (here) { setState(state); setFailed('') } },failure=>{ if (here) setFailed(errorMessage(failure)) })
     void read()
     // The folders can be changed elsewhere while this is open.
-    window.addEventListener('focus',read)
-    return ()=>{ here = false;window.removeEventListener('focus',read) }
+    const stopFocus = onWindowFocus(read)
+    return ()=>{ here = false;stopFocus() }
   },[api])
   const done = ({results,state}:Changed) => { setState(state);setResults(results);setWanted(undefined);setTab('installed') }
   // What was pressed is gone after it, and a keyboard would start at the top of the window again.

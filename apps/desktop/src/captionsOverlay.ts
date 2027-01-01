@@ -1,3 +1,4 @@
+import { onWindowFocus } from './windowFocus'
 /**
  * The captions above other apps (#14). The page of the main window has the microphone, the translation and the answers. It sends
  * what it shows to one small window, which draws that and sends back what is pressed there. Nothing of it is stored.
@@ -102,8 +103,8 @@ const sender = createOverlaySender((view, place) => call('update_captions_overla
 let front: boolean | undefined
 const watchFront = (changed: () => void) => {
   const on = () => { front = true; changed() }, off = () => { front = false; changed() }
-  window.addEventListener('focus', on); window.addEventListener('blur', off)
-  return () => { window.removeEventListener('focus', on); window.removeEventListener('blur', off); front = undefined }
+  const stopFocus = onWindowFocus(on); window.addEventListener('blur', off)
+  return () => { stopFocus(); window.removeEventListener('blur', off); front = undefined }
 }
 const isFront = () => front ??= document.hasFocus()
 
