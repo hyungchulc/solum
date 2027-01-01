@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "As instruções integradas do Solum sempre se aplicam, mesmo quando a caixa de regras está vazia. Elas fazem parte do Solum e não podem ser editadas aqui; as regras que você escrever abaixo são adicionadas a elas.",
   "Model settings": "Configurações do modelo",
   "Install and manage AI programs on this computer.": "Instale e gerencie programas de IA neste computador.",
   "Publisher unverified": "Fornecedor não verificado",

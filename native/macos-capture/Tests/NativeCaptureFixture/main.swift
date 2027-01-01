@@ -17,11 +17,15 @@ import SolumScreenOCR
         prepared=policy.enabled
         return prepared ? context : nil
     }
-    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool) async -> NativeCaptureOutcome {
+    /// Four bytes of a JPEG header and nothing more: the daemon checks the magic bytes, not the picture.
+    private static let picture=Data(base64Encoded:"/9j/4AAAAAAAAAAA")!
+    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome {
         guard prepared,policy.enabled else{return .skipped};prepared=false
         guard await authorize(context)else{return .skipped}
         let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
-        return .taken(NativeWireSample(context:context,text:"Synthetic nightjar fixture 예산안",capturedAt:time.string(from:Date())))
+        let at=time.string(from:Date())
+        guard frame(NativeWireFrame(context:context,capturedAt:at,picture:Self.picture.base64EncodedString())) else{return .skipped}
+        return .taken(NativeWireSample(context:context,text:"Synthetic nightjar fixture 예산안",capturedAt:at))
     }
 }
 @main struct Fixture {

@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "即使规则框为空，Solum 的内置说明也始终生效。内置说明属于 Solum，无法在此编辑；你在下方写的规则会添加到它们之上。",
   "Model settings": "模型设置",
   "Install and manage AI programs on this computer.": "在此电脑上安装和管理 AI 程序。",
   "Publisher unverified": "发布者未验证",

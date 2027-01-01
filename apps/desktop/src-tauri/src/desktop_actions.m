@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 /// How long macOS may take to leave full screen. Later it was left by the user, who then wants the window.
 static const NSTimeInterval kLeavingFullScreen = 5;
@@ -97,4 +98,41 @@ void solum_watch_timeline_privacy(void (*clear)(void)) {
             (void)note;
             clear();
         }];
+}
+
+// The Dock is hidden while the Timeline fills the screen (#956), as Reprise does. The options
+// belong to this app alone, are in effect only while Solum is active, and go with the process
+// if it ends. What was there before is remembered in Rust and given back as it was.
+uint64_t solum_presentation_options(void) {
+    if (![NSThread isMainThread] || !NSApp) return 0;
+    return (uint64_t)NSApp.presentationOptions;
+}
+
+bool solum_set_presentation_options(uint64_t options) {
+    if (![NSThread isMainThread] || !NSApp) return false;
+    NSApplicationPresentationOptions value = (NSApplicationPresentationOptions)options;
+    if (NSApp.presentationOptions != value) NSApp.presentationOptions = value;
+    return NSApp.presentationOptions == value;
+}
+
+bool solum_app_is_active(void) {
+    if (![NSThread isMainThread] || !NSApp) return false;
+    return NSApp.isActive;
+}
+
+// Solum coming forward or going behind another app, or a system dialog taking its activity.
+// Delivered on the main queue, so the Rust side may read the window and set the options.
+void solum_watch_timeline_activation(void (*changed)(bool active)) {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    NSOperationQueue *main = [NSOperationQueue mainQueue];
+    [center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:main
+                    usingBlock:^(NSNotification *note) {
+        (void)note;
+        changed(true);
+    }];
+    [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:main
+                    usingBlock:^(NSNotification *note) {
+        (void)note;
+        changed(false);
+    }];
 }

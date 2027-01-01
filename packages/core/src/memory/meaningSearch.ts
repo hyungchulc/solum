@@ -319,7 +319,7 @@ export class MeaningIndex {
       for (const row of rows) out.push({ source: "records", id: row.id, title: row.title, content: row.body });
     }
     if (sources.includes("captures")) {
-      const rows = this.db.sqlite.prepare("SELECT id, title, body, properties FROM records WHERE type = 'capture' ORDER BY id").all() as { id: string; title: string; body: string; properties: string }[];
+      const rows = this.db.sqlite.prepare("SELECT id, title, body, properties FROM moments ORDER BY id").all() as { id: string; title: string; body: string; properties: string }[];
       for (const row of rows) out.push({ source: "captures", id: row.id, title: row.title, content: row.body, capture: captureFields(row.properties) });
     }
     return out;
@@ -705,10 +705,12 @@ export class MeaningIndex {
       if (!known || similarity > known.similarity) best.set(row.item_id, { similarity, line: part.line, start: part.start, end: part.end, sourceHash: row.source_hash, itemHash: row.item_hash });
     }
     // Checked against the record as it is now, so that what changed since it was indexed is not shown by its old text.
-    const get = sqlite.prepare("SELECT id, title, body, type, properties, status, start_at, due_at, created_at FROM records WHERE id = ?");
+    const getRecord = sqlite.prepare("SELECT id, title, body, type, properties, status, start_at, due_at, created_at FROM records WHERE id = ?");
+    // A capture is a moment, in its own store (#957), and says the same fields as the record that it was.
+    const getMoment = sqlite.prepare(`SELECT id, title, body, 'capture' AS type, properties, 'inbox' AS status, at AS start_at, NULL AS due_at, created_at FROM moments WHERE id = ?`);
     const found: { recordId: string; similarity: number; line: number; start: number; end: number }[] = [];
     for (const [id, hit] of [...best].sort((a, b) => b[1].similarity - a[1].similarity)) {
-      const record = get.get(id) as MeaningRecord | undefined;
+      const record = (source === "captures" ? getMoment.get(id) : getRecord.get(id)) as MeaningRecord | undefined;
       if (!record || (source === "captures" ? record.type !== "capture" : record.type === "capture")) continue;
       if (sourceHashOf(record.title, record.body) !== hit.sourceHash || !allow(record)) continue;
       // The same text with another exclusion rule or private mode is not what its old parts were made of: what is held now is not shown by them.

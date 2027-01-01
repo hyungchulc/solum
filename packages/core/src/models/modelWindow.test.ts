@@ -68,6 +68,14 @@ describe("what fits", () => {
     expect(fitHistory(turns(10), 4096, 2900).length).toBeLessThan(fitHistory(turns(10), 4096, 500).length);
     expect(fitHistory([synopsis, ...turns(3)], 4096, 9000)).toEqual([{ from: "assistant", imported: true, text: expect.stringMatching(/^7 older/) }]);
   });
+  it("counts escaped characters, message fields and the omitted turn notice in a JSON prompt", () => {
+    const history = turns(30).map(turn => ({ ...turn, text: '\\"\n'.repeat(15) }));
+    const fitted = fitHistory(history, 4096, 2600, "json");
+    expect(fitted[0]?.text).toContain("older message");
+    expect(fitted.at(-1)).toBe(history.at(-1));
+    expect(tokensOf(JSON.stringify(fitted))).toBeLessThanOrEqual(3072 - 2600);
+    expect(fitHistory(history, 4096, 3060, "json")).toEqual([]);
+  });
   it("leaves everything as it is when the window is not known, or large", () => {
     const history = [synopsis, ...turns(5)];
     expect(fitHistory(history, undefined, 1e9)).toEqual(history);

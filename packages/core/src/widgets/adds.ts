@@ -2,7 +2,7 @@ import type { WidgetPart, WidgetQuery, WidgetSpec, WidgetWhen } from "../types.j
 import { isList } from "./description.js";
 
 /** What a changed widget shows or does that it did not before. */
-export type WidgetAddition = "records" | "lines" | "part" | "check" | "note" | "ask";
+export type WidgetAddition = "records" | "lines" | "part" | "check" | "note" | "ask" | "usage";
 
 const within = <T>(now: readonly T[] | undefined, before: readonly T[] | undefined) => !before || !!now?.every((item) => before.includes(item));
 const wordsOf = (words = "") => words.toLowerCase().split(/\s+/).filter(Boolean);
@@ -29,6 +29,7 @@ export function widgetAdds(before: WidgetSpec, now: WidgetSpec): WidgetAddition[
   for (const part of now.parts) {
     const alike = before.parts.filter(({ kind }) => kind === part.kind || isList(part) && isList({ kind }));
     if (!alike.length && part.kind !== "buttons") adds.add("part");
+    if (part.kind === "usage" && !alike.some((one) => one.period === part.period && one.groupBy === part.groupBy)) adds.add("usage");
     if (!asked(part)) continue;
     // What another part has shown as a list already is nothing new as a number.
     const known = before.parts.filter(asked).filter((one) => queryWithin(part.query, one.query));

@@ -67,19 +67,24 @@ const LEFT_OUT = "older message(s) of this chat did not fit here and were left o
  * The newest of these messages that fit beside everything else that is sent, `used`, with room for an answer. A synopsis of what was
  * before them stays first. What had to go is said, so that no model takes the rest for all there was.
  */
-export function fitHistory(history: readonly EarlierMessage[], window: ModelWindow | undefined, used: number): EarlierMessage[] {
+export function fitHistory(history: readonly EarlierMessage[], window: ModelWindow | undefined, used: number, format: "text" | "json" = "text"): EarlierMessage[] {
   if (window === undefined || !history.length) return [...history];
   const room = Math.max(0, Math.min(earlierBudget(window), window - Math.min(16_000, Math.floor(window / 4)) - used));
   const [first] = history, synopsis = first!.from === "assistant" ? first : undefined, turns = history.slice(synopsis ? 1 : 0), kept: EarlierMessage[] = [];
-  const head = synopsis && tokensOf(synopsis.text) <= room / 2 ? synopsis : undefined;
-  let left = room - (head ? tokensOf(head.text) : 0) - tokensOf(LEFT_OUT);
+  // A JSON prompt also pays for escaping, roles and separators. Reserve the longest possible omission notice.
+  const costOf = (item: EarlierMessage) => tokensOf(format === "json" ? JSON.stringify(item) + "," : item.text);
+  const omitted = (count: number): EarlierMessage => ({ from: "assistant", imported: true, text: `${count} ${LEFT_OUT}` });
+  const notice = costOf(omitted(history.length));
+  if (format === "json" && notice > room) return [];
+  const head = synopsis && costOf(synopsis) <= Math.min(room / 2, room - notice) ? synopsis : undefined;
+  let left = room - (head ? costOf(head) : 0) - notice;
   // A question goes with its answer, so they stay or go together.
   for (let at = turns.length; at > 0; at -= 2) {
-    const pair = turns.slice(Math.max(0, at - 2), at), cost = pair.reduce((sum, { text }) => sum + tokensOf(text), 0);
+    const pair = turns.slice(Math.max(0, at - 2), at), cost = pair.reduce((sum, message) => sum + costOf(message), 0);
     if (cost > left) break;
     kept.unshift(...pair);
     left -= cost;
   }
-  const gone = history.length - kept.length - (head ? 1 : 0), note: EarlierMessage = { from: "assistant", imported: true, text: `${gone} ${LEFT_OUT}` };
-  return [...(head ? [head] : []), ...(gone ? [note] : []), ...kept];
+  const gone = history.length - kept.length - (head ? 1 : 0);
+  return [...(head ? [head] : []), ...(gone ? [omitted(gone)] : []), ...kept];
 }

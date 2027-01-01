@@ -142,12 +142,16 @@ describe("records", () => {
     db.updateRecord("todo", { status: "todo" });
     db.updateRecord("archived", { status: "archived" });
     const { records, captures } = db.recordsAtHand(2);
-    expect(records.map(({ id }) => id).sort()).toEqual(["new", "newest", "note", "part", "star", "todo", "whole"]);
+    // The capture marked as work became an ordinary note of that status, linked to its moment (#957).
+    expect(records.map(({ id }) => id).sort()).toEqual(["new", "newest", "note", "part", "star", "todo", "whole", "moment-note-todo"].sort());
     expect(captures).toEqual({ total: 8, listed: 6 });
     expect(records.find(({ id }) => id === "part")).toEqual(db.getRecord("part"));
     // One DB counts no capture of the screen (#957); they are counted or listed only when asked for by them.
-    expect([db.countRecords(), db.countRecords({ captures: false }), db.countRecords({ ids: ["star", "note", "gone"] }), db.countRecords({ captures: true }), db.countRecords({ type: "capture" })]).toEqual([1, 1, 2, 9, 8]);
-    expect(db.listRecords().map(({ id }) => id)).toEqual(["note"]);
+    expect([db.countRecords(), db.countRecords({ captures: false }), db.countRecords({ ids: ["star", "note", "gone"] }), db.countRecords({ captures: true }), db.countRecords({ type: "capture" })]).toEqual([2, 2, 2, 10, 8]);
+    expect(db.listRecords().map(({ id }) => id).sort()).toEqual(["note", "moment-note-todo"].sort());
+    // No capture is a row of records: a moment lives in its own table and no insert into records can make one.
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM records WHERE type = 'capture'").get()!.n).toBe(0);
+    expect(() => db.sqlite.prepare("INSERT INTO records (id, type, title, body, status, priority, tags, properties, provenance, created_at, updated_at) VALUES ('bad', 'capture', 't', 'b', 'inbox', 'medium', '[]', '{}', 'ocr', '2030-01-01', '2030-01-01')").run()).toThrow(/moment, not a record/);
   });
 
   it("filters by type, status, tag and search", () => {
