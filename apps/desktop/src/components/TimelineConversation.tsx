@@ -23,11 +23,13 @@ import type {SourceDoor} from './ContextSources'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {ChatAnswer} from './ChatAnswer'
 import {errorMessage} from './ui'
+import {ContextMenuArea} from '../contextMenu'
+import {messageMenuItems,quoted,taskFromText} from '../contextMenus'
 
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark:Mark)=>Promise<boolean>)|undefined>}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,refresh,retryLocal,useRemote}=canonical
   const live=useLiveAnswer(canonical),next=useNextMessages(canonical),byItself=useWentOutByItself(snapshot)
@@ -140,9 +142,20 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       marked.current=!!mark
     })
   }
-  useEffect(()=>{if(takeMark)takeMark.current=take})
+  useEffect(()=>{if(takeMark)takeMark.current=take;return()=>{if(takeMark)takeMark.current=undefined}})
   // On to the question, which cannot have the focus while the files are added.
   useEffect(()=>{if(!pending&&marked.current){marked.current=false;field.current?.focus();field.current?.select()}},[pending])
+  /** Reply puts the message in the field as a quote, and sends nothing before the user sends it. */
+  const replyTo=(text:string)=>{
+    editDraft(now=>({value:now.value.trimEnd()?now.value.trimEnd()+'\n\n'+quoted(text)+'\n\n':quoted(text)+'\n\n',...(localOnly&&{onDevice:true})}))
+    field.current?.focus()
+  }
+  const makeTaskOf=(text:string)=>{
+    const record=taskFromText(text)
+    if(!record)return
+    void api.create(record).then(()=>refresh(),problem=>{if(alive.current)setFailure(errorMessage(problem))})
+  }
+  const messageMenu=(text:string)=>messageMenuItems({t,text,onReply:replyTo,onMakeTask:makeTaskOf})
   const drew=useRef(false)
   useEffect(()=>{if(drew.current&&!drawing&&document.activeElement===document.body)drawButton.current?.focus();drew.current=drawing},[drawing])
   const fileOf=(id:string)=>[...draft.attachments,...added].find(item=>item.id===id),fileNames=(id:string)=>fileOf(id)?.name??t('Attachment')
@@ -156,12 +169,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const exchange=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {(!snapshot?.active||byItself)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
-        {!!(currentExchange.message||currentExchange.files.length)&&<div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></div>}
-        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}}/>
+        {!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></ContextMenuArea>}
+        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}} menu={messageMenu}/>
       </div>}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div className="timeline-conversation-turn"><HomeTurn active={snapshot.active} live={live} several={!!next.items.length} identity={identity} nameOf={friendly} model={snapshot.active.modelId?friendly(snapshot.active.modelId):snapshot.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')}
-        deciding={deciding} decide={decision=>void decide(decision)} stopping={pending} cancel={()=>void action(()=>api.cancelHome(snapshot.active!.id))} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand}/></div>}
+        deciding={deciding} decide={decision=>void decide(decision)} stopping={pending} cancel={()=>void action(()=>api.cancelHome(snapshot.active!.id))} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand} messageMenu={messageMenu}/></div>}
       <NextMessages next={next} nameOf={friendly}/>
     </div>
   const compose=<form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();void send()}}>

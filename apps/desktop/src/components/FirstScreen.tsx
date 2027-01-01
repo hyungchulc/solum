@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { CalendarDays } from 'lucide-react'
-import { DASHBOARD_CARD_DEFAULT_SPANS, withWidgetCards, type DashboardCard, type DashboardCardKind } from '../../../../packages/core/src/settings/dashboardLayout'
+import { DASHBOARD_CARD_DEFAULT_SPANS, setDashboardCardHidden, setDashboardCardSpan, withWidgetCards, type DashboardCard, type DashboardCardKind } from '../../../../packages/core/src/settings/dashboardLayout'
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import type { Bootstrap, Notice, OneDbRecord } from '../api'
 import { useFirstScreenLayout } from '../firstScreenLayout'
@@ -19,6 +19,7 @@ import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { StoppedCalendars } from './StoppedCalendars'
 import { dateOf, errorMessage, shortDate, StatusDot } from './ui'
 import { WidgetCard } from './WidgetCard'
+import { ContextMenuArea, type ContextMenuItem } from '../contextMenu'
 import { ExampleBadge, isExample } from './Examples'
 
 const names = {
@@ -177,6 +178,16 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   }, [activity, answering, data, go, newRecord, notes, open, openModelSettings, quotas, t, writeNote])
   // Its button is at the end, and what it opens is at the top, where it stays while the cards below it change.
   const done = () => { flushSync(() => setArranging(false)); arrange.current?.focus({ preventScroll: true }) }
+  /** What a card offers on a right click: Hide, Smaller, Larger. */
+  const cardMenu = (card: DashboardCard): ContextMenuItem[] => {
+    const ready = stored.status === 'ready' && !!layout
+    const span = card.span ?? (card.kind === 'widget' ? WIDTHS[widgetOf(card)?.widget.size ?? 'medium'] : DASHBOARD_CARD_DEFAULT_SPANS[card.kind])
+    return [
+      { id: 'hide', label: t('Hide'), disabled: !ready, run: () => { if (layout) void stored.save(setDashboardCardHidden(layout, card.id, true)) } },
+      { id: 'smaller', label: t('Smaller'), disabled: !ready || span <= 1, run: () => { if (layout) void stored.save(setDashboardCardSpan(layout, card.id, Math.max(1, span - 1))) } },
+      { id: 'larger', label: t('Larger'), disabled: !ready || span >= 4, run: () => { if (layout) void stored.save(setDashboardCardSpan(layout, card.id, Math.min(4, span + 1))) } },
+    ]
+  }
   return <div className="first-screen">
     {arranging && <FirstScreenEditor arrangement={arrangement} nameOf={nameOf} done={done} widgets={{ all: widgets ?? [], look, ask: inChat }}/>}
     {empty && <p className="muted">{t('Every part is hidden. Under “Arrange the first screen”, the eye shows one again.')}</p>}
@@ -184,11 +195,11 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       <p className="muted">{t('This workspace is empty. Add a record, or look around with examples you can remove whenever you like.')}</p>
       <button type="button" className="btn primary" disabled={starting} onClick={() => void showExamples()}>{t('Show me with examples')}</button>
       {problem && <p role="alert">{problem}</p>}</section>}
-    <div className="first-grid"><MorningBrief data={data} open={open} go={go}/>{shown.map(card => <section key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
-      style={{ gridColumn: `span ${card.span ?? (card.kind === 'widget' ? WIDTHS[widgetOf(card)?.widget.size ?? 'medium'] : DASHBOARD_CARD_DEFAULT_SPANS[card.kind])}` }} aria-label={nameOf(card)}>
+    <div className="first-grid"><MorningBrief data={data} open={open} go={go}/>{shown.map(card => <ContextMenuArea as="section" key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
+      style={{ gridColumn: `span ${card.span ?? (card.kind === 'widget' ? WIDTHS[widgetOf(card)?.widget.size ?? 'medium'] : DASHBOARD_CARD_DEFAULT_SPANS[card.kind])}` }} aria-label={nameOf(card)} items={() => cardMenu(card)}>
       <h3>{card.kind === 'today-calendar' && <CalendarDays aria-hidden="true"/>}<span dir="auto">{nameOf(card)}</span></h3>
       {card.kind === 'widget' ? <WidgetCard made={widgetOf(card)} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
-    </section>)}</div>
+    </ContextMenuArea>)}</div>
     {layout && !arranging && <div className="flex justify-end mt-4"><button ref={arrange} type="button" className="btn" onClick={() => setArranging(true)}>{t('Arrange the first screen')}</button></div>}
     {chat}
   </div>

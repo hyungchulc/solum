@@ -6958,4 +6958,13 @@ export const es: LoadedTexts = {
   "Personal touches": "Toques personales",
   "Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.": "Solum puede añadir una breve línea propia al final de una respuesta cuando un momento realmente lo pide. La mayoría de las veces no dice nada. Nunca en un texto escrito para otra persona, en un archivo, en una notificación ni en una respuesta rápida.",
   "Personal touches are off. You can turn them on again in Settings → General.": "Los toques personales están desactivados. Puedes volver a activarlos en Ajustes → General.",
+  "Copy link": "Copiar enlace",
+  "Move to trash": "Mover a la papelera",
+  "Reply": "Responder",
+  "Make a task of it": "Convertirlo en una tarea",
+  "Hide": "Ocultar",
+  "Smaller": "Más pequeño",
+  "Larger": "Más grande",
+  "Copy text": "Copiar texto",
+  "Ask about this": "Preguntar sobre esto",
 }

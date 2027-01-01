@@ -38,6 +38,8 @@ import { useChatScroll } from '../useChatScroll'
 import { useForChat } from '../widgets'
 import { PrivateModeButton, PrivateModeNote, privateNow } from './PrivateModeChoice'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
+import { ContextMenuArea } from '../contextMenu'
+import { messageMenuItems, quoted, taskFromText } from '../contextMenus'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
@@ -186,6 +188,17 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const withoutAi=alone||!modelAvailable&&(isChoosing(model)||!others)
   const last=messages.at(-1)
   const withheld=!onDevice&&(messages.some(m=>m.onDevice)||!!canonical.snapshot?.earlier?.here)
+  /** Reply puts the message in the field as a quote, and sends nothing before the user sends it. */
+  const replyTo=(text:string)=>{
+    canonical.editDraft(current=>({value:current.value.trimEnd()?current.value.trimEnd()+'\n\n'+quoted(text)+'\n\n':quoted(text)+'\n\n'}))
+    composer.current?.focus()
+  }
+  const makeTaskOf=(text:string)=>{
+    const record=taskFromText(text)
+    if(!record)return
+    void api.create(record).then(()=>refresh(),failure=>setError(errorMessage(failure)))
+  }
+  const messageMenu=(text:string)=>messageMenuItems({t,text,onReply:replyTo,onMakeTask:makeTaskOf})
   return <div className="home-view" hidden={!visible}>
       {!empty && <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
@@ -194,11 +207,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {messages.map((m,i)=>{
             // By its turn, so that it stays what it is when earlier ones come before it.
             const key=m.of===undefined?i:(m.model?'answer-':'question-')+m.of
-            return m.model?<ChatAnswer key={key} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}
-              rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<div key={key} className="message-user">{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
-          </div>})}
+            return m.model?<ChatAnswer key={key} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined} menu={messageMenu}
+              rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<ContextMenuArea key={key} className="message-user" items={()=>messageMenu(m.text)}>{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
+          </ContextMenuArea>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
-            <div className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
+            <ContextMenuArea className="message-user" items={()=>messageMenu(item.message)}>{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</ContextMenuArea>
             <div className="queued-line">
               <span>{item.state==='waiting'?t('Previous queued message for {model}',{model:nameOf(item.chosen)})
                 :item.state==='sending'?t('On its way to {model}…',{model:nameOf(item.chosen)})
@@ -214,7 +227,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             {older&&<OlderChatsWindow data={data} incognito={false} close={()=>setOlder(false)}/>}
           </section>}
           {active&&<HomeTurn active={active} live={live} several={!!next.items.length} identity={identity} nameOf={nameOf} model={nameOf(active.modelId??'auto')} deciding={deciding} decide={decision=>void decide(decision)} cancel={()=>void cancel()} stop={t('Cancel')}
-            steps={active.tools?.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>}
+            steps={active.tools?.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} messageMenu={messageMenu}/>}
           <NextMessages next={next} nameOf={nameOf}/>
         </div>
       </div>}
@@ -317,6 +330,17 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const locked=busy||!!uploads.pending||!modelAvailable||keeps
   const why:Why|undefined=uploads.pending?{key:'A file is still being uploaded. You can send when it is there.'}:!modelAvailable||keeps?{key:'No model is available for this message. Choose another one.',quiet:true}:undefined
   const {tried,tell}=useTries(why)
+  /** Reply puts the message in the field as a quote, and sends nothing before the user sends it. */
+  const replyTo=(text:string)=>{
+    setDraft(current=>current.trimEnd()?current.trimEnd()+'\n\n'+quoted(text)+'\n\n':quoted(text)+'\n\n')
+    composer.current?.focus()
+  }
+  const makeTaskOf=(text:string)=>{
+    const record=taskFromText(text)
+    if(!record)return
+    void api.create(record).then(()=>refresh(),failure=>setError(errorMessage(failure)))
+  }
+  const messageMenu=(text:string)=>messageMenuItems({t,text,onReply:replyTo,onMakeTask:makeTaskOf})
   const messages:Message[]=turns.flatMap(turn=>[
     {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
     {text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools},
@@ -361,9 +385,9 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       {!empty && <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} identity={identity} stays={m.turn?.onDevice} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} stays={m.turn?.onDevice} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} menu={messageMenu}/>:<ContextMenuArea key={i} className="message-user" items={()=>messageMenu(m.text)}>
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
-          </div>})}
+          </ContextMenuArea>})}
           {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
         </div>
       </div>}

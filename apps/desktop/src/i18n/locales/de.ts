@@ -6958,4 +6958,13 @@ export const de: LoadedTexts = {
   "Personal touches": "Persönliche Worte",
   "Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.": "Solum kann am Ende einer Antwort eine kurze eigene Zeile hinzufügen, wenn ein Augenblick wirklich danach ruft. Meistens sagt es nichts. In einem Text für jemand anderen, in einer Datei, in einer Benachrichtigung oder in einer schnellen Antwort tut es das nie.",
   "Personal touches are off. You can turn them on again in Settings → General.": "Persönliche Worte sind aus. Du kannst sie unter Einstellungen → Allgemein wieder einschalten.",
+  "Copy link": "Link kopieren",
+  "Move to trash": "In den Papierkorb verschieben",
+  "Reply": "Antworten",
+  "Make a task of it": "Daraus eine Aufgabe machen",
+  "Hide": "Ausblenden",
+  "Smaller": "Kleiner",
+  "Larger": "Größer",
+  "Copy text": "Text kopieren",
+  "Ask about this": "Dazu fragen",
 }
