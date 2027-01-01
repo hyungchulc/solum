@@ -986,6 +986,14 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.quit.set_text(&labels.quit);
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn reset_overlay(before: &Snapshot, now: &Snapshot) -> bool {
+    before.workspace.is_some()
+        && (before.workspace != now.workspace
+            || before.incognito != now.incognito
+            || before.reachable && !now.reachable)
+}
+
 /// Apply an already-read snapshot, or show the last one again. Callers must not do daemon I/O here.
 fn apply_tray(app: &tauri::AppHandle, read: Option<Snapshot>) {
     let Some(host) = app.try_state::<TrayHost>() else {
@@ -1010,6 +1018,10 @@ fn apply_tray(app: &tauri::AppHandle, read: Option<Snapshot>) {
         }
         (before, shown.clone())
     };
+    #[cfg(target_os = "macos")]
+    if reset_overlay(&before, &snapshot) {
+        crate::native_timeline::invalidate(app, "workspace");
+    }
     if let Some(main) = app.get_webview_window("main") {
         let mut shown = host
             .shown_badge
@@ -1327,6 +1339,22 @@ mod tests {
             waiting: Some(0),
             workspace: Some("fixture".into()),
         }
+    }
+
+    #[test]
+    fn overlay_privacy_changes_discard_even_a_parked_window() {
+        let before = snapshot();
+        let mut now = before.clone();
+        assert!(!reset_overlay(&Snapshot::unknown(), &now));
+        now.waiting = Some(1);
+        assert!(!reset_overlay(&before, &now));
+        now.incognito = true;
+        assert!(reset_overlay(&before, &now));
+        assert!(reset_overlay(&now, &before));
+        now = snapshot();
+        now.workspace = Some("replacement".into());
+        assert!(reset_overlay(&before, &now));
+        assert!(reset_overlay(&before, &Snapshot::unknown().after(&before)));
     }
 
     #[test]

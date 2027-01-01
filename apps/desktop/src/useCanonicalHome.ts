@@ -198,6 +198,15 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
   // legacy is only a migration source, not an input to an open workspace.
   },[workspaceKey,enabled,refresh,look,flush,publish,markConflict,newest])
 
+  // Restoring a failed overlay flush requires an explicit choice, even when
+  // another window cleared the shared draft while the overlay was hidden.
+  const unsyncedDraft = () => dirty.current ? own.current : undefined
+  const recoverDraft = (saved: SharedHomeDraft) => {
+    if (!remote.current || same(saved, remote.current)) return
+    dirty.current = true
+    markConflict(true)
+    publish(saved)
+  }
   const retryLocal=async()=>{
     const current=await look()
     if(!current||!remote.current||!alive.current)return
@@ -207,5 +216,5 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
   }
   const useRemote=async()=>{const current=await look();if(!current||!remote.current||!alive.current)return;base.current=remote.current.revision;dirty.current=false;edited.current++;markConflict(false);publish(remote.current);consumeLegacy();setError('')}
   const current=workspaceKey===mountedKey.current
-  return {workspaceKey,snapshot:current?snapshot:undefined,draft:current?draft:emptyDraft(legacy),ready:current&&ready,saving:current&&saving,conflict:current&&conflict,error:current?error||readError:'',composing,composerEvents,editDraft,flush,refresh,look,earlier,newest,retryLocal,useRemote}
+  return {workspaceKey,snapshot:current?snapshot:undefined,draft:current?draft:emptyDraft(legacy),ready:current&&ready,saving:current&&saving,conflict:current&&conflict,error:current?error||readError:'',composing,composerEvents,editDraft,flush,refresh,look,earlier,newest,retryLocal,useRemote,recoverDraft,unsyncedDraft}
 }

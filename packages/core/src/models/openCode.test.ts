@@ -368,9 +368,10 @@ it("finds the program that it does not ask, says why, and never starts it", asyn
   for (const { id, note } of models) {
     // Whose program it is was not looked at, because that would start it.
     expect(note).toBe("Installed, but Solum does not ask it yet, and has not looked whose program it is.");
-    await expect(askModel(id, request)).rejects.toThrow("cannot run");
-    expect(await checkSignIn(id)).toBeNull();
-    expect(called(id)).toBeUndefined();
+    await expect(askModel(id, request)).rejects.toMatchObject({ unsent: true });
+    expect(called(id)?.args).not.toContain("--prompt-file");
+    expect(await checkSignIn(id)).toMatchObject({ signedIn: null });
+    expect(called(id)?.args).not.toContain("--prompt-file");
   }
   // Grok and Gemini are asked through their own commands now, each with its own switches. Grok stays unavailable until its safety controls are verified and an isolated profile exists.
   expect((await detectAvailableModels({ includeOllama: false })).filter(({ id }) => ["grok", "agy"].includes(id)).map(({ id, available }) => [id, available])).toEqual([["grok", false], ["agy", true]]);

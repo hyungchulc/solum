@@ -674,8 +674,8 @@ describe("who can let a program do more, and for what (#525)", () => {
     const refused = await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" }, ASKED);
     expect([refused.status, refused.data.error]).toEqual([400, "The help of the installed version does not list what this needs: auto"]);
     expect((await call("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197"), ASKED)).status).toBe(400);
-    // Grok can do it, but Solum does not start Grok.
-    expect((await call("PUT", "/api/cli-permissions/grok/preset", { preset: "auto" }, ASKED)).data.error).toContain("does not start this program yet");
+    // Grok CLI runs with all tools off, so only Manual is offered.
+    expect((await call("PUT", "/api/cli-permissions/grok/preset", { preset: "auto" }, ASKED)).data.error).toContain("refuses it every tool");
     expect((await call("PUT", "/api/cli-permissions/agy/preset", { preset: "auto" }, ASKED)).data.error).toContain("could not be checked");
     expect(settingsChanges()).toEqual([]);
   });

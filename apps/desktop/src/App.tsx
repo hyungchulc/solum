@@ -231,6 +231,7 @@ export default function App() {
   const incognitoFromTray = useRef<(on:boolean)=>Promise<void>>(async()=>{})
   const incognitoTurn = useRef<Promise<unknown>>(Promise.resolve())
   const timelineNow = useRef(false)
+  const timelineOverDialog = useRef(false)
   const [leaving,setLeaving] = useState(false)
   const [incognitoNote,setIncognitoNote] = useState('')
   const heldWords = useHeldWords()
@@ -359,7 +360,6 @@ export default function App() {
       }
       if (hit('timeline')) {
         event.preventDefault()
-        // Not over another dialog, because a record can be opened from here and would close what is being written there.
         if (!nativeTimelineActive.current && !event.repeat) toggleTimelineFromShortcut()
         return
       }
@@ -406,7 +406,7 @@ export default function App() {
       if(hit('inspector') && inspectorToggle.current) {event.preventDefault();inspectorToggle.current.click()}
     }
     const toggleTimelineFromShortcut=()=>{
-      if (timelineNow.current || !document.querySelector('dialog[open]')) showTimeline(!timelineNow.current)
+      showTimeline(!timelineNow.current)
     }
     const nativeTimelineToggle=()=>{
       if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
@@ -470,6 +470,9 @@ export default function App() {
     if(!isNativeQuickCapture()||!quickCaptureShortcut&&!waiting)return
     void nativeQuickCapture.register(can.globalKeys&&!waiting&&!firstRun&&nativeCaptureEnabled?quickCaptureShortcut??null:null,setNativeCaptureStatus)
   },[quickCaptureShortcut,nativeCaptureEnabled,firstRun,waiting?.workspaceKey,can.globalKeys])
+  const [timelineAttempt, retryTimeline] = useState(0)
+  const [askAttempt, retryAsk] = useState(0)
+  const [dismissedShortcut, dismissShortcut] = useState<string>()
   const timelineShortcut=data?.settings.general.globalShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!timelineShortcut&&!waiting)return
@@ -477,12 +480,18 @@ export default function App() {
       nativeTimelineActive.current=!firstRunNow.current&&status==='active'
       setNativeTimelineStatus(status)
     })
-  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey,can.globalKeys])
+  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey,can.globalKeys,timelineAttempt])
   const quickAskReady=!!data?.settings.general.onboardingCompleted&&!firstRun
   useEffect(()=>{
     if(!isNativeQuickAsk())return
     void nativeQuickAsk.register(quickAskReady&&quickAskEnabled&&quickAskValid?quickAskShortcut:null,setQuickAskStatus)
-  },[quickAskReady,quickAskEnabled,quickAskShortcut,quickAskValid])
+  },[quickAskReady,quickAskEnabled,quickAskShortcut,quickAskValid,askAttempt])
+  const failedShortcut = nativeTimelineStatus === 'fallback' && nativeTimelineEnabled && timelineShortcut
+    ? {key: 'timeline-' + timelineShortcut, name: t('Timeline'), retry: () => retryTimeline(n => n + 1)}
+    : quickAskStatus === 'fallback' && quickAskEnabled && quickAskValid
+      ? {key: 'ask-' + quickAskShortcut, name: t('Quick Ask'), retry: () => retryAsk(n => n + 1)}
+      : undefined
+  useEffect(() => { if (!failedShortcut) dismissShortcut(undefined) }, [failedShortcut?.key])
   const quickWriteStatus=useQuickWriteShortcuts(data?.settings.general,quickAskReady&&!waiting)
   useEffect(()=>{
     if(!isNativeQuickCapture())return
@@ -500,6 +509,8 @@ export default function App() {
     if(open && usesManagedDaemon() && isApplePlatform()){
       void nativeTimelineWindow.open().catch(failure=>setCommandError(errorMessage(failure)));return
     }
+    // A record would replace the editor underneath and discard its unfinished work.
+    timelineOverDialog.current = open && !!document.querySelector('dialog[open]')
     timelineNow.current = open;setTimeline(open);setTimelineStart(undefined)
   }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
@@ -885,6 +896,11 @@ export default function App() {
             if(to==='Import'){setSettingsTab('advanced');return}
             if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>
+          {!firstRun && !settingsTab && failedShortcut && dismissedShortcut !== failedShortcut.key && <div className="refresh-notice" role="alert">
+            <span>{t('Solum couldn’t register the {name} shortcut. Another app may already use it.', {name: failedShortcut.name})}</span>
+            <button className="btn" onClick={failedShortcut.retry}>{t('Retry')}</button>
+            <button className="btn" onClick={() => dismissShortcut(failedShortcut.key)}>{t('Close')}</button>
+          </div>}
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{diskText(data.workspaceFilesystem,t)}</span></div>}
           <RecordingProblem/>
@@ -961,7 +977,7 @@ export default function App() {
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={can.smallWindows&&can.globalKeys&&nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} pictureChoice={data.settings.privacy.pictureOutside} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={openSource} openRecord={id=>{
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} pictureChoice={data.settings.privacy.pictureOutside} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={timelineOverDialog.current ? undefined : openSource} openRecord={timelineOverDialog.current ? undefined : id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}

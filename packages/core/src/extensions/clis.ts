@@ -89,7 +89,7 @@ export const CLIS: Record<CliId, Cli> = {
     entry: (spec) => plainEntry(CLIS.cursor, spec, { url: "url", type: { url: "", command: "stdio" } }),
   },
   grok: {
-    id: "grok", name: "Grok", command: "grok", format: "toml",
+    id: "grok", name: "Grok CLI", command: "grok", format: "toml",
     file: ({ home, env }) => join(env.GROK_HOME || join(home, ".grok"), "config.toml"), trace: (place) => dirname(CLIS.grok.file(place)),
     tables: () => [["mcp_servers"]], reference: DOLLAR, address: ["url"],
     entry: (spec) => plainEntry(CLIS.grok, spec, { url: "url" }),
@@ -102,7 +102,7 @@ export const CLIS: Record<CliId, Cli> = {
     entry: (spec) => plainEntry(CLIS.gemini, spec, { url: "httpUrl" }),
   },
   antigravity: {
-    id: "antigravity", name: "Antigravity", command: "agy", format: "json",
+    id: "antigravity", name: "Antigravity CLI", command: "agy", format: "json",
     file: ({ home }) => join(home, ".gemini", "config", "mcp_config.json"), trace: (place) => dirname(CLIS.antigravity.file(place)),
     tables: () => [["mcpServers"]], address: ["serverUrl", "url"],
     entry: (spec) => {
@@ -260,7 +260,7 @@ export const OWN_CLI_IDS = ["claude", "codex", "grok", "grokBuild", "antigravity
 export type OwnCli = (typeof OWN_CLI_IDS)[number];
 export const OWN_CLIS: readonly OwnCli[] = OWN_CLI_IDS;
 export const OWN_CLI_NAMES: Record<OwnCli, string> = {
-  claude: "Claude Code", codex: "Codex", grok: "Grok CLI", grokBuild: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode",
+  claude: "Claude Code", codex: "Codex", grok: "Grok CLI", grokBuild: "Grok Build", antigravity: "Antigravity CLI", opencode: "OpenCode",
 };
 /** What the list of agents on this computer needs of a program: its settings, how it is added, and how it is seen here. */
 export type AgentCli = Omit<Cli, "id"> & { id: OwnCli; /** Whether it is installed here. */ here?(place: CliPlace): Promise<boolean> };
