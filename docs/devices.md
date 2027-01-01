@@ -142,7 +142,7 @@ GET  /v1/chat?after=<at>&since=<number>
                   "asks": [{"id", "kind", "title", "turn"}], "more": false,
                   "turns": [{"number", "text", "answer", "who", "at", "state", "from", "files", "sources"}]}
 GET  /v1/chat?before=<number>       the turns before that one
-POST /v1/chat    {"text": "What is due this week?", "key": "<one for each question>", "to": "<who.id, as it was shown>"}
+POST /v1/chat    {"text": "What is due this week?", "key": "<one for each question>", "to": "<who.id, as it was shown>", "timeZone": "America/New_York"}
               -> {"id": "…", "state": "waiting", …}
 GET  /v1/chat/<id>                  how far this question is
 DELETE /v1/chat/<id>                stops its answer, or takes it back
@@ -255,6 +255,7 @@ Everywhere else, and when something of it does not work, the line stays. **Nothi
 There is one Home chat. What a phone asks is in it on the computer, with "Asked on" and the name of the device, and what is asked on the computer is on the phone. A question from a phone waits with the messages that you send during an answer, goes out in its turn, and knows what was said before. Which model answers, and how long it thinks, is what is chosen in Home at that moment.
 
 - **Two requests.** `POST /v1/chat` gives a number at once. The answer is written on the computer, whether the phone is there or not. So the app can be closed, or the phone can move to another network.
+- **The phone's clock.** `timeZone` in `POST /v1/chat` is the IANA zone of the phone, such as `America/New_York`. "Now", "today" and "tomorrow" in the question are read on that clock, at the moment the question was written, and a question that waits keeps that moment and zone. When the phone is in another zone than the computer, the model is told both clocks and names both in the answer ("15:00 in New York (21:00 at home)"). Without `timeZone` the computer's clock is used as before. A zone that Solum does not know is refused with 400, and nothing is asked.
 - **Sent twice, asked once.** Make the `key` when the question is written, and send exactly the same again until there is an answer. Another text under the same key is another question.
 - **Who answers** is in `who`. Show it before the first message, and send its `id` as `to`. When somebody else would answer by then, nothing is asked, and `why` is `who`. With Auto, `may` has the names of those who can be asked. Each answer has its own `who`.
 - **Something new.** With `after`, the request waits until something is different, for 20 seconds at most and for 1 second at least. Send the `at` of the last answer. Then ask again with the new one. A device has one such request at a time; the next one ends it. Without `after` the answer comes at once. `since` is the number of the last turn that the phone has, and leaves out all before it. When `conversation` is another one, what the phone has is gone here.
