@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { showWorkspace } from './api'
 import { resetManagedDaemon } from './daemonConnection'
+import { timelineGeneration } from './timelinePresentation'
 import { DesktopRoot } from './DesktopRoot'
 import overlay from '../src-tauri/tests/overlay-requests.json'
 
-vi.mock('@tauri-apps/api/event',()=>({listen:async()=>()=>{}}))
+const listeners = vi.hoisted(() => new Map<string, (event: {payload:number}) => void>())
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (name:string, handler:(event:{payload:number})=>void) => {
+    listeners.set(name, handler)
+    return () => { if (listeners.get(name) === handler) listeners.delete(name) }
+  },
+}))
 vi.mock('./App',()=>({default:()=>null}))
 
 const invoke=vi.fn()
@@ -70,7 +77,7 @@ beforeEach(()=>{
     asked.push(request);return json(answer(request))
   })
 })
-afterEach(()=>{cleanup();resetManagedDaemon();showWorkspace(undefined);vi.unstubAllGlobals();vi.unstubAllEnvs();window.history.replaceState({},'','/')})
+afterEach(()=>{cleanup();listeners.clear();resetManagedDaemon();showWorkspace(undefined);vi.unstubAllGlobals();vi.unstubAllEnvs();window.history.replaceState({},'','/')})
 const closed=()=>invoke.mock.calls.some(([command])=>command==='close_timeline_overlay')
 const field=()=>screen.findByLabelText('Message Solum').then(async found=>{await waitFor(()=>expect((found as HTMLTextAreaElement).disabled).toBe(false));return found as HTMLTextAreaElement})
 
@@ -122,4 +129,118 @@ it.each([['Always to ana@example.invalid','recipients'],['Always, to anybody','a
   fireEvent.click(await screen.findByRole('button',{name:button}))
   await waitFor(()=>expect(asked.find(({path})=>path==='/api/home/calls/'+TURN)?.body).toEqual({approved:true,always:true,warned:true,covers}))
   expect(refused).toEqual([]);expect(closed()).toBe(false)
+})
+
+const lifecycle = (event: 'open' | 'park' | 'failed', detail: unknown) =>
+  act(() => { window.dispatchEvent(new CustomEvent('solum:timeline-' + event, {detail})) })
+
+it('parks the reader without requests or old pixels and binds a fresh opening to its workspace', async () => {
+  window.history.replaceState({}, '', '/?timeline=window&generation=1')
+  const normal = invoke.getMockImplementation()!
+  const image = (letter: string) => 'data:image/png;base64,' + btoa(letter)
+  let resolve!: (reply: ReturnType<typeof json>) => void
+  let visible = 'A'
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'managed_daemon_request') {
+      const {path} = args.request
+      expect(args.opening).toBe(timelineGeneration())
+      if (path === '/api/timeline/context') return json({...answer(args.request) as object, workspaceKey: visible})
+      if (path.split('?')[0] === '/api/timeline') return json({frames: [
+        {id:'same', at:0, title:'Picture ' + visible, picture:'p', app:'Example', text:'OCR', bookmarked:false},
+      ], older:false, newer:false})
+      if (path === '/api/timeline/picture/p') {
+        if (visible === 'B') return new Promise(done => { resolve = done })
+        return json({dataUrl:image(visible)})
+      }
+    }
+    return normal(command, args)
+  })
+  const {container} = render(<DesktopRoot/>)
+  const shown = () => container.querySelector('figure img')?.getAttribute('src')
+  await waitFor(() => expect(shown()).toBe(image('A')))
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('ready_timeline_overlay', expect.objectContaining({opening:1}), undefined))
+  lifecycle('park', {opening:1})
+  expect(shown()).toBeUndefined()
+  expect(screen.queryByText('Picture A')).toBeNull()
+  expect(timelineGeneration()).toBeUndefined()
+  vi.useFakeTimers()
+  const count = invoke.mock.calls.length
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(12_000))
+    expect(invoke).toHaveBeenCalledTimes(count)
+  } finally { vi.useRealTimers() }
+  visible = 'B'
+  lifecycle('open', 'timeline=window&generation=2&top=35')
+  await waitFor(() => expect(resolve).toBeTypeOf('function'))
+  expect(screen.queryByText(/OCR|Picture A/)).toBeNull()
+  expect(container.querySelector('figure')?.textContent ?? '').not.toMatch(/Loading|Previous capture/)
+  expect(shown()).toBeUndefined()
+  expect(invoke).not.toHaveBeenCalledWith('ready_timeline_overlay', expect.objectContaining({opening:2}), undefined)
+  expect(container.querySelector<HTMLElement>('main')?.style.getPropertyValue('--timeline-top')).toBe('35px')
+  lifecycle('park', {opening:2})
+  visible = 'C'
+  lifecycle('open', 'timeline=window&generation=3')
+  await waitFor(() => expect(shown()).toBe(image('C')))
+  lifecycle('park', {opening:2})
+  lifecycle('open', 'timeline=window&generation=2')
+  await act(async () => resolve(json({dataUrl:image('B')})))
+  expect(shown()).toBe(image('C'))
+  expect(timelineGeneration()).toBe(3)
+  lifecycle('park', {opening:3})
+  lifecycle('open', 'timeline=window&generation=4&quickAsk=1')
+  await screen.findByLabelText('Message Solum')
+  expect(shown()).toBeUndefined()
+  expect(screen.queryByText('Picture C')).toBeNull()
+})
+
+it.each([true, false])('recovers an unsynced draft only by choice in the same workspace (same %s)', async same => {
+  window.history.replaceState({}, '', '/?timeline=window&quickAsk=1&generation=1')
+  const normal = invoke.getMockImplementation()!
+  let saved = false
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'managed_daemon_request') {
+      const request = args.request
+      if (request.path === '/api/home/draft') {
+        saved = true
+        return { ...json({error:'Conflict'}), status:409 }
+      }
+      if (request.path === '/api/timeline/context') return json({...answer(request) as object, workspaceKey: home.workspaceKey})
+    }
+    return normal(command, args)
+  })
+  render(<DesktopRoot/>)
+  const words = await field()
+  const before = 'solum:timeline-before-close'
+  await waitFor(() => expect(listeners.has(before)).toBe(true))
+  fireEvent.change(words, {target:{value:'Local words'}})
+  await waitFor(() => expect(saved).toBe(true))
+  await screen.findByRole('button', {name:'Use shared draft'})
+  act(() => listeners.get(before)!({payload:2}))
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('finish_timeline_close', expect.objectContaining({ticket:2,flushed:false}), undefined))
+  lifecycle('park', {opening:1, keepDraft:true})
+  expect(screen.queryByDisplayValue('Local words')).toBeNull()
+  home = {...home, workspaceKey: same ? 'fixture' : 'other', draft:{...home.draft, value:'Shared words',revision:2}}
+  saved = false
+  lifecycle('open', 'timeline=window&quickAsk=1&generation=4')
+  const fresh = await field()
+  if (same) {
+    await waitFor(() => expect(fresh.value).toBe('Local words'))
+    fireEvent.click(screen.getByRole('button', {name:'Use shared draft'}))
+  }
+  await waitFor(() => expect(fresh.value).toBe('Shared words'))
+  expect(screen.queryByDisplayValue('Local words')).toBeNull()
+  expect(saved).toBe(false)
+  act(() => listeners.get(before)!({payload:2}))
+  expect(invoke.mock.calls.filter(([command]) => command === 'finish_timeline_close')).toHaveLength(1)
+})
+
+it.each([true, false])('offers retry for an overlay timeout in the main window (quick ask %s)', async quickAsk => {
+  window.history.replaceState({}, '', '/')
+  render(<DesktopRoot/>)
+  lifecycle('failed', {quickAsk, timeout:true})
+  const notice = await screen.findByRole('alert')
+  expect(notice.textContent).toContain('3 seconds')
+  fireEvent.click(screen.getByRole('button', {name:'Retry'}))
+  await waitFor(() => expect(invoke.mock.calls.some(([name]) => name === (quickAsk ? 'open_quick_ask_overlay' : 'open_timeline_overlay'))).toBe(true))
+  expect(screen.queryByRole('alert')).toBeNull()
 })

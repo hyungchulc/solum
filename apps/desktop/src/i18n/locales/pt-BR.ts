@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "O Solum não conseguiu registrar o atalho de {name}. Outro aplicativo pode já estar usando esse atalho.",
   "System & App Protection Override": "Ignorar Proteção do Sistema e dos Apps",
   "Device Control and Data Access": "Controle do Dispositivo e Acesso a Dados",
   "All apps": "Todos os apps",

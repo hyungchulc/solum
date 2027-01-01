@@ -51,3 +51,50 @@ bool solum_confirm_desktop_action(const char *title, const char *message, const 
         return [alert runModal]==NSAlertSecondButtonReturn;
     }
 }
+
+// WKWebView can still have the last composited frame when its window comes
+// back on screen. Cover it natively until the new generation has painted.
+@interface SolumTimelineCover : NSBox
+@end
+@implementation SolumTimelineCover
+@end
+
+bool solum_cover_timeline(void *value, bool cover) {
+    if (![NSThread isMainThread] || !value) return false;
+    NSWindow *window = (__bridge NSWindow *)value;
+    NSView *content = window.contentView;
+    if (!content) return false;
+    for (NSView *view in content.subviews) {
+        if (![view isKindOfClass:SolumTimelineCover.class]) continue;
+        if (!cover) [view removeFromSuperview];
+        return true;
+    }
+    if (!cover) return false;
+    SolumTimelineCover *shield = [[SolumTimelineCover alloc] initWithFrame:content.bounds];
+    shield.boxType = NSBoxCustom;
+    shield.titlePosition = NSNoTitle;
+    shield.transparent = NO;
+    shield.borderWidth = 0;
+    shield.cornerRadius = 0;
+    shield.fillColor = [window.backgroundColor colorWithAlphaComponent:1];
+    shield.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [content addSubview:shield positioned:NSWindowAbove relativeTo:nil];
+    return true;
+}
+
+void solum_watch_timeline_privacy(void (*clear)(void)) {
+    NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+    NSOperationQueue *main = NSOperationQueue.mainQueue;
+    for (NSNotificationName name in @[NSWorkspaceScreensDidSleepNotification, NSWorkspaceWillSleepNotification,
+                                       NSWorkspaceSessionDidResignActiveNotification]) {
+        [center addObserverForName:name object:nil queue:main usingBlock:^(NSNotification *note) {
+            (void)note;
+            clear();
+        }];
+    }
+    [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked"
+        object:nil queue:main usingBlock:^(NSNotification *note) {
+            (void)note;
+            clear();
+        }];
+}

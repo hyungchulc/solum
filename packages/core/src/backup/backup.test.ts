@@ -818,8 +818,9 @@ describe("a restore", () => {
   it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {
     updateSettings(db, { connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
     const { name } = await createBackup(db, folder);
-    // The malformed stored value must not count as consent, even when its ordinary default is enabled.
-    db.sqlite.prepare("UPDATE settings SET value = ? WHERE key = 'connections.mcpServerEnabled'").run('"unreadable"');
+    // The malformed stored value must not count as consent, even when its ordinary default is enabled. An explicit default is
+    // no row of its own (#939), so the damaged value is put where a choice would be.
+    db.setSetting("connections.mcpServerEnabled", "unreadable");
     await prepareRestore(db, folder, name);
     const restored = await restart();
     expect(restored).toMatchObject({ done: true });
