@@ -24,17 +24,19 @@
  * more than one refusal applies, the first in this order is reported:
  *
  * 1. `incognito` — Solum is incognito: nothing of it is sent.
- * 2. `model_cannot_see_pictures` — the chosen model has not been shown to accept pictures.
- * 3. `choice_never` — the user chose that no model gets a picture of the screen.
- * 4. `private_mode` — to a model not on this computer while private mode is on: only the text goes.
- * 5. `local_only_policy` — the model is not on this computer and `homeLocalOnly`, or the user chose `local_only`
- *    (then `blocked` is true: neither the picture nor its text goes to that model).
- * 6. `choice_text_only` — the user chose that a model outside this computer gets only the text of the screen.
- * 7. `offline` — the model is not on this computer and this computer has no network connection now.
- * 8. `picture_unusable` — the crop JPEG could not be read, or is over the bound that `homeMoment` accepts.
- * 9. `needs_consent` — the model is not on this computer and the user has not chosen yet (`always` or `this_time`
+ * 2. `local_only_policy` with `blocked: true` — the model is not on this computer and the user chose `local_only`
+ *    ("only an AI on this computer"): neither the picture nor its text goes to that model. This holds whatever the
+ *    model can see and in private mode, so it is looked at before every other gate but incognito.
+ * 3. `model_cannot_see_pictures` — the chosen model has not been shown to accept pictures.
+ * 4. `choice_never` — the user chose that no model gets a picture of the screen.
+ * 5. `private_mode` — to a model not on this computer while private mode is on: only the text goes.
+ * 6. `local_only_policy` — the model is not on this computer and `homeLocalOnly`: only the text goes.
+ * 7. `choice_text_only` — the user chose that a model outside this computer gets only the text of the screen.
+ * 8. `offline` — the model is not on this computer and this computer has no network connection now.
+ * 9. `picture_unusable` — the crop JPEG could not be read, or is over the bound that `homeMoment` accepts.
+ * 10. `needs_consent` — the model is not on this computer and the user has not chosen yet (`always` or `this_time`
  *    would send it). The caller asks when a window can, and keeps the picture back with this note when not.
- * 10. `picture_sent` — every gate passed; the picture goes along.
+ * 11. `picture_sent` — every gate passed; the picture goes along.
  *
  * A model on this computer is not held back by the private-mode, local-only, consent or offline gates, because nothing
  * leaves this computer. Nothing here reads a file, stores, uploads or calls a model, and nothing here looks at the
@@ -126,13 +128,15 @@ export function decideAnnotationCropDelivery(input: AnnotationCropDeliveryInput)
     ({ sendPicture: false, reason, destination, blocked: false });
 
   if (flag(call.incognito)) return refuse("incognito");
+  // Only an AI on this computer: neither the picture nor its text goes to a model elsewhere. It holds whatever the
+  // model can see (none, or a picture when private mode is on), so it comes before those gates and blocks the text.
+  if (destination === "cloud" && choice === "local_only") return { sendPicture: false, reason: "local_only_policy", destination, blocked: true };
   if (!flag(call.modelSeesPictures)) return refuse("model_cannot_see_pictures");
   // No model gets the picture, on this computer or anywhere else.
   if (choice === "never") return refuse("choice_never");
   if (destination === "cloud") {
     if (flag(call.privateMode)) return refuse("private_mode");
     if (flag(call.homeLocalOnly)) return refuse("local_only_policy");
-    if (choice === "local_only") return { sendPicture: false, reason: "local_only_policy", destination, blocked: true };
     if (choice === "text_only") return refuse("choice_text_only");
     if (flag(call.offline)) return refuse("offline");
     if (!flag(call.pictureReadable)) return refuse("picture_unusable");

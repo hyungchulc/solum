@@ -11,7 +11,7 @@ import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type Assistant
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
 import { LimitChecks } from "./limitChecks.js";
 import { outgoingCover, privateMode, type PrivateCover } from "../privacy/privateMode.js";
-import { decideAnnotationCropDelivery } from "../capture/annotationCropDelivery.js";
+import { ANNOTATION_CROP_MARKER, decideAnnotationCropDelivery } from "../capture/annotationCropDelivery.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelPictureSupport, type ModelRequest } from "./providers.js";
 import { hiddenPart, SentLog, type SentPart, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
@@ -415,6 +415,9 @@ export async function runRouted(
         });
         if (!decision.sendPicture) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
       } : undefined;
+      // Only the text of a marked part goes (the picture was left out or could not be given): the choice "only an AI
+      // on this computer" is looked at again right before the call, with what is sent now, and holds back that text too.
+      const markedText = !request.images?.length && request.prompt.includes(ANNOTATION_CROP_MARKER);
       let entry = "";
       // One that may wait is sent again by Solum, so the command does not do that itself.
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
@@ -439,6 +442,16 @@ export async function runRouted(
         if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelId, reason: KEEPS });
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !privateNow.on)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
+        // Only the text of a marked part goes: a model not certainly on this computer gets nothing of it with `local_only`.
+        if (markedText) {
+          const { privacy } = getSettings(db);
+          const decision = decideAnnotationCropDelivery({
+            modelSeesPictures: false, modelOnThisComputer: localOnly,
+            incognito: isIncognito(db), homeLocalOnly: privacy.homeLocalOnly === true, privateMode: privateMode(db).on,
+            offline: false, pictureReadable: true, choice: privacy.pictureOutside,
+          });
+          if (decision.blocked) throw Object.assign(told(ModelError, "You chose that screen pictures go only to an AI on this computer, so nothing was sent to {model}. Choose a model on this computer, or change it in Settings.", { model: modelId }), { unsent: true as const });
+        }
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
         went += rules + prompt;

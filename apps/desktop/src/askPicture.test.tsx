@@ -6,14 +6,14 @@ import { AllowCall, homeDecision, type Decision } from './components/ChatTools'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
-const api = { attachedPicture: vi.fn() }
+const api = { pictureQuestion: vi.fn() }
 const shown = (part: React.ReactNode) => act(async () => { render(<WorkspaceApi value={api as unknown as Api}>{part}</WorkspaceApi>) })
 const click = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 const text = () => document.body.textContent!
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
-  api.attachedPicture.mockResolvedValue({ dataUrl: 'data:image/jpeg;base64,/9j/' })
+  api.pictureQuestion.mockResolvedValue({ dataUrl: 'data:image/jpeg;base64,/9j/' })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.resetAllMocks() })
 
@@ -29,7 +29,7 @@ describe('a picture of the marked part that would go to a model outside this com
 
   it('shows the picture, the model and the company that gets it, and the five answers send their own choice', async () => {
     await ask()
-    expect(api.attachedPicture).toHaveBeenCalledWith('part-1', expect.anything())
+    expect(api.pictureQuestion).toHaveBeenCalledWith('p1', expect.anything())
     expect(screen.getByAltText('2026-12-30 14.00 Browser.jpg').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/')
     expect(text()).toContain('Seer (Ollama) would get the picture of the part that you marked.')
     expect(text()).toContain('It goes to Ollama, a company outside this computer.')

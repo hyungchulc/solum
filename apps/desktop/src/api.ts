@@ -1191,6 +1191,8 @@ export const api = {
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>(isNativeTimelineWindow()?'timeline/picture/'+id(attachment):'attachments/'+id(attachment)+'/image','GET',undefined,signal),
   /** The picture of an attachment of the draft, in every window (the one above reads capture pictures in the timeline window). */
   attachedPicture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  /** The picture of the open question about sending a picture of the screen to a model outside this computer (#520): only while that question waits. */
+  pictureQuestion: (call:string,signal?:AbortSignal) => request<{dataUrl:string}>('home/calls/'+id(call)+'/picture','GET',undefined,signal,ASKED),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
   updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
   deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),

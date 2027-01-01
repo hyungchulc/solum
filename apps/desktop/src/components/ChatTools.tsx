@@ -52,7 +52,7 @@ export const homeDecision = (call:ToolCall,decision:Decision):Parameters<Api['de
 export function AllowCall(props:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {
   const {call} = props
   return call.position?<AskPosition key={call.id} {...props} position={call.position}/>
-    : call.picture?<AskPicture key={call.id} {...props} picture={call.picture}/>
+    : call.picture?<AskPicture key={call.id} {...props} callId={call.id} picture={call.picture}/>
     : <AllowTool {...props}/>
 }
 

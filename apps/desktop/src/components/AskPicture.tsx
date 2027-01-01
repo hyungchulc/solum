@@ -20,15 +20,16 @@ const ANSWERS: readonly [PictureConsentAnswer, MessageKey, MessageKey][] = [
  * Solum asks with the picture, the model and the company or computer that gets it; the answer is remembered except
  * "this time only". Nothing is sent before the answer.
  */
-export function AskPicture({ picture, model, busy, decide }: { picture: PictureConsent; model: string; busy: boolean; decide: (decision: { pictureChoice: PictureConsentAnswer }) => void }) {
+export function AskPicture({ callId, picture, model, busy, decide }: { callId: string; picture: PictureConsent; model: string; busy: boolean; decide: (decision: { pictureChoice: PictureConsentAnswer }) => void }) {
   const api = useApi(), { t } = useI18n()
   const [image, setImage] = useState<string>(), [problem, setProblem] = useState('')
   useEffect(() => {
     const stop = new AbortController()
     setImage(undefined); setProblem('')
-    api.attachedPicture(picture.attachmentId, stop.signal).then(({ dataUrl }) => { if (!stop.signal.aborted) setImage(dataUrl) }, failure => { if (!stop.signal.aborted) setProblem(errorMessage(failure)) })
+    // The picture of this open question only: the Timeline and Quick Ask windows may read no other attachment.
+    api.pictureQuestion(callId, stop.signal).then(({ dataUrl }) => { if (!stop.signal.aborted) setImage(dataUrl) }, failure => { if (!stop.signal.aborted) setProblem(errorMessage(failure)) })
     return () => stop.abort()
-  }, [api, picture.attachmentId])
+  }, [api, callId])
   const who = picture.to.kind === 'company' && picture.to.name
     ? t('It goes to {name}, a company outside this computer.', { name: picture.to.name })
     : picture.to.kind === 'computer' && picture.to.name

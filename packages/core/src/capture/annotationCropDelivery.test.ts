@@ -40,6 +40,26 @@ describe("decideAnnotationCropDelivery", () => {
     expect(decideAnnotationCropDelivery({ ...open, choice: "local_only" })).toEqual({ sendPicture: true, reason: "picture_sent", destination: "local", blocked: false });
   });
 
+  it("holds back the text too for 'only an AI on this computer' whatever the model can see and in private mode", () => {
+    // A model outside this computer gets neither the picture nor its text: no vision, private mode, or 'this time only'.
+    for (const extra of [
+      { modelSeesPictures: false },
+      { modelSeesPictures: "yes" as unknown as boolean },
+      { privateMode: true, modelSeesPictures: true },
+      { privateMode: true, modelSeesPictures: false, oneTime: true },
+      { homeLocalOnly: true, modelSeesPictures: true },
+      { offline: true, modelSeesPictures: true, pictureReadable: false },
+    ]) {
+      expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "local_only", ...extra }), JSON.stringify(extra))
+        .toEqual({ sendPicture: false, reason: "local_only_policy", destination: "cloud", blocked: true });
+    }
+    // Incognito stays first: nothing of it goes anywhere.
+    expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, choice: "local_only", incognito: true })).toEqual({ sendPicture: false, reason: "incognito", destination: "cloud", blocked: false });
+    // A model on this computer is not held back: nothing leaves the computer.
+    expect(decideAnnotationCropDelivery({ ...open, modelSeesPictures: false, choice: "local_only" })).toEqual({ sendPicture: false, reason: "model_cannot_see_pictures", destination: "local", blocked: false });
+    expect(decideAnnotationCropDelivery({ ...open, privateMode: true, choice: "local_only" })).toEqual({ sendPicture: true, reason: "picture_sent", destination: "local", blocked: false });
+  });
+
   it("keeps private mode, the local-only setting and incognito stronger than Always", () => {
     expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, privateMode: true, choice: "always" })).toEqual({ sendPicture: false, reason: "private_mode", destination: "cloud", blocked: false });
     expect(decideAnnotationCropDelivery({ ...open, modelOnThisComputer: false, privateMode: true, oneTime: true })).toMatchObject({ reason: "private_mode" });

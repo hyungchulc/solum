@@ -1352,6 +1352,14 @@ async function timelineImage({ ctx, params }: RouteCall) {
   return readAttachedImage(ctx,file);
 }
 
+/** Only the picture of the open question about sending a picture of the screen outside this computer (#520), and only while it waits. */
+async function pictureQuestionImage({ ctx, params }: RouteCall) {
+  const picture = ctx.toolRuns.get(params[0]!)?.run.openPicture?.();
+  if (!picture) throw refuse(404, "This question is no longer open, so nothing was done. Ask again.");
+  const file = found(ctx.db.listAttachments().find(({ id }) => id === picture.attachmentId), "Attachment");
+  return readAttachedImage(ctx, file);
+}
+
 function timelineContext({ctx}:RouteCall) {
   const settings=getSettings(ctx.db);
   return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models),pictureOutside:settings.privacy.pictureOutside};
@@ -1600,7 +1608,7 @@ async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined):
  * asked once, with the picture, the model and the company or computer that gets it. Without it (a waiting message, a
  * phone, a job) no picture goes until the user has chosen, and the text says so.
  */
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string, ask?: AskPicture): Promise<PictureSnippets> {
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string, ask?: AskPicture, staysHere = false): Promise<PictureSnippets> {
   const base = await readAttached(ctx, items), images: ModelImage[] = [];
   if (!base) return { images };
   // The two files of a mark on a Timeline picture (#520): its text and the JPEG beside it.
@@ -1612,10 +1620,14 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
   const readable = bytes !== undefined && bytes.length >= 2 && bytes.length <= ANNOTATION_CROP_BYTES_LIMIT && bytes[0] === 0xff && bytes[1] === 0xd8;
   const support = await pictureSupportOf(ctx, modelId);
+  // A message that stays on this computer is answered only by a model on it. Unless that model is positively a local
+  // one with vision, the marked part is not given a picture (the text goes as before).
+  const onThisComputer = support.onThisComputer || staysHere;
+  const seesPictures = staysHere && !support.onThisComputer ? false : support.seesPictures;
   const decide = (oneTime = false) => {
     const { privacy } = getSettings(ctx.db);
     return decideAnnotationCropDelivery({
-      modelSeesPictures: support.seesPictures, modelOnThisComputer: support.onThisComputer, incognito: isIncognito(ctx.db),
+      modelSeesPictures: seesPictures, modelOnThisComputer: onThisComputer, incognito: isIncognito(ctx.db),
       homeLocalOnly: privacy.homeLocalOnly === true, privateMode: privateMode(ctx.db).on,
       offline: taskRoutingEnvironmentOf(ctx.db).offline === true, pictureReadable: readable,
       choice: privacy.pictureOutside, ...(oneTime && { oneTime: true }),
@@ -1948,6 +1960,8 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
   requireHomePolicy(ctx.db,home);
   const onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
+  /** Only models on this computer answer this message: it stays here, or private mode lets only them answer. */
+  const staysHere = onDevice || privateMode(ctx.db).localOnly;
   const tools = onDevice ? undefined : optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
@@ -1978,10 +1992,10 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   // one that goes out by itself after waiting and a job of the scheduler have nobody to ask.
   if (asked === true && !fromDevice && !byItself) {
     const live = canonicalToken ? homeConversation(ctx).attempt?.live : undefined;
-    const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask).then(continueWith));
+    const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask, staysHere).then(continueWith));
     return goOn(ctx, { run, finish: () => run.work, live }, undefined, signal);
   }
-  return continueWith(await attachmentSnippets(ctx, files, chosen));
+  return continueWith(await attachmentSnippets(ctx, files, chosen, undefined, staysHere));
 }
 
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
@@ -4136,6 +4150,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/home/moment", homeMoment),
   route("POST", "/api/home/calls/:id", startsPrograms(homeDecide)),
   route("DELETE", "/api/home/calls/:id", startsPrograms(homeDrop)),
+  route("GET", "/api/home/calls/:id/picture", startsPrograms(pictureQuestionImage)),
   route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
   route("GET", "/api/home/live", startsPrograms(homeLive)),
   route("PUT", "/api/home/next/:id", startsPrograms(changeNext)),
