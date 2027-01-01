@@ -10,8 +10,8 @@ const windows = process.platform === "win32";
 /** What a test adds to the arguments of Node and to `stdio`, to be able to ask. Nothing where the system can do it. */
 export const stoppable = windows ? { args: ["--import", pathToFileURL(join(import.meta.dirname, "stoppable.child.mjs")).href], stdio: ["ipc"] } : { args: [], stdio: [] };
 
-/** What a test adds to the environment of a real solumd. On Windows its passwords go into files, so that no test touches the real Credential Manager. */
-export const surroundings = windows ? { SOLUM_CREDENTIALS: "file" } : {};
+/** A spawned daemon has no Vitest environment. Even an empty PATH leaves macOS's /usr/bin/security available. */
+export const surroundings = { SOLUM_CREDENTIALS: "file" };
 
 /** Sends a signal, and SIGTERM as a wish to end also on Windows. */
 export function signal(child, name) {
