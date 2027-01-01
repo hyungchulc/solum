@@ -376,7 +376,7 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
 
 function Step({number,title,done,children}:{number:number;title:string;done:boolean;children:ReactNode}) {
   const {t} = useI18n()
-  return <li className="border-t pt-3 space-y-3">
+  return <li className="border-t py-3 space-y-3">
     <h4 className="flex items-center gap-2"><span aria-hidden="true" className={'inline-flex size-5 shrink-0 items-center justify-center rounded-full border text-xs '+(done?'text-accent':'muted')}>{done?<Check className="size-3"/>:number}</span>{title}{done && <span className="sr-only">{t('Done')}</span>}</h4>
     {children}
   </li>

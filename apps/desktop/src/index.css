@@ -206,6 +206,8 @@
   :disabled { opacity: 0.42; cursor: not-allowed; }
   /* Focus belongs to the actual control, not its label. Only visually hidden file inputs need a visible surrogate. */
   :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+  /* A heading that only takes the focus for screen readers has no box. Everything that can be pressed keeps its one box. */
+  :is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus-visible { outline: none; }
   label:has(input.sr-only[type="file"]:focus-visible) { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-control); }
   label input.sr-only[type="file"]:focus-visible { outline: none; }
   /* Text entry has one continuous accent edge for mouse and keyboard focus. The inset outline overlaps the border,
@@ -560,6 +562,9 @@
 .licence-file { display: block; font: var(--type-caption); color: var(--label-tertiary); }
 .licence-text { max-block-size: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; margin-block-start: 6px; padding: 10px; border-radius: 7px; background: var(--fill-subtle); }
 .settings-group h3, .settings-list h4 { font: var(--type-headline); margin-block-end: 9px; }
+/* A heading inside a row has no margin of its own, so it sits on the row's centre with the controls beside it. */
+.settings-list-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.settings-list-head > h4, .settings-row :is(h1,h2,h3,h4,h5,h6) { margin-block: 0; }
 .settings-group-body { border: 1px solid var(--separator); background: var(--bg-elevated); border-radius: 10px; overflow: hidden; }
 .settings-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-block-size: var(--density-row); padding: var(--density-pad) 16px; }
 .settings-row + .settings-row, .settings-list + .settings-list { border-block-start: 1px solid var(--separator); }
@@ -567,7 +572,7 @@
 .settings-label label { font: var(--type-body); }
 .settings-label p, .settings-hint { font: var(--type-caption); color: var(--label-secondary); margin-block-start: 6px; }
 .settings-hint { padding-inline: 2px; line-height: 1.55; }
-.settings-control { max-inline-size: 58%; min-inline-size: 0; }
+.settings-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-inline-size: 58%; min-inline-size: 0; }
 .settings-control select, .settings-control input { max-inline-size: 100%; inline-size: 220px; min-block-size: 30px; font: var(--type-callout); }
 .settings-control input[type="number"] { inline-size: 100px; text-align: end; font-variant-numeric: tabular-nums; }
 .settings-control .home-model-controls { justify-content: flex-end; }
@@ -582,7 +587,9 @@
 .settings-notice > svg { inline-size: 16px; block-size: 16px; flex-shrink: 0; color: var(--label-secondary); margin-block-start: 2px; }
 .settings-notice h3 { font: var(--type-headline); margin-block-end: 6px; }
 .settings-notice p { font: var(--type-callout); line-height: 1.6; color: var(--label-secondary); }
-.settings-list { padding: 16px; }
+/* The padding belongs to the bordered group body; a list outside one starts on the same edge as its siblings. */
+.settings-list { padding: 0; }
+.settings-group-body .settings-list { padding: 16px; }
 .pill-list { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; }
 .pill-list li { display: flex; align-items: center; gap: 5px; padding-inline-start: 9px; background: var(--fill-subtle); border: 1px solid var(--separator); border-radius: 6px; max-inline-size: 100%; font: var(--type-caption); }
 .pill-list li span { overflow-wrap: anywhere; }
@@ -607,7 +614,9 @@
 .local-model-progress progress { flex: 1; min-inline-size: 160px; block-size: 6px; accent-color: var(--accent); }
 .local-model .settings-confirm { margin-block: 4px; }.provider-priority li[data-dragged] { opacity: .5; }
 .settings-role + .settings-role { border-block-start: 1px solid var(--separator); }
-.settings-role > .disclosure { padding: 0 16px var(--density-pad); }
+.settings-role > .disclosure { padding: 0 16px; }
+.settings-role > .disclosure > summary { padding-block: 10px; }
+.settings-role > .disclosure > .disclosure-content { padding-top: 0; }
 .settings-role .settings-row { padding-inline: 0; }
 .settings-role > .settings-row { padding-inline: 16px; }
 .settings-role .settings-row + .settings-row { border-block-start: 0; }
@@ -1057,7 +1066,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .task-receipt-approval pre { margin-block:4px; }
 /* The same receipt review fits the narrow right inspector without hiding an
    exact digest, labels, or the explicit confirmation action. */
-.task-reconciliation,.task-reconciliation-detail,.task-reconciliation-list { min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere; margin-block:8px; }
+.task-reconciliation,.task-reconciliation-detail,.task-reconciliation-list { min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere; margin-block:8px; font:var(--type-callout); }
 .task-reconciliation-review,.task-reconciliation-detail { border:1px solid var(--separator);border-radius:8px;padding:10px;background:var(--bg-canvas); }
 .task-reconciliation-review > * + *,.task-reconciliation-detail > * + *,.task-reconciliation-list li+li { margin-block-start:8px; }
 .task-reconciliation-review h4,.task-reconciliation-detail h4 { font-weight:600;color:var(--label-primary);overflow-wrap:anywhere;text-transform:none;letter-spacing:normal; }
@@ -1131,11 +1140,11 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer { min-width:0; overflow-wrap:anywhere; }
 .chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
 .chat-answer-header svg { flex:none; }
-.chat-answer-actions { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 8px; align-items:start; margin-block-start:5px; }
-.chat-answer-actions:has(> .answer-thumbs) { grid-template-columns:auto auto minmax(0,1fr); }
-.answer-thumbs ~ .chat-answer-details { grid-area:1 / 3; }
-.answer-rating { grid-column:1 / -1; min-width:0; }
-.chat-answer-buttons { display:flex; gap:2px; }
+/* The buttons share one row; the rating and "Answer details" open below it over the full width, on the same left edge. */
+.chat-answer-actions { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 8px; margin-block-start:5px; }
+.answer-rating, .chat-answer-details { flex:1 0 100%; min-width:0; }
+.chat-answer-buttons { display:flex; gap:4px; }
+.answer-thumbs { display:flex; gap:4px; }
 .chat-answer-buttons > .icon { position:static; min-width:28px; min-height:28px; }
 .chat-answer-details { min-width:0; font:var(--type-caption); color:var(--label-secondary); }
 .chat-answer-details > summary { display:flex; min-height:28px; align-items:center; gap:5px; cursor:pointer; list-style:none; width:fit-content; max-width:100%; }

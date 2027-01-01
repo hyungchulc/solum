@@ -82,7 +82,7 @@ export function LocalAgents({ enabled, refresh, workspaceKey }: { enabled: boole
 
   const program = (one: Program) => {
     const { cli, name: called, here, file, entry, agent, problem } = one, works = !!agent && entry === 'ok'
-    return <li key={cli} className="py-3 first:pt-0 last:pb-0 space-y-2">
+    return <li key={cli} className="py-3 space-y-2">
       <div className="flex flex-wrap items-center gap-3">
         <ProgramLogo cli={cli}/>
         <div className="min-w-0 flex-1 basis-64"><strong>{called}</strong>
