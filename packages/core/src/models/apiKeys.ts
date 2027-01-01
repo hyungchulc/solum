@@ -159,6 +159,24 @@ export class ApiKeys {
     this.db.sqlite.prepare("UPDATE model_api_keys SET chosen = ? WHERE vendor = ? AND secret_file = ?").run(JSON.stringify([...new Set(chosen)]), slot, row.file);
   }
 
+  /**
+   * The key for a request that is not one of the models of this key, such as the search by meaning with OpenAI's embeddings.
+   * The first key of OpenAI is used, and another one when only that one is ready. Missing when there is none.
+   */
+  openAiKeySlot(): string | undefined {
+    const ready = this.rows().filter((row) => row.vendor === "openai-api" && row.agreed === API_BILLING_TERMS);
+    return (ready.find((row) => row.slot === "openai-api") ?? ready[0])?.slot;
+  }
+
+  /** Runs `work` with the key of `slot` while it stays the same: a key that is changed or removed stops the request with it. */
+  async withKey<T>(slot: string, work: (key: string, signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!vendorOf(slot)) throw told(ModelError, "There is no key for {name}. Add one under Models in the settings.", { name: slot });
+    return this.during(slot, signal, async (stopped) => {
+      const { key } = await this.use(slot, stopped);
+      return work(key, stopped);
+    });
+  }
+
   /** The row and its key, as they are at this moment. Ask for it only within `during`, so that a key which goes meanwhile is not used. */
   private async use(slot: string, signal: AbortSignal): Promise<Row & { key: string }> {
     const row = this.row(slot), name = apiKeyLabel(row ?? { vendor: vendorOf(slot)! }), unsent = <E extends Error>(error: E) => Object.assign(error, { unsent: true as const });

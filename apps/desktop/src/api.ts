@@ -26,7 +26,15 @@ export interface TaskReconciliationPreview {
 export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[];otherWorkspace:number;truncated:boolean}
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
+import type { MeaningEstimate, MeaningProblem, MeaningStatus } from '../../../packages/core/src/memory/meaningSearch'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
+/** Settings → Memory → Search by meaning: what is on, how much text would go out, what it costs, and the stored key. */
+export interface MeaningReply {
+  status: MeaningStatus; choice: 'off' | 'local' | 'openai'; agreed: boolean; model: string; sources: string[]; consent: string; estimate: MeaningEstimate;
+  key: { saved: boolean; ready: boolean; label?: string; vendor: string };
+  budget: { limitUsd: number; spentUsd: number; usedUp: boolean };
+  problemCode?: MeaningProblem;
+}
 import type { MeetingCompletionStatus, SpeechFailure } from "../../../packages/core/src/meetings/meetingCompletion"
 import { initializeI18n, translate } from './i18n'
 import type { Mark } from './timelineDraw'
@@ -1240,7 +1248,7 @@ export const api = {
   createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
   rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
-    request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number}>('search','POST',{...filters,query,save},signal),
+    request<{hits:RecordSearchHit[];/** Records that are not indexed yet, so they are missing. */ indexing?:number; meaningProblem?:MeaningProblem}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
   ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
     request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),
@@ -1286,6 +1294,8 @@ export const api = {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,...(instance&&{instance})}),'GET',undefined,signal,ASKED)
     return hits
   },
+  /** Settings → Memory → Search by meaning: the state, and the estimate for the model and places asked about (or the stored ones). */
+  meaning: (model:string|undefined,sources?:string[]) => request<MeaningReply>('memory/meaning?'+new URLSearchParams({...(model&&{model}),...(sources?.length?{sources:sources.join(',')}:{})}),'GET'),
   channelChats:(channel:ChannelAdapterInfo['id'],login:ChannelLogin) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
   /** `people` are the ones on the screen. solumd refuses when others are in the chat by now. */
   connectChannel:(channel:ChannelAdapterInfo['id'],login:ChannelLogin,{id:chat,people}:ChannelChat,names:string[]) =>
