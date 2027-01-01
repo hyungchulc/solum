@@ -1,8 +1,13 @@
+import { appleConnectionClient } from './appleConnections'
+import { quickWriteAccessibility } from './nativeQuickWrite'
+import { quickWritePermission, type QuickWriteAccess } from './quickWritePermission'
+
 export type PermissionState = 'granted' | 'denied' | 'prompt' | 'unknown' | 'not-here'
 
 export interface DevicePermission {
   id: 'screen' | 'microphone' | 'speech' | 'accessibility'
   state: PermissionState
+  access?: QuickWriteAccess
   /** A System Settings address on macOS. Empty when this computer has no such page. */
   settingsUrl: string
 }
@@ -39,10 +44,44 @@ export function onMicrophoneDenied(tell: () => void): () => void {
   return () => { over = true; if (status) status.onchange = null }
 }
 
-/** What this window can tell about the permissions that capture, meetings and the timeline need. */
+
+type NativeAnswer = 'granted' | 'denied' | 'restricted' | 'prompt' | 'unknown'
+export interface NativePermissions {
+  screen: 'granted' | 'missing' | 'unknown'
+  microphone: NativeAnswer
+  speech: NativeAnswer
+  notifications: NativeAnswer | 'limited'
+}
+
+function answer(raw: unknown): NativeAnswer {
+  return raw === 'granted' || raw === 'denied' || raw === 'prompt' || raw === 'restricted' ? raw : 'unknown'
+}
+
+export async function readNativePermissions(): Promise<NativePermissions> {
+  const raw = await import('@tauri-apps/api/core').then(({ invoke }) =>
+    invoke<Partial<NativePermissions>>('device_permission_status')).catch(() => undefined)
+  return {
+    screen: raw?.screen === 'granted' || raw?.screen === 'missing' ? raw.screen : 'unknown',
+    microphone: answer(raw?.microphone), speech: answer(raw?.speech),
+    notifications: raw?.notifications === 'limited' ? 'limited' : answer(raw?.notifications),
+  }
+}
+
+/** The small feature summaries use the same native answers as Setup. */
 export async function readDevicePermissions(): Promise<DevicePermission[]> {
+  if (appleConnectionClient.here()) {
+    const [status, access] = await Promise.all([readNativePermissions(), quickWriteAccessibility()])
+    const state = (value: NativeAnswer) => value === 'restricted' ? 'denied' : value
+    return [
+      { id: 'screen', state: status.screen === 'missing' ? 'denied' : status.screen, settingsUrl: SCREEN_SETTINGS },
+      { id: 'microphone', state: state(status.microphone), settingsUrl: MAC_SETTINGS.microphone },
+      { id: 'speech', state: state(status.speech), settingsUrl: MAC_SETTINGS.speech },
+      { id: 'accessibility', access, settingsUrl: MAC_SETTINGS.accessibility,
+        state: quickWritePermission(access).granted ? 'granted' : access?.scope === 'none' ? 'denied' : 'unknown' },
+    ]
+  }
   const mac = isMac()
-  const microphone = await microphoneState()
+  const microphone = mac ? 'unknown' : await microphoneState()
   const rest: PermissionState = mac ? 'unknown' : 'not-here'
   return (['screen', 'microphone', 'speech', 'accessibility'] as const).map((id) => ({
     id,

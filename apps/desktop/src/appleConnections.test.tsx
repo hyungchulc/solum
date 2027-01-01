@@ -9,12 +9,13 @@ import {appleServices,createAppleConnectionClient,type AppleConnectionClient,typ
 afterEach(()=>cleanup())
 const rows:ApplePermissionRow[]=appleServices.map(service=>({service,permission:'not-asked',pending:false}))
 describe('Apple connection permissions',()=>{
-  it('native Mail bridge is fixed to local Mail and cannot send an event or ask consent',()=>{
+  it('native Mail bridge is fixed to local Mail and preflight cannot send an event or ask consent',()=>{
     const source=readFileSync(join(import.meta.dirname,'../src-tauri/src/apple_connections.m'),'utf8')
-    const preflight=source.slice(source.indexOf('int solum_apple_mail_read_preflight(void)'))
+    const preflight=source.slice(source.indexOf('static int mailReadPermission(bool ask)'))
     expect(preflight).toContain('runningApplicationsWithBundleIdentifier:@"com.apple.mail"')
     expect(preflight).toContain('AECreateDesc(typeKernelProcessID, &pid, sizeof(pid), &address)')
-    expect(preflight).toContain('AEDeterminePermissionToAutomateTarget(&address, kAECoreSuite, kAEGetData, false)')
+    expect(preflight).toContain('AEDeterminePermissionToAutomateTarget(&address, kAECoreSuite, kAEGetData, ask)')
+    expect(preflight).toContain('int solum_apple_mail_read_preflight(void) { return mailReadPermission(false); }')
     expect(preflight).not.toMatch(/AESend|NSAppleScript|launchApplication|openApplicationAtURL|requestAccess|sqlite|osascript/)
   })
   it('only checks fixed Mail read-event preflight on explicit click and never claims mailbox access',async()=>{

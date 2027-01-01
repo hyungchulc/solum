@@ -3,6 +3,10 @@ import { ArrowRight, ArrowLeft, Check, Cloud, X } from 'lucide-react'
 import { brand, brandOfModel, ProgramMark, type BrandId } from './ProgramBrand'
 import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { useApi } from '../workspace'
+import { appleConnectionClient } from '../appleConnections'
+import { reopenForPermissions } from '../macPermissions'
+import { nativeNotices } from '../nativeNotices'
+import { SetupPermissions, type SetupFeatures } from './SetupPermissions'
 import { useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { startAuto } from '../../../../packages/core/src/settings/presets'
@@ -24,7 +28,7 @@ import { assistantIdentity, normalizeAssistantName } from '../../../../packages/
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 
-const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
+const basicSteps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
 
 const FOLDERS = {
   'agent-forest': 'This is an Agent Memory Forest with {count} pages. Solum only reads it.', 'memory-forest': 'This is a Memory Forest of Solum with {count} pages.', 'llm-wiki': 'This is an LLM Wiki with {count} pages.',
@@ -109,6 +113,9 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const api = useApi()
   const {t,locale} = useI18n()
   const [step,setStep] = useState(0)
+  const steps: readonly MessageKey[] = appleConnectionClient.here() ? [...basicSteps,'What Solum may use on this Mac'] : basicSteps
+  const [features,setFeatures] = useState<SetupFeatures>({})
+  const permissionExit = useRef<'later'|'restart'|undefined>(undefined)
   const [initialIdentity] = useState(()=>assistantIdentity(data.settings.general))
   const [identity,setIdentity] = useState(initialIdentity)
   const identityName = normalizeAssistantName(identity.assistantName)
@@ -185,14 +192,23 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   }, [])
 
   const finish = async (rules: ExclusionRules) => {
+    const exit=permissionExit.current
+    permissionExit.current=undefined
+    const enable=step===2&&exit!=='later'?features:{}
     if (identityName===undefined) return false
     let verified:ViewProps['data']|undefined
     const verify=async()=>{
       verified=await api.bootstrap()
       if(!alive.current||verified.workspaceKey!==opened.current.workspace||!verified.settings.general.onboardingCompleted)throw new Error(t('Setup completion could not be verified. Try again.'))
     }
+    const finishFeatures=async()=>{
+      if(enable.notifications&&!nativeNotices.enabled()&&await nativeNotices.setEnabled(true)!=='enabled')
+        throw new Error(t('System notifications could not be enabled or saved. They are off for this session.'))
+      if(enable.screen)await api.changeCapture({on:true})
+      if(exit==='restart')await reopenForPermissions(data.workspaceKey)
+    }
     const ok = await run('finish', async () => {
-      if(firstRun&&completionSaved.current){await verify();return}
+      if(firstRun&&completionSaved.current){await verify();await finishFeatures();return}
       // Finished before the check was: the AI that is signed in still gets chosen, as it would have been on the first step.
       // One that was picked meanwhile waits for it too, because nobody may be signed in to it.
       const start = await suggested.current
@@ -223,7 +239,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         ...((modelEdited || chosenRoute === 'manual') && { defaultProvider: chosen }),
       }
       const saved=await api.updateSettings({
-        general: { onboardingCompleted: true, ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
+        general: { onboardingCompleted: true, ...(enable.accessibility?{quickWrite:true}:{}), ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
         ...(answered ? { models: answered } : {}),
       })
       if(firstRun){
@@ -231,6 +247,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         completionSaved.current=true
         await verify()
       }
+      await finishFeatures()
     })
     if(ok&&alive.current){if(firstRun&&verified)complete?.(verified,histories);else if(!firstRun)close()}
     return ok
@@ -398,10 +415,14 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         <ExclusionEditor rules={opened.current.rules} busy={!!busy} formId={formId} save={rules=>{ void finish(rules) }} children={null}/>
       </Disclosure>
     </div>
+    {step===2&&<SetupPermissions data={data} formId={formId} busy={!!busy} invalid={identityName===undefined||!!busy||installing||looked?.is==='other'}
+      features={features} change={setFeatures} restart={()=>{permissionExit.current='restart'}}/>}
     </div>
     <footer className="setup-footer">
       {error&&<p role="alert" className="setup-save-error">{error}</p>}
-      <div className="setup-footer-actions">
+      <div className="setup-footer-actions flex-wrap">
+        {step===2&&<button type="submit" form={formId} className="btn" disabled={identityName===undefined||!!busy||installing||looked?.is==='other'}
+          onClick={()=>{permissionExit.current='later'}}>{t('Later')}</button>}
         <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
         {step<steps.length-1?<button type="button" className="btn primary" disabled={!!busy||!!keyWaits} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
           :<button type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||looked?.is==='other'}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}

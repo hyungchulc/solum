@@ -96,6 +96,10 @@ Accepted: macOS gives the permission to everything that Solum starts, so a tool 
 | **On with the next microphone, but only when the one before is gone** | A headset that is only plugged in would change the sound in the middle for nothing: the microphone that the recording has still hears the user. |
 | **Mixed in solumd, into the one file** | The recording, its transcript and its summary stay what they are. Who spoke cannot be told from it. |
 
+## Permissions on the Mac (2027-01-01, issue 934)
+
+The last page of Setup and Settings → Privacy & Security use the same native permission checks and controls. This supersedes the first-use-only permission decision in #322 and #425. The user can finish without any grants and return at any time. Only an explicit choice may start a permission request or a sequence of selected requests. An OS permission grants no consent to start recording or share data. See [first-run setup](first-run-setup.md#device-permissions-934).
+
 ## Architecture Decision Records (ADRs)
 
 - **ADR-001: Node 24 `node:sqlite` for local One-DB** — Chosen over `better-sqlite3` to eliminate C++ toolchain / `node-gyp` build failures for strangers cloning the repo on macOS, Linux, or Windows while keeping real SQLite WAL durability.

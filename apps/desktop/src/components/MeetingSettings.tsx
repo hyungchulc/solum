@@ -1,3 +1,5 @@
+import { appleConnectionClient } from '../appleConnections'
+import { DevicePermissionLink } from './DevicePermissions'
 import { useEffect, useRef, useState } from 'react'
 import { CALL_APPS } from '../../../../packages/core/src/meetings/callApps'
 import type { MeetingWatchStatus } from '../../../../packages/core/src/meetings/meetingWatch'
@@ -26,7 +28,7 @@ export function MeetingSettings({ refresh }: { refresh?: ViewProps['refresh'] })
   const { notice, own, others, permission, problem } = status
   const change = (what: Parameters<typeof api.changeMeetings>[0]) => void run('change', async () => {
     const next = await take(api.changeMeetings(what))
-    if ('others' in what && what.others && next.permission !== 'allowed') await take(api.meetingPermission(true))
+    if (!appleConnectionClient.here() && 'others' in what && what.others && next.permission !== 'allowed') await take(api.meetingPermission(true))
   })
   const toggle = (label: string, on: boolean, turn: () => void, id: string) => <button id={id} type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={on} disabled={!!busy} onClick={turn}><span/></button>
   return <>
@@ -43,7 +45,7 @@ export function MeetingSettings({ refresh }: { refresh?: ViewProps['refresh'] })
     </Row>
     {others && <Row label={t('Permission of macOS')} hint={permission === 'missing' ? t(SCREEN_HOW) : t('macOS has one permission for the screen and the sound of other apps.')}>
       <StatusPill tone={permission === 'allowed' ? 'success' : permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[permission])}</StatusPill>
-      {permission !== 'allowed' && <><button type="button" className="btn" disabled={!!busy} onClick={() => void run('ask', () => take(api.meetingPermission(true)))}>{t('Ask macOS')}</button><a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}
+      {appleConnectionClient.here() ? <DevicePermissionLink/> : permission !== 'allowed' && <><button type="button" className="btn" disabled={!!busy} onClick={() => void run('ask', () => take(api.meetingPermission(true)))}>{t('Ask macOS')}</button><a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}
     </Row>}
     {error && <p role="alert" className="settings-hint">{error}</p>}
   </>

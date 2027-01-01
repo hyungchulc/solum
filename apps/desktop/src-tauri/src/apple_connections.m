@@ -177,10 +177,9 @@ int solum_apple_open_permission_settings(int service) {
 }
 
 
-// Fixed, read-event *preflight* only. Never construct/send an event, ask for
-// consent or launch Mail. A local status is not proof of mailbox access.
+// Permission for one fixed read event only. No event is sent and Mail is never launched.
 static atomic_bool mailPreflightRunning;
-int solum_apple_mail_read_preflight(void) {
+static int mailReadPermission(bool ask) {
     @autoreleasepool {
         if (@available(macOS 10.14, *)) {
             if (atomic_exchange(&mailPreflightRunning, true)) return -1;
@@ -196,7 +195,7 @@ int solum_apple_mail_read_preflight(void) {
                 atomic_store(&mailPreflightRunning, false);
                 return -1;
             }
-            OSStatus status = AEDeterminePermissionToAutomateTarget(&address, kAECoreSuite, kAEGetData, false);
+            OSStatus status = AEDeterminePermissionToAutomateTarget(&address, kAECoreSuite, kAEGetData, ask);
             AEDisposeDesc(&address);
             // If Mail exited or changed during the observation, discard it.
             NSRunningApplication *current = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
@@ -208,5 +207,16 @@ int solum_apple_mail_read_preflight(void) {
             if (status == errAEEventNotPermitted) return 4;
         }
         return -1;
+    }
+}
+
+
+int solum_apple_mail_read_preflight(void) { return mailReadPermission(false); }
+
+int solum_apple_ask_mail(void) {
+    @autoreleasepool {
+        id reason = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSAppleEventsUsageDescription"];
+        if (![reason isKindOfClass:[NSString class]] || ![reason length]) return -1;
+        return mailReadPermission(true);
     }
 }

@@ -1,3 +1,5 @@
+import { appleConnectionClient } from '../appleConnections'
+import { DevicePermissionLink } from './DevicePermissions'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ShieldOff } from 'lucide-react'
 import type { Permission, PermissionList, PermissionLogEntry } from '../api'
@@ -236,6 +238,7 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
   const row = (item: Item) => <Row item={item} recordedSince={found!.recordedSince} texts={texts} busy={!!busy} takeBack={item => void takeBack([item])} askAgain={tool => void askAgain(tool)}/>
 
   return <section className="card space-y-4" aria-labelledby="permission-center">
+    {appleConnectionClient.here()&&<DevicePermissionLink/>}
     <div className="flex flex-wrap items-center gap-3"><h2 id="permission-center" className="flex items-center gap-2 flex-1 basis-64"><ShieldOff className="text-accent"/>{t('What you have allowed')}</h2>
       <button ref={all} type="button" className="btn danger" disabled={!!busy || !found || !allowed.length || !!asking} onClick={() => setAsking(allowed)}>{t('Take everything back')}</button></div>
     <p className="muted">{t('Everything that may act or reach beyond this workspace, as each feature has it now. Taking something back counts at once. To allow more, go to the feature itself.')}</p>
