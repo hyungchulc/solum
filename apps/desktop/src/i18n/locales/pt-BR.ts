@@ -6955,4 +6955,10 @@ export const ptBR: LoadedTexts = {
   "What the agent says about it": "O que o agente diz",
   "Allow": "Permitir",
   "Allow: {what}": "Permitir: {what}",
+  "Text on this screen": "Texto desta tela",
+  "Conversation": "Conversa",
+  "Zoom in": "Ampliar",
+  "Zoom out": "Reduzir",
+  "Actual size": "Tamanho real",
+  "Move the picture while zoomed": "Mover a imagem ampliada",
 }

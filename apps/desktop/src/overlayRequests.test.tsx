@@ -76,6 +76,8 @@ const field=()=>screen.findByLabelText('Message Solum').then(async found=>{await
 
 it.each([['Quick Ask','/?timeline=window&quickAsk=1'],['Timeline','/?timeline=window']])('asks in %s of the packaged app, in private mode too, only for what that window may have',async(_name,url)=>{
   window.history.replaceState({},'',url);render(<DesktopRoot/>)
+  // The conversation lies over the picture when it is wanted; Quick Ask opens with it.
+  if(_name==='Timeline')fireEvent.click(await screen.findByRole('button',{name:'Conversation'}))
   const words=await field()
   await waitFor(()=>expect(asked.some(({path})=>path==='/api/mcp/servers')).toBe(true))
   fireEvent.click(await screen.findByRole('button',{name:'Private mode for this message'}))

@@ -6955,4 +6955,10 @@ export const de: LoadedTexts = {
   "What the agent says about it": "Was der Agent dazu sagt",
   "Allow": "Erlauben",
   "Allow: {what}": "Erlauben: {what}",
+  "Text on this screen": "Text auf diesem Bildschirm",
+  "Conversation": "Unterhaltung",
+  "Zoom in": "Vergrößern",
+  "Zoom out": "Verkleinern",
+  "Actual size": "Originalgröße",
+  "Move the picture while zoomed": "Vergrößertes Bild verschieben",
 }

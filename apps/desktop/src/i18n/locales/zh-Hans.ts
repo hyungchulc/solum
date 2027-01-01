@@ -6956,4 +6956,10 @@ export const zhHans: LoadedTexts = {
   "What the agent says about it": "智能体给出的理由",
   "Allow": "允许",
   "Allow: {what}": "允许：{what}",
+  "Text on this screen": "屏幕上的文字",
+  "Conversation": "对话",
+  "Zoom in": "放大",
+  "Zoom out": "缩小",
+  "Actual size": "实际大小",
+  "Move the picture while zoomed": "放大时移动图片",
 }

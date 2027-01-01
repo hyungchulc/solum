@@ -44,6 +44,9 @@ beforeEach(()=>{
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})
 
+/** The conversation lies over the picture only when it is wanted (#956). */
+const openChat=async()=>{const button=await screen.findByRole('button',{name:'Conversation'});if(button.getAttribute('aria-pressed')!=='true')fireEvent.click(button)}
+
 describe('protected native timeline window',()=>{
   it('reads minimal context, not full bootstrap or record writes, and focuses a real control when empty',async()=>{
     const full=vi.spyOn(api,'bootstrap').mockRejectedValue(new Error('must not run'))
@@ -76,6 +79,7 @@ describe('protected native timeline window',()=>{
     vi.mocked(api.timeline).mockResolvedValue({frames:[frame('silent','','Camera'),frame('moment','Invented words','Browser')],older:false,newer:false})
     const take=vi.spyOn(api,'homeMoment').mockResolvedValue({attachment:{id:'file-1',name:'2026-12-30 14.00 Browser.txt',kind:'file'} as never})
     render(<NativeTimelineWindow/>)
+    await openChat()
     fireEvent.click(await screen.findByRole('button',{name:/^Ask about this moment: .* · Browser$/}))
     await screen.findByText('2026-12-30 14.00 Browser.txt')
     expect(take).toHaveBeenCalledExactlyOnceWith('moment')
@@ -95,7 +99,7 @@ describe('protected native timeline window',()=>{
     const surface=()=>screen.getByRole('application',{name:'Picture of the screen to draw on'}),question=()=>screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Message Solum'})
     const pointer=(type:'pointerDown'|'pointerMove'|'pointerUp'|'pointerCancel',clientX=0,clientY=0)=>fireEvent[type](surface(),{clientX,clientY,button:0,pointerId:1})
     const circle=()=>{pointer('pointerDown',200,100);pointer('pointerMove',600,100);pointer('pointerMove',600,300);pointer('pointerMove',200,300);pointer('pointerUp',200,300)}
-    const draw=async()=>{const button=await screen.findByRole<HTMLButtonElement>('button',{name:'Draw to ask'});await waitFor(()=>expect(button.disabled).toBe(false));fireEvent.click(button);return surface()}
+    const draw=async()=>{await openChat();const button=await screen.findByRole<HTMLButtonElement>('button',{name:'Draw to ask'});await waitFor(()=>expect(button.disabled).toBe(false));fireEvent.click(button);return surface()}
     const button=(name:string|RegExp)=>screen.getByRole<HTMLButtonElement>('button',{name})
     beforeEach(()=>{
       vi.mocked(api.timeline).mockResolvedValue({frames:[frame('bare','Words'),frame('silent','','p-silent'),frame('moment','Invented words','p-moment')],older:false,newer:false})
@@ -112,6 +116,7 @@ describe('protected native timeline window',()=>{
     it('takes the marked part along with a question that can be changed, and sends nothing by itself',async()=>{
       const take=vi.spyOn(api,'homeMoment').mockResolvedValueOnce({attachment:{id:'whole',name:'2026-12-30 14.00 Browser.txt',kind:'file'} as never}).mockResolvedValueOnce(files(1)).mockResolvedValueOnce(files(2))
       render(<NativeTimelineWindow/>)
+      await openChat()
       fireEvent.click(await screen.findByRole('button',{name:/^Ask about this moment/}))
       await waitFor(()=>expect(home.draft.attachmentIds).toEqual(['whole']))
       await waitFor(()=>expect(button('Draw to ask').disabled).toBe(false))
@@ -148,6 +153,10 @@ describe('protected native timeline window',()=>{
       // Also from the question, which can be typed while the drawing is there.
       fireEvent.keyDown(question(),{key:'Escape'})
       expect(screen.queryByRole('application')).toBeNull();expect(nativeTimelineWindow.close).not.toHaveBeenCalled()
+      // The conversation over the picture closes first, and the Timeline after it.
+      fireEvent.keyDown(screen.getByRole('slider'),{key:'Escape'})
+      await waitFor(()=>expect(screen.queryByRole('textbox',{name:'Message Solum'})).toBeNull())
+      expect(nativeTimelineWindow.close).not.toHaveBeenCalled()
       fireEvent.keyDown(screen.getByRole('slider'),{key:'Escape'})
       await waitFor(()=>expect(nativeTimelineWindow.close).toHaveBeenCalledOnce())
       expect(take).not.toHaveBeenCalled()
@@ -190,6 +199,7 @@ describe('protected native timeline window',()=>{
   })
   it('edits the shared draft and Cmd+Enter expands Home without submitting',async()=>{
     render(<NativeTimelineWindow/>)
+    await openChat()
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     fireEvent.change(input,{target:{value:'invented shared draft'}})
@@ -206,6 +216,7 @@ describe('protected native timeline window',()=>{
   })
   it('flushes the accepted draft on bounded native close ticket without submitting',async()=>{
     render(<NativeTimelineWindow/>)
+    await openChat()
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     await waitFor(()=>expect(callbacks.has('solum:timeline-before-close')).toBe(true))
@@ -218,6 +229,7 @@ describe('protected native timeline window',()=>{
   it('only sends a canonical turn on explicit Ask with the accepted draft revision and shared model',async()=>{
     home={...home,draft:{...home.draft,modelId:'fixture-model'}}
     render(<NativeTimelineWindow/>)
+    await openChat()
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     fireEvent.change(input,{target:{value:'invented question'}})
@@ -231,6 +243,7 @@ describe('protected native timeline window',()=>{
       {message:'prior two',reply:'reply',modelUsed:'codex',onDevice:false,context:[],files:[],createdAt:'2030-01-02'}
     ],draft:{...home.draft,modelId:'claude',effort:'medium',value:'Shared unsent'}}
     render(<NativeTimelineWindow/>)
+    await openChat()
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect(screen.getByRole('log').textContent).not.toContain('prior one')
     expect(screen.getByRole('log').textContent).not.toContain('prior two')
@@ -250,6 +263,7 @@ describe('protected native timeline window',()=>{
   it('never submits while model inventory is not available',async()=>{
     vi.mocked(api.homeModelChoices).mockRejectedValue(new Error('fixture inventory unavailable'))
     render(<NativeTimelineWindow/>)
+    await openChat()
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     fireEvent.change(input,{target:{value:'Unsent'}})
@@ -262,6 +276,7 @@ describe('protected native timeline window',()=>{
     let finish!:(value:{draft:HomeSnapshot['draft']})=>void
     vi.mocked(api.saveHomeDraft).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
     render(<NativeTimelineWindow/>)
+    await openChat()
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     fireEvent.change(input,{target:{value:'invented question'}})
@@ -275,6 +290,7 @@ describe('protected native timeline window',()=>{
     home={...home,conversation:{id:'canonical',title:'Prior fixture',onDevice:true,pinned:false,createdAt:'2030-01-01',updatedAt:'2030-01-01'},
       draft:{...home.draft,modelId:'claude'}}
     render(<NativeTimelineWindow/>)
+    await openChat()
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     expect(screen.queryByText('Only on this computer')).toBeNull()
@@ -286,6 +302,7 @@ describe('protected native timeline window',()=>{
     vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true,defaultModel:'claude'})
     home={...home,draft:{...home.draft,modelId:'claude',effort:'medium',value:'Privacy fixture'}}
     render(<NativeTimelineWindow/>)
+    await openChat()
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect((model as HTMLSelectElement).value).toBe('auto')
     await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
@@ -295,6 +312,7 @@ describe('protected native timeline window',()=>{
   it('inherits local-only workspace policy without a separate privacy switch',async()=>{
     vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true})
     render(<NativeTimelineWindow/>)
+    await openChat()
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     expect(screen.queryByRole('checkbox')).toBeNull()
