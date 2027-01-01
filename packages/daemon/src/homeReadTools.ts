@@ -322,9 +322,10 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
         // What it says is the answer only when it comes in that form, and when no other request writes it.
         const live=question.live&&(allowsDirect&&!question.answerApart?.(id)?liveThrough(question.live,said=>homeAnswerSoFar(said)??""):liveSteps(question.live));
         // Only now is it certain who gets it. A smaller window takes fewer of the earlier messages; the work list goes before the history does.
-        const window=await windowOf(id),bare=promptOf([]);
+        const window=await windowOf(id),bare=promptOf([]),budget=window===undefined?Infinity:window-Math.min(16_000,Math.floor(window/4));
         const without=fitHistory(earlier,window,tokensOf(base+bare)),withList=workNote?fitHistory(earlier,window,tokensOf(base+workNote+bare)):without;
-        const note=workNote&&JSON.stringify(withList)===JSON.stringify(without)?workNote:"",fitted=note?withList:without,system=cover?base:base+note,sentPrompt=promptOf(fitted);
+        // The list is left out before any earlier message is, and when it would not fit in the window beside the rules and the question.
+        const note=workNote&&tokensOf(base+workNote+bare)<=budget&&JSON.stringify(withList)===JSON.stringify(without)?workNote:"",fitted=note?withList:without,system=cover?base:base+note,sentPrompt=promptOf(fitted);
         tail=note;
         sentCharacters=base.length+workNote.length+sentPrompt.length;
         const {text,usage}=await send({system,prompt:sentPrompt,effort:question.directReply?standing.effort:"low"},{signal,live,began:id=>{entry=id;},check:to=>preflight([question.message,...earlierText,...snippets,...(note?workTitles:[])],to)});
