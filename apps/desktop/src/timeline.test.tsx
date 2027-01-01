@@ -282,7 +282,7 @@ describe('Timeline', () => {
     all = []
     timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: 'line', at: start, app: '', text: 'We take the train' }] } : { lines: [] })
     render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} start={{ id: 'line', at: start, spoken: true }}/></WorkspaceApi>)
-    fireEvent.click(screen.getByRole('button', { name: 'What was said' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'What was said' }))
     await screen.findByText('We take the train')
     expect(screen.queryByRole('button', { name: 'Back to this capture' })).toBeNull()
   })

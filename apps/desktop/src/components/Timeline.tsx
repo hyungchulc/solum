@@ -494,6 +494,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
   const captureWords = (status: CaptureStatus) => t(status.why === 'permission' ? NEEDS_PERMISSION : status.why === 'preparing' ? PREPARING : CAPTURE_WORDS[status.state])
   const hasChat = panels.includes('conversation'), hasSaid = panels.includes('said'), hasText = panels.includes('text')
   const chatHere = !!(workspaceKey && onExpandHome)
+  const spokenControl = <button type="button" className="btn" aria-pressed={hasSaid} onClick={() => togglePanel('said')}><MessageSquareQuote aria-hidden="true"/>{t('What was said')}</button>
   const findMoment = <button type="button" className="btn" aria-pressed={hasChat} aria-label={t('Find a moment')} title={t('Find a moment')+' ('+fixedKey('timelineSearch')+')'} onClick={() => togglePanel('conversation')}><Search aria-hidden="true"/></button>
 
   return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); back() }}>
@@ -521,6 +522,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       <h2 className="sr-only">{t('Timeline')}</h2>
       {current && captureStatus?.supported && <span className="timeline-capture" data-state={captureStatus.state} title={captureWords(captureStatus)}><span className="recording-dot" aria-hidden="true"/>{captureWords(captureStatus)}</span>}
       <span className="timeline-tools">
+        {!current && heard && spokenControl}
         {!current && place && findMoment}
         {current && <>
           <button type="button" className="icon" aria-label={t('Zoom out')} title={t('Zoom out')} disabled={!canZoom || atRest} onClick={() => changeZoom(-1)}><ZoomOut/></button>
@@ -551,7 +553,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       <div className="timeline-dock-bar">
         <span className="timeline-panels">
           {findMoment}
-          <button type="button" className="btn" aria-pressed={hasSaid} onClick={() => togglePanel('said')}><MessageSquareQuote aria-hidden="true"/>{t('What was said')}</button>
+          {spokenControl}
           <button type="button" className="btn" aria-pressed={hasText} onClick={() => togglePanel('text')}><ScanText aria-hidden="true"/>{t('Text on this screen')}</button>
         </span>
         <span className="timeline-tools">

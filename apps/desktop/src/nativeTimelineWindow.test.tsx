@@ -53,7 +53,7 @@ describe('protected native timeline window',()=>{
     const record=vi.spyOn(api,'create').mockRejectedValue(new Error('must not run'))
     render(<NativeTimelineWindow/>)
     await screen.findByRole('heading',{name:'No captures yet'})
-    expect(screen.getByRole('slider').tabIndex).toBe(-1)
+    expect(screen.queryByRole('slider')).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('button',{name:'Close'}))
     expect(full).not.toHaveBeenCalled();expect(record).not.toHaveBeenCalled()
     expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
