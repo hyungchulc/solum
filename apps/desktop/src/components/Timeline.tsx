@@ -495,7 +495,12 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
               {display.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
               {openRecord&&<button type="button" className="btn" onClick={() => openRecord(display.id)}>{t('Open the record')}</button>}</figcaption>}
           </figure>
-          : place ? <div className="timeline-empty"><h3>{t(capture ? 'Nothing is captured yet' : 'No captures')}</h3><p>{t(capture ? 'What Solum captures from the screen appears here in the order of its time.' : 'Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p>{capture && <RecordingOffer settingsLink={!nativeOverlay} stored={goToNewest}/>}</div>
+          : place ? <div className="timeline-empty">
+              <h3>{t(capture ? 'No captures yet' : 'No captures')}</h3>
+              {capture
+                ? <RecordingOffer settingsLink={!nativeOverlay} stored={goToNewest}/>
+                : <p>{t('Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p>}
+            </div>
           : null}
       </div>
     </div>

@@ -320,7 +320,7 @@ describe('Timeline', () => {
 
   it('is empty without captures', async () => {
     all = []; await show()
-    expect(screen.getByRole('heading', { name: 'Nothing is captured yet' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'No captures yet' })).toBeTruthy()
     expect(strip().tabIndex).toBe(-1)
     expect(document.activeElement).toBe(screen.getByRole('button',{name:'Close'}))
     key('ArrowLeft', true); fireEvent.click(screen.getAllByRole('button', { name: '30 s' })[0]!)
