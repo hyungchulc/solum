@@ -262,7 +262,7 @@ impl TrayLabels {
         Self {
             status_permission: text([
                 "Recording needs your permission",
-                "화면 기록 권한이 필요해요",
+                "화면 기록 권한이 필요합니다",
                 "画面収録には許可が必要です",
                 "录制屏幕需要你的许可",
                 "錄製螢幕需要你的許可",
@@ -1198,7 +1198,7 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             if snapshot.capture == Capture::Permission {
                 show_main(app);
                 if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.eval("window.dispatchEvent(new Event('solum:device-permissions'))");
+                    let _ = main.eval("window.dispatchEvent(new Event('solum:capture-settings'))");
                 }
                 return;
             }

@@ -29,4 +29,5 @@ export * from "./taskRoutingEnvironment.js";
 
 export * from "./homeConversationSchema.js";
 export type { HomeConversationState,HomeDraft,HomeActive,HomeDoing,HomeLive,HomeNext } from "./homeConversationState.js";
+export { homeProblem } from "./homeProblem.js";
 export type { LocalSearchSnapshot } from "./localSearchSnapshot.js";

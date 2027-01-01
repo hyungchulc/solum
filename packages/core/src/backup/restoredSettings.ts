@@ -94,6 +94,8 @@ export const RESTORED: {
       defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
+      // The one-time line about the memory that Setup skipped is never brought back by a restore.
+      memoryChoiceOffered: "now",
     },
     appearance: {
       theme: "back", accent: "back", density: "back", sidebarDefaultOpen: "back", inspectorDefaultOpen: "back", reducedMotion: "back", highContrast: "back", textSize: "back",
