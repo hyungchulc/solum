@@ -2495,7 +2495,6 @@ export const es: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Este es el atajo de los subtítulos. Elige otro.",
   "Solum Local cannot translate. Choose another model.": "Solum Local no puede traducir. Elige otro modelo.",
   "This app cannot recognize speech here.": "Esta app no puede reconocer la voz aquí.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum no tiene permiso para usar el micrófono o el reconocimiento de voz. Permítelo en los ajustes de tu equipo e inténtalo de nuevo.",
   "This language cannot be recognized here.": "Aquí no se puede reconocer este idioma.",
   "The speech recognition stopped working. Try again later.": "El reconocimiento de voz dejó de funcionar. Inténtalo más tarde.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum ya no puede usar el micrófono. Se conserva lo grabado hasta entonces.",

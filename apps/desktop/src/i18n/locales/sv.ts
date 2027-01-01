@@ -2480,7 +2480,6 @@ export const sv: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Det är kortkommandot för textningen. Välj ett annat.",
   "Solum Local cannot translate. Choose another model.": "Solum Local kan inte översätta. Välj en annan modell.",
   "This app cannot recognize speech here.": "Appen kan inte känna igen tal här.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum får inte använda mikrofonen eller röstigenkänningen. Tillåt det i datorns inställningar och försök igen.",
   "This language cannot be recognized here.": "Det här språket kan inte kännas igen här.",
   "The speech recognition stopped working. Try again later.": "Röstigenkänningen slutade fungera. Försök igen senare.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum får inte längre använda mikrofonen. Det som spelades in fram till dess är sparat.",

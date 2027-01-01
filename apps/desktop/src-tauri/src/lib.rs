@@ -272,6 +272,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             speech_permission::request_speech_recognition,
             #[cfg(target_os = "macos")]
+            media_permissions::microphone_permission,
+            #[cfg(target_os = "macos")]
+            media_permissions::request_microphone_permission,
+            #[cfg(target_os = "macos")]
             apple_connections::check_apple_mail_read_permission,
             #[cfg(target_os = "macos")]
             apple_connections::request_apple_connection_permission,

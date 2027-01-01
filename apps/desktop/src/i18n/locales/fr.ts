@@ -2495,7 +2495,6 @@ export const fr: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "C’est le raccourci des sous-titres. Choisissez-en un autre.",
   "Solum Local cannot translate. Choose another model.": "Solum Local ne peut pas traduire. Choisissez un autre modèle.",
   "This app cannot recognize speech here.": "Cette app ne peut pas reconnaître la parole ici.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum n’a pas le droit d’utiliser le microphone ou la reconnaissance vocale. Autorisez-le dans les réglages de votre ordinateur, puis réessayez.",
   "This language cannot be recognized here.": "Cette langue ne peut pas être reconnue ici.",
   "The speech recognition stopped working. Try again later.": "La reconnaissance vocale s’est arrêtée. Réessayez plus tard.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum n’a plus le droit d’utiliser le microphone. Ce qui a été enregistré jusque-là est conservé.",

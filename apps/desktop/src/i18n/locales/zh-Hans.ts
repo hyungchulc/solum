@@ -2496,7 +2496,6 @@ export const zhHans: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "这是字幕的快捷键。请另选一个。",
   "Solum Local cannot translate. Choose another model.": "Solum Local 不能翻译。请选择其他模型。",
   "This app cannot recognize speech here.": "此 App 无法在这里识别语音。",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum 没有麦克风或语音识别的权限。请在电脑的设置中允许，然后重试。",
   "This language cannot be recognized here.": "这里无法识别此语言。",
   "The speech recognition stopped working. Try again later.": "语音识别已停止工作。请稍后重试。",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum 不再有麦克风使用权限。在此之前录制的内容已保留。",
