@@ -2361,6 +2361,7 @@ export const sv: LoadedTexts = {
   "No captures": "Inga skärmbilder",
   "Loading the timeline…": "Läser in tidslinjen…",
   "Captured moments": "Inspelade ögonblick",
+  "Moments": "Ögonblick",
   "{time} without captures": "{time} utan skärmbilder",
   "What was said": "Det som sades",
   "There is no transcript of this moment.": "Det finns ingen transkription av det här ögonblicket.",

@@ -177,7 +177,7 @@ it("imports it as it does an unencrypted one, without excluded apps and without 
   const run = () => read({}, (sourcePath) => migrateRepriseExport({ sourcePath, db, rules }));
   expect(await run()).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, errors: [] });
   expect(await run()).toMatchObject({ scanned: 3, imported: 0, errors: [] });
-  expect(db.listRecords().map(({ title }) => title).sort()).toEqual(["Plan", "Weekly"]);
+  expect(db.listRecords({ captures: true }).map(({ title }) => title).sort()).toEqual(["Plan", "Weekly"]);
   // Also when the same library is there without encryption, given as its folder.
   const plain = join(dir, "plain");
   mkdirSync(plain);

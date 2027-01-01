@@ -30,7 +30,8 @@ import { dialogPart } from './Part'
 import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 import { ExampleBadge, isExample } from './Examples'
 
-export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
+// One DB has no capture (issue 957): what the screen showed is a moment in the Timeline, not a record here.
+export const types:RecordType[]=['task','event','project','note','artifact','dashboard']
 
 interface Props {
   record?:OneDbRecord; records:OneDbRecord[]; close:()=>void; refresh:ViewProps['refresh']

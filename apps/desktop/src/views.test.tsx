@@ -51,6 +51,27 @@ it('shows what is in a project, and sorts by a property with the empty ones last
   expect(titles()).toHaveLength(4)
 })
 
+it('shows no capture of the screen in any view, counts none, and offers no Capture type (#957)',()=>{
+  const notes=Array.from({length:5},(_,i)=>record('n'+i,{type:'note',title:'Title note '+i,status:'inbox'}))
+  const tasks=Array.from({length:3},(_,i)=>record('t'+i,{title:'Title task '+i}))
+  const shots=Array.from({length:3},(_,i)=>record('shot'+i,{type:'capture',title:'Title shot '+i,status:'inbox',provenance:'ocr',startAt:'2030-01-10',properties:{appName:'Notes'}}))
+  data={...data,records:[...notes,...tasks,...shots],captures:{total:3,listed:3}}
+  show()
+  expect(titles().sort()).toEqual([...notes,...tasks].map(item=>item.title).sort())
+  expect(screen.getByText(/^Records: 8/)).toBeTruthy()
+  const options=[...(screen.getByLabelText('Filter record type') as HTMLSelectElement).options].map(option=>option.textContent)
+  expect(options).toEqual(['All types','Task','Event','Project','Note','Artifact','Dashboard'])
+  fireEvent.click(screen.getByRole('radio',{name:'Gallery'})); expect(titles()).toHaveLength(8)
+  fireEvent.click(screen.getByRole('radio',{name:'Board'})); expect(titles().sort()).toEqual([...notes,...tasks].map(item=>item.title).sort())
+  fireEvent.click(screen.getByRole('radio',{name:'Table'}))
+  const target=screen.getByLabelText('Upload destination record') as HTMLSelectElement
+  expect([...target.options].map(option=>option.textContent)).not.toContain('Title shot 0')
+  // A capture linked to a record is a moment, and is not offered as a linked record of One DB either.
+  data={...data,records:[record('p',{type:'project',title:'Title p'}),record('n',{type:'note',title:'Title n',partOf:['p']}),record('shot',{type:'capture',title:'Title shot',status:'inbox',provenance:'ocr'})]}
+  cleanup(); show()
+  expect(titles().sort()).toEqual(['Title n','Title p'])
+})
+
 it('takes a property to filter by only once Korean or Japanese is not composed any more',()=>{
   show(); fireEvent.click(button('Filters')); pick('Property','cost'); pick('Value','20')
   // Safari says so only with the code.

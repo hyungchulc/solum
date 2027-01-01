@@ -47,7 +47,7 @@ const row = (id: string, path: string, offset: number | null, more: { at?: numbe
   `INSERT INTO moments VALUES ('${id}', ${1900000000 + (more.at ?? 0)}, '${more.app ?? "Safari"}', 'com.example.${more.app ?? "Safari"}', 'Page ${id}', 'Text ${id}', '', '${more.thumb ?? `captures/${id}-thumb.heic`}', '${path}', ${offset ?? "NULL"}, 0, 'screen', 0, NULL, 1);`;
 const library = (...rows: string[]) => writeEncryptedLibrary(join(root, "library.sqlite"), master, `${MOMENTS} ${rows.join("\n")}`);
 const importAll = (withFiles = true) => withRepriseLibrary({ source: root, recoveryKey, db }, (sourcePath, files) => migrateRepriseExport({ sourcePath, db, rules, ...(withFiles && { files }) }));
-const find = (id: string) => db.listRecords().find(({ title }) => title === `Page ${id}`)!;
+const find = (id: string) => db.listRecords({ captures: true }).find(({ title }) => title === `Page ${id}`)!;
 const bytesOf = (id: string) => readFileSync(join(db.workspaceDir, find(id).attachments[0]!.relativePath));
 const uploads = () => readdirSync(join(db.workspaceDir, "uploads")).sort();
 const measure = async () => measureRepriseFrames({ db, files: await repriseFilesOf(root, recoveryKey), read, rules: () => rules });
