@@ -416,6 +416,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <NativeNoticeSetting/>
           {isNativeNoticeAvailable()&&field('general', 'noticeBadge', 'New notices on the app icon', undefined, 'The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.')}
           {can.staysAwake && field('general', 'awakeForTasks', 'Keep this Mac awake while a Task works', undefined, 'Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.')}
+          {field('general', 'personalTouches', 'Personal touches', undefined, 'Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.')}
         </Group>
         <Group title={t('Tasks and events that are due')}>
           {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}

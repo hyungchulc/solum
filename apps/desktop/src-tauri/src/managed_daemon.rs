@@ -1176,7 +1176,9 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             && optional("privateMode",boolean("privateMode"))
             // The same help as on Home: solumd checks the web, and the grant against the tools that are on. No arbitrary source ID.
             && optional("web",model_id("web")) && optional("tools",model_id("tools")) && optional("toolsGrant",text("toolsGrant",256))
-            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"|"privateMode"|"web"|"tools"|"toolsGrant"))
+            // The small Quick Ask window says that the question came from it, so its answer gets no personal touch (#952).
+            && optional("quick",boolean("quick"))
+            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"|"privateMode"|"web"|"tools"|"toolsGrant"|"quick"))
         }
         ("PUT", "/api/home/private-mode") => fields.len() == 1 && boolean("on"),
         ("POST", "/api/home/moment") => {
@@ -2521,11 +2523,14 @@ mod timeline_scope_tests {
                 .into(),
         );
         assert!(timeline_request(&request));
+        request.body = Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"quick":true}"#.into());
+        assert!(timeline_request(&request));
+        request.body = Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1}"#.into());
         for invalid in ["null", "6", "\"ultra\"", "{}"]{
             request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"effort":{invalid}}}"#));
             assert!(!timeline_request(&request));
         }
-        for bad in [r#""conversationId":"wrong""#, r#""localSearchSessionId":"wrong""#, r#""web":true"#, r#""tools":"""#, r#""toolsGrant":1"#, r#""privateMode":"yes""#] {
+        for bad in [r#""conversationId":"wrong""#, r#""localSearchSessionId":"wrong""#, r#""web":true"#, r#""tools":"""#, r#""toolsGrant":1"#, r#""privateMode":"yes""#, r#""quick":"yes""#] {
             request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,{bad}}}"#));
             assert!(!timeline_request(&request), "{bad}");
         }

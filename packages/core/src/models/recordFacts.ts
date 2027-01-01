@@ -43,6 +43,14 @@ export function localTimeText(value: string, timeZone = computerZone()): string 
   return `${clockOf(timeZone).format(at)} (${zoneWithOffset(at, timeZone)})`;
 }
 
+/** The day and the clock where the user is, with the zone: "Friday, 2027-01-01, 00:05 (Europe/Stockholm)". */
+export function localNowText(now = new Date(), timeZone = computerZone()): string {
+  const local = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+  const { weekday, year, month, day } = Object.fromEntries(local({ weekday: "long", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now).map(({ type, value }) => [type, value]));
+  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(now);
+  return `${weekday}, ${year}-${month}-${day}, ${time} (${timeZone})`;
+}
+
 /** The instant at which the clocks of a zone show this time on the wall, given as milliseconds counted as if UTC. A time that is skipped is read as late after the change as it was meant, and one that comes twice is its first. */
 export function instantOfWall(wall: number, timeZone = computerZone()): number {
   if (timeZone === "UTC") return wall;
