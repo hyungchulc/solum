@@ -97,7 +97,7 @@ export function Roles({ models, settings, save, options, pick }: Props & { optio
       const label = role === 'chat' ? t('Main model') : t(name)
       const summary = [effort && (effort === 'auto' ? t('Automatic') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
       return <div className="settings-role" key={role}>
-        <Row id={`override-${role}`} label={t(name)} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => { const id = event.target.value, apply = () => void save({ taskOverrides: { [role]: id } }); if (pick) pick(id, apply); else apply() }}>
+        <Row id={`override-${role}`} label={label} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => { const id = event.target.value, apply = () => void save({ taskOverrides: { [role]: id } }); if (pick) pick(id, apply); else apply() }}>
           <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select></Row>
         <Disclosure title={t('More for {role}', { role: label }) + (summary && `: ${summary}`)} onOpen={shown => setOpen(all => shown ? [...all, role] : all.filter(other => other !== role))}>{open.includes(role) && <>
           {/* Models in Ollama have neither levels nor strengths. */}

@@ -12,7 +12,8 @@ import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier, type Ma
 import { handleMcpRequest } from "./mcp.js";
 
 let dir: string, home: string, ctx: SolumContext, server: http.Server, programs: ChildProcess[];
-const ASKED = { "X-Solum-Request": "1" }, files = { claude: ".claude.json", codex: ".codex/config.toml" };
+const ASKED = { "X-Solum-Request": "1" }, files: Record<OwnCli, string> = { claude: ".claude.json", codex: ".codex/config.toml", grok: ".grok/config.toml", grokBuild: ".cursor/mcp.json", antigravity: ".gemini/config/mcp_config.json", opencode: ".config/opencode/opencode.json" };
+const ALL: OwnCli[] = ["claude", "codex", "grok", "grokBuild", "antigravity", "opencode"];
 const file = (cli: OwnCli) => join(home, files[cli]), read = (cli: OwnCli) => readFileSync(file(cli), "utf8"), workspace = () => join(dir, "workspace"), launcher = () => join(workspace(), "agents", "solum-mcp");
 const put = (path: string, text: string, mode = 0o600) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); chmodSync(path, mode); };
 /** What each stand-in was asked. A list of processes would show the same. */
@@ -48,6 +49,16 @@ beforeEach(async () => {
   programsHere();
   await open();
 });
+
+/** Stand-ins for the other four programs too: their command says whose it is, and their settings file has other lines of the user. */
+function sixPrograms() {
+  const say = (name: string, line: string) => put(join(dir, "bin", name), `#!${process.execPath}\nconsole.log(${JSON.stringify(line)});`, 0o755);
+  say("grok", "grok 1.0.122 (abc) [stable]"); say("cursor-agent", "grok 2.0.31 (abc, public 1.0.122) [unified]"); say("agy", "1.5.29"); say("opencode", "opencode v2.2.6");
+  put(file("grok"), 'model = "grok-4" # mine\n');
+  put(file("grokBuild"), JSON.stringify({ theme: "dark", mcpServers: { own: { command: "mine" } } }, null, 2));
+  put(file("antigravity"), JSON.stringify({ theme: "dark" }, null, 2));
+  put(file("opencode"), JSON.stringify({ $schema: "https://opencode.ai/config.json", theme: "dark" }, null, 2));
+}
 afterEach(async () => {
   for (const program of programs) program.kill("SIGKILL");
   await close();
@@ -142,6 +153,50 @@ describe.runIf(elsewhere)("agents on this computer", () => {
     expect((await call("GET", "forest-grants")).data.grants).toMatchObject([{ agentId: seen.id, revokedAt: expect.any(String) }]);
     expect((await codex.ask("tools/list")).result.tools.length).toBeGreaterThan(5);
   }, 60_000);
+
+  it("finds and adds all six programs with their own settings, sees each, and takes each away without touching its other lines", async () => {
+    // Only the two installed in the first place are shown.
+    expect((await state()).programs.map(({ cli, name }) => [cli, name])).toEqual([["claude", "Claude Code"], ["codex", "Codex"]]);
+    sixPrograms();
+    const names = { claude: "Claude Code", codex: "Codex", grok: "Grok CLI", grokBuild: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode" } as const;
+    const all = await state();
+    expect(all.programs.map(({ cli, name, here, entry }) => [cli, name, here, entry])).toEqual(ALL.map((cli) => [cli, names[cli], true, "none"]));
+    const before = Object.fromEntries(ALL.map((cli) => [cli, read(cli)]));
+    expect(file("grok")).not.toBe(file("grokBuild"));
+    const ids: Partial<Record<OwnCli, string>> = {};
+    for (const cli of ALL) {
+      const seen = await preview("add", cli);
+      expect(seen.name).toBe(names[cli]); expect(seen.file).toBe(file(cli));
+      if (cli === "claude" || cli === "codex") { expect(seen.commands).toHaveLength(1); expect(seen.added).toBeUndefined(); }
+      else { expect(seen.commands).toEqual([]); expect(seen.added?.join("\n")).toContain(launcher()); expect(seen.removed).toBeUndefined(); }
+      // A look changes nothing.
+      expect(read(cli)).toBe(before[cli]);
+      const done = await apply(seen); expect(done.result, JSON.stringify(done)).toMatchObject({ ok: true });
+      ids[cli] = seen.id;
+      expect(at(await state(), cli)).toMatchObject({ entry: "ok", agent: { id: seen.id, name: names[cli] } });
+    }
+    // Each program has its own settings file and its own agent. Two Grok versions are two rows and two entries.
+    expect(ids.grok).not.toBe(ids.grokBuild);
+    expect(read("grok")).toContain('model = "grok-4" # mine'); expect(read("grok")).toContain(`[mcp_servers.solum]`); expect(read("grok")).toContain(ids.grok!); expect(read("grok")).not.toContain(ids.grokBuild!);
+    const build = JSON.parse(read("grokBuild")); expect(build).toMatchObject({ theme: "dark", mcpServers: { own: { command: "mine" } } }); expect(build.mcpServers.solum).toMatchObject({ command: launcher(), args: [ids.grokBuild!] }); expect(build.mcpServers.solum.args).not.toContain(ids.grok!);
+    expect(JSON.parse(read("antigravity"))).toMatchObject({ theme: "dark", mcpServers: { solum: { command: launcher(), args: [ids.antigravity!] } } });
+    const open = JSON.parse(read("opencode")); expect(open).toMatchObject({ $schema: "https://opencode.ai/config.json", theme: "dark" }); expect(open.mcp.solum.command).toEqual([launcher(), ids.opencode!]);
+    // Each is seen as soon as it asks once, and says at which time.
+    for (const cli of ALL) {
+      const agent = start([launcher(), ids[cli]!]); expect((await agent.hello()).result).toMatchObject({ serverInfo: { name: "solum" } });
+      expect(at(await state(), cli).agent!.lastSeenAt).toBeDefined();
+    }
+    // And out again, one at a time, with every other line of its settings as it was.
+    for (const cli of [...ALL].reverse()) {
+      const gone = await preview("remove", cli);
+      if (cli === "claude" || cli === "codex") expect(gone.commands).toHaveLength(1);
+      else { expect(gone.commands).toEqual([]); expect(gone.removed?.join("\n")).toContain(launcher()); }
+      expect((await apply(gone)).result, JSON.stringify(gone)).toMatchObject({ ok: true });
+      expect(at(await state(), cli)).toMatchObject({ entry: "none" }); expect(at(await state(), cli).agent).toBeUndefined();
+      if (cli === "grok" || cli === "grokBuild" || cli === "claude" || cli === "codex") expect(read(cli)).toBe(before[cli]);
+      else { expect(JSON.parse(read(cli))).toMatchObject({ theme: "dark" }); expect(read(cli)).not.toContain(launcher()); }
+    }
+  }, 120_000);
 
   it("keeps the key out of commands, settings, answers, the database, its backups and its logs", async () => {
     const id = await add("claude"), folder = join(workspace(), "agents"), key = readFileSync(join(folder, `${id}.key`), "utf8").trim();

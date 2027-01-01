@@ -59,7 +59,7 @@ export function AppleContacts() {
           <button className="btn" disabled={!!busy || short}>{t('Search')}</button></form>}
         {status.on && nobody && <p role="status">{t('Apple Contacts gave Solum nobody at all. If there are people in it, see whether Solum is allowed in System Settings, under Privacy & Security, Contacts.')}</p>}
         {status.on && hits && !nobody && <div className="space-y-2">
-          {hits.people.length ? <ul className="divide-y max-h-96 overflow-y-auto" aria-label={t('People who were found')}>{hits.people.map(person => <li key={person.id} className="py-3 first:pt-0 space-y-1">
+          {hits.people.length ? <ul className="divide-y max-h-96 overflow-y-auto" aria-label={t('People who were found')}>{hits.people.map(person => <li key={person.id} className="py-3 space-y-1">
             <p className="break-words"><strong>{person.name || t('No name')}</strong>{person.organization && person.organization !== person.name && <> · {person.organization}</>}</p>
             <ul className="space-y-1">{lines(person)}</ul>
             {!person.emails.length && !person.phones.length && <p className="muted">{t('No email address and no phone number.')}</p>}

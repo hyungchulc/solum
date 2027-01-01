@@ -15,6 +15,9 @@ import { MeetingSummary, useSummaries } from './MeetingSummary'
 import { RecordForm } from './RecordForm'
 import { useRecorder } from './RecordingBar'
 import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
+import { ContextMenuArea, type ContextMenuItem } from '../contextMenu'
+import { copyText, recordLink } from '../contextMenus'
+import { RenameDialog } from './RenameDialog'
 
 const isMeeting = (record: OneDbRecord) => record.type === 'event' && record.properties.kind === 'meeting'
 const speechGaps=new Set(Object.values(MISSING_PARTS))
@@ -29,6 +32,15 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
   const summaries = useSummaries()
   const [title, setTitle] = useState('')
   const [editing, setEditing] = useState<OneDbRecord>()
+  const [renaming, setRenaming] = useState<OneDbRecord>()
+  /** The menu of a meeting on a right click: Open, Copy link, Rename, Move to trash. */
+  const meetingMenu = (meeting: OneDbRecord) => () => [
+    { id: 'open', label: t('Open'), run: () => open(meeting.id) },
+    { id: 'copy-link', label: t('Copy link'), run: () => { void copyText(recordLink(meeting)) } },
+    { id: 'rename', label: t('Rename'), run: () => setRenaming(meeting) },
+    { id: 'trash', label: t('Move to trash'), run: () => { void run(meeting.id, () => api.remove(meeting.id)) } },
+  ] satisfies ContextMenuItem[]
+  const renameMeeting = async (name: string) => { const meeting = renaming; if (!meeting) return; if (await run(meeting.id, () => api.update(meeting.id, { title: name }, { title: meeting.title }))) setRenaming(undefined) }
   const [elsewhere, setElsewhere] = useState<RecordingState | null>(null)
   const meetings = useMemo(() => data.records.filter(isMeeting).sort((a, b) => (b.startAt ?? '').localeCompare(a.startAt ?? '')), [data.records])
   const chosen = meetings.find(({ id }) => id === opened) ?? meetings[0]
@@ -58,12 +70,13 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
     {error && <p role="alert">{error}</p>}
     {!meetings.length ? <EmptyState level={2} icon={<Users/>} title={t('No meetings yet')} description={t('A recorded meeting becomes a record in One DB, with its sound and its transcript.')}/>
       : <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-        <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <li key={meeting.id}>
+        <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <ContextMenuArea as="li" key={meeting.id} items={meetingMenu(meeting)}>
           <button className="meeting-row" aria-current={meeting.id === chosen?.id || undefined} onClick={() => open(meeting.id)}>
-            <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></li>)}</ul>
+            <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></ContextMenuArea>)}</ul>
         {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} refresh={refresh} edit={() => setEditing(chosen)} place={place?.id === chosen.id ? place : undefined}/>}
       </div>}
     {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
+    {renaming && <RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={() => setRenaming(undefined)} save={name => void renameMeeting(name)}/>}
   </div>
 }
 

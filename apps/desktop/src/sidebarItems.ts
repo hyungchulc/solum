@@ -17,7 +17,7 @@ export const sidebarTabs: Record<SidebarSettingsTab, MessageKey> = {
 }
 /** By their ids in the command palette. Only those that open something, because one press in the sidebar should not record, change or delete anything. */
 export const sidebarCommands = {
-  'action:new-record': ['New record', Plus], 'action:quick-capture': ['Quick capture', SquarePen], 'action:timeline': ['Timeline', History],
+  'action:new-record': ['New record', Plus], 'action:quick-capture': ['Quick note', SquarePen], 'action:timeline': ['Timeline', History],
   'action:captions': ['Live captions', Captions],
 } as const satisfies Record<string, readonly [MessageKey, LucideIcon]>
 export type SidebarCommand = keyof typeof sidebarCommands

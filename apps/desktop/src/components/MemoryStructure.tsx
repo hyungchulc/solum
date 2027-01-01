@@ -2,6 +2,7 @@ import {FileText,FolderOpen,GitBranch,Layers,Link2} from 'lucide-react'
 import type {MemoryPage,MemoryPageList} from '../api'
 import {useI18n} from '../i18n'
 import {layers} from './memoryLayers'
+import {ContextMenuArea,type ContextMenuItems} from '../contextMenu'
 
 type PageInfo=MemoryPageList['pages'][number]
 export type Layer=PageInfo['layer']
@@ -55,10 +56,10 @@ export function ForestLayerMap({pages,selected,choose}:{pages:readonly PageInfo[
   </section>
 }
 
-export function FolderBranches({tree,open,current}:{tree:Branch;open:(path:string)=>void;current:(path:string)=>'page'|undefined}) {
+export function FolderBranches({tree,open,current,menu}:{tree:Branch;open:(path:string)=>void;current:(path:string)=>'page'|undefined;menu:(path:string)=>()=>ContextMenuItems}) {
   return <ul className="memory-folder-branches">
-    {[...tree.children.values()].map(child=><li key={child.path}><details open className="memory-folder-branch"><summary><FolderOpen aria-hidden="true"/><span className="memory-folder-label" title={child.name}>{child.name}</span><span className="chip">{child.count}</span></summary><FolderBranches tree={child} open={open} current={current}/></details></li>)}
-    {tree.pages.map(({path,title})=><li key={path}><button type="button" className="memory-page-item" aria-current={current(path)} title={path} onClick={()=>open(path)}><FileText aria-hidden="true"/><span>{title}</span></button></li>)}
+    {[...tree.children.values()].map(child=><li key={child.path}><details open className="memory-folder-branch"><summary><FolderOpen aria-hidden="true"/><span className="memory-folder-label" title={child.name}>{child.name}</span><span className="chip">{child.count}</span></summary><FolderBranches tree={child} open={open} current={current} menu={menu}/></details></li>)}
+    {tree.pages.map(({path,title})=><ContextMenuArea as="li" key={path} items={menu(path)}><button type="button" className="memory-page-item" aria-current={current(path)} title={path} onClick={()=>open(path)}><FileText aria-hidden="true"/><span>{title}</span></button></ContextMenuArea>)}
   </ul>
 }
 

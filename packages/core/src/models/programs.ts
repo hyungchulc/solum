@@ -127,6 +127,8 @@ export async function lookAtPrograms(commands: readonly ProgramCommand[] = PROGR
 const cursorAgents = async (env: NodeJS.ProcessEnv) => Promise.all((await findExecutables("cursor-agent", env)).map((path) => askedProgram("cursor-agent", path)));
 /** Whether Cursor's own command is here. Another program under its name does not count, and neither does one that does not say whose it is. */
 export const hasCursorCli = async (env: NodeJS.ProcessEnv): Promise<boolean> => (await cursorAgents(env)).some(({ is }) => is === "cursor");
+/** Grok Build 2.x installs itself under the name cursor-agent too. Its version line says grok. */
+export const hasGrokBuildCli = async (env: NodeJS.ProcessEnv): Promise<boolean> => (await cursorAgents(env)).some(({ is }) => is === "grok");
 /** The other program that has its command instead. */
 export async function insteadOfCursor(env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const said = await cursorAgents(env), other = said.find((one) => isOther("cursor-agent", one));

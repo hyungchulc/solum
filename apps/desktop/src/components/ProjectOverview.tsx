@@ -5,6 +5,7 @@ import { useApi } from '../workspace'
 import { TaskReceipt } from './TaskReceipt'
 import { ProjectRulesForm } from './ProjectRulesForm'
 import { Disclosure, errorMessage, longDate, recordTypes } from './ui'
+import { ExampleBadge, isExample } from './Examples'
 
 const states = {
   waiting: 'Waiting for your approval', held: 'Task held', running: 'Running', finished: 'Task execution finished',
@@ -58,7 +59,7 @@ export function ProjectOverview({ record, records, open, goOn }: {
       <p className="muted">{t('What the answers to these messages were given. It does not say what they relied on.')}</p>
       <ul className="space-y-1">
         {given.map(({ id, title, type }) => { const there = find(id); return <li key={id} className="break-words">
-          {there && open ? <button type="button" className="text-left break-words min-w-0 hover:text-accent" onClick={() => open(there)}>{there.title}</button> : title} <span className="muted">{t(recordTypes[type])}</span></li> })}
+          {there && open ? <button type="button" className="text-left break-words min-w-0 hover:text-accent" onClick={() => open(there)}>{there.title}</button> : title}{there && isExample(there) && <ExampleBadge/>} <span className="muted">{t(recordTypes[type])}</span></li> })}
         {memory.map(({ system, path, title }) => <li key={system + path} className="break-words">{title} <span className="muted">{t('Memory')} · {path}</span></li>)}
         {web.map(({ url, title }) => <li key={url} className="break-words">{title} <span className="muted break-all">{url}</span></li>)}
       </ul></Disclosure>}
