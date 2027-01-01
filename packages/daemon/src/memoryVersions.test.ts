@@ -164,7 +164,9 @@ describe("a memory that somebody else looks after", () => {
   });
 
   it("offers none of it and says why for an Agent Memory Forest", async () => {
-    await connectTestForest(ctx, async () => ({ agents: [] }));
+    const forestDir = await mkdtemp(path.join(workspaceDir, "agent-forest-"));
+    await writeFile(path.join(forestDir, "forest.toml"), "");
+    await connectTestForest(ctx, forestDir, async () => ({ agents: [] }));
     await refused("This memory is looked after outside Solum, so its pages can only be read here.");
   });
 });
