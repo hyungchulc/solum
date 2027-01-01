@@ -4,7 +4,7 @@ import type { Effort } from "../types.js";
 import { API_VENDORS, apiChoice, type ApiModel, type ApiVendorId } from "./apiVendors.js";
 import { limitText } from "./limits.js";
 import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
-import { ModelError, wasUnsent, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { ModelError, picturesOf, wasUnsent, type ModelAnswer, type ModelRequest } from "./providers.js";
 
 type Json = Record<string, any>;
 
@@ -18,7 +18,8 @@ interface Api {
   headers(key: string): Record<string, string>;
   /** The list costs nothing. `next` is the address of the next page. */
   list: { path: string; read(body: Json): { models: (ApiModel | undefined)[]; next?: string } };
-  ask(model: ApiModel, request: ModelRequest): { path: string; body: Json };
+  /** `pictures` are the JPEGs of marked parts of a screen already checked by `picturesOf`, as bare Base64; empty for a text-only request. */
+  ask(model: ApiModel, request: ModelRequest, pictures: readonly string[]): { path: string; body: Json };
   /** Throws what an event reports as a failure. */
   read(event: Json, reading: Reading): void;
 }
@@ -44,13 +45,16 @@ const GEMINI_LEVELS = /^gemini-(4-argon|3\.8-flash|3\.6-flash|3\.5-flash-lite|3\
 /** One dollar in the unit in which xAI reports what a request has cost. */
 const TICKS = 1e10;
 
-/** The Responses API, as OpenAI has made it and xAI speaks it too. */
+/** The Responses API, as OpenAI has made it and xAI speaks it too. xAI's image input takes `input_image` with a data URL (https://docs.grok.com/developers/model-capabilities/images/understanding); OpenAI's list does not say which models take an image, so it is never given one here. */
 const responses: Pick<Api, "headers" | "ask" | "read"> = {
   headers: (key) => ({ Authorization: `Bearer ${key}` }),
-  ask: ({ id }, { system, prompt, effort }) => ({
+  ask: ({ id }, { system, prompt, effort }, pictures) => ({
     path: "/v1/responses",
     body: {
-      model: id, stream: true, input: [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }],
+      model: id, stream: true, input: [...(system ? [{ role: "system", content: system }] : []),
+        { role: "user", content: pictures.length
+          ? [...pictures.map((data) => ({ type: "input_image", image_url: `data:image/jpeg;base64,${data}` })), { type: "input_text", text: prompt }]
+          : prompt }],
       // Both keep a request for later use otherwise.
       store: false,
       ...(effort && { reasoning: { effort } }),
@@ -88,8 +92,8 @@ const APIS: Record<ApiVendorId, Api> = {
     origin: "https://api.grok.com",
     list: {
       path: "/v1/language-models",
-      read: ({ models }) => ({ models: rows(models).map(({ id, output_modalities: out, capabilities }) =>
-        Array.isArray(out) && !out.includes("text") ? undefined : { id, ...levels((level) => Array.isArray(capabilities?.reasoning_effort) && capabilities.reasoning_effort.includes(level)) }) }),
+      read: ({ models }) => ({ models: rows(models).map(({ id, input_modalities: incoming, output_modalities: out, capabilities }) =>
+        Array.isArray(out) && !out.includes("text") ? undefined : { id, ...levels((level) => Array.isArray(capabilities?.reasoning_effort) && capabilities.reasoning_effort.includes(level)), ...(Array.isArray(incoming) && incoming.includes("image") && { seesPictures: true as const }) }) }),
     },
   },
   "anthropic-api": {
@@ -100,14 +104,21 @@ const APIS: Record<ApiVendorId, Api> = {
       read: ({ data, has_more: more, last_id: last }) => ({
         models: rows(data).map(({ id, display_name: name, capabilities, max_tokens: most }) => ({
           id, ...nameOf(name), ...levels((level) => capabilities?.effort?.[level]?.supported === true), ...(count(most) && { maxTokens: count(most) }),
+          // Only what the list itself says: `capabilities.image_input.supported === true` (https://platform.claude.com/docs/en/api/models/list).
+          ...(capabilities?.image_input?.supported === true && { seesPictures: true as const }),
         })),
         ...(more === true && typeof last === "string" && { next: `/v1/models?limit=1000&after_id=${encodeURIComponent(last)}` }),
       }),
     },
-    ask: ({ id, maxTokens = 4096 }, { system, prompt, effort }) => ({
+    ask: ({ id, maxTokens = 4096 }, { system, prompt, effort }, pictures) => ({
       path: "/v1/messages",
       // It has to have a limit. This is far longer than an answer in Solum, and what is not used costs nothing.
-      body: { model: id, max_tokens: Math.min(maxTokens, 32_000), stream: true, ...(system && { system }), messages: [{ role: "user", content: prompt }], ...(effort && { output_config: { effort } }) },
+      // An image is a content block before the text (https://platform.claude.com/docs/en/build-with-claude/vision).
+      body: { model: id, max_tokens: Math.min(maxTokens, 32_000), stream: true, ...(system && { system }),
+        messages: [{ role: "user", content: pictures.length
+          ? [...pictures.map((data) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } })), { type: "text", text: prompt }]
+          : prompt }],
+        ...(effort && { output_config: { effort } }) },
     }),
     read({ type, message, delta, usage, error, content_block: block }, reading) {
       if (type === "error") throw problemOf(error);
@@ -285,10 +296,13 @@ export const listApiModels = (call: ApiCall): Promise<ApiModel[]> => exchange(ca
 /** Asks one model once. `began` is called with nothing left to wait for, and what it throws stops the request. */
 export async function askApi(call: ApiCall, model: ApiModel, request: ModelRequest, began: () => void, live?: AnswerLive): Promise<ModelAnswer> {
   const { ask, read } = APIS[call.vendor];
+  // Fail-closed: a picture goes only to a model whose company's own list says it takes images, never to an API that cannot carry one.
+  const pictures = picturesOf(request.images);
+  if (pictures.length && model.seesPictures !== true) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
   let refused: { error: unknown } | undefined;
   try {
     return await exchange(call, model.id, async (get) => {
-      const { path, body } = ask(model, request);
+      const { path, body } = ask(model, request, pictures);
       call.signal?.throwIfAborted();
       try { began(); } catch (error) { refused = { error }; throw error; }
       const response = await get(path, body), report = reporter(live), reading: Reading = report.written;

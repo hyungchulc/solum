@@ -10,7 +10,7 @@ import { API_KEYS_FOLDER, ApiKeys, clearRestoredApiKeys } from "./apiKeys.js";
 import { ANSWERS, ModelCompanies, OFFICIAL, refusing, streamed, TEST_KEYS, TEST_MODELS, type TestVendor } from "./apiKeys.testServer.js";
 import { API_BILLING_TERMS, apiChoice, vendorOf } from "./apiVendors.js";
 import { Harness } from "./harness.js";
-import { canAsk, ModelError, placeOf } from "./providers.js";
+import { canAsk, MODEL_IMAGE_LIMITS, ModelError, placeOf, type ModelImage } from "./providers.js";
 import { answerChat, type ChatRequest } from "./routing.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
@@ -292,6 +292,105 @@ describe("Auto and the rules for what leaves this computer", () => {
     expect([canAsk("openai-api/gpt-4o"), canAsk("openai-api"), canAsk("openai-api/../x")]).toEqual([true, false, false]);
     expect(await placeOf("gemini-api/gemini-3.8-flash")).toEqual({ at: "provider", name: "Gemini API" });
     expect(apiChoice("other-api/x")).toBeUndefined();
+  });
+});
+
+describe("pictures for a model whose company's list says it takes them (#520)", () => {
+  const pictureBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+  const picture: ModelImage = { mimeType: "image/jpeg", dataBase64: pictureBytes.toString("base64") };
+  const pictureRefused = async (modelId: string, images: readonly ModelImage[] = [picture]) => {
+    const before = companies.asks().length;
+    const error = await failure(chat({ modelId, images }));
+    expect([error.message, error.unsent]).toEqual(["The picture of the marked part cannot be used.", true]);
+    expect(companies.asks(), modelId).toHaveLength(before);
+  };
+
+  it("records image support only from what the company's own list says, never from a name", async () => {
+    for (const vendor of VENDORS) { await keys.save(vendor, TEST_KEYS[vendor], API_BILLING_TERMS); await keys.check(vendor); }
+    const support = Object.fromEntries(keys.list().map(({ vendor, models }) => [vendor, models.map(({ id, seesPictures }) => [id, seesPictures === true])]));
+    expect(support).toEqual({
+      "openai-api": [["gpt-6.3-astra", false], ["gpt-4o", false]],
+      "anthropic-api": [["claude-opus-5-6", true]],
+      "xai-api": [["grok-4.7", true]],
+      "gemini-api": [["gemini-3.8-flash", false], ["gemini-2.5-pro", false]],
+    });
+  });
+
+  it("gives the picture to Anthropic as an image block before the text of the question", async () => {
+    const id = await ready("anthropic-api");
+    // The phrase went to the user and was remembered in Settings, or was answered for this message.
+    updateSettings(db, { privacy: { pictureOutside: "always" } });
+    const reply = await chat({ modelId: id, images: [picture] });
+    expect(reply.reply).toBe("Hello there");
+    const [ask] = companies.asks();
+    expect(ask!.body.messages).toEqual([{ role: "user", content: [
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: picture.dataBase64 } },
+      { type: "text", text: expect.stringContaining("What is new?") },
+    ] }]);
+    expect(JSON.stringify(ask!.body)).not.toContain(pictureBytes.toString("utf8"));
+  });
+
+  it("gives the picture to xAI as an input_image data URL beside the text input, with the system message first", async () => {
+    const id = await ready("xai-api");
+    updateSettings(db, { privacy: { pictureOutside: "always" } });
+    const reply = await chat({ modelId: id, images: [picture] });
+    expect(reply.reply).toBe("Hello there");
+    const [ask] = companies.asks();
+    expect(ask!.body.input[0]).toMatchObject({ role: "system" });
+    expect(ask!.body.input[1].content).toEqual([
+      { type: "input_image", image_url: `data:image/jpeg;base64,${picture.dataBase64}` },
+      { type: "input_text", text: expect.stringContaining("What is new?") },
+    ]);
+  });
+
+  it("refuses the picture for OpenAI and Gemini, whose lists do not say that a model takes images, before anything is sent", async () => {
+    await pictureRefused(await ready("openai-api"));
+    await pictureRefused(await ready("gemini-api"));
+  });
+
+  it("refuses the picture unless the list literally says the model takes images", async () => {
+    const anthropic = await ready("anthropic-api");
+    companies.onList = refusing(200, { data: [{ type: "model", id: "claude-opus-5-6", display_name: "Claude Opus 5.6", capabilities: { effort: { low: { supported: true } }, image_input: { supported: false } } }], has_more: false });
+    expect((await keys.check("anthropic-api"))[0]).not.toHaveProperty("seesPictures");
+    await pictureRefused(anthropic);
+    companies.onList = refusing(200, { models: [{ id: "grok-4.7", input_modalities: ["text"], output_modalities: ["text"] }] });
+    const xai = await ready("xai-api");
+    expect(keys.list().find(({ vendor }) => vendor === "xai-api")!.models[0]).not.toHaveProperty("seesPictures");
+    await pictureRefused(xai);
+  });
+
+  it("sends the picture to a company's model only by the user's choice, and never in private mode", async () => {
+    const anthropic = await ready("anthropic-api");
+    // Nothing chosen yet: the daemon would ask first, and no request goes out before an answer.
+    await pictureRefused(anthropic);
+    // Not allowed and text only give the picture to no model.
+    for (const pictureOutside of ["never", "text_only"] as const) {
+      updateSettings(db, { privacy: { pictureOutside } });
+      await pictureRefused(anthropic);
+    }
+    // Private mode stays stronger than Always: only the text goes.
+    updateSettings(db, { privacy: { pictureOutside: "always", privateMode: true } });
+    await pictureRefused(anthropic);
+    // Always and this time only send it; the next request is the user's to decide again.
+    updateSettings(db, { privacy: { pictureOutside: "always", privateMode: false } });
+    const sent = await chat({ modelId: anthropic, images: [picture] });
+    expect(sent.reply).toBe("Hello there");
+    expect(companies.asks().at(-1)!.body.messages[0].content[0]).toMatchObject({ type: "image", source: { data: picture.dataBase64 } });
+    await chat({ modelId: anthropic, images: [picture], pictureOnce: true });
+    expect(companies.asks().at(-1)!.body.messages[0].content[0]).toMatchObject({ type: "image" });
+    // A model whose list does not say it takes images is refused even with Always.
+    const openai = await ready("openai-api");
+    updateSettings(db, { privacy: { pictureOutside: "always" } });
+    await pictureRefused(openai);
+  });
+
+  it("refuses a picture that is not a JPEG or is over the bound before anything is sent", async () => {
+    const id = await ready("anthropic-api");
+    const notJpeg: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.from("<svg/>").toString("base64") };
+    const tooBig: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(MODEL_IMAGE_LIMITS.bytes)]).toString("base64") };
+    await pictureRefused(id, [notJpeg]);
+    await pictureRefused(id, [tooBig]);
+    await pictureRefused(id, [picture, picture]);
   });
 });
 
