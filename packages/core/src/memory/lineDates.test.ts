@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentForestAdapter } from "./agentForest.js";
 import { datesOf, excerptOf } from "./lineDates.js";
 import { MemoryHub } from "./memoryHub.js";
@@ -23,6 +23,10 @@ describe("from when a line is", () => {
 });
 
 describe("two values on one page", () => {
+  // A question such as "What was my rent in March?" resolves March against today: in January and February it is one
+  // of the next two months and no year is named, so the tests pin a fixed day for the clock they read.
+  beforeEach(() => { vi.useFakeTimers({ now: Date.UTC(2026, 6, 15, 12), toFake: ["Date"] }); });
+  afterEach(() => { vi.useRealTimers(); });
   it.each([
     ["EN", "How much is my rent?", "Rent is 900 a month", "Rent is 950 a month", "What was my rent in March?"],
     ["KO", "내 월세는 얼마야?", "월세는 90만원", "월세가 95만원으로 올랐다", "3월에 월세는 얼마였어?"],

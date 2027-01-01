@@ -32,6 +32,7 @@ import {
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
   liveThrough, type AnswerLive, chooseCapture, pauseCapture, AUDIO, chooseMeetings,
+  examplesState, seedExamples, removeExamples, undoRemoveExamples, keepExamples,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
@@ -279,23 +280,6 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 /** What the server answers for anything but status, backups and recovery while the owner has not chosen. */
 const RECOVERY_ONLY_MESSAGE = "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.";
 
-/** Never turn an older empty/missing database into a fictional workspace.
- * Only known startup scaffolding is allowed; a restore journal, previous
- * identity, memory folder, WAL/SHM or unknown entry makes it non-fresh. */
-async function freshDemoDirectory(workspaceDir:string):Promise<boolean>{
-  try{
-    for(const item of await readdir(workspaceDir,{withFileTypes:true})){
-      if(item.isFile()&&["daemon-ownership.sqlite","daemon-ownership.sqlite-journal"].includes(item.name))continue;
-      if(item.isDirectory()&&item.name==="recovery"){
-        const entries=await readdir(path.join(workspaceDir,item.name),{withFileTypes:true});
-        if(entries.every(entry=>entry.isFile()&&entry.name==="run.json"))continue;
-      }
-      return false;
-    }
-    return true;
-  }catch{return false;}
-}
-
 export async function createSolumContext(
   options: {
     workspaceDir?: string; port?: number;
@@ -305,7 +289,7 @@ export async function createSolumContext(
     /** Instead of what the disk says. */ readRoom?: ReadRoom;
     /** Test seam: what the AI installer sees of this computer. */ installTools?: Partial<InstallTools>;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
-    /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
+    /** Explicit fixture opt-in for the examples; a workspace never gets them by itself. */ seedDemo?:boolean;
     /** How Calendar and Reminders of this Mac are asked. Only the Mac app gives it. */ mac?: MacProgram;
     /** Test seam: a build that offers device sync, whatever `DEVICE_SYNC` says. It is no yes to anything. */ deviceSync?: boolean;
     /** Test seam: another place for updates and another version than those of this build. */ updates?: { source: UpdateSource; fetcher: UpdateFetch; version?: string; platform?: string; package?: LinuxPackage };
@@ -319,9 +303,6 @@ export async function createSolumContext(
   if (!chosen) await chmod(workspaceDir, 0o700);
   // Refuse a network workspace before anything opens the database in WAL mode on it.
   const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
-  // Check before integrity/restore/DB initialization adds files. Only the
-  // daemon's current ownership and run marker may be present on a first run.
-  const freshForDemo=options.seedDemo===true||(options.seedDemo!==false&&await freshDemoDirectory(workspaceDir));
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   /** The folder of a damaged database that this start has replaced. */
   let damaged: string | undefined;
@@ -404,8 +385,8 @@ export async function createSolumContext(
     }
     storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
     moveOldSettings(db);
-    // An empty workspace after a damaged database stays empty: the notice tells the user why there is no data.
-    if (!storedRecovery && !restoredAtStartup && freshForDemo && (db.createdDatabase||options.seedDemo===true)) db.seedDemoDataIfEmpty();
+    // A new workspace stays empty. The examples are put in only when they are asked for (or by a test fixture).
+    if (!storedRecovery && !restoredAtStartup && options.seedDemo === true) seedExamples(db);
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
@@ -1139,6 +1120,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     workspaceFilesystem: ctx.workspaceFilesystem,
     models,homeModels,
     ...bootstrapRecords(ctx.db, ctx.workspaceKey, query.recordsRevision),
+    examples: examplesState(ctx.db),
     savedViews: new SavedViews(ctx.db).list(),
     dashboards,
     evaluatedDashboards: evaluated,
@@ -1603,6 +1585,10 @@ export interface Question {
   allow?: SourceFilter;
   /** It was written on another day, so “today” in it is not the present one. */
   earlierDay?: boolean;
+  /** The IANA time zone of the phone that asked, when it named one. */
+  timeZone?: string;
+  /** When the message was written, for one that waited for its turn. */
+  writtenAt?: string;
   /** Home requests only; channels/meeting answers do not use Home settings. */
   home?: HomePolicy;
   /** Shows the answer while it is written. */
@@ -1663,7 +1649,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1711,12 +1697,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
       if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
       throw error;
     })
-    :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
+    :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   // Auto has found nobody elsewhere, or nobody could be reached.
@@ -1873,7 +1859,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
+    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"), timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await readAttached(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
@@ -2038,7 +2024,7 @@ function sendNext(ctx:SolumContext):void {
 }
 async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
   const again=next.state==="offline"&&next.waits!=="here"?next.waits:undefined;
-  const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
+  const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,writtenAt:next.createdAt,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
   let attempt:HomeAttempt,conversationId:string;
   const same=()=>{if(whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.model,undefined,"stopped");};
   const resend=again&&{message:next.message,written:again,check:((texts,to)=>{same();ctx.chatQueue.requireAllowed({...again,...next,chosen:chosenNow(ctx.db,next.modelId)},texts,to);}) satisfies QueueCheck};
@@ -3889,6 +3875,20 @@ const ROUTES: Route[] = [
     }),
   })),
   route("POST", "/api/records", createRecord),
+  // The examples of a new workspace: put in only when asked for, removed together with undo, kept once.
+  route("POST", "/api/examples", ({ ctx }) => ({ seeded: seedExamples(ctx.db), ...examplesState(ctx.db) })),
+  route("POST", "/api/examples/remove", async ({ ctx }) => {
+    authorizeUserAction(ctx, "delete_record", "examples");
+    const result = removeExamples(ctx.db);
+    if (result.undo) await ctx.db.finishScrub();
+    return { ...result, ...examplesState(ctx.db) };
+  }),
+  route("POST", "/api/examples/undo", ({ ctx, body }) => {
+    const restored = undoRemoveExamples(ctx.db, reqString(body, "token"));
+    if (restored === null) throw new HttpError(404, "There is no example removal to undo.");
+    return { restored, ...examplesState(ctx.db) };
+  }),
+  route("POST", "/api/examples/keep", ({ ctx }) => { keepExamples(ctx.db); return examplesState(ctx.db); }),
   route("PATCH", "/api/records/:id", updateRecord),
   route("POST", "/api/records/:id/skip", skipTask),
   route("DELETE", "/api/records/:id", deleteRecord),

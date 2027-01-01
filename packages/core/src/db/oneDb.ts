@@ -17,6 +17,7 @@ import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { RepeatInput, RepeatScope, TaskRepeat } from "../calendar/repeat.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
 import { keepOwnProperties, ownPropertiesOf, withoutOwnProperties } from "./ownProperties.js";
+import { EXAMPLE_DASHBOARD_ID, EXAMPLE_SQL, SAMPLE_DASHBOARD } from "./exampleRecord.js";
 import { followRepeat, repeatFor, repeatPatch } from "./repeats.js";
 import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
@@ -588,9 +589,10 @@ function diskName(name: string): string {
 /** A widget without a limit lists this many. Its total says how many there are. */
 const MOST_LISTED = 200;
 
-function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInputValue[] } {
+function buildWhere(filter: ListRecordsFilter, excludeExamples = false): { where: string; params: SQLInputValue[] } {
   const clauses: string[] = [];
   const params: SQLInputValue[] = [];
+  if (excludeExamples) clauses.push(`NOT ${EXAMPLE_SQL}`);
   if (filter.type) {
     clauses.push("type = ?");
     params.push(filter.type);
@@ -1037,10 +1039,20 @@ export class OneDb {
   }
 
   private write(id: string, set: [string, SQLInputValue][], actor: string): void {
-    const all: [string, SQLInputValue][] = [...set, ["updated_at", new Date().toISOString()]];
+    // A seeded example that somebody changes is theirs from now on, not an example anymore.
+    const all = new Map<string, SQLInputValue>(set);
+    const stored = all.has("properties") ? all.get("properties") : (this.sqlite.prepare("SELECT properties FROM records WHERE id = ?").get(id) as { properties?: string } | undefined)?.properties;
+    if (typeof stored === "string") {
+      const properties = JSON.parse(stored) as Record<string, unknown>;
+      if (properties.demo === true) {
+        delete properties.demo;
+        all.set("properties", JSON.stringify(properties));
+      }
+    }
+    const columns: [string, SQLInputValue][] = [...all, ["updated_at", new Date().toISOString()]];
     const run = () => {
       const before = this.sqlite.prepare("SELECT status, repeats FROM records WHERE id = ?").get(id) as { status: string; repeats: string | null } | undefined;
-      this.sqlite.prepare(`UPDATE records SET ${all.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`).run(...all.map(([, value]) => value), id);
+      this.sqlite.prepare(`UPDATE records SET ${columns.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`).run(...columns.map(([, value]) => value), id);
       if (before && set.some(([name]) => name === "status")) followRepeat(this, id, before, actor);
     };
     if (this.inTransaction()) run(); else this.transaction(run);
@@ -1444,9 +1456,10 @@ export class OneDb {
       }
       if (this.listDashboards().length === 0) {
         this.createDashboard({
-          title: "This week",
-          description: "Open work, progress and what is coming up.",
-          prompt: "Show my open tasks, active projects and upcoming events.",
+          id: EXAMPLE_DASHBOARD_ID,
+          title: SAMPLE_DASHBOARD.title,
+          description: SAMPLE_DASHBOARD.description,
+          prompt: SAMPLE_DASHBOARD.prompt,
           widgets: [
             { id: "tasks-total", kind: "kpi", title: "Tasks", query: { type: "task" }, metric: "count" },
             { id: "tasks-overdue", kind: "kpi", title: "Overdue", query: { type: "task" }, metric: "overdue" },
@@ -1500,16 +1513,16 @@ export class OneDb {
     return recordsOf(this.sqlite, rows);
   }
 
-  private countByStatus(query: ListRecordsFilter): Map<RecordStatus, number> {
-    const { where, params } = buildWhere(query);
+  private countByStatus(query: ListRecordsFilter, excludeExamples = false): Map<RecordStatus, number> {
+    const { where, params } = buildWhere(query, excludeExamples);
     const rows = this.sqlite
       .prepare(`SELECT status, COUNT(*) AS n FROM records ${where} GROUP BY status`)
       .all(...params);
     return new Map(rows.map((row) => [row.status as RecordStatus, row.n as number]));
   }
 
-  private countOverdue(query: ListRecordsFilter, now: Date): number {
-    const { where, params } = buildWhere(query);
+  private countOverdue(query: ListRecordsFilter, now: Date, excludeExamples = false): number {
+    const { where, params } = buildWhere(query, excludeExamples);
     return this.sqlite
       .prepare(`SELECT due_at, status FROM records ${where}`)
       .all(...params)
@@ -1525,16 +1538,19 @@ export class OneDb {
   private evaluateWidget(widget: DashboardWidgetSpec, now: Date): EvaluatedWidget {
     const base = { id: widget.id, title: widget.title };
     // Totals cover every match; `limit` only trims what is listed.
-    const counts = this.countByStatus(widget.query);
+    // The numbers leave out the examples that nobody has made their own; the lists show them with their mark.
+    const ownCounts = this.countByStatus(widget.query, true);
+    const ownTotal = [...ownCounts.values()].reduce((sum, n) => sum + n, 0);
+    const counts = widget.kind === "kpi" || widget.kind === "status_bar" ? ownCounts : this.countByStatus(widget.query);
     const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
 
     switch (widget.kind) {
       case "kpi": {
         const metric = widget.metric ?? "count";
-        let value = total;
-        if (metric === "overdue") value = this.countOverdue(widget.query, now);
+        let value = ownTotal;
+        if (metric === "overdue") value = this.countOverdue(widget.query, now, true);
         if (metric === "completed_pct") {
-          value = percent(counts.get("done") ?? 0, total - (counts.get("archived") ?? 0));
+          value = percent(ownCounts.get("done") ?? 0, ownTotal - (ownCounts.get("archived") ?? 0));
         }
         return { ...base, kind: "kpi", metric, value };
       }
@@ -1542,10 +1558,10 @@ export class OneDb {
         return {
           ...base,
           kind: "status_bar",
-          total,
+          total: ownTotal,
           segments: STATUSES.map((status) => {
-            const count = counts.get(status) ?? 0;
-            return { status, count, percent: percent(count, total) };
+            const count = ownCounts.get(status) ?? 0;
+            return { status, count, percent: percent(count, ownTotal) };
           }),
         };
       case "record_list":
