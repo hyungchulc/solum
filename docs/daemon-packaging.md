@@ -309,7 +309,8 @@ staged as `Contents/Resources/speech/bin/solum-local-speech-file` and
 SwiftPM scratch trees are not bundled. Even `--skip-build` builds them.
 They are inert: staging does not invoke them, ask for a permission,
 transcribe or record anything. The one for speech also reads single frames of the
-movies of Reprise. See [the helper for speech](../native/macos-speech/README.md)
+movies of Reprise, and asks Apple's on-device model, which is only built in with the SDK
+of macOS 26 or newer (Xcode 26): with an older one the app says that it was built without it. See [the helper for speech](../native/macos-speech/README.md)
 and [the one for the screen](../native/macos-capture/README.md).
 
 The staged runtime, daemon and helper resource trees are compared byte-for-byte with

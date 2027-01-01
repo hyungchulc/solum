@@ -24,6 +24,8 @@ use url::Url;
 pub const BODY_LIMIT: usize = 100 * 1024 * 1024;
 pub const RESPONSE_LIMIT: usize = 128 * 1024 * 1024;
 pub const MEDIA_LIMIT: usize = 8 * 1024 * 1024;
+/// A file that is saved: what solumd holds at most (200 MB) and the names in a zip. The writer has the same limit.
+pub const DOWNLOAD_LIMIT: usize = 256 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROOF_TIMEOUT: Duration = Duration::from_secs(3);
 /// After the start, a proof that is late only means that solumd is at work: one long step, such as reading a large export of chats, holds up all of
@@ -597,6 +599,35 @@ pub async fn media(
     .map_err(|_| TransportError::TimedOut)?
 }
 
+/// A file that solumd holds for a Save button. It is given out once, whole or not at all.
+#[cfg(unix)]
+pub async fn download(
+    connection: Connection,
+    id: &str,
+    workspace: &str,
+) -> Result<Vec<u8>, TransportError> {
+    if !valid_request_id(id) || !valid_workspace(workspace) {
+        return Err(TransportError::InvalidRequest);
+    }
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/api/desktop/download/{id}"))
+        .header("X-Solum-Workspace", workspace)
+        .header("X-Solum-Request", "1")
+        .body(Full::new(Bytes::new()))
+        .map_err(|_| TransportError::InvalidRequest)?;
+    let reply = timeout(
+        REQUEST_TIMEOUT,
+        exchange(connection, request, DOWNLOAD_LIMIT, false),
+    )
+    .await
+    .map_err(|_| TransportError::TimedOut)??;
+    if reply.status != 200 || reply.content_type.as_deref() != Some("application/octet-stream") {
+        return Err(TransportError::InvalidResponse);
+    }
+    Ok(reply.body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,6 +752,76 @@ mod tests {
         assert_eq!(reply.status, 200);
         assert_eq!(reply.body, b"{}");
         worker.join().unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_held_file_comes_whole_or_not_at_all() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        for (head, whole) in [
+            (
+                "200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4",
+                true,
+            ),
+            (
+                "200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 9",
+                false,
+            ),
+            (
+                "200 OK\r\nContent-Type: application/json\r\nContent-Length: 4",
+                false,
+            ),
+            (
+                "404 Not Found\r\nContent-Type: application/octet-stream\r\nContent-Length: 4",
+                false,
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let connection = mock_connection(&listener);
+            let token = connection.token.clone();
+            let worker = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (first, _) = read_message(&mut reader);
+                let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+                mac.update(PROOF_DOMAIN);
+                mac.update(header(&first, NONCE).unwrap().as_bytes());
+                let proof = mac
+                    .finalize()
+                    .into_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                write!(
+                    stream,
+                    "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n"
+                )
+                .unwrap();
+                let (next, _) = read_message(&mut reader);
+                assert!(next.starts_with(&format!("GET /api/desktop/download/{ID} HTTP/1.1")));
+                assert_eq!(header(&next, "x-solum-workspace"), Some("fixture-key"));
+                assert_eq!(header(&next, "x-solum-request"), Some("1"));
+                write!(
+                    stream,
+                    "HTTP/1.1 {head}\r\nConnection: close\r\n\r\nPK\u{3}\u{4}"
+                )
+                .unwrap();
+            });
+            let bytes = tauri::async_runtime::block_on(download(connection, ID, "fixture-key"));
+            assert_eq!(bytes.ok(), whole.then(|| b"PK\x03\x04".to_vec()), "{head}");
+            worker.join().unwrap();
+        }
+        // Nothing but an id of solumd gets into the address.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        for (id, workspace) in [("../settings", "fixture-key"), (ID, "../x")] {
+            let made = download(mock_connection(&listener), id, workspace);
+            assert_eq!(
+                tauri::async_runtime::block_on(made),
+                Err(TransportError::InvalidRequest)
+            );
+        }
     }
     #[test]
     fn startup_health_requires_proof_and_positive_bounded_json() {

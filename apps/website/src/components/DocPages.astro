@@ -26,7 +26,16 @@ const jsonLd = [breadcrumb(locale, path, title)];
       {t.privacy.sections.map((s, i) => (
         <section class="doc-section" id={ids[i]}>
           <h2>{s.h}</h2>
-          <div>{s.p.map((p) => <p>{p}</p>)}</div>
+          <div>
+            {s.p.map((p) => <p>{p}</p>)}
+            {ids[i] === "reports" && (
+              <p class="doc-contact-links">
+                <a class="arrow-link" href={localePath(locale, "/docs/collect/")}>
+                  {t.docs.pages.collect.title}<span aria-hidden="true">→</span>
+                </a>
+              </p>
+            )}
+          </div>
         </section>
       ))}
       <div class="doc-section doc-contact">

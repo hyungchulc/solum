@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import {
-  API_VENDOR_IDS, apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, homeLooks, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
+  API_VENDOR_IDS, APPLE_MODEL, apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, homeLooks, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
   type ModelProviderInfo, type PrivacySummary, type PrivacySummaryInput, type WorkspaceFilesystem,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -54,7 +54,7 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
     database: { bytes: databaseBytes(workspaceDir), encrypted: false, filePermissionsPrivate: db.rights === "private" },
     counts: { ...counts(ctx), memoryPages },
     backups: { encrypted: encryptionId(db) !== null, folder: backupDir ? backupPlace(backupDir, workspaceDir) : "unknown" },
-    models: { providers: [...models.filter(({ kind }) => kind === "cli").map(({ id, available }) => ({ id, available, usedLast30Days: used.get(id) ?? 0 })), ...withKeys], ollama: ollamaPlace(models) },
+    models: { providers: [...models.filter(({ kind }) => kind === "cli").map(({ id, available }) => ({ id, available, usedLast30Days: used.get(id) ?? 0 })), ...withKeys], ollama: ollamaPlace(models), apple: models.some(({ id, available }) => id === APPLE_MODEL && available) },
     mcp: { servers: {
       enabled: servers.length, programs: servers.filter(({ command }) => command).length, remoteAddresses: servers.filter(({ url }) => url).length,
       toolsAsk: tools.filter(({ mode }) => mode === "ask").length, toolsFree: tools.filter(({ mode }) => mode === "free").length,

@@ -3,7 +3,7 @@ import {
   assertExecutionAllowed, CalendarAdapterError, CalendarReadOnlyAdapter, CalendarReader, cleanConnectionAgentId, CONNECTION_BROKER_LIMITS, CONNECTION_GRANT_LIMITS, CONNECTOR_CAPABILITIES, connectorDefinition,
   ConnectionBroker, connectionGrantStatus, ConnectorStore, connectorService, ContactsAdapterError, ContactsReadOnlyAdapter, ContactsReader, DocsAdapterError, DocsReadOnlyAdapter, DocsReader, DriveAdapterError, DriveReadOnlyAdapter, DriveReader, FormsAdapterError, FormsReadOnlyAdapter, FormsReader, GmailAdapterError, GoogleLocked, GmailReadOnlyAdapter, GmailReader, isCapabilityAvailable, MeetAdapterError, MeetReadOnlyAdapter, MeetReader,
   scopeStringsFor, scopeWordsFor, serviceScopeStrings, SheetsAdapterError, SheetsReadOnlyAdapter, SheetsReader, SlidesAdapterError, SlidesReadOnlyAdapter, SlidesReader, TasksAdapterError, TasksReadOnlyAdapter, TasksReader, workspaceKey,
-  type ConnectionGrant, type ConnectionGrantInput, type ConnectionGrantStatus, type ConnectionRequestInput, type ConnectorCapability, type OneDb,
+  type ConnectionGrant, type ConnectionGrantInput, type ConnectionGrantStatus, type ConnectionRequestDecision, type ConnectionRequestInput, withdrawConnectionAsks, type ConnectorCapability, type OneDb,
 } from "@solum/core";
 import { fromConnection } from "./agentView.js";
 import type { SolumContext } from "./app.js";
@@ -372,6 +372,7 @@ const INBOX_REVOKE_WORDS: Record<InboxAgentRevokeReason, string> = {
  * fixed words only. Returns how many grants were revoked.
  */
 export function revokeConnectionsOfInboxAgent(ctx: SolumContext, agentId: string, agentName: string, why: InboxAgentRevokeReason): number {
+  withdrawConnectionAsks(ctx.db, agentId);
   const revoked = connectionBrokerOf(ctx.db).grants.revokeAgent(agentId);
   if (revoked > 0) authorize(ctx, `revoke every connection permission of agent ${labelOf(agentName, agentId)} because ${INBOX_REVOKE_WORDS[why]}`);
   return revoked;
@@ -440,7 +441,7 @@ async function callConnection(db: OneDb, agent: string, args: Input, broker = co
 /** Scoped inbox adapter for HTTP/MCP, including a fixed legacy-only compatibility path.
  * The host supplies the token's agent ID. The agent cannot enumerate unrelated account IDs or choose an ambient account.
  */
-export function accountScopedConnectionToolsOf(db: OneDb, host?: SolumContext | (()=>SolumContext), legacyProtocol=false): InboxConnectionTools {
+export function accountScopedConnectionToolsOf(db: OneDb, host?: SolumContext | (()=>SolumContext), legacyProtocol=false, ask?: (decision: ConnectionRequestDecision, accountId: string, ttlMs: number | undefined) => string): InboxConnectionTools {
   const privateSession = () => isIncognito(db);
   const hostCurrent = (agent: string, doorCurrent:()=>boolean = ()=>true) => {
     const ctx=typeof host==="function"?host():host;
@@ -502,7 +503,10 @@ export function accountScopedConnectionToolsOf(db: OneDb, host?: SolumContext | 
       if(!current())return unavailable();
       const scope = await selected(agent, args);
       if (!scope || !current()) return unavailable();
-      return { ...scope.broker.connectionsRequest(connectionRequestOf(agent, scope.rest)), accountId: scope.accountId };
+      const wish = connectionRequestOf(agent, scope.rest), decision = scope.broker.connectionsRequest(wish);
+      // Here the user hears of it. What came of that goes to the agent beside the decision, which stays what it is.
+      if (ask && decision.decision === "needs_approval") decision.reason += " " + ask(decision, scope.accountId, wish.ttlMs);
+      return { ...decision, accountId: scope.accountId };
     },
     call: async (agent, args, doorCurrent) => {
       const current=hostCurrent(agent,doorCurrent);

@@ -57,11 +57,16 @@ function wavOf(pieces: readonly Uint8Array[], bytes: number): Uint8Array {
   return out
 }
 
-/** What this Mac understands of one message, and what of it went wrong. Nothing of the sound is there after it. */
+/** The answer of the helper to one piece of sound. Nothing of the sound is there after it. */
+export const askMac = (api: Mac['api'], language: string, pieces: readonly Uint8Array[], signal: AbortSignal) =>
+  api.recognizeSpoken(language, base64(wavOf(pieces, pieces.reduce((sum, piece) => sum + piece.length, 0))), signal)
+export const whyOf = (reason: string | undefined): WhyNot | undefined => KIND[reason as SpeechFailure]
+
+/** What this Mac understands of one message, and what of it went wrong. */
 export function recognizeOnMac(api: Mac['api'], language: string, pieces: readonly Uint8Array[], signal: AbortSignal): Promise<{ text: string; problem?: MacProblem; /** Nothing of it was recognized. */ failed?: true }> {
-  return api.recognizeSpoken(language, base64(wavOf(pieces, pieces.reduce((sum, piece) => sum + piece.length, 0))), signal).then(answer => {
+  return askMac(api, language, pieces, signal).then(answer => {
     if ('lines' in answer) return { text: joinSpoken(answer.lines), problem: answer.gaps ? PARTLY : undefined }
-    const why = KIND[answer.reason as SpeechFailure]
+    const why = whyOf(answer.reason)
     return { text: '', problem: why ? WHY_NOT[why] : LOST, failed: true as const }
   }, () => ({ text: '', problem: LOST, failed: true as const }))
 }
@@ -79,7 +84,7 @@ const OFF: MacSpeechState = { step: 'off', lines: [], interim: '' }
  * sound is in the memory of this window until it is given to solumd, and nowhere else. Same shape as `createSpeech`.
  */
 export function createMacSpeech(open: OpenMicrophone = openMicrophone) {
-  interface Run { microphone: AbortController; asking: AbortController; finish: () => void; unwatch: () => void; problem?: SpeechProblem; over?: () => void; finished?: Promise<void> }
+  interface Run { microphone: AbortController; asking: AbortController; finish: () => void; unwatch: () => void; problem?: SpeechProblem | typeof PARTLY; over?: () => void; finished?: Promise<void> }
   let state = OFF, run: Run | undefined
   const listeners = new Set<() => void>()
   const set = (next: Partial<MacSpeechState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
@@ -126,7 +131,8 @@ export function createMacSpeech(open: OpenMicrophone = openMicrophone) {
         // What was said in incognito, or before it, is not for the other field.
         if (why === 'incognito' || state.step !== 'listening') { if (state.step !== 'writing' || why === 'incognito') end(TAKEN[why]); return }
         mine.problem = TAKEN[why]; mine.finish()
-      }, mine.microphone.signal, 'voice').then(({ rate, close }) => {
+      // A moment is missing between the two microphones, so the user reads it before it is sent.
+      }, mine.microphone.signal, 'voice', () => { mine.problem = PARTLY }).then(({ rate, close }) => {
         if (run !== mine) { close(); return }
         convert = createConverter(rate)
         set({ step: 'listening' })

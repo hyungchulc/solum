@@ -129,6 +129,18 @@ it("makes a message private that names a private project, and one that a model p
   expect((await call("PUT", `/api/projects/${id}/rules`, { privateMode: false }, {})).status).toBe(403);
 });
 
+it("gives what a project may use as a file, reads one without saving it, and saves only over what the user has seen", async () => {
+  const id = project("Garden app"), other = project("Shop"); await rules(id, { privateMode: true, programs: ["claude"] });
+  const { data: { content } } = await call("GET", `/api/projects/${id}/rules/file`);
+  expect((await call("POST", "/api/projects/rules/read", { content })).data).toEqual({ name: "Garden app", rules: { privateMode: true, programs: ["claude"] }, more: false });
+  expect((await call("GET", `/api/projects/${other}`)).data.rules).toEqual({ privateMode: false });
+  expect((await call("POST", "/api/projects/rules/read", { content: "{}" })).status).toBe(400); expect((await call("GET", "/api/projects/none/rules/file")).status).toBe(404);
+  // Another window has set something in between.
+  await rules(other, { privateMode: true });
+  expect((await rules(other, { privateMode: false, programs: ["claude"], seen: { privateMode: false } })).status).toBe(409); expect((await call("GET", `/api/projects/${other}`)).data.rules).toEqual({ privateMode: true });
+  expect((await rules(other, { privateMode: true, programs: ["claude"], seen: { privateMode: true } })).data).toEqual({ rules: { privateMode: true, programs: ["claude"] } });
+});
+
 it("covers what was said in a project before it was made private", async () => {
   const id = project("Garden app");
   await send(`KEEP this: ${PHONE}`); await send("Go on"); expect(sent()).toContain("1234");

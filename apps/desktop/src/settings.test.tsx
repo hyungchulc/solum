@@ -57,6 +57,24 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
+  it('shows the model of a Mac with its true state, looks again when asked, and nothing of it elsewhere',async()=>{
+    const row=(available:boolean,note:string)=>{const data=fixture();data.models.push({id:'apple-intelligence',name:'Apple Intelligence',kind:'local',available,note});return data}
+    let finish=()=>{}
+    const look=vi.fn(()=>new Promise<void>(resolve=>{finish=resolve}))
+    const show=(data:Bootstrap)=><SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={look}/>
+    const view=render(show(row(false,'Apple Intelligence is off. Turn it on in the System Settings of this Mac, then check again.')))
+    const group=()=>within(screen.getByRole('heading',{name:'The model of this Mac'}).closest('section')!)
+    expect(group().getByText('Unavailable')).toBeTruthy();expect(group().getByText(/^Apple Intelligence is off/)).toBeTruthy()
+    fireEvent.click(group().getByRole('button',{name:'Check again'}))
+    expect((group().getByRole('button',{name:'Checking…'}) as HTMLButtonElement).disabled).toBe(true);expect(look).toHaveBeenCalledOnce()
+    view.rerender(show(row(true,"Apple's own model on this Mac. What it gets stays on this Mac, and it costs nothing. It can take in less at once than other models.")))
+    await act(async()=>finish())
+    expect(group().getByText('Available')).toBeTruthy();expect(group().getByText(/stays on this Mac/)).toBeTruthy()
+    expect(group().getByRole('button',{name:'Check again'})).toBeTruthy()
+    expect(within(screen.getByRole('combobox',{name:'Default provider'})).getByRole('option',{name:'Apple Intelligence'})).toBeTruthy()
+    view.rerender(show(fixture()))
+    expect(screen.queryByRole('heading',{name:'The model of this Mac'})).toBeNull()
+  })
   it('names each place that adds records by itself with the way to its switch',async()=>{
     vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false}],taskLists:[{chosen:true},{chosen:false}]},{enabled:false,calendars:[{chosen:true}],taskLists:[{chosen:true}]}]} as never)
     vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
@@ -272,12 +290,13 @@ describe('Settings window integration',()=>{
   })
   it('opens a deterministic URL tab and ignores invalid tabs',async()=>{
     expect(settingsTabFromUrl('?settings=bogus')).toBeUndefined()
+    expect(settingsTabFromUrl('?settings=about')).toBe('about')
     window.history.replaceState({},'','/?settings=models')
     render(<App/>);await screen.findByRole('dialog')
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
-  it('renders all nine tabs, changes panels, and supports vertical keyboard navigation',()=>{
-    modal();expect(screen.getAllByRole('tab')).toHaveLength(9)
+  it('renders all ten tabs, changes panels, and supports vertical keyboard navigation',()=>{
+    modal();expect(screen.getAllByRole('tab')).toHaveLength(10)
     for(const item of settingsTabs){tab(item.title);expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(`settings-tab-${item.id}`)}
     fireEvent.keyDown(screen.getByRole('tab',{name:'Advanced'}),{key:'Home'})
     expect(document.activeElement).toBe(screen.getByRole('tab',{name:'General'}))
@@ -509,7 +528,7 @@ describe('Settings window integration',()=>{
       tab(item.title)
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
-    expect((screen.getAllByRole('tab')).length).toBe(9)
+    expect((screen.getAllByRole('tab')).length).toBe(10)
     expect(disabled).toEqual([])
     for(const path of STAGED_SETTINGS)expect(document.getElementById('settings-'+path.replace('.','-')),path).toBeNull()
   })
@@ -780,10 +799,8 @@ describe('extended appearance controller',()=>{
   })
 })
 
-it('describes automatic meeting recording as unavailable without offering an enable control',()=>{
+it('offers what happens after a recording beside the switches for calls',()=>{
   modal('privacy')
-  screen.getByText('Automatic meeting recording');screen.getByText('Unavailable in this build')
-  expect(screen.queryByRole('switch',{name:'Automatic meeting recording'})).toBeNull()
   const automatic=screen.getByRole('combobox',{name:'Transcript and summary after a recording'}) as HTMLSelectElement
   expect(automatic.value).toBe('solum-local')
   expect([...automatic.options].map(option=>option.value)).toEqual(['solum-local','off'])

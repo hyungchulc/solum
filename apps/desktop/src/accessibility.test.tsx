@@ -56,6 +56,8 @@ beforeEach(() => {
   vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
   vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
   vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+  vi.spyOn(api, 'meetingWatch').mockResolvedValue({ supported: true, notice: true, own: ['zoom'], others: true, permission: 'missing' })
+  vi.spyOn(api, 'meetingPermission').mockResolvedValue({ supported: true, notice: true, own: ['zoom'], others: true, permission: 'missing' })
   vi.spyOn(api, 'sync').mockResolvedValue({ sync: { on: false, dir: '', name: '', suggestedName: 'laptop', running: false, toSend: 0, waiting: [], excluded: 0, others: 0, devices: [], conflicts: [], conflictCount: 0, filesThere: false, kinds: [], held: { excluded: 0, secret: 0 }, files: 0, bytes: 0 } })
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: {
     clis: [{ id: 'codex', name: 'Codex', file: '/home/me/.codex/config.toml', here: true }], choices: { sync: true, out: [] },

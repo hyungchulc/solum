@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
@@ -62,10 +62,7 @@ else if (data?.question) say(data.question.includes("SEARCH") ? '{"tool":"consid
 else say("# Today\\nNothing but the dentist.");`);
   runnable(join(bin, "claude"));
   put("plan", { tool: "plan_job", title: "오늘 일정 정리", prompt: "오늘 일정을 정리한다.", cron: "0 8 * * *", timeZone: "", reads: ["records"], result: ["note", "notice"] });
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  port = (free.address() as AddressInfo).port;
-  await new Promise((done) => free.close(done));
+  port = await freePort();
   url = `http://127.0.0.1:${port}`;
   await start();
   for (const { id, enabled } of (await jobs()).filter((job: any) => job.type !== "own")) if (enabled) await call("POST", `/api/scheduler/${id}/toggle`, { enabled: false });
@@ -120,7 +117,7 @@ it("proposes the job that the user asks for, saves it only with a yes to exactly
   await vi.waitFor(async () => expect(await runs(id)).toHaveLength(1), { timeout: 15_000, interval: 100 });
   const [run] = await runs(id);
   expect(run).toMatchObject({ status: "ok", jobName: "오늘 일정 정리" });
-  expect(asked().at(-1)).toContain('"title":"치과","status":"inbox","starts":"2026-12-31 15:00"');
+  expect(asked().at(-1)).toContain('"title":"치과","facts":"status: open, starts 2026-12-31 15:00 (Asia/Seoul, UTC+09:00)"');
   expect((await call("GET", "/api/records")).data.records.find((record: any) => record.id === run.metrics.noteId)).toMatchObject({ type: "note", title: "오늘 일정 정리 · 2026-12-31 08:00", body: "# Today\nNothing but the dentist." });
   expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "job_done", noteId: run.metrics.noteId, seen: false }]);
 

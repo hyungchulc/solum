@@ -13,7 +13,7 @@ export const PRESET_HINTS: Record<Preset, MessageKey> = {
   balanced: 'Auto: a light model for easy messages, a strong one for hard ones.',
   more: 'No model that is named as a top model, and your subscriptions take turns.',
   all: 'Quota: what would expire first is used first.',
-  here: 'Auto asks only models in Ollama that run on this computer. A model that you pick yourself is still asked.',
+  here: 'Auto asks only models that run on this computer: those in Ollama, and Apple Intelligence if it is in your order. A model that you pick yourself is still asked.',
 }
 /** The main role first. */
 export const ROLES: readonly (readonly [ModelRole, MessageKey])[] = [

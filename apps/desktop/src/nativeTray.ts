@@ -17,6 +17,7 @@ export interface TrayLabels {
   note: string
   pause: string
   resume: string
+  endRecording: string
   /** Beside the icon and in the first line of the menu while a session is on. */
   incognito: string
   enterIncognito: string
@@ -39,6 +40,7 @@ export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
     note: t('Write a note or a task'),
     pause: t('Pause capture'),
     resume: t('Resume capture'),
+    endRecording: t('End the recording'),
     incognito: t('Incognito'),
     enterIncognito: t('Go incognito'),
     leaveIncognito: t('Leave incognito'),

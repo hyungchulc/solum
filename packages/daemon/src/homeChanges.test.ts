@@ -179,6 +179,22 @@ it("keeps an end only where it is right", () => {
   expect(plan({ when: "2027-01-07T10:00", until: "2027-01-07T11:00" })).toMatchObject({ made: "edit", seen: { startAt: "2027-01-05", endAt: "2027-01-06" } });
 });
 
+it("gives an event an end: the one that was said, over midnight too, or an hour", () => {
+  const at = (text: string) => new Date(text).toISOString(), made = (more: object, message = "치과 일정 넣어줘") => plannedChange(ctx.db, message, JSON.stringify({ tool: "create_event", title: "치과", ...more }));
+  expect(made({ when: "2027-01-07T15:00", until: "2027-01-07T16:30" }, "내일 3시부터 4시 반까지 치과")).toMatchObject({ record: { startAt: at("2027-01-07T15:00"), endAt: at("2027-01-07T16:30") } });
+  expect(made({ when: "2027-01-07T15:00" })).toMatchObject({ record: { endAt: at("2027-01-07T16:00") } });
+  // A model writes the same day for "from 11 to 1 at night".
+  expect(made({ when: "2027-01-07T23:00", until: "2027-01-07T01:00" })).toMatchObject({ record: { endAt: at("2027-01-08T01:00") } });
+  // Ending twenty-three hours later is a slip, and a day alone has no end.
+  expect(made({ when: "2027-01-07T15:00", until: "2027-01-07T14:00" })).toEqual({ refused: "unclear" });
+  expect((made({ when: "2027-01-07" }) as { record: object }).record).not.toHaveProperty("endAt");
+  // What was a whole day and gets a time ends an hour later. What had a time and no end stays so.
+  const id = add("Picnic", { type: "event", startAt: "2027-01-05" }), move = (when: string) => plannedChange(ctx.db, "Move Picnic", JSON.stringify({ tool: "change_record", title: "Picnic", when }));
+  expect(move("2027-01-05T12:00")).toMatchObject({ seen: { endAt: null }, patch: { startAt: at("2027-01-05T12:00"), endAt: at("2027-01-05T13:00") } });
+  ctx.db.updateRecord(id, { startAt: at("2027-01-05T12:00") });
+  expect((move("2027-01-05T14:00") as { patch: object }).patch).toEqual({ startAt: at("2027-01-05T14:00") });
+});
+
 it("keeps the time of what is moved to another day, and the day of what is moved to another time", () => {
   const at = (text: string) => new Date(text).toISOString(), title = "팀 회의";
   const plan = (more: object, message = "팀 회의 수요일로 옮겨줘") => plannedChange(ctx.db, message, JSON.stringify({ tool: "change_record", title, ...more }));
@@ -196,6 +212,13 @@ it("keeps the time of what is moved to another day, and the day of what is moved
   add("보고서", { dueAt: at("2027-01-05T18:00") }); add("책 반납");
   expect(plannedChange(ctx.db, "보고서 내일로 미뤄줘", JSON.stringify({ tool: "change_record", title: "보고서", when: "2027-01-01" }))).toMatchObject({ patch: { dueAt: at("2027-01-01T18:00") } });
   expect(plannedChange(ctx.db, "책 반납 6시로", JSON.stringify({ tool: "change_record", title: "책 반납", when: "T18:00" }))).toEqual({ refused: "unclear" });
+});
+
+it("moves something to a time over midnight, with a day and without one", () => {
+  const at = (text: string) => new Date(text).toISOString(), plan = (more: object) => plannedChange(ctx.db, "파티 밤 11시부터 1시로 옮겨줘", JSON.stringify({ tool: "change_record", title: "파티", ...more }));
+  add("파티", { type: "event", startAt: at("2027-01-05T19:00"), endAt: at("2027-01-05T21:00") });
+  expect(plan({ when: "T23:00", until: "T01:00" })).toMatchObject({ patch: { startAt: at("2027-01-05T23:00"), endAt: at("2027-01-06T01:00") } });
+  expect(plan({ when: "2027-01-07T23:00", until: "2027-01-07T01:00" })).toMatchObject({ patch: { startAt: at("2027-01-07T23:00"), endAt: at("2027-01-08T01:00") } });
 });
 
 it("takes the title from a message in letters that came apart, as the Finder gives them", () => {
@@ -217,4 +240,45 @@ it("gives what an agent added after a yes the same receipt and Undo", async () =
   expect((await tool(wanted)).structuredContent.status).toBe("done");
   expect((await undo(made!)).data).toEqual({ state: "trash", title: "From an agent" });
   expect((await tool(wanted)).structuredContent.status).toBe("done"); expect(ctx.db.getRecord(made!.recordId)).toBeNull();
+});
+
+it("reads a phone's wall times in the phone's zone when the computer is in another one", () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  try {
+    const create = (zone: string | undefined, more: object) => plannedChange(ctx.db, "Dentist", JSON.stringify({ tool: "create_event", title: "Dentist", ...more }), zone);
+    // 15:00 in New York is 20:00 UTC and 21:00 on the computer in Berlin; in summer the clocks there are on daylight saving.
+    expect(create("America/New_York", { when: "2027-01-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-01-05T20:00:00.000Z" } });
+    expect(create("America/New_York", { when: "2027-07-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-07-05T19:00:00.000Z" } });
+    expect(create("Europe/Berlin", { when: "2027-01-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-01-05T14:00:00.000Z" } });
+    // A day without a time stays that day, and without a zone the computer's clock is used as before.
+    expect(create("America/New_York", { when: "2027-01-20" })).toMatchObject({ made: "create", record: { startAt: "2027-01-20" } });
+    expect(create(undefined, { when: "2027-01-05T15:00" })).toMatchObject({ made: "create", record: { startAt: "2027-01-05T14:00:00.000Z" } });
+    expect(create("America/New_York", { when: "2027-02-30T15:00" })).toEqual({ refused: "unclear" });
+    const id = ctx.db.createRecord({ type: "event", title: "Call", startAt: "2027-01-05T14:00:00.000Z", endAt: "2027-01-05T15:00:00.000Z", provenance: "user_direct" }).id;
+    expect(plannedChange(ctx.db, "Call 2027-01-06T16:00", JSON.stringify({ tool: "change_record", title: "Call", when: "2027-01-06T16:00", until: "2027-01-06T17:00" }), "America/New_York"))
+      .toMatchObject({ made: "edit", patch: { startAt: "2027-01-06T21:00:00.000Z", endAt: "2027-01-06T22:00:00.000Z" } });
+    // A time alone keeps the day the event has on the phone's calendar.
+    expect(plannedChange(ctx.db, "Call T16:00", JSON.stringify({ tool: "change_record", title: "Call", when: "T16:00" }), "America/New_York"))
+      .toMatchObject({ made: "edit", patch: { startAt: "2027-01-05T21:00:00.000Z", endAt: "2027-01-05T22:00:00.000Z" } });
+    expect(ctx.db.getRecord(id)!.startAt).toBe("2027-01-05T14:00:00.000Z");
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("refuses a repeating task whose day on the phone is another day on the computer, and keeps one whose days agree", () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  try {
+    const repeatTask = (title: string, when: string, rule: string, zone: string | undefined) =>
+      plannedChange(ctx.db, `${title} ${when}`, JSON.stringify({ tool: "create_task", title, when, repeat: { rule } }), zone);
+    // Monday 07:00 in Seoul is Sunday 23:00 in Berlin, and weekdays at 21:00 in New York are the next morning in Berlin: the series would count the wrong day.
+    expect(repeatTask("Standup", "2027-01-04T07:00", "FREQ=WEEKLY;BYDAY=MO", "Asia/Seoul")).toEqual({ refused: "unclear" });
+    expect(repeatTask("Standup", "2027-01-04T21:00", "FREQ=WEEKLY;BYDAY=MO,WE,FR", "America/New_York")).toEqual({ refused: "unclear" });
+    expect(repeatTask("Standup", "2027-01-15T07:00", "FREQ=MONTHLY;BYMONTHDAY=15", "Asia/Seoul")).toEqual({ refused: "unclear" });
+    // The same day on both clocks keeps the rule, and a day without a time is that day everywhere.
+    expect(repeatTask("Standup", "2027-01-04T10:00", "FREQ=WEEKLY;BYDAY=MO", "America/New_York"))
+      .toMatchObject({ made: "create", record: { dueAt: "2027-01-04T15:00:00.000Z", repeat: { rule: "FREQ=WEEKLY;BYDAY=MO" } } });
+    expect(repeatTask("Standup", "2027-01-04", "FREQ=WEEKLY;BYDAY=MO", "Asia/Seoul"))
+      .toMatchObject({ made: "create", record: { dueAt: "2027-01-04", repeat: { rule: "FREQ=WEEKLY;BYDAY=MO" } } });
+    expect(repeatTask("Standup", "2027-01-04T07:00", "FREQ=WEEKLY;BYDAY=MO", undefined))
+      .toMatchObject({ made: "create", record: { dueAt: "2027-01-04T06:00:00.000Z" } });
+  } finally { vi.unstubAllEnvs(); }
 });

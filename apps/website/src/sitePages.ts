@@ -3,8 +3,28 @@ import { SITE_URL } from "./site.config.mjs";
 
 // Every page that should be found, without the locale. The sitemap and llms.txt read this list,
 // and scripts/check-build.mjs fails when a built page is missing from the sitemap.
-export const PAGE_PATHS = ["/", "/faq/", "/compare/", "/privacy/", "/license/"] as const;
+export const PAGE_PATHS = [
+  "/",
+  "/faq/",
+  "/compare/",
+  "/privacy/",
+  "/license/",
+  "/docs/",
+  "/docs/install/",
+  "/docs/connect-cli/",
+  "/docs/memory/",
+  "/docs/backups/",
+  "/docs/updates/",
+  "/docs/privacy/",
+  "/docs/collect/",
+  "/changelog/",
+] as const;
 export type PagePath = (typeof PAGE_PATHS)[number];
+
+// The guides under /docs/, in the order the sidebar and the pager show them.
+export const DOC_PAGES = ["install", "connect-cli", "memory", "backups", "updates", "privacy", "collect"] as const;
+export type DocPage = (typeof DOC_PAGES)[number];
+export const docPath = (page: DocPage): PagePath => `/docs/${page}/` as PagePath;
 
 export const pageUrl = (locale: Locale, path: PagePath = "/") => new URL(localePath(locale, path), SITE_URL).href;
 

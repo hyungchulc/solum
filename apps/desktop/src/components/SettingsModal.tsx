@@ -1,5 +1,5 @@
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
-import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
@@ -9,12 +9,14 @@ import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { BackupPanel } from './BackupPanel'
 import { IncognitoSettings } from './Incognito'
 import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { OlderChats } from './OlderChats'
 import { PrivacyOverview } from './PrivacyOverview'
+import { TelemetryPanel } from './TelemetryPanel'
 import { RemovalPanel } from './RemovalPanel'
 import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
@@ -44,6 +46,7 @@ import { ModelKeys } from './ModelKeys'
 import { ModelPrograms } from './ModelPrograms'
 import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { ModelSuggestions } from './ModelSuggestions'
+import { SpeechSetup } from './SpeechSetup'
 import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
 import { EarlierConversations } from './EarlierConversations'
@@ -59,9 +62,13 @@ import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields
 import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
+import { MeetingSettings } from './MeetingSettings'
 import { RECORDING, ScreenRecording } from './ScreenRecording'
 import { RecordSources } from './RecordSources'
 import { UpdateSettings } from './Updates'
+import { AboutSolum } from './AboutSolum'
+
+export type SettingsTab = SettingsSection | 'about'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -73,11 +80,12 @@ export const settingsTabs = [
   { id: 'privacy', title: 'Privacy & Security', description: 'Control what enters your workspace.', icon: ShieldCheck },
   { id: 'usage', title: 'Usage', description: 'Stay aware of your model usage.', icon: BarChart3 },
   { id: 'advanced', title: 'Advanced', description: 'Fine-tune your local workspace.', icon: Wrench },
+  { id: 'about', title: 'About Solum', description: 'What Solum is made of, with the licence of every part.', icon: Info },
 ] as const
 
-export function settingsTabFromUrl(search = window.location.search): SettingsSection | undefined {
+export function settingsTabFromUrl(search = window.location.search): SettingsTab | undefined {
   const value = new URLSearchParams(search).get('settings')
-  return SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsSection : undefined
+  return value === 'about' || SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsTab : undefined
 }
 export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general' | 'appearance'>) {
   initializeTheme().syncFromSettings(settings.appearance)
@@ -133,6 +141,10 @@ function PillList({ id, label, items, onChange }: { id:string; label: string; it
   </div>
 }
 
+function CheckAgain({ look }: { look: () => Promise<void> }) {
+  const { t } = useI18n(), [busy, setBusy] = useState(false)
+  return <button type="button" className="btn" disabled={busy} onClick={() => { setBusy(true); void look().finally(() => setBusy(false)) }}>{t(busy ? 'Checking…' : 'Check again')}</button>
+}
 /** Asks the command itself, and only when the user wants to know. */
 function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void> }) {
   const api = useApi()
@@ -216,7 +228,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
 
 export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
 
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
@@ -236,9 +248,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
 }) {
   const api = useApi()
   const sidebarPresets = useSidebarPresetsContext()
-  const can = useComputer(), hears = can.speech || voiceSpeech.supported()
+  const can = useComputer(), hears = can.system === 'mac' || voiceSpeech.supported()
   const { t, locale } = useI18n()
-  const [tab, setTab] = useState<SettingsSection>(initialTab)
+  const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -490,6 +502,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
           {pickable(data.models).filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        {data.models.filter(({id}) => id === APPLE_MODEL).map(model => <Group key={model.id} title={t('The model of this Mac')}>
+          <Row label={model.name} hint={said(model.note, NOTE_TEXTS, locale)}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Available' : 'Unavailable')}</StatusPill>
+            {onData && <CheckAgain look={onData}/>}</Row>
+        </Group>)}
         <ModelPrograms key={'programs:'+data.workspaceKey} changed={onData} unnamed={data.models.some(({id,name,installed})=>id==='cursor-agent'&&installed&&name===id)}/>
         <AiAccounts key={'accounts:'+data.workspaceKey} changed={onData}/>
         <ModelKeys key={'keys:'+data.workspaceKey} changed={onData}/>
@@ -515,7 +531,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
-          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
+          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama or Apple Intelligence answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
@@ -530,7 +546,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {!limited.length && <p className="muted">{t('No model outside this computer is installed.')}</p>}
           {field('models','tokenCapMonth','All models together, in tokens a month')}
         </Group>
-        <Group title={t('Soft limits for a day')} hint={t('Counted in the same way, from midnight to midnight. Models in Ollama are not part of “All models together”.')}>
+        <Group title={t('Soft limits for a day')} hint={t('Counted in the same way, from midnight to midnight. Models in Ollama and Apple Intelligence are not part of “All models together”.')}>
           {limited.map(({value:model,label}) => <Row key={model} id={`daily-limit-${model}`} label={label}><ValueInput id={`daily-limit-${model}`} label={t('Daily limit for {model}, in tokens',{model:label})} value={settings.models.dailyTokenLimits[model]??0}
             min={SETTING_RANGES['models.dailyTokenLimits'][0]} max={SETTING_RANGES['models.dailyTokenLimits'][1]} onChange={tokens=>change('models','dailyTokenLimits',{[model]:tokens as number})}/></Row>)}
           {field('models','tokenCapDay','All models together, in tokens a day')}
@@ -574,8 +590,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
         </Group>
         <Group title={t('Meeting automation')}>
-          <Row label={t('Automatic meeting recording')} hint={t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}><span className="muted">{t('Unavailable in this build')}</span></Row>
+          {can.capture&&<MeetingSettings refresh={onData}/>}
           {can.speech&&field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
+          {can.system!=='mac'&&<div className="p-3"><SpeechSetup all ready={()=>onData?.()}/></div>}
         </Group>
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
           <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>
@@ -615,9 +632,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('GitHub, for skills')}><StatusPill>{t('Only when you look for one')}</StatusPill></Row>
         </Group>
         <Group title={t('Anonymous usage')} hint={t('Off unless you opt in. This version still sends nothing. You can change this later.')}>
-          <Row label={t('Share anonymous usage data')} hint={t('Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.')}>
-            <button type="button" role="switch" className="mac-switch" aria-label={t('Share anonymous usage data')} aria-checked={settings.privacy.telemetryShare} onClick={() => void save({ privacy: { telemetryShare: !settings.privacy.telemetryShare, telemetryAsked: true } })}><span/></button>
-          </Row>
+          <TelemetryPanel shareSetting={settings.privacy.telemetryShare} changed={onData}/>
         </Group>
         <Group title={t('Problem reports')} hint={t('Solum never sends diagnostics. A report is made only when you ask for it, and you see all of it before you save or copy it.')}>
           <Row label={t('Report a problem')}><button type="button" className="btn" aria-haspopup="dialog" onClick={() => help('report')}>{t('Report a problem')}</button></Row>
@@ -655,6 +670,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>
+      case 'about': return <AboutSolum/>
     }
   }
   return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); navigate(close) }}>
@@ -679,7 +695,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
         </section>}
       </div>
-      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}<button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button></div></footer>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{tab === 'about' ? '' : error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}{tab !== 'about' && <button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button>}</div></footer>
     </div>
     {asking && <LearnConsentDialog model={asking.model} error={askError || undefined} onChoose={how => void answerLearn(how)} />}
   </dialog>

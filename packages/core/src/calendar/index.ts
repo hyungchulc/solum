@@ -10,3 +10,4 @@ export * from "./repeat.js";
 export { eventPlace } from "./eventChanges.js";
 export type { CalendarChangeInfo, CalendarEventFacts, ChangeProblem, WantedChange } from "./eventChanges.js";
 export type { Guest, RowScope } from "./rows.js";
+export { nightEnd, usualEnd } from "./eventEnd.js";

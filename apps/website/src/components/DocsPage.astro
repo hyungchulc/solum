@@ -1,0 +1,116 @@
+---
+import Base from "../layouts/Base.astro";
+import { dict, localePath, type Locale } from "../i18n";
+import { breadcrumb, breadcrumbTrail } from "../schema";
+import { DOC_PAGES, docPath, type DocPage, type PagePath } from "../sitePages";
+
+interface Props { locale: Locale; page: "index" | DocPage }
+const { locale, page } = Astro.props;
+const t = dict(locale);
+const d = t.docs;
+const isIndex = page === "index";
+const guide = isIndex ? null : d.pages[page];
+// Read only in the guide branch; the docs index never uses it.
+const g = guide ?? d.pages.install;
+const path: PagePath = isIndex ? "/docs/" : docPath(page);
+const title = guide ? guide.title : d.indexTitle;
+const description = guide ? guide.description : d.indexDescription;
+const jsonLd = guide
+  ? [breadcrumbTrail(locale, [["/docs/", d.navTitle], [path, title]])]
+  : [breadcrumb(locale, "/docs/", d.indexTitle)];
+// A link starts with "/" when it is a page of this site, but the license text has only one language.
+const target = (href: string) => (href.startsWith("/") && href !== "/license.txt" ? localePath(locale, href) : href);
+const idx = isIndex ? -1 : DOC_PAGES.indexOf(page);
+const prev = idx > 0 ? DOC_PAGES[idx - 1] : null;
+const next = idx >= 0 && idx + 1 < DOC_PAGES.length ? DOC_PAGES[idx + 1] : null;
+---
+
+<Base locale={locale} path={path} title={title} description={description} jsonLd={jsonLd}>
+  {isIndex ? (
+    <article class="doc wrap">
+      <div class="doc-grid">
+        <p class="label">{d.kicker}</p>
+        <div>
+          <h1>{d.indexTitle}</h1>
+          <p class="lead">{d.indexLead}</p>
+          <p class="updated">{d.updated}</p>
+        </div>
+      </div>
+      <p class="doc-note">{d.indexNote}</p>
+      <div class="docs-cards">
+        {d.cards.map((card) => (
+          <a class="doc-card" href={target(card.href)}>
+            <h2>{card.title}</h2>
+            <p>{card.body}</p>
+            <span class="arrow-link">{d.readMore}<span aria-hidden="true">→</span></span>
+          </a>
+        ))}
+      </div>
+      <section class="doc-section">
+        <h2>{d.moreTitle}</h2>
+        <p class="doc-contact-links">
+          {d.moreLinks.map(([label, href]) => (
+            <a class="arrow-link" href={target(href)}>{label}<span aria-hidden="true">→</span></a>
+          ))}
+        </p>
+      </section>
+    </article>
+  ) : (
+    <article class="doc wrap">
+      <div class="doc-grid">
+        <p class="label">{d.kicker}</p>
+        <div>
+          <h1>{g.title}</h1>
+          <p class="lead">{g.lead}</p>
+          <p class="updated">{d.updated}</p>
+        </div>
+      </div>
+      <nav class="docs-nav" aria-label={d.navLabel}>
+        {DOC_PAGES.map((p) => (
+          <a href={localePath(locale, docPath(p))} aria-current={p === page ? "page" : undefined}>{d.pages[p].nav}</a>
+        ))}
+      </nav>
+      {g.sections.map((s) => (
+        <section class="doc-section" id={s.id}>
+          <h2>{s.h}</h2>
+          <div>
+            {s.p.map((text) => <p>{text}</p>)}
+            {s.list && s.list.length > 0 && (
+              <ul class="doc-list">
+                {s.list.map((item) => <li>{item}</li>)}
+              </ul>
+            )}
+            {s.code && (
+              <figure class="doc-code">
+                <figcaption>{s.code.label}</figcaption>
+                <pre><code>{s.code.text}</code></pre>
+              </figure>
+            )}
+            {s.links && s.links.length > 0 && (
+              <p class="doc-contact-links">
+                {s.links.map(([label, href]) => (
+                  <a class="arrow-link" href={target(href)}>{label}<span aria-hidden="true">→</span></a>
+                ))}
+              </p>
+            )}
+          </div>
+        </section>
+      ))}
+      <nav class="docs-pager" aria-label={d.navLabel}>
+        <a href={localePath(locale, "/docs/")}>{d.back}</a>
+        {prev && (
+          <a class="docs-pager-link" href={localePath(locale, docPath(prev))} rel="prev">
+            <span>{d.prev}</span>
+            {d.pages[prev].nav}
+          </a>
+        )}
+        {next && (
+          <a class="docs-pager-link docs-pager-next" href={localePath(locale, docPath(next))} rel="next">
+            <span>{d.next}</span>
+            {d.pages[next].nav}
+          </a>
+        )}
+      </nav>
+    </article>
+  )}
+</Base>
