@@ -6,6 +6,8 @@ import { getSettings, putSettings } from "../settings/settings.js";
 /** The user's yes to recording the screen: this workspace, on this disk. No export, sync or restore takes it along. */
 export const CAPTURE_CONSENT_KEY = "capture.consent";
 const SWITCH = "connections.repriseCaptureEnabled";
+/** What the yes is a yes to. A yes from before the whole display was recorded is a yes to the window in front only. */
+export const CAPTURE_SCOPE = "display";
 
 interface Consent {
   /** Another one after a restore, and for a copy in another folder. */
@@ -14,6 +16,8 @@ interface Consent {
   folder: string;
   since: string;
   paused: boolean;
+  /** `display` since the whole display in use is recorded (#955). Older notes have none: they named one window. */
+  scope?: string;
 }
 export interface CaptureChoice {
   on: boolean;
@@ -23,7 +27,7 @@ export interface CaptureChoice {
 }
 
 /** Why nothing is recorded although it is switched on. */
-export type CaptureWait = "starting" | "permission" | "incognito" | "disk" | "helper";
+export type CaptureWait = "starting" | "permission" | "incognito" | "disk" | "helper" | "scope";
 export interface CaptureStatus {
   /** Only the Mac app has the part that looks at the screen. */
   supported: boolean;
@@ -55,21 +59,32 @@ export function captureChoice(db: OneDb): CaptureChoice {
   const consent = db.getSetting<Partial<Consent>>(CAPTURE_CONSENT_KEY), off = { on: false, paused: false };
   if (!consent || !getSettings(db).connections.repriseCaptureEnabled) return off;
   if (consent.workspace !== workspaceKey(db) || consent.folder !== diskFolderOf(db) || typeof consent.since !== "string") return off;
+  // A yes to the window in front is no yes to the whole display: it is asked once more, in one line.
+  if (consent.scope !== CAPTURE_SCOPE) return off;
   return { on: true, paused: consent.paused !== false, since: consent.since };
+}
+/** The switch is on and a yes of this workspace and folder is there, but from when one window was recorded. */
+export function awaitingCaptureScope(db: OneDb): boolean {
+  if (!getSettings(db).connections.repriseCaptureEnabled) return false;
+  const consent = db.getSetting<Partial<Consent>>(CAPTURE_CONSENT_KEY);
+  return !!consent && consent.workspace === workspaceKey(db) && consent.folder === diskFolderOf(db) &&
+    typeof consent.since === "string" && consent.scope !== CAPTURE_SCOPE;
 }
 export const mayCapture = (db: OneDb): boolean => {
   const { on, paused } = captureChoice(db);
   return on && !paused;
 };
 
-/** On or off by the user. A second yes changes nothing, also not a pause. */
+/** On or off by the user. A second yes changes nothing, also not a pause. A yes from before the whole display was recorded is replaced once, and a pause stays. */
 export function chooseCapture(db: OneDb, on: boolean, now = new Date()): CaptureChoice {
   db.transaction(() => {
     if (!on) { putSettings(db, { connections: { repriseCaptureEnabled: false } }); return; }
     if (captureChoice(db).on) return;
+    const before = db.getSetting<Partial<Consent>>(CAPTURE_CONSENT_KEY);
+    const keptPause = !!before && before.workspace === workspaceKey(db) && before.folder === diskFolderOf(db) && before.paused === true;
     db.sqlite.exec(SCHEMA);
     putSettings(db, { connections: { repriseCaptureEnabled: true } });
-    const consent: Consent = { workspace: workspaceKey(db), folder: diskFolderOf(db), since: now.toISOString(), paused: false };
+    const consent: Consent = { workspace: workspaceKey(db), folder: diskFolderOf(db), since: now.toISOString(), paused: keptPause, scope: CAPTURE_SCOPE };
     db.setSetting(CAPTURE_CONSENT_KEY, consent);
   });
   return captureChoice(db);

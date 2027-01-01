@@ -1,17 +1,26 @@
 import Foundation
 import CoreGraphics
 
-/// What finds the window in front and takes its pixels. Nothing here stores or logs a frame.
+/// A still picture of the display in use.
+public struct CapturedScreen {
+    public let image: CGImage
+    /// Rows at the top of the picture that belong to the menu bar: left out of the text and the stored picture.
+    public let menuBarRows: Int
+    public init(image: CGImage, menuBarRows: Int) { self.image = image; self.menuBarRows = menuBarRows }
+}
+
+/// What finds the display in use and takes its pixels. Nothing here stores or logs a frame.
 @MainActor
-public protocol OwnedWindowCaptureSource: AnyObject {
+public protocol OwnedDisplayCaptureSource: AnyObject {
     /// Only the permission of macOS.
     func screenAllowed() -> Bool
     /// The permission, and a screen that is awake and not locked.
     func hasPermission() -> Bool
-    func currentContext() async throws -> ScreenCaptureContext?
+    /// The display in use and what a picture of it would hold under `privacy`. Nil when nothing is recorded now.
+    func currentContext(privacy: ScreenCapturePrivacy) async throws -> ScreenCaptureContext?
     /// Asks `authorize` right before it asks macOS for the pixels.
     func acquireOwned(expected: ScreenCaptureContext, privacy: ScreenCapturePrivacy,
-                      authorize: @MainActor () async -> Bool, secureAllowed: @MainActor () -> Bool) async throws -> CGImage?
+                      authorize: @MainActor () async -> Bool, secureAllowed: @MainActor () -> Bool) async throws -> CapturedScreen?
 }
 
 public struct NativeWireApp: Codable, Equatable, Sendable {
@@ -66,13 +75,13 @@ public enum NativeCaptureOutcome: Sendable {
 /// No pixels, permission requests, external calls or writes are made without an explicit prepare + daemon grant.
 @MainActor
 public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
-    private let source: OwnedWindowCaptureSource
+    private let source: OwnedDisplayCaptureSource
     private let secureState: @MainActor () -> NativeSecureFieldState
     private let currentAuthority: @MainActor () -> Bool
     private let request: @MainActor () -> Void
     private var prepared: ScreenCaptureContext?
     private var reader = ScreenOCRSession()
-    public init(source: OwnedWindowCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState,
+    public init(source: OwnedDisplayCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState,
                 currentAuthority: @escaping @MainActor () -> Bool = {true}, request: @escaping @MainActor () -> Void = {}) {
         self.source=source;self.secureState=secureState;self.currentAuthority=currentAuthority;self.request=request
     }
@@ -80,14 +89,14 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
     public func ask() { if currentAuthority() && !source.screenAllowed() { request() } }
     private func ready() -> Bool { currentAuthority() && source.hasPermission() }
 
-    /// The window that is in front now, if the rules allow it with the title that it has now.
+    /// The display in use now, if the rules allow it with the titles that it has now.
     private func stillAllowed(_ expected: ScreenCaptureContext, _ policy: NativeWirePolicy) async -> Bool {
-        guard ready(), let now=try? await source.currentContext(), now.isSameWindow(as:expected) else{return false}
+        guard ready(), let now=try? await source.currentContext(privacy: policy.privacy), now.isSameWindow(as:expected) else{return false}
         return ready() && policy.privacy.preflight(now)
     }
     public func prepare(policy: NativeWirePolicy) async -> NativeWireContext? {
         prepared=nil
-        guard policy.enabled, ready(), let context=try? await source.currentContext(), ready(),
+        guard policy.enabled, ready(), let context=try? await source.currentContext(privacy: policy.privacy), ready(),
               policy.privacy.preflight(context) else { reader=ScreenOCRSession();return nil }
         let secure=secureState().secureOrUnknown
         if secure && policy.skipSecureFields { reader=ScreenOCRSession() } else { prepared=context }
@@ -107,20 +116,21 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         defer { if !kept { reader=ScreenOCRSession() } }
         guard policy.enabled, secureAllowed(), await stillAllowed(expected,policy), secureAllowed() else{return .skipped}
         do {
-            guard let image=try await source.acquireOwned(expected:expected,privacy:policy.privacy,authorize:{
+            guard let screen=try await source.acquireOwned(expected:expected,privacy:policy.privacy,authorize:{
                 guard secureAllowed(), await self.stillAllowed(expected,policy), secureAllowed() else{return false}
                 return await authorize(NativeWireContext(expected,secure:secureEver))
             },secureAllowed:secureAllowed) else{return .skipped}
+            let image=screen.image
             let captured=Date()
             // Immediate check before any OCR, then again after potentially suspended work.
             guard secureAllowed(), await stillAllowed(expected,policy), secureAllowed(),
-                  case .accepted(let result)=try await reader.process(image,context:expected,privacy:policy.privacy),
+                  case .accepted(let result)=try await reader.process(image,context:expected,privacy:policy.privacy,ignoringTopRows:screen.menuBarRows),
                   secureAllowed(), await stillAllowed(expected,policy), secureAllowed() else{return .skipped}
             kept=true
             if let areas=result.changedAreas, areas.isEmpty { return .unchanged }
             let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
             return .taken(NativeWireSample(context:NativeWireContext(expected,secure:secureEver),text:result.text,
-                                           capturedAt:time.string(from:captured),picture:CapturePicture.jpeg(image)?.base64EncodedString()))
+                                           capturedAt:time.string(from:captured),picture:CapturePicture.jpeg(image,cutTop:screen.menuBarRows)?.base64EncodedString()))
         } catch { return .skipped }
     }
 }

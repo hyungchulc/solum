@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { beginIncognito, captureChoice, chooseCapture, endIncognito, mayCapture, OneDb, updateSettings } from "@solum/core";
+import { beginIncognito, CAPTURE_CONSENT_KEY, captureChoice, chooseCapture, endIncognito, mayCapture, OneDb, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { captureHelper, type Screen } from "./nativeCapture.testPrograms.js";
 import { NativeCaptureOwner } from "./nativeCaptureOwner.js";
@@ -63,6 +63,20 @@ describe("when it records", () => {
     db.setSetting("workspace.generation", "after-a-restore");
     begin(); runtime.follow();
     expect([now, runtime.status().state, helper.count("start")]).toEqual([undefined, "off", 2]);
+  });
+
+  it("waits for one more yes in a workspace that recorded a window before the whole display was recorded", async () => {
+    begin(); chooseCapture(db, true);
+    // A yes of the older version: it named the window in front only.
+    const note = db.getSetting<Record<string, unknown>>(CAPTURE_CONSENT_KEY)!;
+    db.setSetting(CAPTURE_CONSENT_KEY, { ...note, scope: undefined });
+    runtime.follow();
+    expect([now, runtime.status(), helper.log()]).toEqual([undefined, { supported: true, state: "waiting", why: "scope", permission: "unknown" }, []]);
+    // The one yes to the whole display lets it go on by itself.
+    chooseCapture(db, true); runtime.follow();
+    expect(runtime.status()).toMatchObject({ state: "waiting", why: "starting" });
+    expect(await next()).toBe(0);
+    expect([stored(), runtime.status().state]).toEqual([1, "recording"]);
   });
 
   it("waits for the permission and begins by itself once it is there", async () => {

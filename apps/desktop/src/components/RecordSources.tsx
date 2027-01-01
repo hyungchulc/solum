@@ -32,7 +32,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
     // The strict gate leaves agents what they may read, and only takes the changes away.
     { source: 'agent', on: connections.mcpServerEnabled && privacy.gateStrictness !== 'strict', hint: 'Each record waits for your yes. With the strict gate, agents cannot ask.', go: field('privacy', 'gateStrictness') },
     { source: 'chat', on: models.autoTaskProposals, hint: 'A task for work that you ask for in Home. Nothing starts without your approval.', go: field('models', 'autoTaskProposals') },
-    ...(capture ? [{ source: 'screen', on: data.capture.state !== 'off', hint: 'Pictures and text of the window in front, while recording is on.', go: () => goTo('privacy', 'capture-switch') } as const] : []),
+    ...(capture ? [{ source: 'screen', on: data.capture.state !== 'off', hint: 'Pictures and text of the whole screen in use, while recording is on.', go: () => goTo('privacy', 'capture-switch') } as const] : []),
   ]
   return <Group title={t('What adds records by itself')} hint={t('Each has its own switch. To see its records, choose it in One DB under Filters, “Made by”.')}>
     {rows.map(({ source, on, hint, go }) => <Row key={source} label={t(sourceNames[source])} hint={t(hint)}>
