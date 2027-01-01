@@ -1,9 +1,8 @@
 import {useEffect,useId,useRef} from 'react'
 import {LoaderCircle,X} from 'lucide-react'
 import type {HomeActive,HomeLive,HomeNext} from '../api'
-import {inEnglish,type SolumText} from '../../../../packages/core/src/texts'
+import {homeReason} from '../homeError'
 import {useI18n} from '../i18n'
-import {errorText} from '../i18n/said'
 import {isImeEvent} from '../commandPalette'
 import {pressed} from '../shortcuts'
 import type {NextMessagesOf,Why} from '../useHomeTurn'
@@ -34,7 +33,8 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
   /** The right-click menu of the message that is answered. */
   messageMenu?:(text:string)=>readonly ContextMenuItem[]
 }) {
-  const {t}=useI18n(),{phase,waiting:call}=active,{partial,doing}=live
+  const {t,locale}=useI18n(),{phase,waiting:call}=active,{partial,doing}=live
+  const problem=phase==='interrupted'&&homeReason(active.problem,locale)
   const running=phase==='running'||phase==='cancelling'
   const now=phase==='waiting'?t('Waiting for your approval'):phase==='interrupted'?t('Interrupted'):phase==='cancelling'?t('Stopping…')
     :doing?.kind==='web'?t('Searching the web…')
@@ -48,12 +48,13 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     {partial&&<PartialAnswer text={partial} identity={identity} model={active.modelId&&nameOf(active.modelId)} writing={running}/>}
     {phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):call.picture?nameOf(call.picture.model):model} busy={deciding} decide={decide}/>}
     <div className="muted flex flex-wrap gap-2 items-center">{running&&<LoaderCircle className="animate-spin" aria-hidden="true"/>}
-      <span role="status">{now}{phase==='interrupted'&&partial&&<> · {t('This answer is not complete.')}</>}</span>
+      <span role="status">{now}{phase==='interrupted'&&partial&&<> · {t('This answer is not complete.')}</>}{problem&&<> · {problem}</>}</span>
+      {problem&&(onOpenModelSettings?<button type="button" className="btn" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>
+        :onReviewHome&&<button type="button" className="btn" onClick={()=>void onReviewHome()}>{t('Open Home')}</button>)}
       {phase!=='interrupted'&&<button type="button" className="btn" disabled={stopping||phase==='cancelling'} onClick={cancel}>{stop}{several&&<>: <span dir="auto">{short(active.message)}</span></>}</button>}</div>
   </>
 }
 
-const reasonText=(reason:string|SolumText|undefined,locale:Parameters<typeof errorText>[2])=>typeof reason==='object'?errorText(inEnglish(reason),reason,locale):reason
 /** Back to where the user writes, in whichever of the three this is. */
 const toField=(from:Element)=>from.closest('.home-view,[data-timeline-conversation]')?.querySelector<HTMLTextAreaElement>('[data-home-composer],.timeline-conversation-compose textarea')?.focus()
 
@@ -64,7 +65,7 @@ export function NextMessages({next,nameOf}:{next:NextMessagesOf;nameOf:(id:strin
 function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameOf:(id:string)=>string}) {
   const {t,locale}=useI18n(),words=useId(),edit=useRef<HTMLButtonElement>(null)
   const editing=next.editing?.id===item.id?next.editing:undefined,busy=!!next.busy,held=item.state==='held'
-  const reason=reasonText(item.reason,locale)
+  const reason=homeReason(item.reason,locale)
   const said=held?reason?t('Not sent: {reason}',{reason}):t('Not sent'):t(item.state==='joining'?'Goes into the answer that is being made':item.state==='offline'?'Waits for a connection':'Waiting')
   // The focus goes back to where the change began, once that button works again.
   const began=useRef(false)

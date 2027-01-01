@@ -2676,7 +2676,6 @@ export const ko = {
   "This is the shortcut of the captions. Choose another one.": "실시간 자막의 단축키입니다. 다른 단축키를 고르세요.",
   "Solum Local cannot translate. Choose another model.": "Solum Local은 번역할 수 없습니다. 다른 모델을 고르세요.",
   "This app cannot recognize speech here.": "여기서는 이 앱이 음성을 인식할 수 없습니다.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum이 마이크나 음성 인식을 사용할 수 없습니다. 컴퓨터 설정에서 허용한 다음 다시 시도하세요.",
   "This language cannot be recognized here.": "여기서는 이 언어를 인식할 수 없습니다.",
   "The speech recognition stopped working. Try again later.": "음성 인식이 멈췄습니다. 나중에 다시 시도하세요.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum의 마이크 권한이 꺼졌습니다. 그때까지 녹음한 내용은 보관했습니다.",

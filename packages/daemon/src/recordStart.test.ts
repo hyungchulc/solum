@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentInbox, OneDb, workspaceKey, type StartPlan } from "@solum/core";
 import { freePort } from "../../../scripts/testing/free-port.mjs";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -23,7 +24,7 @@ async function start(tries = 3): Promise<void> {
   log = "";
   solumd = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
     cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe"],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), SOLUM_MANAGED_LAUNCH: "1", OLLAMA_HOST: `127.0.0.1:${(ollama.address() as AddressInfo).port}` },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), SOLUM_MANAGED_LAUNCH: "1", OLLAMA_HOST: `127.0.0.1:${(ollama.address() as AddressInfo).port}` },
   });
   for (const stream of [solumd.stdout!, solumd.stderr!]) stream.on("data", (part) => { log += part; });
   solumd.stdin!.end(challenge + "\n");

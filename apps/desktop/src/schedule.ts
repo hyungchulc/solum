@@ -66,6 +66,11 @@ export function timeLeft(ms: number, locale: SupportedLocale, t: (key: MessageKe
 /** The first day of 2023 was a Sunday. */
 export const weekdayName = (locale: SupportedLocale, weekday: string) => new Date(2023, 0, 1 + Number(weekday)).toLocaleDateString(intlLocale(locale), { weekday: 'long' })
 
+export function scheduleTime(time: string, locale: SupportedLocale): string {
+  const [hour, minutes] = time.split(':').map(Number)
+  return new Date(2023, 0, 1, hour, minutes).toLocaleTimeString(intlLocale(locale), { hour: 'numeric', minute: '2-digit' })
+}
+
 /** In words, or the cron schedule itself when there are none for it. */
 export function describeSchedule(schedule: string, locale: SupportedLocale, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
   const { every, time, minute, weekday, date, event } = readSchedule(schedule)
@@ -73,12 +78,12 @@ export function describeSchedule(schedule: string, locale: SupportedLocale, t: (
   if (every === 'custom') return schedule
   if (every === 'change') return t('When memory changes')
   if (every === 'hour') return t('Every hour at :{minute}', { minute: two(minute) })
-  const [hour, minutes] = time.split(':').map(Number)
   if (every === 'once') {
+    const [hour, minutes] = time.split(':').map(Number)
     const [year, month, day] = date.split('-').map(Number)
     return t('Once, on {date}', { date: new Date(year, month - 1, day, hour, minutes).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' }) })
   }
-  const at = new Date(2023, 0, 1, hour, minutes).toLocaleTimeString(intlLocale(locale), { hour: 'numeric', minute: '2-digit' })
+  const at = scheduleTime(time, locale)
   if (every === 'workdays') return t('Monday to Friday at {time}', { time: at })
   return every === 'day' ? t('Every day at {time}', { time: at }) : t('Every {day} at {time}', { day: weekdayName(locale, weekday), time: at })
 }
