@@ -1338,6 +1338,9 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 /* The cards scroll at the edge of the window, 24 px from the bar, and keep room below the last one for the Ask button. */
 .first-screen { flex: 1; min-inline-size: 0; overflow-y: auto; overscroll-behavior: none; padding: var(--density-gap) var(--density-gap) 96px; }
 .first-brief { margin-block-end: 14px; }
+.first-memory-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-end: 14px; }
+.first-memory-choice > div:first-child { flex: 1 1 220px; min-inline-size: 0; }
+.first-memory-choice .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .first-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
 /* Cards fill the columns from above: each card's height spans that many one-pixel rows. */
 .first-grid[data-masonry] { grid-auto-rows: 1px; row-gap: 0; grid-auto-flow: dense; }
