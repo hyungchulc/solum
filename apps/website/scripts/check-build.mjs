@@ -7,7 +7,7 @@ import { siteProblems } from "./check-html.mjs";
 
 const dist = new URL("../dist/", import.meta.url).pathname;
 const required = [
-  ...["", "faq/", "compare/", "privacy/", "license/", "changelog/", "docs/", "docs/install/", "docs/connect-cli/", "docs/memory/", "docs/backups/", "docs/updates/", "docs/privacy/"].flatMap((p) => [
+  ...["", "faq/", "compare/", "privacy/", "license/", "changelog/", "docs/", "docs/install/", "docs/connect-cli/", "docs/memory/", "docs/backups/", "docs/updates/", "docs/privacy/", "docs/collect/"].flatMap((p) => [
     `${p}index.html`,
     `ko/${p}index.html`,
   ]),
