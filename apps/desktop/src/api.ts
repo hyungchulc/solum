@@ -579,6 +579,8 @@ export interface MemoryPageList {
   /** False when the memory does not give out its list. */
   listed:boolean
   pages:(Pick<MemoryPageOutline,'path'|'title'|'layer'>&{updatedAt?:string})[]
+  /** Directed pairs of indices into this list only, once titles are ready. */
+  graph?:{edges:[number,number][]; truncated:boolean}
   /** So many pages were not read yet, and go by the name of their file. Whoever asks again gets more titles. */
   reading?:number
   /** Pages and folders that are left out, because they cannot be read at the moment. */

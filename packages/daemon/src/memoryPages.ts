@@ -7,7 +7,7 @@ import { refuse } from "./refuse.js";
 import { InputError, optString, reqString, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
-const MOST = { chars: 1_000_000, backlinks: 200 };
+const MOST = { chars: 1_000_000, backlinks: 200, graphEdges: 4096, graphLookups: 20_000 };
 
 export function requireInstance(hub: MemoryHub, instance: string | undefined) {
   if (instance && hub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
@@ -40,14 +40,39 @@ function kept(memory: MemoryAdapter): MemoryVersions {
     : refuse(403, "This memory is looked after outside Solum, so its pages can only be read here.");
 }
 
+// Resolve in adapter order, just like readPage (ambiguous titles are order-sensitive).
+// Send indices into this response only. No snippets, unresolved names or additional page reads.
+function pageGraph(outlines: MemoryPageListing["pages"], sorted: { path: string }[]) {
+  const edges: [number, number][] = [];
+  const positions = new Map(sorted.map(({ path }, i) => [path, i]));
+  let index: ReturnType<typeof pageIndex> | undefined, lookups = 0;
+  for (const { path, links } of outlines) {
+    if (!links?.length) continue;
+    index ??= pageIndex(outlines);
+    const from = positions.get(path)!, seen = new Set<number>();
+    for (const { kind, target } of links) {
+      if (++lookups > MOST.graphLookups) return { edges, truncated: true };
+      const resolved = kind === "wiki" ? index.wiki(target) : index.markdown(path, target);
+      const to = resolved && positions.get(resolved);
+      if (typeof to !== "number" || to === from || seen.has(to)) continue;
+      if (edges.length === MOST.graphEdges) return { edges, truncated: true };
+      edges.push([from, to]);
+      seen.add(to);
+    }
+  }
+  return { edges, truncated: false };
+}
+
 /** With `soon` the caller asks again as long as `reading` says that some titles are only the names of files. */
 export async function listPages(hub: MemoryHub, instance: string, soon = false) {
   const memory = shown(hub, instance);
   const listed = async (): Promise<Partial<MemoryPageListing>> => (soon && memory.outlinesSoon ? memory.outlinesSoon() : { pages: await memory.outlines?.() });
   const [{ pages, reading }, { readOnly }] = await Promise.all([listed(), memory.status()]);
+  shown(hub, instance);
+  const sorted = (pages ?? []).map(({ path, title, layer, updatedAt }) => ({ path, title, layer, updatedAt })).sort((a, b) => a.path.localeCompare(b.path));
   return {
     instance, readOnly: !!readOnly, listed: !!pages, versions: versionsIn(memory), ...(reading && { reading }),
-    pages: (pages ?? []).map(({ path, title, layer, updatedAt }) => ({ path, title, layer, updatedAt })).sort((a, b) => a.path.localeCompare(b.path)),
+    pages: sorted, ...(pages && !reading && { graph: pageGraph(pages, sorted) }),
     unreadable: pages && memory.unreadable?.() || [], dailyNotes: dailyNotes(pages ?? []), dailyFolder: dailyFolder(memory.kind, pages ?? []),
   };
 }

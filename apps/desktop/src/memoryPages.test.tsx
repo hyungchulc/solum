@@ -5,6 +5,7 @@ import axe from 'axe-core'
 import { api, type Bootstrap, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from './api'
 import { MemoryPages, memoryDrafts } from './components/MemoryPages'
 import { MemoryView } from './components/MemoryView'
+import { linkLine, memoryGraph } from './components/memoryGraphLayout'
 import { dayKey } from './components/ui'
 import { initializeI18n } from './i18n'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -452,6 +453,19 @@ describe('active memory structure',()=>{
   const wiki:MemoryAdapterStatus={kind:'llm-wiki',rootDir:'/wiki',fileCount:1,pendingProposals:0,currentRevision:'w',instance:'wiki-1'}
   const custom:MemoryAdapterStatus={kind:'custom:fixture',name:'Custom fixture',rootDir:'/custom',fileCount:0,pendingProposals:0,currentRevision:'c',instance:'custom-1'}
   const dataOf=(active:Bootstrap['activeMemorySystem'])=>({workspaceDir:'/synthetic',settings:structuredClone(DEFAULT_SOLUM_SETTINGS),activeMemorySystem:active,memoryProposals:[],memoryStatuses:[memory(),wiki,custom]}) as unknown as Bootstrap
+  it('drops graph selection and navigation on a workspace change, even with matching instance names', async () => {
+    const data = dataOf('memory-forest')
+    const request = {path:trip, instance:'one'}
+    const view = render(<MemoryView data={{...data,workspaceKey:'alpha'}} page={request} refresh={refresh}/>)
+    await screen.findByRole('heading', {name:'여행 계획', level:3})
+    press('Zoom in')
+    view.rerender(<MemoryView data={{...data,workspaceKey:'beta'}} page={request} refresh={refresh}/>)
+    const graph = await screen.findByRole('region', {name:'Memory graph'})
+    expect(within(graph).getByText('100%')).toBeTruthy()
+    expect(within(graph).queryByRole('button', {current:'page'})).toBeNull()
+    expect(api.memoryPage).toHaveBeenCalledTimes(1)
+  })
+
   it('renders only the active Forest and makes actual layer and folder branches interactive',async()=>{
     const nested='03-mtm/Projects/Research/example.md'
     stored[nested]=page(nested,'Synthetic branch page','# Synthetic branch page')
@@ -499,9 +513,13 @@ describe('active memory structure',()=>{
     view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>)
     const folders=await screen.findByRole('group',{name:'Pages by folder'});expect(await within(folders).findByRole('button',{name:'Only wiki page'})).toBeTruthy()
     expect(screen.queryByRole('region',{name:'Forest layer hierarchy'})).toBeNull();expect(screen.queryByText('Memory Forest')).toBeNull()
+    const graph=within(screen.getByRole('region',{name:'Memory graph'}))
+    expect(graph.getByRole('button',{name:'Open page Only wiki page'})).toBeTruthy()
+    expect(graph.queryByRole('button',{name:'Open page 여행 계획'})).toBeNull()
     expect(within(folders).getByText('Research')).toBeTruthy();expect(within(folders).queryByRole('button',{name:'여행 계획'})).toBeNull()
     view.rerender(<MemoryView data={dataOf('custom:fixture')} refresh={refresh}/>)
     await screen.findByText('This memory does not list its pages. Open a page from search.')
+    expect(screen.queryByRole('region',{name:'Memory graph'})).toBeNull()
     expect(screen.queryByText('Only wiki page')).toBeNull();expect(screen.queryByText('LLM Wiki')).toBeNull();expect(screen.queryByRole('region',{name:'Forest layer hierarchy'})).toBeNull()
     expect(vi.mocked(api.memoryPages).mock.calls.map(([instance])=>instance)).toEqual(['one','wiki-1','custom-1'])
   })
@@ -527,6 +545,105 @@ describe('active memory structure',()=>{
     await screen.findByRole('button',{name:'Reported entry'});expect(screen.getAllByText('fixture-agent').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button',{name:'Reported entry'}));await screen.findByRole('heading',{name:'여행 계획',level:3})
     expect(vi.mocked(api.memoryPage)).toHaveBeenCalledWith('one',trip)
+  })
+})
+
+describe('memory graph', () => {
+  async function mount() {
+    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
+    return screen.findByRole('region', { name:'Memory graph' })
+  }
+
+  it('starts with real directed links without prefetching any page, and respects edits while following them', async () => {
+    list.graph = { edges:[[0,1], [0,1], [1,0], [1,1], [0,88]], truncated:false }
+    const graph = await mount()
+    const buttons = within(graph)
+    expect(api.memoryPage).not.toHaveBeenCalled()
+    expect(graph.querySelectorAll('path[marker-end]')).toHaveLength(2)
+    fireEvent.click(graph.querySelector('path[marker-end]')!)
+    expect(api.memoryPage).toHaveBeenCalledWith('one', notes)
+    await screen.findByRole('heading', { name:'Today notes', level:3 })
+    write('keep this')
+    fireEvent.click(buttons.getByRole('button', { name:'Open page 여행 계획' }))
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    press('Keep writing')
+    expect(field().value).toBe('keep this')
+    expect(api.memoryPage).toHaveBeenCalledTimes(1)
+    fireEvent.click(buttons.getByText('Page links (2)'))
+    fireEvent.click(buttons.getByRole('button', { name:'Open the link from Today notes to 여행 계획' }))
+    press('Discard')
+    await screen.findByRole('heading', { name:'여행 계획', level:3 })
+    expect(buttons.getByRole('button', { name:'Open page 여행 계획' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('filters the graph and list together, keeps disconnected pages, and zooms independently of the reader', async () => {
+    list.graph = { edges:[[0,1]], truncated:false }
+    const graph = await mount()
+    press('Zoom in')
+    expect(within(graph).getByText('125%')).toBeTruthy()
+    press('Reset zoom')
+    expect(within(graph).getByText('100%')).toBeTruthy()
+    press('MTM: 1 pages')
+    expect(graph.querySelector('path[marker-end]')).toBeNull()
+    expect(within(graph).queryByRole('button',{name:'Open page Today notes'})).toBeNull()
+    expect(within(browser()).queryByText('Today notes')).toBeNull()
+    press('All layers')
+    fireEvent.change(screen.getByRole('searchbox', { name:'Filter pages' }), {target:{value:'2026-12-20'}})
+    expect(within(graph).getByRole('button',{name:'Open page 2026-12-20'})).toBeTruthy()
+    expect(within(graph).queryByRole('button',{name:'Open page 여행 계획'})).toBeNull()
+    expect(graph.querySelector('path[marker-end]')).toBeNull()
+    press('All layers')
+    expect(graph.querySelectorAll('path[marker-end]')).toHaveLength(1)
+    expect(api.memoryPage).not.toHaveBeenCalled()
+  })
+
+  it('narrows the graph and the reader to an exact folder prefix', async () => {
+    list.pages = [
+      {path:'docs/A.md', title:'Alpha', layer:'wiki'},
+      {path:'docs-old/B.md', title:'Beta', layer:'wiki'},
+      {path:'Index.md', title:'Index', layer:'wiki'},
+    ]
+    list.dailyNotes = []
+    render(<MemoryPages workspace="/a" memory={{...memory(),kind:'llm-wiki'}} refresh={refresh}/>)
+    const graph = within(await screen.findByRole('region', {name:'Memory graph'}))
+    fireEvent.click(graph.getByRole('button', {name:'docs: 1 pages'}))
+    expect(graph.getByRole('button', {name:'Open page Alpha'})).toBeTruthy()
+    expect(screen.queryByText('Beta')).toBeNull()
+    expect(screen.queryByText('Index')).toBeNull()
+    fireEvent.click(graph.getByRole('button', {name:'All pages'}))
+    expect(graph.getByRole('button', {name:'Open page Beta'})).toBeTruthy()
+    expect(graph.getByRole('button', {name:'Open page Index'})).toBeTruthy()
+  })
+
+  it('does not invent a page or link for a new empty memory', async () => {
+    list.pages = []; list.dailyNotes = []
+    const graph = await mount()
+    expect(within(graph).getByText('Start with Today to add your first page.')).toBeTruthy()
+    expect(graph.querySelector('path[marker-end]')).toBeNull()
+    expect(within(graph).queryByRole('button',{name:/^Open page/})).toBeNull()
+    expect(api.memoryPage).not.toHaveBeenCalled()
+  })
+
+  it('bounds dense networks and keeps the chosen page and its real neighbors in view', () => {
+    const pages = Array.from({length:10_000}, (_, i) => ({path:'04-stm/' + i + '.md', title:'A'.repeat(500), layer:'stm' as const}))
+    const edges:[number,number][] = []
+    for (let i=0; i<64; i++) for (let j=0; j<64; j++) edges.push([i,j])
+    const data = {...list, pages, graph:{edges, truncated:false}}
+    const selected = page(pages.at(-1)!.path, 'End', '', { links:[link('[[last]]','Last',pages.at(-2)!.path)] })
+    for (const width of [360, 720, 1080]) {
+      const graph = memoryGraph(data, pages, true, selected, width)
+      expect(graph.nodes.length).toBeLessThanOrEqual(24)
+      expect(graph.edges.length).toBeLessThanOrEqual(32)
+      expect(graph.truncated).toBe(true)
+      expect(graph.edges[0]!.from.page.path).toBe(selected.path)
+      expect(graph.edges[0]!.to.page.path).toBe(pages.at(-2)!.path)
+      for (const edge of graph.edges) expect(linkLine(edge)).not.toMatch(/NaN|Infinity/)
+      for (const node of graph.nodes) {
+        expect(node.x - graph.labelWidth / 2).toBeGreaterThanOrEqual(0)
+        expect(node.x + graph.labelWidth / 2).toBeLessThanOrEqual(width)
+        expect(node.y + 52).toBeLessThanOrEqual(graph.height)
+      }
+    }
   })
 })
 

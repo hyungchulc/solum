@@ -8,7 +8,8 @@ import { pressed } from '../shortcuts'
 import { CopyButton, Markdown } from './Markdown'
 import { layers } from './memoryLayers'
 import { DeletePage, KeptPages, PageVersions, type PutBack } from './MemoryVersions'
-import {ForestLayerMap,FolderBranches,memoryFolderTree,PageLinkMap,type ForestLayer} from './MemoryStructure'
+import { MemoryGraph } from './MemoryGraph'
+import {FolderBranches,memoryFolderTree,PageLinkMap} from './MemoryStructure'
 import { dayKey, errorMessage, shortDate } from './ui'
 import { ContextMenuArea, type ContextMenuItem } from '../contextMenu'
 import { copyText, withMemoryTitle } from '../contextMenus'
@@ -80,7 +81,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const [filter,setFilter] = useState('')
   const [renaming, setRenaming] = useState<{ path: string; title: string }>()
   const [renamingBusy, setRenamingBusy] = useState(false), [renamingError, setRenamingError] = useState('')
-  const [selectedLayer,setSelectedLayer]=useState<ForestLayer>()
+  const [selectedBranch,setSelectedBranch]=useState<string>()
   const forest=memory.kind==='memory-forest'
   const [counts,setCounts] = useState<Partial<Record<string,number>>>({})
   /** Where the user wants to go while the draft is not saved. */
@@ -94,6 +95,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const next = useRef<string>(undefined)
   const alive = useRef(false)
   useEffect(()=>{ alive.current = true; return ()=>{ alive.current = false } },[])
+  const reader = useRef<HTMLDivElement>(null)
   const place = useRef<HTMLElement>(null), reading = useRef<HTMLElement>(null)
   const dirty = !!draft&&draft.text!==draft.base
   const {page} = shown??{}
@@ -247,9 +249,12 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const groups = useMemo(()=>{
     const term = filter.trim().normalize('NFC').toLowerCase()
     const pages = (list?.pages??[]).filter(({title,path})=>!term||(title+' '+path).normalize('NFC').toLowerCase().includes(term))
-    if(!forest)return pages.length?[{layer:'wiki' as const,pages}]:[]
-    return layerOrder.filter(layer=>!selectedLayer||layer===selectedLayer).map(layer=>({layer,pages:pages.filter(item=>item.layer===layer)})).filter(({pages})=>pages.length)
-  },[list,filter,forest,selectedLayer])
+    if (!forest) {
+      const matches = selectedBranch ? pages.filter(page => page.path.startsWith(selectedBranch + '/')) : pages
+      return matches.length ? [{layer:'wiki' as const, pages:matches}] : []
+    }
+    return layerOrder.filter(layer=>!selectedBranch||layer===selectedBranch).map(layer=>({layer,pages:pages.filter(item=>item.layer===layer)})).filter(({pages})=>pages.length)
+  },[list,filter,forest,selectedBranch])
   const readOnly = !!list?.readOnly
   const day = shown&&/(?:^|\/)(\d{4}-\d\d-\d\d)\.md$/.exec(shown.path)?.[1]
   const parts = shown?.path.replace(/\.md$/,'').split('/')??[]
@@ -308,14 +313,20 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
       <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{other.text}</pre>
       <div className="flex gap-2"><CopyButton text={other.text} label={t('Copy')}/>{!other.saving&&<button className="btn" onClick={()=>memoryDrafts.delete(other)}>{t('Discard')}</button>}</div>
     </div>)}
-    {forest&&list?.listed&&!listError&&<ForestLayerMap pages={list.pages} selected={selectedLayer} choose={setSelectedLayer}/>}
+    {list?.listed&&!listError&&<MemoryGraph list={list} groups={groups} forest={forest} branch={selectedBranch} choose={setSelectedBranch}
+      current={page} reset={()=>{setSelectedBranch(undefined);setFilter('')}} open={path=>{
+        if (busy.current) return
+        if (shown?.path !== path) open(path)
+        reader.current?.scrollIntoView?.({block:'start'})
+        reader.current?.focus({preventScroll:true})
+      }}/>}
     <div className="memory-reader-grid" aria-busy={saving}>
       <div className="memory-browser" role="group" aria-label={t(forest?'Pages by layer':'Pages by folder')}>
         <input className="field" type="search" aria-label={t('Filter pages')} placeholder={t('Filter pages')} value={filter} onChange={event=>setFilter(event.target.value)}/>
         {list&&!list.listed && <p className="muted">{t('This memory does not list its pages. Open a page from search.')}</p>}
         {!!list?.unreadable?.length && <p role="status" className="muted break-all">{t('These cannot be read at the moment, so they are missing here and in the search: {paths}',{paths:list.unreadable.slice(0,5).join(', ')+(list.unreadable.length>5?', …':'')})}</p>}
         {!!list?.reading && <p role="status" className="muted">{t('Solum is still reading the titles. Until then, {count} pages are listed by their file names.',{count:list.reading})}</p>}
-        {list?.listed&&!groups.length && <p className="muted">{t(selectedLayer||filter.trim()?'No pages match this view.':'No pages yet.')}</p>}
+        {list?.listed&&!groups.length && <p className="muted">{t(selectedBranch||filter.trim()?'No pages match this view.':'No pages yet.')}</p>}
         {groups.map(({layer,pages})=>{
           const count = counts[layer]??PART
           return <div key={layer}>
@@ -324,14 +335,14 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             {pages.length>count && <button className="btn" onClick={()=>setCounts({...counts,[layer]:count+PART*4})}>{t('Show more')}</button>}
           </div>
         })}
-        {(!selectedLayer||selectedLayer==='daily')&&!!list?.dailyNotes.length && <div className="border-t pt-3">
+        {(!selectedBranch||forest&&selectedBranch==='daily')&&!!list?.dailyNotes.length && <div className="border-t pt-3">
           <h3 className="memory-layer-name"><CalendarDays/>{t('Recent daily notes')}</h3>
           <ul>{list.dailyNotes.slice(0,7).map(({date,path})=><ContextMenuArea as="li" key={path} items={pageMenu(path)}><button type="button" className="memory-page-item" aria-current={current(path)} onClick={()=>open(path)}>
             <span className="tabular-nums me-auto">{date}</span><span className="muted">{shortDate(date,locale)}</span></button></ContextMenuArea>)}</ul>
         </div>}
       </div>
 
-      <div className="memory-page space-y-3">
+      <div ref={reader} tabIndex={-1} className="memory-page space-y-3">
         {!shown ? <p className="muted">{t('Choose a page, or open a search result, to read it here.')}</p> : <>
           <div className="flex items-center gap-2 flex-wrap">
             <button className="icon" aria-label={t('Back')} title={t('Back')} disabled={!history.length||saving} onClick={()=>leave(()=>{ setHistory(history.slice(0,-1)); show(history.at(-1)!,true) })}><ChevronLeft/></button>
