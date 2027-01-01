@@ -6,14 +6,19 @@ import { consumePermissionResume, permissionEvent } from './macPermissions'
 import { nativeNotices } from './nativeNotices'
 import { quickWriteAccessibility } from './nativeQuickWrite'
 
-/** Remember only that we showed a repair. A new grant or turning the feature off clears it. */
-export function newlyMissing(workspace: string, checks: Record<string, boolean | undefined>) {
-  const key = 'solum.permissions.shown.' + workspace
+/** Opening a workspace is not evidence of a revocation. Only an observed grant can be lost. */
+export function newlyMissing(workspace: string, checks: Record<string, boolean | 'off' | undefined>) {
+  const key = 'solum.permissions.granted.' + workspace
   try {
-    const previous = new Set((localStorage.getItem(key) ?? '').split(','))
-    const missing = Object.keys(checks).filter(id => checks[id] ?? previous.has(id))
-    localStorage.setItem(key, missing.join(','))
-    return missing.some(id => !previous.has(id))
+    const previous = new Set((localStorage.getItem(key) ?? '').split(',').filter(Boolean))
+    let lost = false
+    for (const [id, missing] of Object.entries(checks)) {
+      if (missing === undefined) continue
+      if (missing === false) previous.add(id)
+      else if (previous.delete(id) && missing === true) lost = true
+    }
+    localStorage.setItem(key, [...previous].join(','))
+    return lost
   } catch { return false }
 }
 
@@ -43,12 +48,12 @@ export function usePermissionNavigation(data: Bootstrap | undefined, blocked: bo
       ])
       if (!live || mine !== generation) return
       const lacks = (enabled: boolean | undefined, status: string | undefined) =>
-        enabled === false ? false : !enabled || !status || status === 'unknown' ? undefined : status !== 'granted' && status !== 'limited'
+        enabled === false ? 'off' as const : !enabled || !status || status === 'unknown' ? undefined : status !== 'granted' && status !== 'limited'
       const missing = newlyMissing(workspace, {
         screen: lacks(screen || meetings?.others, native.screen),
         microphone: lacks(quick || (meetings && meetings.own.length > 0), native.microphone),
         speech: lacks(quick, native.speech),
-        accessibility: !quick ? false : !access || access.scope === 'unknown' ? undefined : access.scope === 'none',
+        accessibility: !quick ? 'off' : !access || access.scope === 'unknown' ? undefined : access.scope === 'none',
         notifications: lacks(nativeNotices.enabled(), native.notifications),
       })
       // Setup just showed these permissions. Record that baseline without covering the landing page.

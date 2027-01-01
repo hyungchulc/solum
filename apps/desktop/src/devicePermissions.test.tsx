@@ -121,11 +121,15 @@ describe('Mac authorization', () => {
   })
 
   it('shows a loss once and forgets it only after an observed recovery or switch-off', () => {
-    expect(newlyMissing('test', { screen: true })).toBe(true)
-    expect(newlyMissing('test', { screen: undefined })).toBe(false)
     expect(newlyMissing('test', { screen: true })).toBe(false)
     expect(newlyMissing('test', { screen: false })).toBe(false)
+    expect(newlyMissing('test', { screen: undefined })).toBe(false)
+    expect(newlyMissing('other', { screen: true })).toBe(false)
     expect(newlyMissing('test', { screen: true })).toBe(true)
+    expect(newlyMissing('test', { screen: true })).toBe(false)
+    expect(newlyMissing('test', { screen: false })).toBe(false)
+    expect(newlyMissing('test', { screen: 'off' })).toBe(false)
+    expect(newlyMissing('test', { screen: true })).toBe(false)
   })
 
   it('uses the shared navigation event and keeps native-only controls off other computers', async () => {
@@ -150,15 +154,15 @@ it('leaves the dashboard visible after Setup and visits Settings if access is la
     usePermissionNavigation(data, !done, visit)
     return null
   }
-  const key = 'solum.permissions.shown.fresh'
+  const key = 'solum.permissions.granted.fresh'
   native.screen = 'missing'
   const view = render(<Page done={false}/>)
   view.rerender(<Page done={true}/>)
-  await waitFor(() => expect(localStorage.getItem(key)).toBe('screen'))
+  await waitFor(() => expect(localStorage.getItem(key)).toBe(''))
   expect(visit).not.toHaveBeenCalled()
   native.screen = 'granted'
   fireEvent.focus(window)
-  await waitFor(() => expect(localStorage.getItem(key)).toBe(''))
+  await waitFor(() => expect(localStorage.getItem(key)).toBe('screen'))
   native.screen = 'missing'
   fireEvent.focus(window)
   await waitFor(() => expect(visit).toHaveBeenCalledOnce())

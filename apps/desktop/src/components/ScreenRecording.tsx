@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CaptureStatus, CaptureWait } from '../../../../packages/core/src/capture/captureConsent'
-import { SCREEN_SETTINGS } from '../devicePermissions'
+import { DevicePermissionLink } from './DevicePermissions'
 import { useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
 import { Row } from './settingsParts'
@@ -62,10 +62,7 @@ function useRecording(first?: CaptureStatus, refresh?: ViewProps['refresh'], she
   }, [api, shell])
   return {
     status, busy: !!busy, error,
-    turn: (on: boolean) => act('turn', async () => {
-      const next = await api.changeCapture({ on })
-      return on && next.permission !== 'allowed' ? api.capturePermission(true) : next
-    }),
+    turn: (on: boolean) => act('turn', () => api.changeCapture({ on })),
     pause: (paused: boolean) => act('pause', () => api.changeCapture({ paused })),
     ask: () => act('ask', () => api.capturePermission(true)),
   }
@@ -78,7 +75,7 @@ export function RecordingState({ status: { state, why } }: { status: CaptureStat
 
 /** The switch and all that belongs to it. `children` is what else can be set for it. */
 export function ScreenRecording({ first, children, refresh }: { first: CaptureStatus; children: ReactNode; refresh?: ViewProps['refresh'] }) {
-  const { t, locale } = useI18n(), { status = first, busy, error, turn, pause, ask } = useRecording(first, refresh)
+  const { t, locale } = useI18n(), { status = first, busy, error, turn, pause } = useRecording(first, refresh)
   if (!status.supported) return <Row label={t('Record the screen')} hint={t('Only the Mac app can record the screen.')}><span className="muted">{t('Not on this computer')}</span></Row>
   const on = status.state !== 'off'
   const last = status.last && t('Last capture: {time}', { time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(status.last)) })
@@ -95,8 +92,7 @@ export function ScreenRecording({ first, children, refresh }: { first: CaptureSt
     </Row>}
     <Row label={t('Permission of macOS')} hint={t(status.permission === 'missing' ? SCREEN_HOW : 'macOS gives it to Solum together with the programs that Solum starts, such as AI programs and your tools. After an update it can ask again.')}>
       <StatusPill tone={status.permission === 'allowed' ? 'success' : on && status.permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[status.permission])}</StatusPill>
-      {status.permission !== 'allowed' && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>
-        <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}
+      {status.permission !== 'allowed' && <DevicePermissionLink/>}
     </Row>
     {children}
     {error && <p role="alert" className="settings-hint">{error}</p>}
@@ -119,7 +115,7 @@ export function RecordingOffer({ settingsLink, stored }: { /** Only the main win
     {missing && <strong>{t(NEEDS_PERMISSION)}</strong>}
     <p role="status">{t(status.state === 'recording' ? FIRST_CAPTURE : status.state === 'paused' ? 'Capture paused' : missing ? SCREEN_HOW : WHY[status.why!])}</p>
     {status.why === 'scope' && <button type="button" className="btn primary" disabled={busy} onClick={() => void turn(true)}>{t(ALLOW_SCREEN)}</button>}
-    {missing && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>{settingsLink && <> <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</>}
+    {missing && (settingsLink ? <DevicePermissionLink/> : <button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>)}
     {error && <p role="alert">{error}</p>}
   </>
 }
