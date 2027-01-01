@@ -12,7 +12,18 @@ A server on another computer gets the pages too, and whoever runs it can read th
 
 The plugin itself never asks Mem0 to turn a page into facts, so the server's language model does not get it for that.
 
-## Set it up
+## Connect from Solum
+
+1. Run a [self-hosted Mem0 server](https://docs.mem0.ai/open-source/setup). Check its embedding model, costs and retention settings. For the first test, use a disposable user ID and sample pages.
+2. In **Connections → Memory**, choose **Connect** beside **Mem0**. Setup and Settings → Memory also have this option. Enter the address, Mem0 user ID and server API key if required. Remote servers require HTTPS. HTTP works only on the same computer.
+3. Review what is sent and check the consent box. **Connect Mem0** checks the server API and lists pages under the supplied user ID. It does not migrate pages or search your other memories.
+4. In Connections choose **Switch** beside Mem0 to use it. In Setup review the selected memory before finishing. Home search has its own permission in Settings → Memory.
+
+Solum keeps the server details and key together in its workspace credential store. The plugin registry has only an opaque identifier. You do not need to download a plugin or edit a configuration file. To change servers, switch to another memory first. In Connections open **Manage** beside Mem0, disconnect it, then connect again. Disconnecting removes the local credential and leaves server data in place. Reconnecting starts a separate local approval history so an earlier proposal cannot be applied on a different server.
+
+## Optional setup for a separate plugin copy
+
+You can still run a copy of the [example plugin](../examples/memory-plugin-mem0) to develop or check it. A separate copy and the included adapter use the same plugin ID, so disconnect one before adding the other.
 
 1. Run a Mem0 server ([setup](https://docs.mem0.ai/open-source/setup)) and make a key for Solum in its dashboard.
 2. Copy the folder `examples/memory-plugin-mem0` to a place of your own.

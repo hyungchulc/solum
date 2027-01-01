@@ -18,6 +18,7 @@ import { SetupKey } from './ModelKeys'
 import { providerOfChoice } from './HomeModelControls'
 import { MemoryAbout } from './MemoryAbout'
 import { AddPlugin } from './MemoryManagement'
+import { MemoryServices, type RegisterMemory } from './MemoryServices'
 import { everyModel } from '../modelChoice'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
@@ -237,6 +238,12 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   }
 
   const chosen=data.memoryStatuses.find(status=>status.kind===kind)
+  const registerMemory:RegisterMemory=job=>run('plugin',async()=>{
+    const {kind:added}=await job(),fresh=await api.bootstrap()
+    if(!alive.current||fresh.workspaceKey!==opened.current.workspace)return
+    opened.current.memoryIdentities.set(added,memoryIdentity(fresh,added))
+    setKind(added);setFolder('');setLooked(undefined)
+  })
   const lookAtFolder=()=>folderLook.run('look',async()=>{
     const path=folder.trim(),found=await api.lookAtMemoryFolder(path)
     if(!alive.current||folderNow.current!==path)return
@@ -380,15 +387,10 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         {!!looked.adds.length&&<p className="muted">{t('Connecting it adds what is missing, and changes no page: {names}',{names:looked.adds.join(', ')})}</p>}
         {looked.kind&&<MemoryAbout about={looked.about} label={t('What is in this folder')}/>}
       </div>}
+      <MemoryServices memoryStatuses={data.memoryStatuses} busy={!!busy} register={registerMemory}/>
       <Disclosure title={t('Use a folder of Markdown notes, or a memory plugin such as Mem0')}>
         <div className="space-y-3">
-        <AddPlugin busy={!!busy} add={(dirPath,digest)=>run('plugin',async()=>{
-          const {kind:added}=await api.addMemoryPlugin(dirPath,undefined,digest),fresh=await api.bootstrap()
-          if(!alive.current||fresh.workspaceKey!==opened.current.workspace)return
-          // It came from here, so it is no change by somebody else.
-          opened.current.memoryIdentities.set(added,memoryIdentity(fresh,added))
-          setKind(added);setFolder('');setLooked(undefined)
-        })}/>
+        <AddPlugin busy={!!busy} add={(dirPath,digest)=>registerMemory(()=>api.addMemoryPlugin(dirPath,undefined,digest))}/>
         </div>
       </Disclosure>
       {firstRun&&<label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-accent" checked={histories} disabled={!!busy} onChange={e=>setHistories(e.target.checked)}/>

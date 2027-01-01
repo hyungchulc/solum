@@ -1,5 +1,5 @@
-// A memory plugin that keeps every page as one memory on a Mem0 server that you run yourself. Copy this folder, and put the
-// address and the key into server.json beside this file. docs/memory-mem0.md says how, and what leaves this computer.
+// Solum supplies the server details to its bundled adapter. A standalone copy reads server.json instead.
+// See docs/memory-mem0.md for setup and what leaves the computer.
 import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
@@ -64,6 +64,10 @@ async function settings() {
   } catch {
     throw new TypeError("server.json is not valid JSON."); // The error of JSON.parse quotes the text, and so the key.
   }
+  return read;
+}
+
+function checked(read) {
   const { address, key = "", user = "solum" } = read ?? {};
   // A header with other signs is refused with a message that quotes it.
   if (typeof key !== "string" || !/^[\x21-\x7e]*$/.test(key)) throw new TypeError('server.json: "key" has a sign in it that no key has.');
@@ -120,8 +124,8 @@ function isRestOf(sent, kept) {
 }
 
 /** @type {import("@solum/core").CreateMemoryStore} */
-export default async function createStore() {
-  const { base, key, user } = await settings();
+export default async function createStore({ server } = {}) {
+  const { base, key, user } = checked(server ?? await settings());
   let current = false; // the server is known to be recent enough
   const failed = new Map(); // by path, the write that failed last and what it met
   let count; // about how many memories there are, only to know when to look

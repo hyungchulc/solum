@@ -3,7 +3,7 @@ import path from "node:path";
 import {
   appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseSpeechProgram, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, connectorService, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, speechProgramChoice, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
-  placeOfSource,
+  forgetMem0Server, placeOfSource,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
@@ -204,10 +204,10 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
   const MEMORY_DIRS_KEY = CONNECTED_DIRS_KEY, MEMORY_PLUGINS_KEY = PLUGIN_DIRS_KEY;
   const gone = db.transaction(() => {
     const { [id]: dir, ...others } = Object.fromEntries(dirs(ctx, key));
-    if (dir === undefined || placeOfSource(dir) !== item.place) return false;
+    if (dir === undefined || placeOfSource(dir) !== item.place || placeId(plugin ? "plugin" : "folder", id, dir) !== item.id) return false;
     if (plugin) db.setSetting(MEMORY_PLUGINS_KEY, others);
     else db.setSetting(MEMORY_DIRS_KEY, others);
-    return true;
+    return dir;
   });
   if (!gone) return;
   if (!plugin) {
@@ -224,6 +224,7 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
   if (getSettings(db).memory.activeSystem === kind) updateSettings(db, { memory: { activeSystem: "memory-forest" } });
   if (memoryHub.activeKind === kind) await memoryHub.switchSystem("memory-forest");
   if (memoryHub.kinds.includes(kind)) memoryHub.removePlugin(kind);
+  await forgetMem0Server(db.workspaceDir, gone);
 }
 
 /** The switch of each feature itself. It is off whatever else happens at the same time, and doing it twice is no error. */

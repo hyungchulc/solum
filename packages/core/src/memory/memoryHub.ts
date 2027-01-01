@@ -9,7 +9,8 @@ import type { RetrievalOptions } from "./retrieval.js";
 import { openStore, PluginAdapter, readManifest, type MemoryStore, type PluginClaims } from "./plugin.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { IncognitoError } from "../incognito/session.js";
-import { placeOfSource } from "../pluginSource.js";
+import { mem0Connection, placeOfSource } from "../pluginSource.js";
+import { readMem0Server } from "./mem0.js";
 import { told } from "../texts.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit: MemoryAudit | undefined, workspaceDir: string): MemoryAdapter {
@@ -136,7 +137,7 @@ export class MemoryHub {
     let gated = this.gated.get(kind);
     if (!gated) {
       const dir = this.plugins.get(kind) ?? this.away.get(kind) ?? kind;
-      gated = whileAway(this.pluginAdapter(kind, pluginId(kind), nothing), dir);
+      gated = whileAway(this.pluginAdapter(kind, pluginId(kind), nothing, dir), dir);
       this.gated.set(kind, gated);
     }
     return gated;
@@ -145,13 +146,15 @@ export class MemoryHub {
   /** A plugin's adapter whose every call goes to the stand-in while safe mode is on, and to the plugin otherwise. */
   private gatedPlugin(kind: MemorySystemKind, adapter: MemoryAdapter): MemoryAdapter {
     const live = () => (isSafeMode(this.workspaceDir) ? this.safeModeAdapter(kind) : adapter);
-    return new Proxy(adapter, {
+    const registered = new Proxy(adapter, {
       get: (target, key) => {
         const current: unknown = Reflect.get(live(), key);
         if (typeof current !== "function") return current;
         // A method taken before safe mode was turned on (`const read = held.read`) gets this wrapper, not a method
         // already bound to the plugin: the target (plugin or stand-in) is chosen when it is called.
         return (...args: unknown[]) => {
+          // A reference held across a disconnect must not keep using the old server and credential.
+          if (this.adapters.get(kind) !== registered) throw new Error("The memory connection changed. Try again.");
           const chosen = live();
           const value: unknown = Reflect.get(chosen, key);
           if (typeof value !== "function") throw new TypeError(`${String(key)} is not a function`);
@@ -159,6 +162,7 @@ export class MemoryHub {
         };
       },
     });
+    return registered;
   }
 
   async init() {
@@ -204,17 +208,21 @@ export class MemoryHub {
 
   /** For a connected folder that cannot be reached, until useFolder succeeds. */
   async markUnavailable(kind: MemorySystemKind, dirPath: string) {
-    const adapter = isPluginKind(kind) ? this.pluginAdapter(kind, pluginId(kind), nothing) : this.builtIn(kind);
+    const adapter = isPluginKind(kind) ? this.pluginAdapter(kind, pluginId(kind), nothing, dirPath) : this.builtIn(kind);
     await adapter.init();
     this.registerAdapter(whileAway(adapter, dirPath));
     this.away.set(kind, dirPath);
   }
 
-  private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore, claims?: PluginClaims) {
-    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit, this.workspaceDir, claims);
+  private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore, source: string, claims?: PluginClaims) {
+    return new PluginAdapter(kind, name, this.pluginState(kind, source), store, this.onAudit, this.workspaceDir, claims);
   }
 
-  private pluginState(kind: MemorySystemKind) { return join(this.workspaceDir, "memory-plugins", pluginId(kind)); }
+  private pluginState(kind: MemorySystemKind, source: string) {
+    // A proposal for one server must never be approved against another after reconnection.
+    const root = join(this.workspaceDir, "memory-plugins", pluginId(kind)), id = mem0Connection(source);
+    return id ? join(root, "connections", id) : root;
+  }
 
   /** Where a plugin was loaded from, as its folder or as the name of one that comes with Solum. */
   pluginDir(kind: MemorySystemKind) { return this.plugins.get(kind); }
@@ -223,23 +231,28 @@ export class MemoryHub {
   pluginsLoaded(): MemorySystemKind[] { return [...this.loaded]; }
 
   /** Runs the plugin's code. Loading the same folder again picks up a changed main file. Does not switch to it. */
-  async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
+  async usePlugin(pluginDir: string, beforeRegister?: (kind: MemorySystemKind) => void): Promise<MemorySystemKind> {
     // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
-    const { id, name, mainPath, folder, keeps, outside } = await readManifest(pluginDir);
+    const { id, name, main, mainPath, folder, keeps, outside } = await readManifest(pluginDir);
     // Checked again after the awaited read: safe mode can be turned on while the manifest is being read.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const kind = `custom:${id}` as const;
-    const dataDir = join(this.pluginState(kind), "data");
+    const connection = mem0Connection(pluginDir);
+    if (connection && (id !== "mem0" || main !== "index.mjs")) throw new Error("Unexpected Mem0 plugin.");
+    const server = connection ? await readMem0Server(this.workspaceDir, connection) : undefined;
+    const dataDir = join(this.pluginState(kind, pluginDir), "data");
     await mkdir(dataDir, { recursive: true });
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     // Recorded before the loader runs: importing and calling the plugin's main file can run its code (and start its
     // own timers) even when the load then fails, and those timers stay until a restart.
     this.loaded.add(kind);
-    const store = await openStore(mainPath, dataDir, folder);
+    const store = await openStore(mainPath, dataDir, folder, server);
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
-    const adapter = this.pluginAdapter(kind, name, store, { keeps, outside });
+    const adapter = this.pluginAdapter(kind, name, store, pluginDir, { keeps, outside });
     await adapter.init();
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    beforeRegister?.(kind);
     this.plugins.set(kind, pluginDir);
     this.registerAdapter(adapter);
     return kind;

@@ -48,6 +48,7 @@ it('says in each card what the memory can do, and leaves nothing out that is not
   expect(screen.getByText('It is not loaded, so what it can do is not known now.')).toBeTruthy()
   cleanup()
   render(<RegisteredMemoryCatalog memoryStatuses={[status('custom:mem0', mem0, { name: 'Mem0' })] as never} activeMemorySystem="memory-forest"/>)
+  fireEvent.click(within(screen.getByRole('article',{name:'Mem0'})).getByRole('button',{name:'Manage'}))
   expect(says('What Mem0 can do')).toHaveLength(6)
 })
 

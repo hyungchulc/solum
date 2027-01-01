@@ -6,6 +6,8 @@ A memory plugin lets Solum keep its memory somewhere else, such as in a database
 
 **A plugin is a program.** Solum runs it with all the rights you have on this computer, so add only plugins you trust. Agents cannot add one.
 
+**Connections → Memory** lists built-in memories, bundled plugins and any plugins you add. **SQLite** connects immediately and keeps its pages in `memory-plugins/one-file/data/pages.db` in the workspace. **A folder of Markdown notes** asks which folder to use. **Mem0** asks for your server and consent. To review a separate plugin, choose **Add another memory**, enter the folder and review its permissions. **Switch** activates a connected memory. It leaves all other pages and pending changes where they are.
+
 ## Make one
 
 Copy [`examples/memory-plugin`](../examples/memory-plugin), a complete plugin in one short file. A plugin is a folder with two things:
@@ -56,7 +58,7 @@ To change how it works, copy [`examples/memory-plugin-markdown`](../examples/mem
 
 ## Use a Mem0 server
 
-[`examples/memory-plugin-mem0`](../examples/memory-plugin-mem0) keeps pages on a Mem0 server that you run yourself, and shows what other agents have saved there. With Mem0's default settings your pages go to OpenAI for that. It does not come with the app, because it needs your server and a file with its key beside it. Read [the guide](memory-mem0.md) first. It also says why there is no such plugin for Honcho or Zep.
+Solum includes the [experimental Mem0 plugin](../examples/memory-plugin-mem0). It keeps pages on a server you run and can show memories from other agents under the same user ID. A hosted embedding model can receive pages and search terms even when the server runs locally. Read [the guide](memory-mem0.md) for setup, testing limits and the reasons Honcho and Zep cannot yet serve as page stores.
 
 ## What is kept of earlier texts
 
@@ -97,7 +99,8 @@ Adding or reloading a plugin runs its code. Send the `X-Solum-Request: 1` header
 | `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds it. Send it again after you change the main file, and restart agents that are connected. With `"reload": "custom:your-id"` it only loads that plugin again, and refuses if it now comes from another folder |
 | `POST /api/memory/switch` with `{ "kind": "custom:your-id" }` | Makes it the active memory |
 | `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it. `POST /api/memory/migrate/preview` with the same body says what that would do and gives a `digest`, with which only exactly that is copied |
-| `GET /api/memory/plugins` | Lists what is added, and in `included` what comes with Solum |
+| `POST /api/memory/mem0` with `address`, `user`, optional `key` and `consent: true` | Checks the [self-hosted server](memory-mem0.md) and registers the bundled adapter. Requires the same request header and user consent |
+| `GET /api/memory/plugins` | Lists registrations and, in `included`, the bundled adapters that require a folder |
 | `DELETE /api/memory/plugins/your-id` | Removes it from Solum. Its data stays |
 
 Home, the timeline and Quick Ask do not search a plugin by themselves, because it gets words of the question. **Settings → Memory → Let Home search this memory** allows it for that one plugin. Until then the answer says that the memory was left out. A question that stays on this computer never reaches it.

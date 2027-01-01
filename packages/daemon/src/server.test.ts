@@ -1896,8 +1896,11 @@ describe("settings", () => {
       expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual(registered);
       expect(ctx.db.listAudit()).toHaveLength(auditCount);
       expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind });
-      expect(load).toHaveBeenCalledExactlyOnceWith(dirPath);
+      expect(load).toHaveBeenCalledExactlyOnceWith(dirPath, expect.any(Function));
       expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ "mock-plugin": dirPath });
+      // Once the registration changed, a loader that started with the previous snapshot must not publish over it.
+      const beforeRegister = load.mock.calls[0]![1]!;
+      expect(() => beforeRegister(kind)).toThrow("connection changed");
       expect(ctx.db.listAudit().length).toBeGreaterThan(auditCount);
     } finally {
       adapter.mockRestore();

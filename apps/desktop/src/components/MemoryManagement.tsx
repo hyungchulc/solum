@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {ArrowRightLeft,BookOpen,FolderOpen,Plug,RefreshCw,Trash2,Trees} from 'lucide-react'
 import type {MemoryCopyPreview,MemoryPluginLook,MemorySystemKind} from '../api'
-import {includedIn,placeOfSource} from '../../../../packages/core/src/pluginSource'
+import {includedIn,MARKDOWN_PLUGIN,placeOfSource} from '../../../../packages/core/src/pluginSource'
+import {MemoryServices} from './MemoryServices'
 import {useApi} from '../workspace'
 import {useI18n,type MessageKey} from '../i18n'
 import {ForestPanel} from './ForestPanel'
@@ -12,15 +13,15 @@ type Notice = {key: MessageKey; params: Record<string,string|number>}
 
 const isPlugin = (kind:MemorySystemKind) => kind.startsWith('custom:')
 /** Adding a plugin runs its code, so that takes a second step which says so. Before it, Solum only reads what the plugin says of itself. */
-export function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string,digest:string)=>Promise<boolean>}) {
+export function AddPlugin({busy,add,mode}:{busy:boolean; add:(dirPath:string,digest:string)=>Promise<boolean>;mode?:'markdown'|'custom'}) {
   const api=useApi(),{t} = useI18n()
   const [path,setPath] = useState('')
   const [asked,setAsked] = useState<{path:string;plugin:MemoryPluginLook}>()
   const {busy:looking,error,run,clear} = useAction(), latest=useRef('')
   const change=(next:string)=>{latest.current=next.trim();setPath(next);setAsked(undefined);clear()}
   // The one that comes with Solum needs only the folder of the user, so it is asked for that and not for its own.
-  const [included,setIncluded] = useState<{source:string;id:string;name:string}[]>([]), [notes,setNotes] = useState('')
-  useEffect(()=>{let here=true;void api.includedMemoryPlugins().then(all=>{if(here)setIncluded(all)},()=>{/* The rest works without them. */});return()=>{here=false}},[api])
+  const [included,setIncluded] = useState<{source:string;id:string;name:string}[]>(mode==='markdown'?[{source:MARKDOWN_PLUGIN,id:'markdown-folder',name:'Markdown'}]:[]), [notes,setNotes] = useState('')
+  useEffect(()=>{if(mode)return;let here=true;void api.includedMemoryPlugins().then(all=>{if(here)setIncluded(all)},()=>{/* The rest works without them. */});return()=>{here=false}},[api,mode])
   const look=(source:string)=>{latest.current=source;setAsked(undefined);void run('look',async()=>{const plugin=await api.lookAtMemoryPlugin(source);if(latest.current===source)setAsked({path:source,plugin})})}
   const question = asked && <div role="group" aria-label={t('Run this plugin?')} className="warning rounded-lg p-3 space-y-2">
       <p>{t(includedIn(asked.path)?'This plugin comes with Solum. It runs with all the rights you have on this computer, and reads and changes the notes in this folder where they are.':'A plugin is a program. Solum runs it with all the rights you have on this computer, so add only one that you trust.')}</p>
@@ -33,8 +34,8 @@ export function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string,digest:s
     </div>
   return <>
   {included.map(({source,id,name})=>{const mine=!!asked&&includedIn(asked.path)?.name===includedIn(source)?.name;return <form key={id} className="card space-y-3" aria-label={name} onSubmit={e=>{e.preventDefault();look(`${source}#${notes.trim()}`)}}>
-    <h3 className="flex items-center gap-2"><FolderOpen className="text-accent"/>{id==='markdown-folder'?t('A folder of Markdown notes'):name}</h3>
-    <p className="muted">{t('Comes with Solum. It uses the notes that you have, such as those of Obsidian or Logseq, where they are. Nothing is moved or copied.')}</p>
+    {!mode&&<><h3 className="flex items-center gap-2"><FolderOpen className="text-accent"/>{id==='markdown-folder'?t('A folder of Markdown notes'):name}</h3>
+    <p className="muted">{t('Comes with Solum. It uses the notes that you have, such as those of Obsidian or Logseq, where they are. Nothing is moved or copied.')}</p></>}
     <div className="flex gap-2">
       <input className="field" aria-label={t('Folder with your notes')} placeholder={t('Absolute folder path')} spellCheck={false} value={notes} disabled={busy} onChange={e=>{latest.current='';setNotes(e.target.value);setAsked(undefined);clear()}}/>
       <button className="btn" disabled={busy||!!looking||!notes.trim()||mine}>{t(looking?'Looking…':'Add')}</button>
@@ -42,8 +43,8 @@ export function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string,digest:s
     {mine&&question}
     {error&&includedIn(latest.current)&&<p role="alert">{error}</p>}
   </form>})}
-  <form className="card space-y-3" onSubmit={e=>{e.preventDefault();look(path.trim())}}>
-    <h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>
+  {mode!=='markdown'&&<form className="card space-y-3" onSubmit={e=>{e.preventDefault();look(path.trim())}}>
+    {!mode&&<h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>}
     <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file.')} <GuideLink file="memory-plugins.md"/></p>
     <div className="flex gap-2">
       <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>change(e.target.value)}/>
@@ -51,10 +52,10 @@ export function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string,digest:s
     </div>
     {asked&&!includedIn(asked.path)&&question}
     {error&&!includedIn(latest.current)&&<p role="alert">{error}</p>}
-  </form></>
+  </form>}</>
 }
 
-/** Engine registration, connection, migration and external Forest setup belong to Settings. */
+/** Settings also offers migration and external Forest management. */
 export function MemoryManagement({data,refresh}:ViewProps) {
   const api=useApi(),{t}=useI18n()
   const {activeMemorySystem:active,memoryStatuses} = data
@@ -87,15 +88,16 @@ export function MemoryManagement({data,refresh}:ViewProps) {
   return <div className="space-y-3">
       <Disclosure title={t('Memory folders, plugins and migration')}>
         <p className="muted">{t('Only one memory is in use at a time. The others stay as they are, with what waits there for your yes, and you can switch back.')}</p>
+        <MemoryServices memoryStatuses={memoryStatuses} busy={!!busy} register={job=>act('plugin',async()=>{await job()})}/>
         <div className="memory-management-grid">
-          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,problem,pluginDir,about})=>{
+          {memoryStatuses.map(({kind,instance,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,problem,pluginDir,about})=>{
             const selected = kind===active, name = nameOf(kind)
             const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
             return <article key={kind} className="card space-y-4 memory-system-card" data-active-memory={selected||undefined}>
               <div className="flex items-center gap-2 flex-wrap">
                 <Icon className="text-accent"/><h2>{name}</h2>{readOnly && <span className="chip">{t('Read only')}</span>}
                 {selected ? <span className="ml-auto"><StatusPill tone="success">{t('Active')}</StatusPill></span> :
-                  <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>void act(kind,async()=>{await api.switchMemory(kind)})}>{t('Switch')}</button>}
+                  <button className="btn ml-auto py-1" disabled={!!busy||!!problem||!!unavailableDir} onClick={()=>void act(kind,async()=>{await api.switchMemory(kind,instance)})}>{t('Switch')}</button>}
               </div>
               {!unavailableDir&&!problem && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
               {(problem||unavailableDir)&&<p role="alert">{t('{name} is out of reach.',{name})} {problem??t('Its folder {folder} cannot be opened.',{folder:placeOfSource(unavailableDir!)})}</p>}

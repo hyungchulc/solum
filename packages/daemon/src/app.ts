@@ -93,6 +93,8 @@ import { answerAsk, askForConnection, clearAsk, listAsks } from "./agentChanges.
 import { addLocalAgent, applyAgentEntry, MCP_PROGRAM, previewAgentEntry, removeLocalAgent } from "./localAgents.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
+import { forgetMem0Server, mem0Connection } from "@solum/core";
+import { connectMem0 } from "./mem0.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestChoices, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
@@ -2773,6 +2775,10 @@ async function addPlugin({ ctx, body }: RouteCall) {
   await requirePluginPlace(dirPath);
   const { id, digest } = await lookAtPlugin(dirPath), seen = optString(body, "digest");
   const reload = optString(body, "reload");
+  const previous = storedPlugins(ctx.db)[id];
+  if ((mem0Connection(dirPath) || mem0Connection(previous ?? "")) && reload !== "custom:mem0") {
+    throw new HttpError(409, "Use the Mem0 connection to set up your server.");
+  }
   // The user agreed to the code in the folder that they saw, for the plugin that they saw.
   if ((seen !== undefined && seen !== digest) || reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
     throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
@@ -2781,14 +2787,16 @@ async function addPlugin({ ctx, body }: RouteCall) {
   // The yes to search it in Home was for the code in the folder of then.
   if (storedPlugins(ctx.db)[id] !== dirPath) noLongerInHome(ctx.db, id);
   // Whatever the plugin's code throws is for the user to see, not an error of Solum.
-  const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {
+  const kind = await ctx.memoryHub.usePlugin(dirPath, () => {
+    if (storedPlugins(ctx.db)[id] !== previous) throw new HttpError(409, "The memory connection changed. Try again.");
+  }).catch((error: Error) => {
     throw new InputError(`The plugin could not be loaded: ${error?.message ?? error}`);
   });
   ctx.db.transaction(() => ctx.db.setSetting(MEMORY_PLUGINS_KEY, { ...storedPlugins(ctx.db), [id]: dirPath }));
   return { kind, status: await ctx.memoryHub.getAdapter(kind).status() };
 }
 
-function removePlugin({ ctx, params }: RouteCall) {
+async function removePlugin({ ctx, params }: RouteCall) {
   const id = params[0]!, stored = storedPlugins(ctx.db);
   // An own key only: names such as __proto__ or constructor are on every object, and are no plugin.
   if (!Object.hasOwn(stored, id)) throw new HttpError(404, "Memory plugin not found.");
@@ -2797,6 +2805,7 @@ function removePlugin({ ctx, params }: RouteCall) {
   ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
   noLongerInHome(ctx.db, id);
+  await forgetMem0Server(ctx.db.workspaceDir, stored[id]!);
   return { removed: `custom:${id}` };
 }
 
@@ -2890,6 +2899,11 @@ async function switchMemory({ ctx, body }: RouteCall) {
   // The connection that the user has confirmed, if the sender names it.
   const instance = optString(body, "instance");
   if (instance && ctx.memoryHub.instance(kind) !== instance) throw refuse(409, "This memory was connected again meanwhile. Look at it once more, then switch.");
+  if (instance) {
+    const status = await ctx.memoryHub.getAdapter(kind).status();
+    if (status.problem !== undefined || status.unavailableDir !== undefined) throw new HttpError(409, "Reconnect this memory before switching to it.");
+    if (ctx.memoryHub.instance(kind) !== instance) throw refuse(409, "This memory was connected again meanwhile. Look at it once more, then switch.");
+  }
   ctx.forest.begin();
   updateSettings(ctx.db, { memory: { activeSystem: kind } });
   await ctx.followSettings();
@@ -4315,6 +4329,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", startsPrograms(addPlugin)),
+  route("POST", "/api/memory/mem0", startsPrograms(({ ctx, body }) => {
+    authorizeUserAction(ctx, "settings_change", "connect self-hosted Mem0");
+    return connectMem0(ctx, body);
+  })),
   route("POST", "/api/memory/plugins/look", startsPrograms(lookAtMemoryPlugin)),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),
