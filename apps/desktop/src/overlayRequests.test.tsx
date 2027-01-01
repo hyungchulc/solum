@@ -6,6 +6,7 @@ import { showWorkspace } from './api'
 import { resetManagedDaemon } from './daemonConnection'
 import { timelineGeneration } from './timelinePresentation'
 import { DesktopRoot } from './DesktopRoot'
+import words from '../src-tauri/tests/timeline-search-requests.json'
 import overlay from '../src-tauri/tests/overlay-requests.json'
 
 const listeners = vi.hoisted(() => new Map<string, (event: {payload:number}) => void>())
@@ -21,7 +22,7 @@ const invoke=vi.fn()
 type Request={method:string;path:string;body?:unknown;confirmed?:boolean;workspace?:string}
 /** What the window of Timeline and Quick Ask asks for. The test beside `timeline_request` in managed_daemon.rs reads the same file and lets
  * all of it through, so a request that is new here has to be allowed there too. Without that, the packaged app refuses it. */
-const known:Request[]=overlay.map(({body,...rest})=>({...rest,...(body!==undefined&&{body:JSON.parse(body)})}))
+const known:Request[]=[...overlay,...words].map(({body,...rest})=>({...rest,...(body!==undefined&&{body:JSON.parse(body)})}))
 const TURN='12345678-1234-4234-8234-123456789abc'
 /** The same request with other words, ids and times. */
 const shape=({method,path,body,confirmed}:Request)=>JSON.stringify([method,path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g,'ID').replace(/([?&]\w+)=[^&]*/g,'$1'),!!confirmed,body===undefined?null:Object.keys(body as object).sort()])
@@ -35,6 +36,7 @@ function answer({path,method,body}:Request):unknown {
   const sent=body as Record<string,any>
   if(path==='/api/timeline/context')return {workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance}
   if(path.split('?')[0]==='/api/home/conversation')return home
+  if(path==='/api/search/words')return {hits:[]}
   if(path==='/api/home/models')return {workspaceKey:'fixture',defaultModel:'claude',models}
   if(path==='/api/mcp/servers')return {servers:tools,grants:{chat:'grant-of-the-chat',meeting:'other'}}
   if(path.startsWith('/api/timeline'))return {frames:[],older:false,newer:false}
@@ -84,7 +86,7 @@ const field=()=>screen.findByLabelText('Message Solum').then(async found=>{await
 it.each([['Quick Ask','/?timeline=window&quickAsk=1'],['Timeline','/?timeline=window']])('asks in %s of the packaged app, in private mode too, only for what that window may have',async(_name,url)=>{
   window.history.replaceState({},'',url);render(<DesktopRoot/>)
   // The conversation lies over the picture when it is wanted; Quick Ask opens with it.
-  if(_name==='Timeline')fireEvent.click(await screen.findByRole('button',{name:'Conversation'}))
+  if(_name==='Timeline')fireEvent.click(await screen.findByRole('button',{name:'Find a moment'}))
   const words=await field()
   await waitFor(()=>expect(asked.some(({path})=>path==='/api/mcp/servers')).toBe(true))
   fireEvent.click(await screen.findByRole('button',{name:'Private mode for this message'}))

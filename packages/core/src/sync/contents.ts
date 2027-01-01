@@ -55,6 +55,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
   // The widgets of the user's own are in "dashboards".
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes", "imported_views",
+  // Moments — the captures of the screen — stay on this computer, in their own store (#957), with their links and pictures.
+  "moments", "moment_links", "saved_moment_hits", "moments_migration_backup",
   // What was done here.
   "brief_items",
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "retrieval_questions", "chat_queue", "recordings", "quick_writes", "notices_seen", "disk_space", "deleted_files", "picture_compaction", "picture_compaction_pending",
@@ -184,7 +186,7 @@ export class SyncContents {
   staying(): SyncStays {
     const count = (sql: string) => this.db.sqlite.prepare(`SELECT count(*) AS n FROM ${sql}`).get()!.n as number;
     return {
-      captures: count("records WHERE type = 'capture'"), files: count("attachments"),
+      captures: count("moments"), files: count("attachments"),
       home: count("conversation_turns WHERE conversation_id IN (SELECT conversation_id FROM home_conversation)"),
       privateMessages: count("conversation_turns WHERE on_device = 1 AND conversation_id NOT IN (SELECT conversation_id FROM home_conversation WHERE conversation_id IS NOT NULL)"),
       drafts: count("home_conversation WHERE trim(draft) <> ''") + count("home_next") + count("chat_queue"),

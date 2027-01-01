@@ -48,7 +48,7 @@ What was decided while building it: a workspace that had Auto before keeps it as
 
 Why the board is not the default for everybody:
 
-- Only tasks have a status that means something. Notes, captures and events begin in *Inbox* or *To Do* and stay there, so these two columns become a long list with less in it than the table has: no tags, no star, and no date for an event, because a card shows only the due date.
+- Only tasks have a status that means something. Notes and events begin in *Inbox* or *To Do* and stay there, so these two columns become a long list with less in it than the table has: no tags, no star, and no date for an event, because a card shows only the due date.
 - Archived records are on no column unless the filter asks for them, while the count above still includes them. As the first view, that looks like lost records.
 - In an empty workspace the table says what to do and has the button for it. The board says "No records" four times.
 - In a narrow window the board has two columns of about 230 px and the other two are below them, after everything in the first two. The table scrolls sideways in its own area.
@@ -65,9 +65,8 @@ What makes records without a press for each one:
 | App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key, which an importer always does. A plugin adds only when one of its commands, panels or jobs runs, and an import only what the user has seen | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
-| Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once. A window that has not changed is not taken again | Settings → Privacy & Security → Record the screen, only in the Mac app |
 
-Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". A meeting is recorded by itself only for an app that the user has chosen for that. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+Not in this list: messengers and the scheduled jobs of Solum itself make no records. A capture of the screen is a moment: it has its own store beside One DB (`moments`, #957), is seen in the Timeline and found by the search, and is never a record — so no status, priority, due date or tags. A task or a note made from a moment is an ordinary record linked back to it. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". A meeting is recorded by itself only for an app that the user has chosen for that. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
 
 ## Recording the screen (2026-12-31, issue 11)
 

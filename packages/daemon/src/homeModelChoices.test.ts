@@ -20,6 +20,12 @@ it("returns only workspace-scoped passive model choices and avoids discovery on 
  for(const name of ["claude","codex","agy","grok","ollama"]){
    const file=join(dir,name);writeFileSync(file,`#!${process.execPath}
 const fs=require("node:fs"),args=process.argv.slice(2).join(" ");
+if(${JSON.stringify(name)}==="grok"&&["--version","--help","models"].includes(args)){
+  fs.appendFileSync(${JSON.stringify(metadata)},"grok "+args+"\\n");
+  const help="Commands:\\n  models    List models\\nOptions:\\n  --model\\n  --no-auto-update\\n  --prompt-file\\n  --output-format\\n  --verbatim\\n  --tools\\n  --disallowed-tools\\n  --deny\\n  --no-plan\\n  --max-turns\\n  --permission-mode";
+  const models=fs.existsSync(${JSON.stringify(join(dir,"signed-out"))})?"You are not authenticated.":"You are logged in with private-account\\nAvailable models:\\n  * grok-test (default)";
+  console.log(args==="--version"?"grok 1.0.122 (abc)":args==="--help"?help:models);process.exit(0);
+}
 if(${JSON.stringify(name)}==="codex"&&["--version","exec --help"].includes(args)){
   fs.appendFileSync(${JSON.stringify(metadata)},"codex "+args+"\\n");
   console.log(args==="--version"?"codex-cli 0.180.0":"Options:\\n  --web-search <MODE>");process.exit(0);
@@ -65,6 +71,8 @@ if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(n
  updateSettings(ctx.db,{general:{onboardingCompleted:true},models:{routingMode:"manual",defaultProvider:"codex"}});
  const ready=await call("GET","/api/home/models");
  expect(ready.data.models.find((m:{id:string})=>m.id==="claude/sonnet")).toMatchObject({provider:"claude",model:"sonnet",available:true});
+ expect(ready.data.models.find((m:{id:string})=>m.id==="grok/grok-test")).toMatchObject({provider:"grok",model:"grok-test",available:true});
+ expect(JSON.stringify(ready.data)).not.toContain("private-account");
  expect(existsSync(metadata)).toBe(true);expect(existsSync(invoked)).toBe(false);
  expect((await call("GET","/api/home/models")).data.defaultModel).toBe("codex");
  expect((await call("GET","/api/timeline/context")).data.defaultModel).toBe("codex");
@@ -81,6 +89,12 @@ if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(n
  const refreshed=await call("GET","/api/home/models");
  expect(refreshed.data.models.find((m:{id:string})=>m.id==="claude")).toMatchObject({available:false});
  expect(discoveries).toBe(initial+4);
+ expect(readFileSync(metadata,"utf8").split("\n").filter(line=>line.startsWith("grok"))).toEqual(["grok --version","grok --help","grok models"]);
+ writeFileSync(join(dir,"signed-out"),"");
+ expect((await call("GET","/api/models/grok/sign-in")).data.signedIn).toBe(false);
+ const afterCheck=(await call("GET","/api/home/models")).data;
+ expect(afterCheck.models.find((m:{id:string})=>m.id==="grok")).toMatchObject({available:false});
+ expect(afterCheck.models.find((m:{id:string})=>m.id==="grok/grok-test")).toBeUndefined();
  expect(existsSync(invoked)).toBe(false);
  expect((await call("GET","/api/home/conversation")).data).toMatchObject({conversation:null,draft:{value:"draft text only",modelId:"claude",effort:"low"}});
 },20_000);

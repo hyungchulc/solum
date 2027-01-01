@@ -106,11 +106,7 @@ export function RecordingOffer({ settingsLink, stored }: { /** Only the main win
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (last) stored() }, [last])
   if (!status?.supported) return status ? <p>{t('Only the Mac app can record the screen.')}</p> : null
-  if (status.state === 'off') return <>
-    <p>{t(RECORDING)}</p>
-    <button type="button" className="btn primary" disabled={busy} onClick={() => void turn(true)}>{t('Record the screen')}</button>
-    {error && <p role="alert">{error}</p>}
-  </>
+  if (status.state === 'off') return <RecordingSetup busy={busy} start={() => void turn(true)} error={error}/>
   const missing = status.why === 'permission'
   return <>
     {missing && <strong>{t(NEEDS_PERMISSION)}</strong>}
@@ -121,13 +117,26 @@ export function RecordingOffer({ settingsLink, stored }: { /** Only the main win
   </>
 }
 
+function RecordingSetup({ busy, start, error }: { busy: boolean; start: () => void; error?: string }) {
+  const { t } = useI18n(), [open, setOpen] = useState(false)
+  return <>
+    <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(value => !value)}>{t('Set up screen recording')}</button>
+    {open && <>
+      <p className="recording-disclosure">{t(RECORDING)}</p>
+      <button type="button" className="btn primary" disabled={busy} onClick={start}>{t('Record the screen')}</button>
+    </>}
+    {error && <p role="alert">{error}</p>}
+  </>
+}
+
 /** The shell reads the small status route only. A blocked recorder must stay visible outside Settings. */
 export function CaptureNotice({ first, openSettings }: { first: CaptureStatus; openSettings: () => void }) {
   const { t } = useI18n(), { status = first } = useRecording(first, undefined, true)
   const { state, why } = status
   if (!status.supported || state !== 'waiting' || !why || why === 'starting' || why === 'incognito' || why === 'disk') return null
-  return <div className="refresh-notice" role="status">
-    <span>{t(why === 'permission' ? NEEDS_PERMISSION : WHY[why])}</span>
-    {why !== 'preparing' && <button type="button" className="btn" onClick={openSettings}>{t('Open the settings for it')}</button>}
+  const message = why === 'scope' ? 'Whole-screen recording needs your permission.' : why === 'permission' ? NEEDS_PERMISSION : WHY[why]
+  return <div className="refresh-notice capture-notice" role="status">
+    <span>{t(message)}</span>
+    {why !== 'preparing' && <button type="button" className="btn" onClick={openSettings}>{t(why === 'scope' ? 'Review access…' : 'Open the settings for it')}</button>}
   </div>
 }

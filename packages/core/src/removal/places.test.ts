@@ -547,15 +547,15 @@ describe("what this list goes by", () => {
       'join(realpathSync(tmpdir()), "solum-plugin-")',
       // The first "quota" is for who is signed in to an account, the second for what is left there.
       ...["answer-adapter", "retrieval-eval", "memory-check", "quota", "model-catalog"].map((name) => `join(tmpdir(), "solum-${name}-")`),
-      // A Grok probe and its own home, both removed after the check (#941).
-      "join(tmpdir(), \"solum-grok-probe-\")", "join(tmpdir(), \"solum-grok-home-\")",
+      // Compatibility and model discovery use distinct temporary Grok homes (#941).
+      "join(tmpdir(), \"solum-grok-probe-\")", "join(tmpdir(), \"solum-grok-home-\")", "join(tmpdir(), \"solum-grok-home-\")",
       // The folder of a model run carries the id of its Solum, so that what a crash leaves can be found again.
       "join(tmpdir(), `${RUN_FOLDER}${process.pid}-`)",
       // The own home of a Grok run (cli or build), and the one of a Grok sign-in check (#941).
       "join(tmpdir(), `solum-grok-${grokEvidence?.flavor ?? \"cli\"}-`)", "join(tmpdir(), \"solum-grok-status-\")",
       "join(tmpdir(), \"solum-quota-\")", "join(tmpdir(), \"solum-quota-\")",
-      // One for an AI that is fetched, installed or signed in, in each of its three steps (#421).
-      "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")",
+      // Installer checks, download, installation and sign-in each run in a clean folder (#421, #941).
+      ...Array<string>(4).fill('join(tmpdir(), "solum-install-")'),
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);

@@ -144,7 +144,7 @@ it("does not bring back what the user removed, nor what is excluded or deleted b
   put("archive/x/m.mp4", movie(0, 1, 2, 3, 4));
   library(...ids.map((id, n) => row(id, "archive/x/m.mp4", n, { at: -n, app: id === "ledger" ? "Ledger" : "Safari" })));
   await importAll();
-  db.sqlite.prepare("DELETE FROM attachments WHERE record_id = ?").run(find("removed").id);
+  db.sqlite.prepare("DELETE FROM attachments WHERE moment_id = ?").run(find("removed").id);
   rules.excludeApps.push("Ledger");
   expect(await measure()).toMatchObject({ count: 3 });
   const trashed = find("trashed").id, late = find("late").id;
@@ -152,7 +152,7 @@ it("does not bring back what the user removed, nor what is excluded or deleted b
   const report = await bring({ read: async function* (path, offsets) {
     for await (const frame of read(path, offsets)) {
       // While the first is on its way.
-      if (db.getRecord(trashed)) { new RecordTrash(db).put(trashed, "user"); db.sqlite.prepare("DELETE FROM attachments WHERE record_id = ?").run(late); }
+      if (db.getRecord(trashed)) { new RecordTrash(db).put(trashed, "user"); db.sqlite.prepare("DELETE FROM attachments WHERE moment_id = ?").run(late); }
       yield frame;
     }
   } });

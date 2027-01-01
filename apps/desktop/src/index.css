@@ -380,7 +380,7 @@
   .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--fill-subtle); color: var(--label-secondary); padding: 3px 8px; font: 500 calc(11.5px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); border-radius: 6px; white-space: nowrap; }
   .chip svg { width: 13px; height: 13px; }
   button.chip:enabled:hover { background: var(--fill-active); }
-  .example-badge { padding: 1px 6px; font-size: calc(10px * var(--text-scale)); line-height: calc(14px * var(--text-scale)); align-self: center; }
+  .example-badge { padding: 1px 6px; font-size: calc(10px * var(--text-scale)); line-height: calc(14px * var(--text-scale)); align-self: center; flex: none; }
   .example-notice { flex-wrap: wrap; }
   .example-notice > [role="alert"] { flex: 1 1 100%; }
   .good { color: var(--success-text); background: color-mix(in srgb, var(--success) 11%, transparent); }
@@ -497,6 +497,10 @@
   .score-parts dd { display: flex; align-items: center; gap: 10px; }
   .score-parts progress { flex: 1; height: 6px; accent-color: var(--accent); }
   .rules-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: 7px; background: var(--fill-subtle); }
+  /* Every choice stays readable at any window width: the bar wraps instead of clipping its last models. */
+  .rules-scopes .segments { display: flex; flex-wrap: wrap; overflow-x: visible; }
+  .rules-scopes .segments button { white-space: normal; text-align: start; }
+  .rules-builtin { padding: 10px 12px; border-radius: 8px; background: var(--fill-subtle); color: var(--label-secondary); }
   .search-hits { list-style: none; }
   .search-hits > li + li { margin-top: 10px; }
   .search-hits > li { padding: 14px 16px; }
@@ -511,7 +515,7 @@
   .widgets h3 { font: 500 calc(11px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--label-tertiary); margin-bottom: 10px; }
   .dashboard-record { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 11px; border: 1px solid var(--separator); border-radius: 8px; background: var(--bg-elevated); text-align: start; font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); }
   .dashboard-record:hover { background: var(--fill-subtle); }
-  .dashboard-record span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .dashboard-record > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
   .dashboard-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 8px; }
   .dashboard-metrics .metric-widget { padding: 11px 12px; }
   .dashboard-metrics .metric-value { font-size: calc(20px * var(--text-scale)); line-height: calc(25px * var(--text-scale)); }
@@ -923,7 +927,16 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .timeline-note { position: absolute; z-index: 4; top: 64px; left: 50%; transform: translateX(-50%); max-width: min(720px, calc(100% - 48px)); margin: 0; padding: 0; color: var(--label-secondary); }
 .timeline-note:not(:empty) { padding: 5px 12px; border: 1px solid var(--separator); border-radius: 12px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); text-align: center; }
 .timeline > .refresh-error { position: absolute; z-index: 5; top: 64px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 48px)); margin: 0; }
-.timeline-empty { max-width: 420px; text-align: center; color: var(--label-secondary); }
+.timeline-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  width: fit-content; max-width: min(52ch, calc(100% - 48px)); max-height: calc(100% - 144px);
+  overflow: auto; padding: 6px; text-align: center; color: var(--label-secondary); overflow-wrap: anywhere;
+}
+.timeline-empty h3 { color: var(--label-primary); margin: 0; font: var(--type-title2); }
+.timeline-empty p { margin: 0; line-height: 1.55; text-wrap: balance; }
+.timeline-empty > * { flex: none; }
+.timeline-empty .recording-disclosure { text-align: start; text-wrap: pretty; }
+.timeline-dock[hidden] { display: none; }
 .timeline-app { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 3px; border-radius: 5px; background: var(--app); color: #fff; font: 600 calc(10px * var(--text-scale))/1 var(--font-sans); }
 /* What was said and the text of the screen stand on the left, the conversation on the right: panels over the picture that
    open when they are wanted and close again with Esc. */
@@ -934,9 +947,11 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .timeline-said li { display: flex; align-items: baseline; gap: 10px; }
 .timeline-said li > :not(p) { flex: none; font: var(--type-caption); color: var(--label-secondary); }
 .timeline-said p { margin: 0; overflow-wrap: anywhere; }
-.timeline-conversation-panel { position: absolute; z-index: 3; right: calc(var(--timeline-right, 0px) + 16px); top: 72px; bottom: var(--timeline-panel-bottom); width: min(440px, 38vw); min-width: 280px; display: flex; flex-direction: column; }
+.timeline-conversation-panel { --overlay-limit: min(580px, max(min(66vh, 300px), 100vh - 340px)); position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(540px, calc(100% - 48px)); }
+.timeline-conversation-panel:has([data-has-results], [data-has-exchange]) { width: min(680px, calc(100% - 48px)); }
+.timeline-conversation-panel:has([data-drawing]) { top: 12px; transform: translateX(-50%); --overlay-limit: 30vh; }
 .timeline-conversation-panel[hidden] { display: none; }
-.timeline-conversation-panel .timeline-conversation { flex: 1; min-height: 0; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); box-shadow: 0 18px 48px rgb(0 0 0 / 0.25); }
+.timeline-conversation-panel .timeline-conversation { background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); box-shadow: 0 18px 48px rgb(0 0 0 / 0.25); }
 /* At the bottom the strip, with a soft blur behind it, and the keys under it. */
 .timeline-dock { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; display: grid; gap: 6px; padding: 8px calc(var(--timeline-right, 0px) + 14px) calc(var(--timeline-bottom, 0px) + 6px) calc(var(--timeline-left, 0px) + 14px); border-top: 1px solid var(--separator); background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); }
 .timeline-dock-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
@@ -961,6 +976,17 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 /* Meetings (#13) */
 .refresh-notice { display: flex; align-items: center; gap: 10px; padding: 8px 24px; background: var(--fill-subtle); }
 .refresh-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.defaults-notice, .capture-notice { flex: none; padding-block: 4px; font: var(--type-callout); overflow-wrap: anywhere; }
+.defaults-notice { align-items: start; container-type: inline-size; }
+.defaults-notice .disclosure { border: 0; padding: 0; }
+.defaults-notice .disclosure > summary { min-block-size: 27px; color: var(--label-primary); }
+.defaults-notice .disclosure-content { padding: 0 4px 4px; max-block-size: 40dvh; overflow: auto; overscroll-behavior: none; }
+.defaults-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-items: start; gap: 8px; padding-block: 8px; border-block-start: 1px solid var(--separator); }
+.defaults-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.defaults-row .btn, .capture-notice .btn { max-inline-size: 100%; white-space: normal; }
+@container (width < 40rem) {
+  .defaults-row { grid-template-columns: minmax(0, 1fr); }
+}
 .incognito-bar { display: flex; align-items: center; gap: 10px; padding: 8px 24px; background: color-mix(in srgb, var(--label-primary) 88%, transparent); color: var(--bg-canvas); }
 .incognito-bar .btn { background: var(--bg-elevated); color: var(--label-primary); }
 .incognito-bar p { margin: 0; overflow-wrap: anywhere; }
@@ -1191,6 +1217,43 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .assistant-icon-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .assistant-icon-choice:focus-visible { outline: var(--focus-width) solid var(--focus-ring); }
 .assistant-icon-choice[aria-pressed="true"]:focus-visible { border-color:transparent; }
+.settings-assistant-identity { padding: var(--density-pad) 16px; }
+.settings-assistant-identity .assistant-identity-fields > label { display: grid; gap: 4px; max-inline-size: 420px; }
+.settings-assistant-identity .assistant-icon-picker { grid-template-columns: repeat(auto-fill, 36px); }
+.ai-programs-panel { display: grid; gap: 12px; min-inline-size: 0; }
+.ai-programs-panel > .settings-group { margin-block-end: 0; }
+.ai-program-list { list-style: none; padding: 0; margin: 0; container-type: inline-size; }
+.ai-program, .ai-program-footer { padding: var(--density-pad) 16px; }
+.ai-program + .ai-program, .ai-program-footer { border-block-start: 1px solid var(--separator); }
+.ai-program-summary, .ai-program-actions, .ai-program-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ai-program-summary .program-name { min-inline-size: 0; overflow-wrap: anywhere; }
+.ai-program-actions { margin-inline-start: auto; }
+.ai-program-actions a { text-decoration: underline; }
+.ai-program > p, .ai-program > .muted, .ai-program > details { margin-block-start: 6px; overflow-wrap: anywhere; }
+.ai-program-list .ai-program-summary { display: grid; grid-template-columns: clamp(158px, 30%, 224px) minmax(0,1fr) minmax(0,40%); gap: 10px; }
+.ai-program-list .program-name { display: grid; grid-template-columns: 24px minmax(0,1fr); }
+.ai-program-mark { display: grid; place-items: center; }
+.ai-program-list .status-pill { justify-self: start; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ai-program-list .ai-program-actions { display: grid; width: 100%; grid-template-columns: minmax(0,1fr) repeat(3,28px); gap: 4px; }
+.ai-program-list .ai-program-actions > * { display: inline-flex; justify-content: center; align-items: center; min-height: 28px; max-width: 100%; padding-inline: 5px; border-radius: 6px; }
+.ai-program-list .ai-program-actions > .btn:first-child:not(.program-check) { justify-self: end; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+.ai-program-list .program-check { grid-column: 2; }
+.ai-program-list .program-help { grid-column: 3; }
+.ai-program-list .program-more { grid-column: 4; }
+.ai-program-list .program-help, .ai-program-list .program-more { color: var(--label-secondary); }
+.ai-program-list :is(.program-help, .program-more):hover { background: var(--fill-subtle); color: var(--label-primary); }
+.ai-program-list .program-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.ai-program-details { padding-block: 8px 0; overflow-wrap: anywhere; }
+.ai-program-list .ai-program > p, .ai-program-details { padding-inline-start: 32px; }
+@container (max-width: 535px) {
+  .ai-program-list .ai-program-summary { grid-template-columns: minmax(0,1fr) minmax(102px,48%); gap: 4px 8px; }
+  .ai-program-list .status-pill { grid-column: 1; margin-inline-start: 32px; max-inline-size: calc(100% - 32px); }
+  .ai-program-list .ai-program-actions { grid-column: 2; grid-row: 1 / 3; }
+}
+@container (max-width: 380px) {
+  .ai-program-list .ai-program-summary { grid-template-columns: minmax(0,1fr); }
+  .ai-program-list .ai-program-actions { grid-column: 1; grid-row: auto; }
+}
 .assistant-identity-fields { min-width: 0; }
 
 /* Keep identity choices compact in the dedicated setup frame. */
@@ -1226,26 +1289,40 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .timeline-draw-tools { position: absolute; z-index: 4; left: 50%; bottom: var(--timeline-panel-bottom); transform: translateX(-50%); display: grid; gap: 6px; width: min(560px, calc(100% - 32px)); padding: 8px 10px; border: 1px solid var(--separator); border-radius: 12px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); }
 .timeline-draw-tools p { margin: 0; }
 /* Finds a moment: the field sits with the controls at the bottom, and what it finds unfolds above it. */
-.timeline-lookup { position: relative; flex: 0 1 auto; min-width: 0; width: auto; border: 0; background: transparent; }
-.timeline-lookup-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0; }
-.timeline-lookup-bar form { display: flex; flex: 1; min-width: 130px; gap: 6px; }
-.timeline-lookup-bar input { flex: 1; min-width: 0; }
-.timeline-lookup-list { position: absolute; z-index: 6; left: 0; bottom: calc(100% + 12px); width: min(520px, 80vw); max-height: min(40vh, 320px); overflow: auto; overscroll-behavior: none; display: grid; gap: 4px; padding: 6px; border: 1px solid var(--separator); border-radius: 12px; background: var(--bg-elevated); box-shadow: 0 12px 32px rgb(0 0 0 / 0.2); }
-.timeline-lookup-hit { display: grid; gap: 2px; text-align: start; padding: 6px; border-radius: var(--radius-control); overflow-wrap: anywhere; }
-.timeline-lookup-hit[aria-pressed="true"] { background: var(--fill-active); box-shadow: inset 0 0 0 1px var(--accent); }
-
-/* The same assistant conversation beside the historical capture, not another chat. It lies over the picture as a panel. */
-.timeline-conversation { display:flex; flex-direction:column; min-height:0; min-width:0; overflow:hidden; border:1px solid var(--separator);border-radius:var(--radius-control);background:var(--surface-toolbar); }
-.timeline-conversation-header { display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-bottom:1px solid var(--separator);flex:none; }
-.timeline-conversation-log { flex:1; min-height:0; overflow:auto;overscroll-behavior:none;display:flex;flex-direction:column;gap:8px;padding:8px;overflow-wrap:anywhere; }
-.timeline-conversation-turn { display:grid;gap:4px;flex:none; }
-.timeline-conversation-compose { display:grid;gap:6px;flex:none; max-height:55%;overflow:auto;overscroll-behavior:none; padding:8px;border-top:1px solid var(--separator); }
-.timeline-conversation-compose textarea { width:100%; resize:vertical; min-height:44px;max-height:120px; }
-.timeline-conversation-compose .actions { display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px; }
-.timeline-conversation-compose .model-picker { width:auto;min-width:0;max-width:100%;flex:0 1 auto; }
+/* The native panel gets its limit from the current display's work area.
+   Measuring a percentage of the webview here would keep it from growing. */
+.timeline-conversation { display:flex; flex-direction:column; min-height:0; min-width:0; max-height:var(--overlay-limit, 580px); overflow:hidden; border:1px solid var(--separator); border-radius:16px; background:var(--bg-elevated); }
+.timeline-conversation-log { flex:0 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; padding:12px; overflow-wrap:anywhere; border-top:1px solid var(--separator); }
+.timeline-conversation:not([data-has-exchange]) .timeline-conversation-log { display:none; }
+.timeline-conversation-turn { display:grid; gap:4px; flex:none; }
+.timeline-conversation-compose { display:grid; gap:6px; grid-template-columns:minmax(0,1fr); min-height:0; flex:none; max-height:calc(var(--overlay-limit, 580px) - 2px); overflow:auto; overscroll-behavior:contain; padding:8px; }
+.timeline-conversation:is([data-has-exchange], [data-has-results]) .timeline-conversation-compose { max-height:calc(var(--overlay-limit, 580px) * .55); }
+.timeline-conversation-compose .actions { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; }
+.timeline-conversation-compose .model-picker { width:auto; min-width:0; max-width:100%; flex:0 1 auto; }
+.overlay-field { display:flex; align-items:center; gap:4px; min-width:0; min-height:38px; border-radius:10px; }
+.overlay-field:focus-within { outline:var(--focus-width) solid var(--focus-ring); outline-offset:3px; }
+.overlay-field :is(input,textarea) { flex:1; field-sizing:content; min-width:0; min-height:28px; max-height:120px; padding:2px 4px; border:0; outline:none; resize:none; background:transparent; color:var(--label-primary); font:var(--type-title2); line-height:1.45; }
+.overlay-field button { padding:0; width:28px; height:28px; min-height:0; flex:none; }
+.overlay-field svg, .timeline-lookup-hit svg { width:17px; height:17px; }
+.overlay-field .primary { border-radius:50%; }
+.timeline-lookup-list { flex:0 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; padding:6px; border-top:1px solid var(--separator); }
+.timeline-lookup-list p { padding:6px; overflow-wrap:anywhere; }
+.timeline-lookup-hit { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px; padding:9px 10px; border-radius:var(--radius-control); overflow-wrap:anywhere; cursor:pointer; }
+.timeline-lookup-hit span { display:block; }
+.timeline-lookup-hit:hover { background:var(--fill-subtle); }
+.timeline-lookup-hit[aria-selected="true"] { background:var(--fill-active); box-shadow:inset 0 0 0 1px var(--accent); }
+@media (max-width:440px) {
+  .timeline-conversation-panel, .timeline-conversation-panel:has([data-has-results], [data-has-exchange]) { width:calc(100% - 16px); }
+  .overlay-field { gap:2px; }
+  .overlay-field button { width:24px; height:24px; }
+}
 /* Task receipt is a durable card in the same assistant answer, never a new conversation. */
 .task-receipt { border:1px solid var(--separator); border-radius:12px; padding:12px; margin-block:10px; background:var(--bg-canvas); min-width:0; font-size:var(--text-body); }
+.task-receipt .actions .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .task-receipt-workers { margin-block:8px; }
+.task-receipt-workers,.task-receipt-final,.task-receipt-payload,.task-receipt header { overflow-wrap:anywhere; }
+.task-receipt-final { border-block-start:1px solid var(--separator); padding-block:8px; }
+.task-thinking { display:inline-block; max-width:100%; font-size:var(--text-xs); border:1px solid var(--separator); border-radius:6px; padding:2px 6px; }
 .task-receipt-workers li,.task-receipt-payload { border-block-start:1px solid var(--separator); padding-block:8px; min-width:0; }
 .task-receipt-approval { border-inline-start:2px solid var(--accent); padding-inline-start:10px; margin-block:8px; }
 .task-receipt-approval pre { margin-block:4px; }
@@ -1370,33 +1447,14 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .home-context-details[open] { flex-basis:100%; }
 .home-context-details p { margin-block:6px; overflow-wrap:anywhere; }
 
-/* Spotlight-like native quick panel: one compact conversation composer or
-   local app results, not the full Timeline canvas/history. */
-.native-quick-ask-window { display:flex; flex-direction:column; block-size:100%; inline-size:100%; min-block-size:0; background:var(--bg-canvas); padding:10px; }
-.quick-ask-panel { display:flex; flex-direction:column; flex:1; min-block-size:0; min-inline-size:0; border:1px solid var(--separator); border-radius:14px; background:var(--bg-elevated); overflow:hidden; }
+.native-quick-ask-window { block-size:100%; inline-size:100%; overflow:auto; background:var(--bg-elevated); }
+.quick-ask-panel { min-inline-size:0; }
+.quick-ask-panel .timeline-conversation { border-radius:0; }
+
+/* Quick Write shares the window classes but needs a fixed header and footer. */
+.native-quick-ask-window:has(.quick-ask-header) { display:flex; flex-direction:column; min-block-size:0; background:var(--bg-canvas); padding:10px; }
+.quick-ask-panel:has(.quick-ask-header) { display:flex; flex-direction:column; flex:1; min-block-size:0; border:1px solid var(--separator); border-radius:14px; background:var(--bg-elevated); overflow:hidden; }
 .quick-ask-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:10px 12px; border-block-end:1px solid var(--separator); flex:none; }
-.quick-ask-modes { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-inline-size:0; }
-.quick-ask-modes .btn { padding:4px 9px; min-block-size:28px; font:var(--type-caption); }
-.quick-ask-modes .btn[aria-pressed="true"] { background:var(--fill-active); color:var(--label-primary); }
-.quick-ask-home { margin-inline-start:auto; font:var(--type-caption); }
-.quick-ask-assistant { display:flex; flex:1; min-block-size:0; min-inline-size:0; }
-.quick-ask-assistant[hidden] { display:none; }
-.quick-ask-assistant .timeline-conversation { border:0; border-radius:0; flex:1; background:transparent; }
-.quick-ask-assistant .timeline-conversation-compose { min-block-size:0; max-block-size:100%; background:var(--bg-elevated); border-block-start:0; border-block-end:1px solid var(--separator); }
-/* The empty Spotlight composer may use the available panel. Once a reply or
-   pending approval exists, reserve a scrollable viewport for it even if the
-   shared draft has many attachments, an error, or expanded model controls. */
-.quick-ask-assistant .timeline-conversation[data-has-exchange] .timeline-conversation-compose { max-block-size:55%; }
-.quick-ask-apps { display:flex; flex-direction:column; flex:1; min-block-size:0; min-inline-size:0; padding:12px 16px; gap:10px; }
-.quick-ask-app-field { display:flex; align-items:center; gap:8px; min-inline-size:0; padding:6px 10px; border:1px solid var(--separator); border-radius:10px; }
-.quick-ask-app-field:focus-within { border-color:var(--focus-ring); outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }
-.quick-ask-app-field input { flex:1; min-inline-size:0; border:0; outline:0; background:transparent; color:var(--label-primary); font:var(--type-title2); }
-.quick-ask-app-field input:focus { border-color:transparent; outline:none; }
-.quick-ask-app-list { flex:0 1 auto; min-block-size:0; overflow:auto; overscroll-behavior:contain; }
-.quick-ask-app-result { display:flex; align-items:center; gap:10px; border-radius:8px; padding:9px 10px; min-inline-size:0; cursor:pointer; }
-.quick-ask-app-result span { flex:1; overflow-wrap:anywhere; min-inline-size:0; }
-.quick-ask-app-result[aria-selected="true"] { background:var(--fill-active); color:var(--label-primary); }
-.quick-ask-error { padding:4px 12px 10px; overflow-wrap:anywhere; }
 
 .live-row-button {width:100%;text-align:start;min-width:0;border-radius:var(--radius-control);padding-inline:5px;}
 .live-row-button:hover {background:var(--fill-subtle)}
@@ -1441,7 +1499,7 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
 /* Cards fill the columns from above: each card's height spans that many one-pixel rows. */
 .first-grid[data-masonry] { grid-auto-rows: 1px; row-gap: 0; grid-auto-flow: dense; }
-.first-card { min-inline-size: 0; align-self: start; position: relative; }
+.first-card { min-inline-size: 0; align-self: start; position: relative; container: first-card / inline-size; }
 .first-card > h3 { display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; min-block-size: 24px; }
 .first-card[data-card-id] > h3 { -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
 .first-card[data-card-id] > h3:active { cursor: grabbing; }
@@ -1473,10 +1531,19 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-clock { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font: var(--type-callout); }
 .first-clock time { font-variant-numeric: tabular-nums; }
 .first-list { display: grid; gap: 1px; margin-block: 6px; }
-.first-list button { display: flex; align-items: baseline; gap: 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
+/* Metadata stays whole: a long title gives way with an ellipsis, and a narrow card moves the date to its own line. */
+.first-list button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
 .first-list button:hover { background: var(--fill-subtle); }
 .first-list .status-dot { flex: none; }
+.first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; }
+.first-row-main > .chip { flex: none; }
+.first-row-main > .truncate { min-inline-size: 0; }
+.first-meta { flex: none; margin-inline-start: auto; white-space: nowrap; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 .first-when { flex: none; min-inline-size: 62px; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
+@container first-card (max-width: 190px) {
+  .first-list .first-when { min-inline-size: 0; }
+  .first-list .first-row-main { flex-basis: 100%; }
+}
 .first-list [data-over] button { color: var(--label-secondary); }
 .first-list [data-now] { border-block-start: 2px solid var(--accent); }
 .dashboard-chat-dock, .chat-place { display: contents; }

@@ -1,6 +1,8 @@
 import { toMillis, type OneDb } from "../db/oneDb.js";
 import { EXAMPLE_SQL } from "../db/exampleRecord.js";
 import type { RecordStatus, RecordType, WidgetButton, WidgetPart, WidgetQuery, WidgetSpec, WidgetWhen } from "../types.js";
+import { readUsageTotals } from "../models/usage.js";
+import { groupUsage, type WidgetUsage } from "./usage.js";
 import { isList } from "./description.js";
 
 /** All that a widget says of a record. No text, place, tag or person of it is even read. */
@@ -16,6 +18,7 @@ export interface WidgetRecord {
 }
 type Shown = Pick<WidgetPart, "title" | "tone">;
 export type WidgetPartValues = Shown & (
+  | WidgetUsage
   | { kind: "kpi"; value: number }
   | { kind: "record_list" | "check_list"; total: number; records: WidgetRecord[] }
   | { kind: "progress"; done: number; total: number }
@@ -111,6 +114,13 @@ const owned = (rows: Row[]) => rows.filter((row) => !row.example);
 function valuesOf(db: OneDb, part: WidgetPart, now: Date): WidgetPartValues {
   const { kind, title, tone, query = {} } = part, shown: Shown = { ...(title && { title }), ...(tone && { tone }) };
   switch (kind) {
+    case "usage": {
+      const period = part.period!, groupBy = part.groupBy!;
+      const [from] = daysOf(period === "last_7_days" || period === "last_30_days"
+        ? { by: "created", in: "last_days", days: period === "last_7_days" ? 7 : 30 }
+        : { by: "created", in: period }, now);
+      return { ...shown, ...groupUsage(readUsageTotals(db, from, now, groupBy === "day"), period, groupBy) };
+    }
     case "kpi": return { ...shown, kind, value: owned(look(db, part, now)).length };
     case "record_list": case "check_list": {
       const rows = sorted(look(db, part, now), query);

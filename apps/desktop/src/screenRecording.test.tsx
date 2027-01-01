@@ -91,9 +91,20 @@ it('has no switch where no app is that could look at the screen, and says why wh
   expect([screen.getByRole('alert').textContent, pills()[0]]).toEqual(['Only the Mac app can record the screen.', 'Off'])
 })
 
-it('offers the same switch in the empty Timeline, with what is kept, and goes to the first capture', async () => {
+it('keeps the empty Timeline short and shows the scope before the first recording', async () => {
   now = { supported: true, state: 'off', permission: 'allowed' }
   await show(<Timeline shortcut="Mod+Shift+T" close={() => {}}/>)
+  const setup = 'Set up screen recording'
+  const trigger = screen.getByRole('button', { name: setup })
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByText(/keeps a picture of the whole screen/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Record the screen' })).toBeNull()
+  await press(setup)
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  await press(setup)
+  expect(screen.queryByRole('button', { name: 'Record the screen' })).toBeNull()
+  await press(setup)
+  expect(asked()).toEqual([])
   screen.getByText(/keeps a picture of the whole screen that you are using and the text in it.*An AI that you ask later can get what fits/)
   await press('Record the screen')
   screen.getByText('Solum does not record itself. Switch to another app for the first capture.')
@@ -124,6 +135,18 @@ it('shows the one-line question in the empty Timeline and lets the person answer
   screen.getByText(/So far Solum kept a picture of one window/)
   await press('Record the whole screen')
   expect(asked()).toEqual(['PATCH capture {"on":true}'])
+})
+
+it('keeps the whole-screen consent visible and opens the explanation without granting access (#1009)', async () => {
+  now = { supported: true, state: 'waiting', why: 'scope', permission: 'allowed' }
+  const open = vi.fn()
+  await show(<CaptureNotice first={now} openSettings={open}/>)
+  expect(screen.getByRole('status').textContent).toContain('Whole-screen recording needs your permission.')
+  expect(screen.queryByText(/So far Solum kept a picture of one window/)).toBeNull()
+  await press('Review access…')
+  expect(open).toHaveBeenCalledOnce()
+  expect(asked()).toEqual([])
+  expect(now.state).toBe('waiting')
 })
 
 it('keeps the permission action visible outside Settings until granted, and restores it on revocation', async () => {

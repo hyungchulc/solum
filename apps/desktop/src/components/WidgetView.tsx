@@ -1,3 +1,4 @@
+import { UsagePart } from './WidgetUsage'
 import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from 'react'
 import type { WidgetValues } from '../api'
 import { intlLocale, useI18n } from '../i18n'
@@ -76,6 +77,7 @@ function Body({ part, name, acts, busy }: { part: Part; name: string; acts: Widg
     case 'record_list': case 'check_list': return <Records part={part} acts={acts} busy={busy}/>
     case 'progress': return <div className="local-model-progress"><progress aria-label={name} max={part.total || 1} value={part.done}/><span className="muted">{t('{done} of {total} done', { done: part.done, total: part.total })}</span></div>
     case 'chart': return <div className={part.tone && 'status-' + part.tone}><Suspense fallback={<p role="status" className="muted">{t('Loading…')}</p>}><DayCounts label={name} days={part.days} line={part.style === 'line'}/></Suspense></div>
+    case 'usage': return <UsagePart part={part}/>
     case 'clock': return <Clock zone={part.zone}/>
     case 'countdown': return <Countdown part={part} open={acts.open}/>
     case 'text': return <p className="whitespace-pre-wrap break-words" dir="auto">{part.text}</p>

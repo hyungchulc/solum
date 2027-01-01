@@ -886,7 +886,7 @@ describe('desktop workflow preservation', () => {
     screen.getByText(/Its token gives access only to its own tasks/)
   })
 
-  it('finds one calendar by its local names, reports account state, and opens settings without changing access', async () => {
+  it('finds one calendar by its local names, reports account state, and manages AI programs inline without changing access', async () => {
     const openModels=vi.fn(), add=vi.spyOn(api,'addCalendar'), sync=vi.spyOn(api,'syncCalendar')
     vi.mocked(api.calendars).mockResolvedValue({accounts:[{id:'feed',kind:'ics',name:'Week',host:'example.com',enabled:true,running:false,calendars:[],taskLists:[],lastOk:'2026-05-10T12:00:00Z',problem:{signIn:true,error:'Sign in',at:'2026-05-11T10:00:00Z'}}]})
     render(h(ConnectionsView,{data:fixture(),refresh,openModels}))
@@ -906,7 +906,13 @@ describe('desktop workflow preservation', () => {
     fireEvent.change(filter,{target:{value:''}})
     expect(screen.queryByText('Solum Local')).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Models'}))
+    expect(screen.getByRole('heading',{name:'Your AI programs'})).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText('Solum Local')).toBeNull()
+    expect(openModels).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Model settings'}))
     expect(openModels).toHaveBeenCalledOnce()
+    expect(screen.getByRole('heading',{name:'Your AI programs'})).toBeTruthy()
     expect(add).not.toHaveBeenCalled()
     expect(sync).not.toHaveBeenCalled()
   })

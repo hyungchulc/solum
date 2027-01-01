@@ -9,12 +9,17 @@ const listeners = new Set<() => void>()
 const tell = () => { for (const listener of listeners) listener() }
 const watch = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 /** The first screen and the chat can be on the screen together, and a change in one is a change in the other. */
-let changes = 0
+let changes = 0, edits = 0
+const restored = new Set<(owner: Api) => void>()
+export const useWidgetRevision = () => useSyncExternalStore(watch, () => changes + edits)
 
 export const widgetsForChat = {
   get: () => forChat,
   set(next: ForChat | undefined) { forChat = next; tell() },
   changed() { changes++; tell() },
+  editedOnDashboard() { edits++; tell() },
+  onRestore(listener: (owner: Api) => void) { restored.add(listener); return () => { restored.delete(listener) } },
+  restored(owner: Api) { for (const listener of restored) listener(owner) },
 }
 export const toChat = () => requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus())
 

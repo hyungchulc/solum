@@ -40,6 +40,9 @@ local REST caller or the MCP bridge cannot use these endpoints.
 - `POST /api/task-runs`: an explicit direct-user-approved plan (the canonical
   admission request); creates the inert Task and admission ledger. No model is
   called. A repeated identical submission gets the same admission.
+- `GET /api/task-runs/access` previews the configured worker destinations,
+  accounts, maximum worker count and estimated limits. Discovery sends no
+  message and grants no permission.
 - `GET /api/task-runs/:id`: the current admission, worker status/receipts,
   durable start status, and exact system/prompt/destination/digest preview if
   the plan can still be started. This is local inspection, not permission.
@@ -54,13 +57,10 @@ local REST caller or the MCP bridge cannot use these endpoints.
   stops owned attempts where possible. It never grants a second attempt.
 
 An authenticated managed desktop is the direct-user trust boundary, not an
-attestation that an arbitrary local client showed a consent dialog. The future
-desktop flow must actually display the exact approval; it must not use a
-generated digest as automatic consent. Home, inbound agent/MCP, automated
-task creation and standing worker permission are intentionally not wired here.
-The next integration must distinguish an inert automatic Task proposal from an
-execution grant, use a fresh trusted user-approved scope, and keep the current
-pre-send destination/once checks.
+attestation that an arbitrary local client showed a consent dialog. The desktop shows exact approval for manual
+starts. Only the local Home composer can also carry the user's bounded consent
+for new requests, as described below. MCP, inbound agents and automation cannot
+supply that consent.
 
 For this initial conservative API, one active run per workspace is admitted
 for execution across processes using a SQLite write lock, while up to four
@@ -133,7 +133,7 @@ approved recipient inventory and recovery-only startup do not offer it.
 
 The host supplies the active direct turn ID, exact canonical conversation,
 workspace generation, current model policy and available configured worker
-recipient choices (only provider-default Claude/Codex are supported). The
+recipient choices (default and verified named Claude/Codex routes). The
 model cannot provide the user message, grant, worker input references,
 arbitrary recipients, dispatch or fallback. A plan outside that scope is
 discarded. The actual model decision produces a pending local proposal; only
@@ -145,14 +145,73 @@ chat receipt. The model receives no history or private attached context in
 the task planning request; workers receive nothing at all until separately
 authorized.
 
-The stored `ToolStep.taskProposal` receipt identifies the Task/run and says
-`admitted / not_started`. The managed UI can inspect the current run via
+By default, the stored `ToolStep.taskProposal` receipt identifies the Task/run
+and says `admitted / not_started`. The managed UI can inspect the current run via
 `taskRun(runId)` and render its exact worker payloads, destination, budget
 and current status. It must not treat that receipt or the selected LLM's
 decision as approval; `startTaskRun` still requires exact reviewed payload
 digests and explicit soft-budget acceptance, checked again by the dispatcher.
-A subsequent separate explicit start may use those approved workers. No worker
-invocation, automatic fallback or model-supplied approval is made by this Home tool.
+**Confirm** opens the exact texts in place. After reviewing them and accepting the estimates, choose **Approve and start task** to send.
+A changed plan or failed read clears that acceptance. The approval covers the last step too, when there is one.
+The proposal and the local fallback answer follow the language of the message. For earlier chats, the desktop recognizes a fixed
+proposal or Full access reply only when the matching Solum task receipt also carries that reply. This changes the displayed text
+without editing the saved turn. Workers and the model combining their results
+are asked to follow any explicit output language, otherwise the language of the original request.
+
+Home asks for the kind of work in each part. The optional `work` field is one of
+`quick_lookup`, `analysis`, `summary`, `writing`, `coding` and `complex`. Older proposals
+use the role and instruction to estimate the need. Solum validates the original plan
+before choosing among its allowed recipients on the same program and login. It checks
+the resulting plan against the same scope again before admission. No model, effort or
+recipient changes after approval.
+
+A routine extraction favors a light model. Ordinary analysis, summaries, writing and
+coding favor standard models. Difficult reasoning can use a top model. Quota alone aims
+for standard strength. The two Quota modes order the programs by available headroom
+without disclosing usage figures. A named assignment in the request or an applicable
+role override takes priority. Otherwise Solum uses the configured tiers and role limits,
+the available effort controls and reported quota windows. Familiar model families give
+an estimate when a tier is unset. An unfamiliar name alone establishes no strength or
+price. A bare command leaves the actual model choice to the program.
+
+Workers and the final answer have no web search, files or other tools. A dependency
+sets the order without sharing a worker's output. When the isolated planner replies
+`{"needsWeb":true}`, only the ordinary Home read flow can request an enabled search.
+Without a search, Home explains in the language of the request that it needs a current
+source. The planner cannot supply a search query or turn on web access.
+
+Each new plan records a thinking setting for each known route separately. A named model uses the closest supported level to the
+configured choice for its task. A bare command or an automatic choice with no difficulty estimate leaves the level to the provider.
+Local models without a selector show that the setting is unsupported. A missing catalog or a legacy plan leaves the level unknown.
+The setting participates in the payload digest and is pinned at dispatch. It describes the request, not how long the model actually thought.
+
+### Full access for text work in Home
+
+The lock next to the shield in the desktop Home composer offers **Full access**.
+It starts off. Review the eligible model and account list, the per-Task worker
+count and the soft token and cost limits, accept the estimates, and confirm.
+Only this window remembers that choice. Switch it off or close the window
+to stop approving new Tasks. Use the Task's cancel control for a run that
+already started.
+
+Each fresh authenticated Home send can carry the reviewed scope digest and
+soft-budget acceptance. The scope includes the workspace, policy revision,
+recipient list and bounds. Private, local-only, attached, queued, amended,
+retried and paired-device turns cannot use it. The scope stays out of shared
+drafts, model prompts and stored queues. When project names or goals were in
+the planner's prompt, a separate isolated decision with only the direct
+message and the available choices must supply the worker instructions.
+The linked project's restrictions still apply. A model cannot grant access.
+
+Only a new admission can reserve a start. The host commits the Task, reservation
+and receipt together before dispatch. Its `authorization` records
+`home_full_access`, the scope and request digests, the exact worker and
+optional answer payload digests, and acceptance of soft budgets. The receipt
+says `start: "running"` at reservation. Check the live run for actual delivery.
+An old proposal or a scope mismatch still needs review. Each worker gets only
+the message and its own bounded instructions. Usual budget, destination,
+payload and policy checks run before sending. CLI permissions, tools, file
+changes, scheduled jobs and third-party actions retain their own controls.
 
 ### One answer from several workers
 
@@ -242,10 +301,12 @@ returned its result, open with what is missing otherwise. A record whose history
 
 ### The start of a task that the user has
 
-**Start** in a One DB task (`packages/daemon/src/recordStart.ts`) leads from the choice who does it to one of the ways above. It is for
+**Prepare task** in a One DB task (`packages/daemon/src/recordStart.ts`) leads from the choice who does it to one of the ways above. It is for
 the managed app only, like every route of a Task.
 
 - `GET /api/task-runs/for/:record` says what has come of it: a plan that waits, the last run or the last task of an agent. It asks nobody.
+  A pending chat admission for this workspace and record opens the same approval card instead of offering a second plan.
+  The admission ledger identifies the run even if a record property changes. A running or unresolved chat execution also blocks another start.
 - `POST /api/task-runs/for/:record/plan` resolves the choice as things are now and starts nothing. "Only on this computer" for Home counts here too.
   - **This computer**: only a model of Ollama on this computer. Claude and Codex run here too, but what they are told leaves it.
   - **Auto**: the user's Claude and Codex, those with room first, then the models of Ollama. When the task may not leave (private mode with

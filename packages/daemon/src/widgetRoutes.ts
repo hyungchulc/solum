@@ -1,6 +1,6 @@
 import {
-  ChangeReceipts, checkedWidget, IncognitoError, isIncognito, MadeWidgets, StaleWidgetError, textOf, told, WidgetAddsError, widgetAdds, widgetValues, withText,
-  type MadeWidget, type OneDb, type WidgetSpec, type WidgetValues,
+  ChangeReceipts, checkedWidget, IncognitoError, isIncognito, MadeWidgets, matchWidget, readStoredDashboardLayout, StaleWidgetError, textOf, told, WidgetAddsError, widgetAdds, widgetValues, withText,
+  type MadeWidget, type OneDb, type WidgetValues,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError, refuse } from "./refuse.js";
@@ -23,8 +23,10 @@ export function listWidgets({ ctx: { db }, query }: WidgetCall): { widgets: Show
 
 /** With `before`, also in what it goes beyond that one. */
 export function lookAtWidget({ ctx: { db }, body }: WidgetCall) {
-  const widget = checkedWidget(body.widget);
-  return { widget, values: widgetValues(db, widget), ...(body.before !== undefined && { adds: widgetAdds(checkedWidget(body.before) satisfies WidgetSpec, widget) }) };
+  const widget = checkedWidget(body.widget), about = optString(body, "about");
+  const match = about && matchWidget(widget, new MadeWidgets(db).list(), readStoredDashboardLayout(db).layout, about);
+  const before = body.before === undefined ? match && match.saved?.widget : checkedWidget(body.before);
+  return { widget, values: widgetValues(db, widget), ...(match && { match }), ...(before && { adds: widgetAdds(before, widget) }) };
 }
 
 /** `chat` says that it comes from a message. In incognito, nothing of one is kept. */
@@ -42,7 +44,14 @@ function writing<T>(db: OneDb, body: Input, write: (made: MadeWidgets) => T): T 
 }
 
 export const addWidget = ({ ctx: { db }, body }: WidgetCall): Shown =>
-  shown(db, writing(db, body, (made) => made.add({ widget: body.widget, id: optString(body, "id"), wish: optString(body, "wish"), createdAt: optDate(body, "createdAt") })));
+  shown(db, writing(db, body, (made) => {
+    // Two proposals with different ids can both have been previewed before either was saved.
+    if (optBoolean(body, "chat")) {
+      const match = matchWidget(checkedWidget(body.widget), made.list(), readStoredDashboardLayout(db).layout);
+      if (match.saved || match.card) throw told(StaleWidgetError, "This widget is on the first screen already.");
+    }
+    return made.add({ widget: body.widget, id: optString(body, "id"), wish: optString(body, "wish"), createdAt: optDate(body, "createdAt") });
+  }));
 export const changeWidget = ({ ctx: { db }, params, body }: WidgetCall): Shown =>
   shown(db, writing(db, body, (made) => made.change(params[0]!, { widget: body.widget, wish: optString(body, "wish"), seen: reqString(body, "seen"), agreed: optBoolean(body, "agreed") })));
 /** Answers with what it was, so that Undo can bring it back. */

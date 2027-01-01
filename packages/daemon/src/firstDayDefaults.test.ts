@@ -64,12 +64,14 @@ describe("rows that are no choice (#939)", () => {
   it("Setup and a page that saves all of its fields leave no row for a setting that was not chosen", async () => {
     await open();
     expect(settingRows()).toEqual([]);
+    expect((await ok("GET", "/api/bootstrap")).defaultsNotice).toBeUndefined();
     // Finishing Setup, and a settings page that sends every field of a section with the defaults.
     await ok("PATCH", "/api/settings", { general: { onboardingCompleted: true } });
     await ok("PATCH", "/api/settings", { general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } });
     // The Security page saving all three exclusion lists, none of them changed.
     await ok("PUT", "/api/security/exclusions", DEFAULT_EXCLUSION_RULES);
     expect(settingRows().map(({ key }) => key)).toEqual(["general.onboardingCompleted"]);
+    expect((await ok("GET", "/api/bootstrap")).defaultsNotice).toBeUndefined();
     // What is changed by hand gets its row.
     await ok("PUT", "/api/security/exclusions", { ...DEFAULT_EXCLUSION_RULES, excludeApps: ["My app"] });
     expect(settingRows().map(({ key }) => key)).toEqual(["general.onboardingCompleted", "privacy.excludeApps"]);
@@ -90,22 +92,24 @@ describe("an older workspace gets the defaults of today, once (#939)", () => {
       offers: [
         { path: "advanced.dataRetentionDays", from: 365, to: 0 },
         { path: "privacy.gateStrictness", from: "strict", to: "standard" },
-        { path: "models.routingMode", from: "auto", to: "manual" },
-        { path: "models.defaultProvider", from: "codex", to: "solum-local" },
-        { path: "models.taskOverrides", from: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "ollama" }, to: DEFAULT_SOLUM_SETTINGS.models.taskOverrides },
       ],
     });
-    // Take over the strictness the new workspaces have; keep the old retention. The rest of the questions are answered too.
+    // Even a client that still has the previous version's offer cannot accept it.
+    const offer = { path: "models.defaultProvider", from: "codex", to: "solum-local" };
+    ctx!.db.setSetting(FIRST_DAY_DEFAULTS_KEY, {
+      ...first.defaultsNotice, at: new Date().toISOString(), seen: false, offers: [offer, ...first.defaultsNotice.offers],
+    });
+    expect((await ok("GET", "/api/bootstrap")).defaultsNotice).toEqual(first.defaultsNotice);
+    expect((await call("POST", "/api/settings/first-day-defaults", { accept: offer.path })).status).toBe(400);
     const accepted = await ok("POST", "/api/settings/first-day-defaults", { accept: "privacy.gateStrictness" });
     expect(accepted.settings.privacy.gateStrictness).toBe("standard");
-    expect(accepted.defaultsNotice.offers.map((offer: { path: string }) => offer.path)).toEqual(["advanced.dataRetentionDays", "models.routingMode", "models.defaultProvider", "models.taskOverrides"]);
-    for (const path of ["models.routingMode", "models.defaultProvider", "models.taskOverrides"]) await ok("POST", "/api/settings/first-day-defaults", { accept: path });
+    expect(accepted.defaultsNotice.offers.map((offer: { path: string }) => offer.path)).toEqual(["advanced.dataRetentionDays"]);
     const kept = await ok("POST", "/api/settings/first-day-defaults", { keep: "advanced.dataRetentionDays" });
     expect(kept.settings.advanced.dataRetentionDays).toBe(365);
-    expect(kept.settings.models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local", reasoningEffort: "auto" });
-    expect(kept.settings.models.taskOverrides.local_private).toBe("");
+    expect(kept.settings.models).toMatchObject({ routingMode: "auto", defaultProvider: "codex", reasoningEffort: "auto" });
+    expect(kept.settings.models.taskOverrides.local_private).toBe("ollama");
     expect(kept.defaultsNotice).toBeUndefined();
-    expect(settingRows().map(({ key }) => key)).toEqual(["advanced.dataRetentionDays"]);
+    expect(settingRows().map(({ key }) => key)).toEqual(["advanced.dataRetentionDays", "models.defaultProvider", "models.routingMode", "models.taskOverrides"]);
     // It does not come back on the next start.
     ctx!.db.close();
     await new Promise((resolve) => server!.close(resolve)); server = undefined; ctx = undefined;

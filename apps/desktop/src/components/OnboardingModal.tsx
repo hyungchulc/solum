@@ -26,11 +26,11 @@ import { providerOfChoice } from './HomeModelControls'
 import { useSetupMemory } from './SetupMemory'
 import { everyModel, hasModelSelection, isLanguageModel } from '../modelChoice'
 import { onDeviceDefault, setupModelAvailable, setupRouteModels } from '../onboardingModels'
-import { isImeEvent } from '../commandPalette'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
+import { isImeEvent } from '../commandPalette'
 
 const steps = [
   { id: 'models', label: 'Model', title: 'Choose a model' },
@@ -330,7 +330,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     }}/>}
     {page === 'models' && <div className="setup-model-page" onKeyDown={event=>{
       // Enter in a field of this page goes on to the next one, as it would in a form, and saves nothing (issue 935).
-      if(event.key!=='Enter'||event.defaultPrevented||isImeEvent(event)||event.repeat||!settled||busy||keyWaits)return
+      if(event.key!=='Enter'||event.defaultPrevented||isImeEvent(event)||event.repeat||busy||keyWaits)return
       if(!(event.target as HTMLElement).matches('input[type=radio],input[type=checkbox]'))return
       event.preventDefault(); next()
     }}>

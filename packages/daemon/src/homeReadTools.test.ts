@@ -26,6 +26,8 @@ describe("bounded LLM Home commands",()=>{
     expect(parseHomeReadCall('{"tool":"execute","query":"x"}')).toBeNull();
     expect(parseHomeReadCall('{"tool":"create_dashboard","title":"unsafe"}')).toBeNull();
     expect(parseHomeReadCall('{"tool":"create_dashboard"}')).toEqual({tool:"create_dashboard"});
+    expect(parseHomeReadCall('{"needsWeb":true}')).toEqual({tool:"needs_web"});
+    expect(parseHomeReadCall('{"needsWeb":true,"query":"do not send"}')).toBeNull();
     expect(parseHomeReadCall('{"done":true}')).toBeNull();
     expect(parseHomeReadCall('{"tool":"search_memory","query":"'+ "X".repeat(401)+'"}')).toBeNull();
   });
