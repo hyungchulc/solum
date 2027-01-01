@@ -974,7 +974,7 @@ export default function App() {
           </Fragment>
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={page!=='Home'||!inspectorOpen} aria-label={t('Inspector')}>
-          <header className="inspector-heading"><h2>{t('Live Dashboard')}</h2><StatusDot tone="info"/></header>
+          <header className="inspector-heading"><h2>{t('Inspector')}</h2></header>
           <div ref={setInspector} className="inspector-content" hidden={page!=='Home'}/>
           {page==='Home'&&inspectorOpen&&<div className="inspector-content space-y-4">
             <Part kind="inspector" visible={inspectorOpen}><WorkspaceFacts data={data} modelId={modelId}/></Part>
