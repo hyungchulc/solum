@@ -5,6 +5,7 @@ import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/sett
 import type { FirstDayDefaultsNotice } from '../../../packages/core/src/settings/settings'
 import { api, type Bootstrap } from './api'
 import App from './App'
+import { DefaultsNotice } from './components/DefaultsNotice'
 import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 
@@ -17,7 +18,12 @@ const offers: FirstDayDefaultsNotice = {
   ],
 }
 const fixture = (notice: FirstDayDefaultsNotice | undefined): Bootstrap => ({
-  settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, language: 'en', onboardingCompleted: true, defaultLandingView: 'Dashboard' } },
+  settings: {
+    ...structuredClone(DEFAULT_SOLUM_SETTINGS),
+    general: { ...DEFAULT_SOLUM_SETTINGS.general, language: 'en', onboardingCompleted: true, defaultLandingView: 'Dashboard' },
+    privacy: { ...DEFAULT_SOLUM_SETTINGS.privacy, gateStrictness: 'strict' },
+    advanced: { ...DEFAULT_SOLUM_SETTINGS.advanced, dataRetentionDays: 365 },
+  },
   ...(notice && { defaultsNotice: structuredClone(notice) }),
 } as unknown as Bootstrap)
 const base = (extra: Partial<Bootstrap>): Bootstrap => ({
@@ -56,27 +62,58 @@ describe('the line about the defaults of today (#939)', () => {
     await screen.findByRole('heading', { name: 'Dashboard', level: 1 })
     expect(screen.queryByRole('heading', { name: 'Home', level: 1 })).toBeNull()
     const line = await waitFor(() => { const found = document.querySelector<HTMLElement>('.defaults-notice'); expect(found).toBeTruthy(); return found! })
-    expect(line.textContent).toContain('Solum now starts with the Dashboard, and thinking is automatic.')
+    const details = line.querySelector('details')!
+    expect(details.open).toBe(false)
+    fireEvent.click(within(line).getByText('Review updated defaults'))
+    expect(details.open).toBe(true)
+    expect(answer).not.toHaveBeenCalled()
+    expect(line.textContent).toContain('Solum now starts with the Dashboard.')
+    expect(line.textContent).toContain('Thinking is automatic now.')
     expect(line.textContent).toContain('Execution Gate strictness: Strict → Standard')
     expect(line.textContent).toContain('Delete captures after 365 days → Keep all captures')
-    expect(line.textContent).toContain('New workspaces use another setting here. Take it over?')
+    expect(line.textContent).not.toContain('Take it over')
+    expect(line.textContent).toContain('Standard lets MCP agents ask')
 
     // Change it back here: opens Settings on the setting that changed.
-    fireEvent.click(within(line).getByRole('button', { name: 'Change it back here' }))
+    const landing = within(line).getByRole('group', { name: 'Solum now starts with the Dashboard.' })
+    fireEvent.click(within(landing).getByRole('button', { name: 'Change it back here' }))
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     await waitFor(() => expect(document.activeElement?.id).toBe('settings-general-defaultLandingView'))
     expect(within(dialog).getByRole('tab', { name: /General/ }).getAttribute('aria-selected')).toBe('true')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
 
     // Take one over, keep the other: each answer goes to the daemon, and the line stays until all are answered.
-    const gate = screen.getByText('Execution Gate strictness: Strict → Standard').closest('p')!
-    fireEvent.click(within(gate).getByRole('button', { name: 'Take it over' }))
+    const gate = within(line).getByRole('group', { name: 'Execution Gate strictness: Strict → Standard' })
+    fireEvent.click(within(gate).getByRole('button', { name: 'Apply change' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ accept: 'privacy.gateStrictness' }))
     await waitFor(() => expect(screen.queryByText('Execution Gate strictness: Strict → Standard')).toBeNull())
-    const retention = screen.getByText('Delete captures after 365 days → Keep all captures').closest('p')!
-    fireEvent.click(within(retention).getByRole('button', { name: 'Keep the old setting' }))
+    expect(details.open).toBe(true)
+    const retention = within(line).getByRole('group', { name: 'Delete captures after 365 days → Keep all captures' })
+    fireEvent.click(within(retention).getByRole('button', { name: 'Keep current' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ keep: 'advanced.dataRetentionDays' }))
     await waitFor(() => expect(document.querySelector('.defaults-notice')).toBeNull())
+  })
+
+  it('shows neither first-run nor obsolete offers, even with an older daemon (#1009)', () => {
+    const obsolete = [
+      { path: 'models.defaultProvider', from: 'codex', to: 'solum-local' },
+      { path: 'models.routingMode', from: 'auto', to: 'manual' },
+      { path: 'models.taskOverrides', from: { local_private: 'ollama' }, to: {} },
+    ]
+    const show = (data: Bootstrap) => <DefaultsNotice data={data} refresh={vi.fn()} openSettings={vi.fn()}/>
+    const setup = fixture(offers)
+    setup.settings.general.onboardingCompleted = false
+    const view = render(show(setup))
+    expect(view.container.childElementCount).toBe(0)
+    view.rerender(show(fixture({ adopted: [], offers: obsolete })))
+    expect(view.container.childElementCount).toBe(0)
+    const upgraded = fixture({ adopted: [], offers: [...obsolete, ...offers.offers] })
+    upgraded.settings.advanced.dataRetentionDays = 90
+    view.rerender(show(upgraded))
+    fireEvent.click(screen.getByText('Review updated defaults'))
+    expect(screen.getAllByRole('button', { name: 'Apply change' })).toHaveLength(1)
+    expect(screen.getByRole('group', { name: 'Execution Gate strictness: Strict → Standard' })).toBeTruthy()
+    expect(view.container.textContent).not.toMatch(/Solum Local|codex|ollama/i)
   })
 
   it('closes the line and leads to thinking when only that changed', async () => {
@@ -86,6 +123,7 @@ describe('the line about the defaults of today (#939)', () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Dashboard', level: 1 })
     const line = await waitFor(() => { const found = document.querySelector<HTMLElement>('.defaults-notice'); expect(found).toBeTruthy(); return found! })
+    fireEvent.click(within(line).getByText('Review updated defaults'))
     expect(line.textContent).toContain('Thinking is automatic now.')
     fireEvent.click(within(line).getByRole('button', { name: 'Change it back here' }))
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })

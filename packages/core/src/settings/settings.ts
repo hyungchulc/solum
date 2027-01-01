@@ -487,6 +487,10 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
       // Setup and the one-time memory line are about this computer, not a choice of the General tab.
       if (!section || (path !== "general.onboardingCompleted" && path !== "general.memoryChoiceOffered")) remove.run(path);
     }
+    if (!section && db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(FIRST_DAY_DEFAULTS_KEY)) {
+      // A full reset returns to Setup. Keep the migration marker so the legacy backup cannot trigger it again.
+      db.setSetting(FIRST_DAY_DEFAULTS_KEY, { at: new Date().toISOString(), adopted: [], offers: [], seen: true } satisfies FirstDayDefaultsNote);
+    }
     endAgentAsks(db, paths);
   });
   return getSettings(db);
@@ -592,16 +596,14 @@ export function appLanguage(db: OneDb): Language {
 /**
  * The settings whose default moved since the whole-section settings table of 28 December wrote every field into every workspace (#939).
  * `adopt` ones only change how Solum looks when it starts and how long a model thinks, so the default of today takes over; `ask` ones
- * choose where messages go, who may act, or what is deleted, so the old value stays until the user says yes.
+ * affect who may act or what is deleted. Keep providers, routing and per-task choices out of this migration: the offline
+ * fallback of a new workspace is not a chat model, and the three routing settings can change where a message goes together.
  */
 export const FIRST_DAY_DEFAULTS = [
   { path: "general.defaultLandingView", old: "Home", takeOver: "adopt" },
   { path: "models.reasoningEffort", old: "medium", takeOver: "adopt" },
   { path: "advanced.dataRetentionDays", old: 365, takeOver: "ask" },
   { path: "privacy.gateStrictness", old: "strict", takeOver: "ask" },
-  { path: "models.routingMode", old: "auto", takeOver: "ask" },
-  { path: "models.defaultProvider", old: "codex", takeOver: "ask" },
-  { path: "models.taskOverrides", old: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "ollama" }, takeOver: "ask" },
 ] as const satisfies readonly { path: string; old: unknown; takeOver: "adopt" | "ask" }[];
 
 /** The paths of `FIRST_DAY_DEFAULTS`, in the order the line names them. */
@@ -620,21 +622,32 @@ interface FirstDayDefaultsNote { at: string; adopted: string[]; offers: FirstDay
 function readFirstDayNote(sqlite: OneDb["sqlite"]): FirstDayDefaultsNote | undefined {
   const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(FIRST_DAY_DEFAULTS_KEY) as { value?: string } | undefined;
   if (!row?.value) return undefined;
-  try {
-    const stored = JSON.parse(row.value) as Partial<FirstDayDefaultsNote> | null;
-    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return undefined;
-    const adopted = Array.isArray(stored.adopted) ? stored.adopted.filter((path): path is string => typeof path === "string") : [];
-    const offers = Array.isArray(stored.offers) ? stored.offers.filter((offer): offer is FirstDayDefaultsOffer =>
-      !!offer && typeof offer === "object" && typeof (offer as FirstDayDefaultsOffer).path === "string"
-      && Object.hasOwn(offer, "from") && Object.hasOwn(offer, "to")) : [];
-    return { at: typeof stored.at === "string" ? stored.at : "", adopted, offers, seen: stored.seen === true };
-  } catch { return undefined; }
+  let stored: Partial<FirstDayDefaultsNote> | null;
+  try { stored = JSON.parse(row.value); } catch { return undefined; }
+  if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.seen !== false || typeof stored.at !== "string") return undefined;
+
+  // Older versions persisted offers, including their target values. Recheck them on display and in the answer transaction.
+  const current = sqlite.prepare("SELECT value, updated_at FROM settings WHERE key = ?");
+  const adopted: string[] = [], offers: FirstDayDefaultsOffer[] = [];
+  for (const { path, old, takeOver } of FIRST_DAY_DEFAULTS) {
+    const setting = current.get(path);
+    if (takeOver === "adopt") {
+      if (!setting && Array.isArray(stored.adopted) && stored.adopted.includes(path)) adopted.push(path);
+      continue;
+    }
+    const to = defaultOf(path);
+    if (!setting || setting.value !== JSON.stringify(old) || sameSetting(old, to)) continue;
+    if (Date.parse(String(setting.updated_at)) > Date.parse(stored.at)) continue;
+    if (Array.isArray(stored.offers) && stored.offers.some(offer =>
+      offer?.path === path && sameSetting(offer.from, old) && sameSetting(offer.to, to))) offers.push({ path, from: old, to });
+  }
+  return { at: stored.at, adopted, offers, seen: false };
 }
 
 /** The line to show once, or nothing when it was shown or an older workspace had no default that moved. */
 export function firstDayDefaultsNotice(db: Pick<OneDb, "sqlite">): FirstDayDefaultsNotice | undefined {
   const note = readFirstDayNote(db.sqlite);
-  if (!note || note.seen || (!note.adopted.length && !note.offers.length)) return undefined;
+  if (!note || (!note.adopted.length && !note.offers.length)) return undefined;
   return { adopted: [...note.adopted], offers: note.offers.map((offer) => ({ ...offer })) };
 }
 
@@ -751,7 +764,8 @@ export function answerFirstDayDefaults(db: OneDb, raw: unknown): { settings: Sol
       }
       note.offers = note.offers.filter((item) => item.path !== path);
     }
-    if (body.close === true || note.offers.length === 0) note.seen = true;
+    if (body.close === true) note.offers = [];
+    if (note.offers.length === 0) note.seen = true;
     db.setSetting(FIRST_DAY_DEFAULTS_KEY, note);
     const settings = getSettings(db), notice = firstDayDefaultsNotice(db);
     return { settings, changed, ...(notice && { notice }) };
