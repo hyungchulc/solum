@@ -440,7 +440,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       <div className="setup-footer-actions flex-wrap">
         {step===2&&<button key="later" type="submit" form={formId} className="btn" disabled={!settled||identityName===undefined||!!busy||installing||looked?.is==='other'}
           onClick={()=>{permissionExit.current='later'}}>{t('Later')}</button>}
-        <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
+        <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setSettled(true);setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
         {step<steps.length-1
           ?<button key={step+" next"} type="button" className="btn primary" disabled={!settled||!!busy||!!keyWaits} onClick={()=>{setSettled(false);setStep(step+1)}}>{t('Next')}<ArrowRight/></button>
           :<button key="finish" type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||!settled||looked?.is==='other'} onClick={event=>{if(event.detail>1||!settled)event.preventDefault()}}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
