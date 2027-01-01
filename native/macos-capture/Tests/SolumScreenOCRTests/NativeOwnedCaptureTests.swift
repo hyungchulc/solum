@@ -26,6 +26,12 @@ import XCTest
         calls+=1;afterPixels?();return CapturedScreen(image:image,menuBarRows:menuBarRows)
     }
 }
+/// The tests that do not look at the picture's own message call capture without a frame handler.
+private extension NativeOwnedCapture {
+    func capture(policy: NativeWirePolicy, fresh: Bool, authorize: @MainActor (NativeWireContext) async -> Bool) async -> NativeCaptureOutcome {
+        await capture(policy: policy, fresh: fresh, authorize: authorize, frame: { _ in true })
+    }
+}
 @MainActor final class NativeOwnedCaptureTests:XCTestCase{
     private func image() throws -> CGImage {
         let canvas=try XCTUnwrap(CGContext(data:nil,width:900,height:180,bitsPerComponent:8,bytesPerRow:0,
@@ -119,20 +125,52 @@ import XCTest
     func testSecureChangeImmediatelyAfterPixelsDropsWholeFrameAndReset()async throws{
         var state=NativeSecureFieldState.clear
         let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{state})
+        var frames:[NativeWireFrame]=[]
         source.afterPixels={state = .unknown}
         _=await owner.prepare(policy:policy())
-        let dropped=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true})
-        XCTAssertNil(taken(dropped));XCTAssertEqual(source.calls,1)
+        let dropped=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{ frames.append($0);return true })
+        XCTAssertNil(taken(dropped));XCTAssertEqual(source.calls,1);XCTAssertEqual(frames.count,0,"no picture after a password field")
         state = .clear;source.afterPixels=nil
         _=await owner.prepare(policy:policy())
-        let result=taken(await owner.capture(policy:policy(),fresh:false,authorize:{_ in true}))
+        let result=taken(await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{ frames.append($0);return true }))
         XCTAssertTrue(result?.text.contains("Synthetic nightjar fixture")==true)
         XCTAssertEqual(result?.context.secureFieldActive,false)
         XCTAssertNotNil(ISO8601DateFormatter().date(from:result!.capturedAt.replacingOccurrences(of:"\\.\\d{3}Z$",with:"Z",options:.regularExpression)))
-        let picture=try XCTUnwrap(result?.picture.flatMap{Data(base64Encoded:$0)})
+        XCTAssertEqual(frames.count,1)
+        let picture=try XCTUnwrap(frames.first.flatMap{Data(base64Encoded:$0.picture)})
         XCTAssertEqual(Array(picture.prefix(3)),[0xFF,0xD8,0xFF])
-        let second=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true})
-        XCTAssertNil(taken(second),"each picture needs its own prepare")
+        let second=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{ frames.append($0);return true })
+        XCTAssertNil(taken(second),"each picture needs its own prepare");XCTAssertEqual(frames.count,1)
+    }
+    func testThePictureGoesBeforeTheTextIsRead() async throws {
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        var frames:[NativeWireFrame]=[]
+        _=await owner.prepare(policy:policy())
+        let outcome=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{ frames.append($0);return true })
+        let sample=try XCTUnwrap(taken(outcome)),frame=try XCTUnwrap(frames.first)
+        XCTAssertEqual(frames.count,1,"the picture is sent once, before the text is read")
+        XCTAssertNil(sample.picture,"the terminal sample carries only the text")
+        XCTAssertEqual(frame.capturedAt,sample.capturedAt);XCTAssertEqual(frame.context,sample.context)
+        let picture=try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(Data(base64Encoded:frame.picture))))
+        XCTAssertEqual(picture.pixelsWide,900);XCTAssertEqual(picture.pixelsHigh,180)
+        XCTAssertTrue(sample.text.contains("Synthetic nightjar fixture"))
+    }
+    func testNoPictureIsSentForAScreenThatDidNotChange() async throws {
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        var frames:[NativeWireFrame]=[]
+        func once(fresh:Bool) async->NativeCaptureOutcome {
+            _=await owner.prepare(policy:policy())
+            return await owner.capture(policy:policy(),fresh:fresh,authorize:{_ in true},frame:{ frames.append($0);return true })
+        }
+        let first=await once(fresh:false);XCTAssertNotNil(taken(first));XCTAssertEqual(frames.count,1)
+        let same=await once(fresh:false);XCTAssertTrue(isUnchanged(same));XCTAssertEqual(frames.count,1,"an unchanged screen sends no picture and no text")
+        let again=await once(fresh:true);XCTAssertNotNil(taken(again));XCTAssertEqual(frames.count,2)
+    }
+    func testNothingIsReadWhenThePictureCannotBeSent() async throws {
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        _=await owner.prepare(policy:policy())
+        let outcome=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{_ in false})
+        XCTAssertNil(taken(outcome));XCTAssertEqual(source.calls,1)
     }
     func testAnUnchangedWindowIsNotSentAgainUnlessTheLastOneWasNotKept()async throws{
         let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
@@ -171,9 +209,11 @@ import XCTest
     func testTheMenuBarIsLeftOutOfTheStoredPicture() async throws {
         let source=Source(image:try image());source.menuBarRows=20
         let owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        var frames:[NativeWireFrame]=[]
         _=await owner.prepare(policy:policy())
-        let sample=taken(await owner.capture(policy:policy(),fresh:false,authorize:{_ in true}))
-        let data=try XCTUnwrap(sample?.picture.flatMap{Data(base64Encoded:$0)})
+        let sample=taken(await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{ frames.append($0);return true }))
+        XCTAssertNotNil(sample);XCTAssertNil(sample?.picture,"the picture comes in its own message, before the text")
+        let data=try XCTUnwrap(frames.first.flatMap{Data(base64Encoded:$0.picture)})
         let picture=try XCTUnwrap(NSBitmapImageRep(data:data))
         XCTAssertEqual(picture.pixelsWide,900);XCTAssertEqual(picture.pixelsHigh,160)
     }

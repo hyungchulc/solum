@@ -45,7 +45,7 @@ it('preserves an unconstrained empty quick composer but reserves a separate scro
   // and the active Quick Ask composer cannot consume the entire flex height.
   const css=readFileSync(join(import.meta.dirname,'index.css'),'utf8')
   expect(css).toMatch(/\.timeline-conversation-log\s*\{[^}]*min-height:0;[^}]*overflow:auto/)
-  expect(css).toMatch(/\.timeline-conversation-compose\s*\{[^}]*max-height:55%;[^}]*overflow:auto/)
-  expect(css).toMatch(/\.quick-ask-assistant \.timeline-conversation-compose\s*\{[^}]*min-block-size:0;[^}]*max-block-size:100%/)
-  expect(css).toMatch(/\.quick-ask-assistant \.timeline-conversation\[data-has-exchange\] \.timeline-conversation-compose\s*\{[^}]*max-block-size:55%/)
+  expect(css).toMatch(/\.timeline-conversation-compose\s*\{[^}]*min-height:0;[^}]*overflow:auto/)
+  expect(css).toMatch(/\.timeline-conversation:not\(\[data-has-exchange\]\) \.timeline-conversation-log\s*\{[^}]*display:none/)
+  expect(css).toMatch(/\[data-has-exchange\].*?\.timeline-conversation-compose\s*\{[^}]*max-height:calc\(var\(--overlay-limit, 580px\) \* \.55\)/)
 })

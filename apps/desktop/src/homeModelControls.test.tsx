@@ -104,6 +104,8 @@ describe('shared exact model selector',()=>{
     const read=vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'key',defaultModel:'codex',models:[...models,free]})
     const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}}/>)
     const page=open()
+    expect(screen.queryByRole('combobox',{name:'Chat model'})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Options'}))
     const option=await screen.findByRole('option',{name:/^Free Fixture · May learn from what you send/}) as HTMLOptionElement
     expect(option.disabled).toBe(true)
     page.unmount()
@@ -179,6 +181,7 @@ describe('shared exact model selector',()=>{
     const view=render(<><div data-testid="home"><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="auto" selectModel={()=>{}}/></div>
       <div data-testid="timeline"><TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="auto"/></div></>)
     const home=within(view.getByTestId('home')),timeline=within(view.getByTestId('timeline'))
+    fireEvent.click(timeline.getByRole('button',{name:'Options'}))
     const homeProvider=home.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
     await waitFor(()=>expect(homeProvider.disabled).toBe(false))
     await waitFor(()=>expect((timeline.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
@@ -216,6 +219,7 @@ describe('shared exact model selector',()=>{
     const both=(rows:Entry[])=><><div data-testid="home"><HomeView data={{...data,homeModels:rows}} refresh={async()=>{}} visible picked="" defaultModel={DEFAULT} selectModel={()=>{}}/></div>
       <div data-testid="timeline"><TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={rows} modelDefault={DEFAULT}/></div></>
     const view=render(both(models)),surfaces=['home','timeline'].map(id=>within(view.getByTestId(id)))
+    fireEvent.click(within(view.getByTestId('timeline')).getByRole('button',{name:'Options'}))
     for(const surface of surfaces){
       const provider=surface.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
       await waitFor(()=>expect(provider.disabled).toBe(false))

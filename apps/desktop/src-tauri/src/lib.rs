@@ -35,6 +35,8 @@ mod mac_language;
 mod media_permissions;
 #[cfg(target_os = "macos")]
 mod speech_permission;
+#[cfg(target_os = "macos")]
+mod device_permissions;
 #[cfg(desktop)]
 mod native_captions;
 #[cfg(desktop)]
@@ -51,9 +53,15 @@ mod onboarding_window;
 mod position;
 #[cfg(target_os = "macos")]
 mod quick_ask_apps;
+#[cfg(any(target_os = "macos", test))]
+mod quick_ask_size;
 // Its decisions are tested on every system.
 #[cfg(any(target_os = "macos", test))]
 mod quick_write;
+// Its decisions are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod timeline_dock;
 #[cfg(desktop)]
 mod tray;
 // What it decides is tested on every system.
@@ -274,11 +282,23 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             speech_permission::request_speech_recognition,
             #[cfg(target_os = "macos")]
+            device_permissions::device_permission_status,
+            #[cfg(target_os = "macos")]
+            device_permissions::device_permission_action,
+            #[cfg(target_os = "macos")]
+            device_permissions::request_mail_automation,
+            #[cfg(target_os = "macos")]
+            device_permissions::request_notes_automation,
+            #[cfg(target_os = "macos")]
+            device_permissions::reopen_for_permissions,
+            #[cfg(target_os = "macos")]
             media_permissions::microphone_permission,
             #[cfg(target_os = "macos")]
             media_permissions::request_microphone_permission,
             #[cfg(target_os = "macos")]
             apple_connections::check_apple_mail_read_permission,
+            #[cfg(target_os = "macos")]
+            apple_connections::check_apple_notes_read_permission,
             #[cfg(target_os = "macos")]
             apple_connections::request_apple_connection_permission,
             #[cfg(target_os = "macos")]
@@ -350,6 +370,8 @@ pub fn run() {
             native_timeline::open_timeline_overlay,
             #[cfg(target_os = "macos")]
             native_timeline::open_quick_ask_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::resize_quick_ask,
             #[cfg(target_os = "macos")]
             quick_ask_apps::quick_ask_apps,
             #[cfg(target_os = "macos")]

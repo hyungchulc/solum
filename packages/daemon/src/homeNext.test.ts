@@ -1,6 +1,6 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Conversations, updateSettings } from "@solum/core";
+import { Conversations, HOME_WIDGET_TEXTS, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
 import { HomeDesk, until } from "./homeTurns.testProgram.js";
@@ -26,6 +26,20 @@ async function next(message: string, more: Parameters<HomeDesk["ask"]>[1] = {}):
 }
 
 describe("a message that is sent during an answer", () => {
+  it("waits to preview a local card until its own turn, without asking a model to join it", async () => {
+    await desk.open();
+    desk.play([SLOW]);
+    const { reply } = await slow(), request = "Show usage by model on my dashboard";
+    await next(request);
+    expect((await desk.state()).active?.message).toBe("List my open tasks");
+    desk.go();
+    expect((await reply).data.reply).toBe("You have three.");
+    await idle();
+    expect(await turns()).toEqual([["List my open tasks", "You have three."], [request, HOME_WIDGET_TEXTS.proposed]]);
+    expect(desk.judged()).toEqual([]);
+    expect(desk.asked()).toEqual(["List my open tasks"]);
+  });
+
   it("is there at once and is answered in its order, without another press", async () => {
     await desk.open();
     desk.play([SLOW]);

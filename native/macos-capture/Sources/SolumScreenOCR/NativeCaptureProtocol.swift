@@ -14,6 +14,7 @@ private struct Reply: Encodable {
     let permitted:Bool
     var context:NativeWireContext? = nil
     var sample:NativeWireSample? = nil
+    var frame:NativeWireFrame? = nil
     var unchanged:Bool? = nil
 }
 /// JSON lines over the pipes that this process was started with. Lines of the sound of a call are written from another thread.
@@ -64,7 +65,7 @@ public protocol NativeCaptureProtocolOwner:AnyObject {
     func ask()
     func warm() async throws
     func prepare(policy:NativeWirePolicy) async -> NativeWireContext?
-    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool) async -> NativeCaptureOutcome
+    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome
 }
 
 /// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands or paths. It ends with the pipe.
@@ -95,6 +96,8 @@ public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) asyn
                 guard channel.send(Reply(type:"revalidate",id:request.id,permitted:owner.permitted(),context:context)),
                       let grant=await channel.next(),grant.type=="grant",grant.id==request.id else{return false}
                 return grant.allowed==true
+            },frame:{ frame in
+                channel.send(Reply(type:"frame",id:request.id,permitted:owner.permitted(),frame:frame))
             })
             var reply=Reply(type:"sample",id:request.id,permitted:owner.permitted())
             switch outcome {

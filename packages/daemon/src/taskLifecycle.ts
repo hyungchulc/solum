@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerHere,taskWorkerProvider,workspaceKey,isAccountProgram,ledgerOf,withoutAccount,
-  budgetStatus, getSettings, taskAnswerPayload, settingsIn, assertNotIncognito, isIncognito, isSafeMode, taskPlannerProposal,
-  type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
+  budgetStatus, getSettings, taskAnswerPayload, settingsIn, assertNotIncognito, isIncognito, isSafeMode,
+  type ToolStep,type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,type DispatchTimes,taskPolicyRevision,
 } from "@solum/core";
+import { approvedHomeTaskScope,plannedTask,type HomeTaskAccess } from "./homeTaskPlanner.js";
 import { HttpError,refuse } from "./refuse.js";
 import { TaskAnswers,type TaskAnswerState } from "./taskAnswers.js";
 
@@ -16,6 +17,7 @@ const MAX_PROVIDER_WORKERS = 2;
 const SAME_RUNS="SELECT 1 FROM task_api_starts s JOIN task_admissions a ON a.id=s.run_id WHERE s.state='running' AND a.record_id=?";
 // What waits for the user to look at it. An acknowledged terminal unknown is still uncertain and only leaves this list.
 const UNREVIEWED="(state='running' OR (state='uncertain' AND (reconciled_at IS NULL OR datetime(reconciled_at) IS NULL OR reconciliation_digest IS NULL OR length(reconciliation_digest)<>64 OR reconciliation_digest GLOB '*[^0-9a-f]*')))";
+const RUN_UNRESOLVED="s.run_id IS NOT NULL AND "+UNREVIEWED.replaceAll("state=","s.state=");
 const digestValid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 const whenValid=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value));
 const nonnegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
@@ -143,9 +145,9 @@ export class TaskLifecycle {
   withdrawOwn(recordId:string):void {this.admissions.withdrawOwn(recordId);}
   /** Whether nothing of this task is at work, or may still be. Called in the transaction of what comes next. */
   requireFree(recordId:string):void {
-    const rows=this.db.sqlite.prepare(`SELECT a.own_task,a.state AS admission,a.policy_revision,s.state,s.run_id IS NOT NULL AND ${UNREVIEWED.replaceAll("state=","s.state=")} AS open
+    const rows=this.db.sqlite.prepare(`SELECT a.own_task,a.state AS admission,a.policy_revision,s.state,s.answer_state,${RUN_UNRESOLVED} AS open
       FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=?`).all(recordId,workspaceKey(this.db));
-    if(rows.some(({state,open})=>open===1&&state==="running"))throw refuse(409,"This task is being worked on already.");
+    if(rows.some(({state,open,answer_state})=>open===1&&state==="running"||answer_state==="due"||answer_state==="sending"))throw refuse(409,"This task is being worked on already.");
     if(rows.some(({open})=>open===1))throw refuse(409,"It is not clear how the last try of this task ended. Look at it first.");
     if(rows.some(({own_task,admission,state,policy_revision})=>own_task===0&&admission==="admitted"&&state===null&&policy_revision===this.policy().policyRevision))
       throw refuse(409,"A proposal from the chat waits for this task. Approve or cancel that one first.");
@@ -153,14 +155,16 @@ export class TaskLifecycle {
   /** What waits for a yes, and the last run that the user has started from this task. */
   ownWork(recordId:string):OwnWork {
     const {workspace,policyRevision}=this.policy();
-    const rows=this.db.sqlite.prepare(`SELECT a.id,a.state,a.policy_revision,a.plan,a.begun,s.state AS start_state,s.started_at,s.finished_at,s.reconciled_at,
+    const rows=this.db.sqlite.prepare(`SELECT a.id,a.own_task,a.state,a.policy_revision,a.plan,a.begun,s.state AS start_state,s.answer_state,${RUN_UNRESOLVED} AS open,s.started_at,s.finished_at,s.reconciled_at,
       (SELECT count(*) FROM task_dispatch_workers w WHERE w.run_id=a.id AND w.state='succeeded') AS done
-      FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=? AND a.own_task=1 ORDER BY a.rowid DESC`).all(recordId,workspace);
-    const waits=rows.find(({begun,state,policy_revision,plan})=>begun===0&&state==="admitted"&&policy_revision===policyRevision&&typeof plan==="string"&&!this.barred(JSON.parse(plan) as TaskPlan));
-    const last=rows.find(({start_state})=>start_state!==null);
+      FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=? ORDER BY a.rowid DESC`).all(recordId,workspace);
+    const chat=rows.find(row=>row.own_task===0),own=rows.filter(row=>row.own_task===1);
+    const pending=!!chat&&(chat.state==="admitted"&&chat.start_state===null&&chat.policy_revision===policyRevision||chat.open===1||chat.answer_state==="due"||chat.answer_state==="sending");
+    const waits=own.find(({begun,state,policy_revision,plan})=>begun===0&&state==="admitted"&&policy_revision===policyRevision&&typeof plan==="string"&&!this.barred(JSON.parse(plan) as TaskPlan));
+    const last=own.find(({start_state})=>start_state!==null);
     const state=last&&(last.start_state==="uncertain"||last.start_state==="running"&&!this.active.has(String(last.id))?last.reconciled_at===null?"uncertain":"reviewed":last.start_state==="running"?"running":
       Number(last.done)>0?"done":last.state==="cancelled"?"cancelled":"failed");
-    return {...(waits&&{proposal:{runId:String(waits.id),model:(JSON.parse(String(waits.plan)) as TaskPlan).workers[0]!.destination.model}}),
+    return {...(chat&&{chat:{runId:String(chat.id),pending}}),...(waits&&{proposal:{runId:String(waits.id),model:(JSON.parse(String(waits.plan)) as TaskPlan).workers[0]!.destination.model}}),
       ...(last&&state&&{run:{runId:String(last.id),state,startedAt:String(last.started_at)}})};
   }
   /** Whether one of these still waits to be looked at and could be started. One from before a change of the settings cannot any more. */
@@ -176,21 +180,35 @@ export class TaskLifecycle {
     assertNotIncognito(this.db);
     const bound=structuredClone(scope);
     if(bound.workspace!==workspaceKey(this.db))throw new HttpError(409,"Task planner workspace changed.");
-    const proposal=taskPlannerProposal(raw,bound,current);
+    const proposal=plannedTask(this.db,raw,bound,current);
     if(!current(bound))throw new HttpError(409,"Task planner turn changed.");
     return this.admit(proposal);
   }
-  /** Used only by the managed canonical chat host. Both the inert Task and its actual chat receipt must commit
-   * atomically. The current direct-turn gate runs under the same SQLite write lock as the creation. */
-  commitPlanned<T>(raw:unknown,scope:TaskPlannerScope,current:CurrentPlannerScope,use:(run:TaskAdmission)=>T):T {
-    // An inert Task and its receipt are writes by themselves: none is made while Solum is incognito.
+  /** The chat host first links any project, then reserves only a newly admitted plan. The receipt,
+   * admission and optional start commit together. No CLI may see the request before that commit. */
+  commitPlanned<T>(raw:unknown,scope:TaskPlannerScope,current:CurrentPlannerScope,
+    use:(run:TaskAdmission,authorize:()=>NonNullable<ToolStep["taskProposal"]>["authorization"])=>T,access?:HomeTaskAccess):T {
     assertNotIncognito(this.db);
     this.requireOpen();
-    const bound=structuredClone(scope),proposal=taskPlannerProposal(raw,bound,current);
+    const bound=structuredClone(scope),proposal=plannedTask(this.db,raw,bound,current);
     allowed(proposal.plan);
     const authority=this.authority(proposal.plan);
-    return this.admissions.admitAnd(proposal,authority,()=>bound.workspace===workspaceKey(this.db)&&current(bound)&&
-      authority.policyRevision===this.authority(proposal.plan).policyRevision,use);
+    const valid=()=>bound.workspace===workspaceKey(this.db)&&current(bound)&&authority.policyRevision===this.authority(proposal.plan).policyRevision;
+    let launch:(()=>Promise<unknown>)|undefined;
+    const result=this.admissions.admitAnd(proposal,authority,valid,(run,created)=>use(run,()=>{
+      if(!created||!access||!valid()||!approvedHomeTaskScope(this.db,bound,access))return;
+      const preview=this.inspect(run.id);
+      if(preview.startBlocker||preview.limits.privateMode||preview.start!=="not_started"||!preview.payloads.length||
+        !!run.plan?.answer!==!!preview.answer?.payload)return;
+      const payloadDigests=preview.payloads.map(payload=>payload.digest);
+      if(preview.answer?.payload)payloadDigests.push(preview.answer.payload.digest);
+      const approval={payloadDigests,acceptsSoftBudget:true as const};
+      launch=this.reserve(run.id,approval,new AbortController().signal,()=>approvedHomeTaskScope(this.db,bound,access)&&!isPrivateTask(this.db,run));
+      return {source:"home_full_access",scopeDigest:access.scopeDigest,requestDigest:run.requestDigest,...approval};
+    }));
+    // The durable Task owns cancellation and shutdown after the Home turn finishes.
+    if(launch)void launch().catch(()=>{/* drive records uncertain delivery and never retries */});
+    return result;
   }
   /** A trusted chat boundary may start an admitted plan only when current user approval covers every exact
    * payload and accepts soft limits. No model-provided grant, digest or boolean is accepted here.
@@ -369,6 +387,9 @@ export class TaskLifecycle {
       ...(typeof row?.answer_tokens==="number"&&{tokens:row.answer_tokens,...(run.plan&&row.answer_tokens>run.plan.main.budget.maxTokens&&{overBudget:true as const})}),...(typeof row?.answer_cost_micros==="number"&&{costMicros:row.answer_cost_micros})};
   }
   async start(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
+    return this.reserve(runId,raw,signal,currentGrant)();
+  }
+  private reserve(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
     this.requireOpen();
     assertNotIncognito(this.db);
     const body=object(raw,["payloadDigests","acceptsSoftBudget"]);
@@ -409,6 +430,9 @@ export class TaskLifecycle {
     const approval:TaskModelApproval={acceptsSoftBudget:true,permits:(payload:TaskPayloadIdentity)=>
       !this.closing&&!signal.aborted&&!isIncognito(this.db)&&exact.get(payload.workerId)===hash(payload)&&(!currentGrant||currentGrant(payload)===true)&&authority().policyRevision===before.policyRevision&&
       !this.barred(plan)&&authority().workspace===before.workspace};
+    return ()=>this.drive(runId,signal,approval,authority);
+  }
+  private async drive(runId:string,signal:AbortSignal,approval:TaskModelApproval,authority:()=>TaskAdmissionAuthority) {
     const cancel=()=>this.dispatch.cancel(runId);
     // An abort event cannot throw into Node's event loop; final permission already rejects an aborted signal.
     const onAbort=()=>{try{cancel();}catch{/* keep the durable start unresolved; it cannot be replayed */}};

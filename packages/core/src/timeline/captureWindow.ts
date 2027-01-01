@@ -4,21 +4,21 @@ import type { LinePlace, TimelineFrame, TimelineLine, TimelineLines, TimelineWin
 
 const FORM = "'%Y-%m-%dT%H:%M:%fZ'";
 /** As one form, so that times sort as texts. Nothing for one that is no time. */
-const TIME = `strftime(${FORM}, COALESCE(start_at, created_at))`;
+const TIME = `strftime(${FORM}, at)`;
 /** When something that was said was over. Without an end it is a moment. */
 const END = `COALESCE(strftime(${FORM}, end_at), ${TIME})`;
 /** Transcripts are captures of what was said. They belong below the frames and are none. */
-export const SPOKEN_CAPTURE = "(COALESCE(json_extract(properties, '$.kind') = 'transcript', 0) OR COALESCE(json_extract(properties, '$.sourceId') LIKE 'transcripts:%', 0))";
-const OF_FRAMES = `type = 'capture' AND NOT ${SPOKEN_CAPTURE}`, OF_LINES = `type = 'capture' AND ${SPOKEN_CAPTURE}`;
+export const SPOKEN_CAPTURE = `kind = 'transcript'`;
+const OF_FRAMES = `kind <> 'transcript'`, OF_LINES = `kind = 'transcript'`;
 /** Each kind has its own index, so that a lot of the one never stands in the way of the other. */
 export const TIMELINE_SCHEMA = `
-CREATE INDEX IF NOT EXISTS idx_records_frames ON records(${TIME}, id) WHERE ${OF_FRAMES};
-CREATE INDEX IF NOT EXISTS idx_records_lines ON records(${TIME}, id, ${END}) WHERE ${OF_LINES};
+CREATE INDEX IF NOT EXISTS idx_records_frames ON records(strftime(${FORM}, COALESCE(start_at, created_at)), id) WHERE type = 'capture' AND NOT (COALESCE(json_extract(properties, '$.kind') = 'transcript', 0) OR COALESCE(json_extract(properties, '$.sourceId') LIKE 'transcripts:%', 0));
+CREATE INDEX IF NOT EXISTS idx_records_lines ON records(strftime(${FORM}, COALESCE(start_at, created_at)), id, COALESCE(strftime(${FORM}, end_at), strftime(${FORM}, COALESCE(start_at, created_at)))) WHERE type = 'capture' AND (COALESCE(json_extract(properties, '$.kind') = 'transcript', 0) OR COALESCE(json_extract(properties, '$.sourceId') LIKE 'transcripts:%', 0));
+CREATE INDEX IF NOT EXISTS idx_moments_frames ON moments(${TIME}, id) WHERE ${OF_FRAMES};
+CREATE INDEX IF NOT EXISTS idx_moments_lines ON moments(${TIME}, id, ${END}) WHERE ${OF_LINES};
 `;
-/** SQLite would rather read all captures and sort them, so it is told which index to take. It goes only with exactly these texts. */
-const FRAMES = `records INDEXED BY idx_records_frames WHERE ${OF_FRAMES}`, LINES = `records INDEXED BY idx_records_lines WHERE ${OF_LINES}`;
-/** The rows of the newest frames, and of the newest lines. Each takes how many. */
-export const NEWEST_CAPTURES = [FRAMES, LINES].map((from) => `SELECT * FROM (SELECT rowid FROM ${from} ORDER BY ${TIME} DESC, id DESC LIMIT ?)`).join(" UNION ALL ");
+/** SQLite would rather read all moments and sort them, so it is told which index to take. It goes only with exactly these texts. */
+const FRAMES = `moments INDEXED BY idx_moments_frames WHERE ${OF_FRAMES}`, LINES = `moments INDEXED BY idx_moments_lines WHERE ${OF_LINES}`;
 
 /** With a condition of its own, so many frames are looked at for one part. What is behind them comes with the next part. */
 const LOOKED_AT = 5000;
@@ -38,16 +38,16 @@ export type TimelinePlace = { around?: number } | { before: { at: number; id: st
 
 /**
  * A part of the frames in the order of their time, never all of them. Without a place, the newest. One that `may` refuses is passed
- * over, and those behind it take its place.
+ * over, and those behind it take its place. The frames are moments, kept in their own store (#957), never records of One DB.
  */
 export function captureWindow(db: OneDb, place: TimelinePlace = {}, limit = 200, may?: (id: string) => boolean): TimelineWindow {
   const most = Math.max(2, Math.min(MOST.frames, Math.floor(limit)));
   const read = (where: string, params: string[], newestFirst: boolean, count: number) => {
     const order = newestFirst ? "DESC" : "ASC";
     const query = db.sqlite.prepare(
-      `SELECT id, title, substr(body, 1, ${MOST.frameText + 1}) AS text, ${TIME} AS at, json_extract(properties, '$.appName') AS app, json_extract(properties, '$.bundleId') AS bundle,
-         EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id) AS bookmarked,
-         (SELECT a.id FROM attachments a WHERE a.record_id = records.id AND (a.kind = 'image' OR a.mime_type LIKE 'image/%') ORDER BY a.rowid LIMIT 1) AS picture
+      `SELECT id, title, substr(body, 1, ${MOST.frameText + 1}) AS text, ${TIME} AS at, app_name AS app, bundle_id AS bundle,
+         bookmarked_at IS NOT NULL AS bookmarked,
+         (SELECT a.id FROM attachments a WHERE a.moment_id = moments.id AND (a.kind = 'image' OR a.mime_type LIKE 'image/%') ORDER BY a.rowid LIMIT 1) AS picture
        FROM ${FRAMES} AND ${TIME} IS NOT NULL AND ${where} ORDER BY ${TIME} ${order}, id ${order} LIMIT ?`,
     ), rows: ReturnType<typeof query.all> = [];
     let looked = 0;
@@ -95,7 +95,7 @@ export type LinesPlace = { at: number } | { until: LinePlace } | { from: LinePla
 export function linesAround(db: OneDb, place: LinesPlace): TimelineLines {
   const read = (where: string, params: string[], order: "ASC" | "DESC", limit = MOST.lines) =>
     db.sqlite.prepare(
-      `SELECT id, substr(body, 1, ${MOST.lineText + 1}) AS text, ${TIME} AS at, json_extract(properties, '$.appName') AS app FROM ${LINES} AND ${where} ORDER BY ${TIME} ${order}, id ${order} LIMIT ?`,
+      `SELECT id, substr(body, 1, ${MOST.lineText + 1}) AS text, ${TIME} AS at, app_name AS app FROM ${LINES} AND ${where} ORDER BY ${TIME} ${order}, id ${order} LIMIT ?`,
     ).all(...params, limit).map((row): TimelineLine => ({ id: row.id as string, at: Date.parse(row.at as string), app: text(row.app), text: cut(row.text, MOST.lineText) }));
   const only = ({ at, id }: LinePlace): LinePlace => ({ at, id });
   const answer = (lines: TimelineLine[], [earlier]: LinePlace[], [later]: LinePlace[]) => ({ lines, ...(earlier && { earlier: only(earlier) }), ...(later && { later: only(later) }) });

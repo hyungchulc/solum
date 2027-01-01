@@ -59,7 +59,6 @@ describe('what only a Mac has', () => {
   /** Where such a name may stand, and what keeps it from the screen of another computer. */
   const guarded: Record<string, string> = {
     'desktop/components/QuickWriteWindow.tsx': 'only the packaged Mac app opens this window',
-    'desktop/components/QuickWriteSettings.tsx': 'only in the Mac app, where it says so in Settings',
     'desktop/quickWrite.ts': 'only the Mac app can ask to open the permission pane',
     'desktop/components/AppleConnections.tsx': 'Connections shows it only where Apple apps are', 'desktop/components/AppleContacts.tsx': 'the same', 'desktop/components/AppleLocation.tsx': 'the same', 'desktop/components/AppleMail.tsx': 'the same', 'desktop/components/AppleNotes.tsx': 'the same',
     'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/calendar/macServer.ts': 'refuses with “only the Solum app on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three', 'core/models/appleModel.ts': 'only with the helper of the Mac app, and no such model is listed without it',
@@ -153,7 +152,7 @@ describe('Solum on a computer that is no Mac', () => {
       const all = seen.join('\n')
       if (locale === 'en') expect(ONLY_THERE.exec(all)?.[0], name).toBeUndefined()
       expect(macTexts.map(t).filter(text => all.includes(text)), name + locale).toEqual([])
-      for (const promise of ['Nothing is captured yet', 'What Solum captures from the screen appears here in the order of its time.', 'Record the screen', 'Only the Mac app can record the screen.', 'Permission of macOS', 'Capture interval (sec)', 'Apple device connections',
+      for (const promise of ['No captures yet', 'Set up screen recording', 'Record the screen', 'Only the Mac app can record the screen.', 'Permission of macOS', 'Capture interval (sec)', 'Apple device connections',
         'Skip capture while a password field is active', 'Shrink old capture pictures (days)', 'Pictures and text of the whole screen in use, while recording is on.', 'Transcript and summary after a recording', 'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.', 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.'] as const)
         expect(all.includes(t(promise)), `${name} ${locale}: ${promise}`).toBe(false)
       cleanup(); await settle()
@@ -176,7 +175,7 @@ describe('Solum on a computer that is no Mac', () => {
     screen.getByText('Only the Mac app can record the screen.'); expect(screen.queryByRole('switch', { name: 'Record the screen' })).toBeNull()
     expect(screen.getByText('Screen Recording')).toBeTruthy()
     fireEvent.keyDown(document.body, { key: 'Escape' }); fireEvent.click(button('Timeline'))
-    expect(await screen.findByRole('heading', { name: 'Nothing is captured yet' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'No captures yet' })).toBeTruthy()
   })
 
   it('says in Setup nothing of a capture or of a Mac', async () => {

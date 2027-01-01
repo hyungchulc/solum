@@ -62,7 +62,7 @@ export function MemoryTimeline({memory,days,refresh,openPage}:{memory:MemoryAdap
   return <Disclosure title={t('Timeline of the last {days} days',{days})} onOpen={setOpen}>
     {open && <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3"><p className="muted me-auto" role="status">{found ? t('As of {time}',{time:new Date(found.readAt).toLocaleTimeString(intlLocale(locale))}) : error ? '' : t('Loading…')}</p>
-        <label className="flex items-center gap-2">{t('Written by')}<select className="field" value={author===undefined ? 'all' : 'by '+author} onChange={e=>setAuthor(e.target.value==='all' ? undefined : e.target.value.slice(3))}>
+        <label className="flex min-w-0 max-w-full flex-wrap items-center gap-2"><span className="shrink-0 whitespace-nowrap">{t('Written by')}</span><select className="field !mt-0 !w-auto max-w-full" value={author===undefined ? 'all' : 'by '+author} onChange={e=>setAuthor(e.target.value==='all' ? undefined : e.target.value.slice(3))}>
           <option value="all">{t('Everybody')}</option>{authors.map(name=><option key={name} value={'by '+name}>{authorName(name,t)}</option>)}</select></label>
         <button className="btn" disabled={!found&&!error} onClick={()=>setAsked(asked+1)}><RefreshCw/>{t('Read again')}</button></div>
       {error && <p role="alert">{error}</p>}
