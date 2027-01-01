@@ -3,7 +3,8 @@ import { completeDashboardLayout, createDefaultDashboardLayout, readDashboardLay
 import { useApi } from './workspace'
 
 /** Whether the parts are in the order of the start, with the user's own widgets behind them, and none is hidden. The rest of a layout is not arranged here. */
-export const isFirstArrangement = ({ cards }: DashboardLayout) => {
+export const isFirstArrangement = ({ cards, narrowOrder }: DashboardLayout) => {
+  if (narrowOrder?.some((id, index) => id !== cards[index]?.id)) return false
   const first = createDefaultDashboardLayout().cards
   return JSON.stringify(cards.slice(0, first.length)) === JSON.stringify(first) && cards.slice(first.length).every(card => card.kind === 'widget' && !card.hidden)
 }

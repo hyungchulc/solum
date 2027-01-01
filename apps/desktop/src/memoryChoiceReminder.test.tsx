@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const show = async (data: Bootstrap, chooseMemory = vi.fn()) => {
-  render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={() => {}} openModelSettings={() => {}} chooseMemory={chooseMemory} chat={null}/>)
+  render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={() => {}} openModelSettings={() => {}} chooseMemory={chooseMemory}/>)
   await act(async () => {})
   return chooseMemory
 }
