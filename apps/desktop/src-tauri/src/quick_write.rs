@@ -33,6 +33,8 @@ pub enum Why {
     Itself,
     /// macOS does not let Solum use Accessibility.
     Permission,
+    /// The grant or the focused field could not be verified.
+    Unverified,
     /// A password field, or Secure Event Input of any app.
     Secure,
     /// Another app is in front than before.
@@ -46,6 +48,7 @@ pub enum Why {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
+    Unreadable,
     Text,
     Secure,
     Other,
@@ -55,11 +58,12 @@ enum Field {
 /// What has the focus, by the names of Accessibility.
 fn field(role: &str, subrole: &str) -> Field {
     match (role, subrole) {
-        (_, "AXSecureTextField") => Field::Secure,
+        ("AXSecureTextField", _) | (_, "AXSecureTextField") => Field::Secure,
+        ("", _) => Field::Unreadable,
         ("AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField", _) => Field::Text,
         // These hold something, and that can be a field that the app does not name.
         (
-            "" | "AXApplication" | "AXWindow" | "AXGroup" | "AXSplitGroup" | "AXLayoutArea"
+            "AXApplication" | "AXWindow" | "AXGroup" | "AXSplitGroup" | "AXLayoutArea"
             | "AXUnknown",
             _,
         ) => Field::Unknown,
@@ -67,11 +71,60 @@ fn field(role: &str, subrole: &str) -> Field {
     }
 }
 
+/// `Some` means the requested target is outside the grant, or only some apps in the aggregate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Trust {
+    Unknown,
+    None,
+    Some,
+    #[serde(rename = "all")]
+    Allowed,
+}
+
+impl From<i32> for Trust {
+    fn from(value: i32) -> Self {
+        // SolumAXTrust.h
+        match value {
+            0 => Self::None,
+            1 => Self::Some,
+            2 => Self::Allowed,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum AccessPane {
+    Accessibility,
+    Control,
+    Override,
+}
+
+#[derive(Serialize)]
+pub struct QuickWriteAccess {
+    scope: Trust,
+    pane: AccessPane,
+}
+impl QuickWriteAccess {
+    fn new(scope: i32, pane: i32) -> Self {
+        Self {
+            scope: scope.into(),
+            pane: match pane {
+                2 => AccessPane::Override,
+                1 => AccessPane::Control,
+                _ => AccessPane::Accessibility,
+            },
+        }
+    }
+}
+
 /// Everything that needs a Mac.
 trait Desk {
     fn own(&self) -> i32;
     fn front(&self) -> Option<Front>;
-    fn trusted(&self) -> bool;
+    fn trust(&self, target: &Front) -> Trust;
     fn secure_input(&self) -> bool;
     fn field(&self, pid: i32) -> Field;
     fn keys_held(&self) -> bool;
@@ -80,10 +133,25 @@ trait Desk {
     fn lend(&self, text: &str) -> bool;
     /// Puts it back, however late, unless somebody has copied something since: that is newer. One step, so nobody comes in between.
     fn give_back(&self);
-    fn paste(&self) -> bool;
+    fn paste(&self, pid: i32) -> bool;
     /// Takes the place of all that was there, also of what is aside.
     fn copy(&self, text: &str) -> bool;
     fn wait(&self, ms: u64);
+}
+
+/// Secure Event Input is available even without any grants.
+fn blocked(desk: &impl Desk, target: &Front) -> Option<Why> {
+    if target.pid == desk.own() {
+        return Some(Why::Itself);
+    }
+    if desk.secure_input() {
+        return Some(Why::Secure);
+    }
+    match desk.trust(target) {
+        Trust::None | Trust::Some => Some(Why::Permission),
+        Trust::Unknown => Some(Why::Unverified),
+        Trust::Allowed => None,
+    }
 }
 
 /// Before anything is heard or read.
@@ -91,38 +159,26 @@ fn at_press(desk: &impl Desk, front: Option<&Front>) -> Option<Why> {
     let Some(front) = front else {
         return Some(Why::Moved);
     };
-    if front.pid == desk.own() {
-        Some(Why::Itself)
-    } else if desk.secure_input() {
-        Some(Why::Secure)
-    } else if !desk.trusted() {
-        Some(Why::Permission)
-    } else if desk.field(front.pid) == Field::Secure {
-        Some(Why::Secure)
-    } else {
-        None
+    blocked(desk, front).or_else(|| unsafe_field(desk.field(front.pid)))
+}
+
+fn unsafe_field(field: Field) -> Option<Why> {
+    match field {
+        Field::Secure => Some(Why::Secure),
+        Field::Unreadable => Some(Why::Unverified),
+        _ => None,
     }
 }
-/// Right before anything is read or inserted.
+
 fn refusal(desk: &impl Desk, target: &Front) -> Option<Why> {
-    if target.pid == desk.own() {
-        return Some(Why::Itself);
-    }
-    if !desk.trusted() {
-        return Some(Why::Permission);
+    if let Some(why) = blocked(desk, target) {
+        return Some(why);
     }
     if desk.front().as_ref() != Some(target) {
         return Some(Why::Moved);
     }
-    if desk.secure_input() {
-        return Some(Why::Secure);
-    }
-    match desk.field(target.pid) {
-        Field::Secure => Some(Why::Secure),
-        Field::Other => Some(Why::NoField),
-        // Secure Event Input is off, which a password field in an app that tells nothing switches on.
-        Field::Text | Field::Unknown => None,
-    }
+    let field = desk.field(target.pid);
+    unsafe_field(field).or_else(|| (field == Field::Other).then_some(Why::NoField))
 }
 
 /// `why` says why it is on the pasteboard and not at the cursor. With `Failed` it is in neither.
@@ -147,7 +203,8 @@ fn copied(desk: &impl Desk, text: &str, why: Why) -> Outcome {
 
 fn insert(desk: &impl Desk, target: &Front, text: &str) -> Outcome {
     // From the small window back to where the user was. An app that they have gone to themselves stays in front.
-    if desk.trusted() && desk.front().is_some_and(|front| front.pid == desk.own()) {
+    if blocked(desk, target).is_none() && desk.front().is_some_and(|front| front.pid == desk.own())
+    {
         desk.activate(target.pid);
         for _ in 0..40 {
             if desk.front().as_ref() == Some(target) {
@@ -177,8 +234,8 @@ fn insert(desk: &impl Desk, target: &Front, text: &str) -> Outcome {
     if let Some(why) = refusal(desk, target) {
         return copied(desk, text, why);
     }
-    if !desk.paste() {
-        return copied(desk, text, Why::Failed);
+    if !desk.paste(target.pid) {
+        return copied(desk, text, refusal(desk, target).unwrap_or(Why::Failed));
     }
     desk.wait(TAKES_MS);
     desk.give_back();
@@ -263,6 +320,8 @@ pub enum Stage {
     /// The field to type in, and the text of a model. Both have the keyboard.
     Field,
     Preview,
+    /// Instructions at the edge of the screen beside System Settings.
+    Permission,
 }
 /// In points: the width, the height, and how far from the top of the free part of the screen, as a share of what is left.
 fn size(stage: Stage) -> (f64, f64, f64) {
@@ -270,6 +329,7 @@ fn size(stage: Stage) -> (f64, f64, f64) {
         Stage::Status => (420.0, 184.0, 0.96),
         Stage::Field => (560.0, 236.0, 0.3),
         Stage::Preview => (600.0, 480.0, 0.3),
+        Stage::Permission => (380.0, 336.0, 0.15),
     }
 }
 /// Position and size in pixels, inside the part of the screen that is free.
@@ -282,7 +342,11 @@ fn placed(at: (i32, i32), area: (u32, u32), scale: f64, stage: Stage) -> ((i32, 
     let (width, height, down) = size(stage);
     let width = ((width * scale) as u32).min(area.0);
     let height = ((height * scale) as u32).min(area.1);
-    let left = (area.0 - width) / 2;
+    let left = if stage == Stage::Permission {
+        ((12.0 * scale) as u32).min(area.0 - width)
+    } else {
+        (area.0 - width) / 2
+    };
     let top = (f64::from(area.1 - height) * down) as u32;
     (
         (
@@ -313,7 +377,9 @@ mod mac {
         fn solum_qw_free(text: *mut c_char);
         fn solum_qw_front(bundle: *mut *mut c_char, name: *mut *mut c_char) -> i32;
         fn solum_qw_activate(pid: i32) -> bool;
-        fn solum_qw_trusted(ask: bool) -> bool;
+        fn solum_qw_trust(bundle: *const c_char) -> i32;
+        fn solum_qw_pane() -> i32;
+        fn solum_qw_request_legacy_access();
         fn solum_qw_secure_input() -> bool;
         fn solum_qw_keys_held() -> bool;
         fn solum_qw_open_settings(pane: *const c_char) -> bool;
@@ -329,12 +395,12 @@ mod mac {
             selection: *mut *mut c_char,
             most_draft: c_long,
             draft: *mut *mut c_char,
-        );
+        ) -> bool;
         fn solum_qw_window(pid: i32, most: c_long) -> *mut c_char;
         fn solum_qw_lend(text: *const c_char) -> bool;
         fn solum_qw_give_back();
         fn solum_qw_copy(text: *const c_char) -> bool;
-        fn solum_qw_paste() -> bool;
+        fn solum_qw_paste(pid: i32) -> bool;
     }
     /// Takes over a text of quick_write.m. Empty for none.
     unsafe fn taken(text: *mut c_char) -> String {
@@ -375,6 +441,12 @@ mod mac {
         let (id, name) = unsafe { (taken(bundle), taken(name)) };
         (pid > 0).then_some(Front { pid, id, name })
     }
+    fn trust_of(target: &Front) -> Trust {
+        let Ok(bundle) = CString::new(target.id.as_str()) else {
+            return Trust::Unknown;
+        };
+        unsafe { solum_qw_trust(bundle.as_ptr()) }.into()
+    }
     fn field_of(pid: i32) -> (Field, bool) {
         let (mut role, mut subrole, mut writable) =
             (std::ptr::null_mut(), std::ptr::null_mut(), false);
@@ -391,8 +463,8 @@ mod mac {
         fn front(&self) -> Option<Front> {
             on_main(&self.0, front_now).flatten()
         }
-        fn trusted(&self) -> bool {
-            unsafe { solum_qw_trusted(false) }
+        fn trust(&self, target: &Front) -> Trust {
+            trust_of(target)
         }
         fn secure_input(&self) -> bool {
             unsafe { solum_qw_secure_input() }
@@ -418,8 +490,8 @@ mod mac {
                 .0
                 .run_on_main_thread(|| unsafe { solum_qw_give_back() });
         }
-        fn paste(&self) -> bool {
-            on_main(&self.0, || unsafe { solum_qw_paste() }) == Some(true)
+        fn paste(&self, pid: i32) -> bool {
+            on_main(&self.0, move || unsafe { solum_qw_paste(pid) }) == Some(true)
         }
         fn copy(&self, text: &str) -> bool {
             let Ok(text) = CString::new(text) else {
@@ -561,8 +633,8 @@ mod mac {
         fn front(&self) -> Option<Front> {
             front_now()
         }
-        fn trusted(&self) -> bool {
-            unsafe { solum_qw_trusted(false) }
+        fn trust(&self, target: &Front) -> Trust {
+            trust_of(target)
         }
         fn secure_input(&self) -> bool {
             unsafe { solum_qw_secure_input() }
@@ -578,7 +650,7 @@ mod mac {
             false
         }
         fn give_back(&self) {}
-        fn paste(&self) -> bool {
+        fn paste(&self, _: i32) -> bool {
             false
         }
         fn copy(&self, _: &str) -> bool {
@@ -689,7 +761,7 @@ mod mac {
         Ok(std::mem::take(&mut state().events))
     }
 
-    #[derive(Serialize)]
+    #[derive(Default, Serialize)]
     pub struct Seen {
         selection: String,
         editable: bool,
@@ -705,26 +777,32 @@ mod mac {
         window: WebviewWindow,
         ticket: u64,
         around: bool,
+        check_only: Option<bool>,
     ) -> Result<Seen, String> {
         own_window(&window)?;
         let target = target(ticket)?;
         tauri::async_runtime::spawn_blocking(move || {
             let nothing = |why| Seen {
-                selection: String::new(),
-                editable: false,
-                draft: String::new(),
-                window: String::new(),
                 why: Some(why),
+                ..Seen::default()
             };
-            // To read, it need not be a field.
-            if let Some(why) =
-                refusal(&Mac(app.clone()), &target).filter(|why| *why != Why::NoField)
-            {
+            let mac = Mac(app);
+            if let Some(why) = blocked(&mac, &target) {
                 return nothing(why);
             }
+            if mac.front().as_ref() != Some(&target) {
+                return nothing(Why::Moved);
+            }
             let (kind, writable) = field_of(target.pid);
+            if let Some(why) = unsafe_field(kind) {
+                return nothing(why);
+            }
+            // A delayed microphone start must recheck the field without reading its text.
+            if check_only == Some(true) {
+                return Seen::default();
+            }
             let (mut selection, mut draft) = (std::ptr::null_mut(), std::ptr::null_mut());
-            unsafe {
+            let read = unsafe {
                 solum_qw_selected(
                     target.pid,
                     MOST_SELECTED as c_long,
@@ -734,12 +812,19 @@ mod mac {
                 )
             };
             let (selection, draft) = unsafe { (taken(selection), taken(draft)) };
+            if !read {
+                return nothing(blocked(&mac, &target).unwrap_or(Why::Unverified));
+            }
             let editable = kind == Field::Text && writable;
             let raw = if around {
                 unsafe { taken(solum_qw_window(target.pid, MOST_WINDOW as c_long)) }
             } else {
                 String::new()
             };
+            // An AX request can outlast the grant or the focus that allowed it.
+            if let Some(why) = refusal(&mac, &target).filter(|why| *why != Why::NoField) {
+                return nothing(why);
+            }
             Seen {
                 selection,
                 editable,
@@ -861,12 +946,16 @@ mod mac {
     }
     /// Whether macOS lets Solum use Accessibility. It asks nobody.
     #[tauri::command]
-    pub async fn quick_write_accessibility(window: WebviewWindow) -> Result<bool, String> {
+    pub async fn quick_write_accessibility(
+        window: WebviewWindow,
+    ) -> Result<QuickWriteAccess, String> {
         may_look(&window)
-            .then(|| unsafe { solum_qw_trusted(false) })
+            .then(|| unsafe {
+                QuickWriteAccess::new(solum_qw_trust(std::ptr::null()), solum_qw_pane())
+            })
             .ok_or_else(|| "Quick write unavailable".into())
     }
-    /// Only from a button. For Accessibility it also puts Solum on the list there, because it can only be switched on when it is.
+    /// Only from a button. Starting with macOS 27.3, the user adds Solum in System Settings.
     #[tauri::command]
     pub async fn quick_write_settings(
         app: AppHandle,
@@ -885,7 +974,7 @@ mod mac {
         }
         on_main(&app, move || unsafe {
             if pane == "accessibility" {
-                solum_qw_trusted(true);
+                solum_qw_request_legacy_access();
             }
             solum_qw_open_settings(address.as_ptr())
         })
@@ -909,7 +998,8 @@ mod tests {
     /// A made-up Mac. `later` happens in the middle of a wait or of the work with the pasteboard.
     struct Fake {
         front: RefCell<Front>,
-        trusted: Cell<bool>,
+        trust: Cell<Trust>,
+        only: Cell<Option<i32>>,
         secure: Cell<bool>,
         field: Cell<Field>,
         held: Cell<u32>,
@@ -926,7 +1016,8 @@ mod tests {
         fn new() -> Self {
             Fake {
                 front: RefCell::new(app(7)),
-                trusted: Cell::new(true),
+                trust: Cell::new(Trust::Allowed),
+                only: Cell::new(None),
                 secure: Cell::new(false),
                 field: Cell::new(Field::Text),
                 held: Cell::new(0),
@@ -972,8 +1063,11 @@ mod tests {
         fn front(&self) -> Option<Front> {
             Some(self.front.borrow().clone())
         }
-        fn trusted(&self) -> bool {
-            self.trusted.get()
+        fn trust(&self, target: &Front) -> Trust {
+            if self.only.get().is_some_and(|pid| app(pid).id != target.id) {
+                return Trust::Some;
+            }
+            self.trust.get()
         }
         fn secure_input(&self) -> bool {
             self.secure.get()
@@ -1007,7 +1101,8 @@ mod tests {
                 self.write(items);
             }
         }
-        fn paste(&self) -> bool {
+        fn paste(&self, pid: i32) -> bool {
+            assert_eq!(pid, self.front.borrow().pid);
             let text = self.board.borrow().join("");
             self.typed
                 .borrow_mut()
@@ -1086,12 +1181,15 @@ mod tests {
     }
     #[test]
     fn copies_and_types_nothing_where_it_may_not() {
-        let cases: [(Why, fn(&Fake)); 6] = [
+        let cases: [(Why, fn(&Fake)); 9] = [
             (Why::Moved, |mac| *mac.front.borrow_mut() = app(8)),
             (Why::Secure, |mac| mac.secure.set(true)),
             (Why::Secure, |mac| mac.field.set(Field::Secure)),
             (Why::NoField, |mac| mac.field.set(Field::Other)),
-            (Why::Permission, |mac| mac.trusted.set(false)),
+            (Why::Permission, |mac| mac.trust.set(Trust::None)),
+            (Why::Permission, |mac| mac.only.set(Some(8))),
+            (Why::Unverified, |mac| mac.field.set(Field::Unreadable)),
+            (Why::Unverified, |mac| mac.trust.set(Trust::Unknown)),
             (Why::Keys, |mac| mac.held.set(1000)),
         ];
         for (why, make) in cases {
@@ -1122,6 +1220,48 @@ mod tests {
         assert!(mac.left().0.is_empty());
     }
     #[test]
+    fn reports_the_scope_and_settings_pane_without_assuming_an_unknown_grant() {
+        for (value, scope) in [
+            (-1, "unknown"),
+            (0, "none"),
+            (1, "some"),
+            (2, "all"),
+            (42, "unknown"),
+        ] {
+            for (version, pane) in [(0, "accessibility"), (1, "control"), (2, "override")] {
+                assert_eq!(
+                    serde_json::to_value(QuickWriteAccess::new(value, version)).unwrap(),
+                    serde_json::json!({ "scope": scope, "pane": pane })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_works_in_the_app_that_was_allowed() {
+        let mac = Fake::new();
+        mac.only.set(Some(7));
+        assert_eq!(at_press(&mac, Some(&app(7))), None);
+        assert_eq!(insert(&mac, &app(7), "Allowed"), INSERTED);
+        *mac.front.borrow_mut() = app(8);
+        assert_eq!(at_press(&mac, Some(&app(8))), Some(Why::Permission));
+        assert_eq!(
+            insert(&mac, &app(8), "Denied"),
+            only_copied(Why::Permission)
+        );
+        assert_eq!(
+            mac.left(),
+            (vec![(7, "Allowed".to_owned())], vec!["Denied".to_owned()])
+        );
+        mac.field.set(Field::Unreadable);
+        assert_eq!(at_press(&mac, Some(&app(7))), Some(Why::Unverified));
+        mac.field.set(Field::Secure);
+        assert_eq!(at_press(&mac, Some(&app(7))), Some(Why::Secure));
+        mac.secure.set(true);
+        assert_eq!(at_press(&mac, Some(&app(8))), Some(Why::Secure));
+    }
+
+    #[test]
     fn says_at_the_press_why_it_does_nothing() {
         let mac = Fake::new();
         assert_eq!(at_press(&mac, Some(&app(7))), None);
@@ -1130,7 +1270,7 @@ mod tests {
         mac.field.set(Field::Secure);
         assert_eq!(at_press(&mac, Some(&app(7))), Some(Why::Secure));
         // Known without the permission, so nothing is heard for a password then either.
-        mac.trusted.set(false);
+        mac.trust.set(Trust::None);
         assert_eq!(at_press(&mac, Some(&app(7))), Some(Why::Permission));
         mac.secure.set(true);
         assert_eq!(at_press(&mac, Some(&app(7))), Some(Why::Secure));
@@ -1144,7 +1284,9 @@ mod tests {
         for role in ["AXButton", "AXWebArea", "AXRow", "AXTable", "AXStaticText"] {
             assert_eq!(field(role, ""), Field::Other);
         }
-        for role in ["", "AXWindow", "AXGroup"] {
+        assert_eq!(field("", ""), Field::Unreadable);
+        assert_eq!(field("AXSecureTextField", ""), Field::Secure);
+        for role in ["AXWindow", "AXGroup"] {
             assert_eq!(field(role, ""), Field::Unknown);
         }
     }
@@ -1209,6 +1351,14 @@ mod tests {
         assert_eq!(
             placed((-1920, 48), (1840, 1000), 2.0, Stage::Status),
             ((-1420, 654), (840, 368))
+        );
+        assert_eq!(
+            placed((0, 25), (1440, 800), 1.0, Stage::Permission),
+            ((12, 94), (380, 336))
+        );
+        assert_eq!(
+            placed((0, 0), (320, 200), f64::NAN, Stage::Permission),
+            ((0, 0), (320, 200))
         );
         assert_eq!(
             placed((0, 0), (320, 200), f64::NAN, Stage::Preview),
