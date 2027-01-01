@@ -7051,4 +7051,7 @@ export const ptBR: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} agora tem {columns} colunas de largura.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Todas as partes estão ocultas. Escolha “Adicionar cartão” para mostrar uma de novo.",
   "Every card is on the screen.": "Todos os cartões estão na tela.",
+  "You have not chosen a memory yet.": "Voc\u00ea ainda n\u00e3o escolheu uma mem\u00f3ria.",
+  "{name} is in use now.": "{name} est\u00e1 em uso agora.",
+  "Do not show this again": "N\u00e3o mostrar novamente",
 }

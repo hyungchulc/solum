@@ -97,7 +97,13 @@ const logoFiles = () => {
   const root = resolve(process.cwd(), 'src/assets/program-logos')
   return Object.fromEntries((readdirSync(root, { recursive: true }) as string[]).filter(name => name.endsWith('.svg')).map(name => [name.split(/[\\/]/).pop()!, resolve(root, name)]))
 }
-const finish = async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })); fireEvent.click(screen.getByRole('button', { name: 'Finish setup' })) }
+const finish = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  const done = screen.getByRole('button', { name: 'Finish setup' }) as HTMLButtonElement
+  // It settles for a moment after the last page appears, so that a second press on Next cannot finish Setup (#935).
+  await waitFor(() => expect(done.disabled).toBe(false))
+  fireEvent.click(done)
+}
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
@@ -286,6 +292,8 @@ describe('Mac setup permission step', () => {
     const change = vi.spyOn(api, 'changeCapture').mockRejectedValue(Error('unexpected recording'))
     const { complete, updateSettings } = open({})
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', false))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
     expect(screen.getByRole('heading', { name: 'What Solum may use on this Mac' })).toBeTruthy()
     expect(updateSettings).not.toHaveBeenCalled()
@@ -294,6 +302,7 @@ describe('Mac setup permission step', () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Allow' })) })
       expect(ask).toHaveBeenCalledOnce()
     }
+    await waitFor(() => expect(screen.getByRole('button', { name: exit })).toHaveProperty('disabled', false))
     fireEvent.click(screen.getByRole('button', { name: exit }))
     await waitFor(() => expect(complete).toHaveBeenCalledOnce())
     expect(updateSettings).toHaveBeenCalledOnce()

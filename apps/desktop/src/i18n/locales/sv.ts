@@ -7081,4 +7081,7 @@ export const sv: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} är nu {columns} kolumner brett.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Alla delar är dolda. Välj ”Lägg till kort” för att visa en igen.",
   "Every card is on the screen.": "Alla kort finns på skärmen.",
+  "You have not chosen a memory yet.": "Du har inte valt ett minne \u00e4n.",
+  "{name} is in use now.": "{name} anv\u00e4nds nu.",
+  "Do not show this again": "Visa inte igen",
 }

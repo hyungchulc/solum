@@ -1,11 +1,11 @@
-import { useState } from 'react'
-import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
+import { Fragment, useId, useState } from 'react'
+import { ChevronDown, Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { lastFailure, lateText, summaryText } from '../runText'
 import { jobName, jobDescription } from '../i18n/jobLabels'
-import { describeSchedule, timeLeft } from '../schedule'
+import { describeSchedule, readSchedule, scheduleTime, timeLeft } from '../schedule'
 import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { BenchmarkHistory } from './BenchmarkHistory'
@@ -28,6 +28,16 @@ const highlights = [
 ] as const satisfies readonly {type:string;title:MessageKey;Icon:unknown;metrics:readonly (readonly [string,MessageKey])[]}[]
 const owners = {solum_daemon:'Solum daemon', external_mcp:'External MCP', disabled:'Unassigned'} satisfies Record<SchedulerJob['owner'],MessageKey>
 
+function ScheduleLabel({ schedule }: { schedule: string }) {
+  const { t, locale } = useI18n()
+  const { every, time } = readSchedule(schedule)
+  if (every !== 'day' && every !== 'workdays') return <span title={schedule}>{describeSchedule(schedule, locale, t)}</span>
+  return <span title={schedule}>
+    <span>{t(every === 'day' ? 'Every day' : 'Monday to Friday')}</span>{' '}
+    <time className="block whitespace-nowrap tabular-nums font-medium" dateTime={time}>{scheduleTime(time, locale)}</time>
+  </span>
+}
+
 /** A job of the user has one step, which says all of itself. */
 const catalogOf = (type?:SchedulerJob['type']) => type==='own'?[]:undefined
 
@@ -42,6 +52,9 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
   const {jobs,runs,nextRuns,overlaps} = data
   const {t,locale} = useI18n()
   const {busy,error,run,clear} = useAction(refresh)
+  const editorId = useId()
+  const [showReports, setShowReports] = useState(false)
+  const [expandedJob, setExpandedJob] = useState<string>()
   const [editing,setEditing] = useState<SchedulerJob>()
   const [shownRun,setShownRun] = useState<SchedulerRunRecord>()
   const [chat,setChat] = useState<{id:string;turn:number}>()
@@ -73,10 +86,48 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
       </div>
       <OwnJobs jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={data.settings.models.defaultProvider} refresh={refresh}/>
-      {jobs.filter(job=>job.type==='nightly_maintenance').map(job=><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} memory={data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)} workspaceDir={data.workspaceDir} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/>)}
-      <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id} questionModel={data.settings.scheduler.questionModel} pickQuestionModel={questionModel=>run('questions',()=>api.updateSettings({scheduler:{questionModel}}))} openChat={(id,turn)=>setChat({id,turn})}/>
-      <BenchmarkHistory runs={runs}/>
-      <Disclosure title={t('Evaluation & maintenance details')}>
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{builtIn.length}</span></h2>
+          {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause the schedule')}</button>}</div>
+        {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
+          <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
+        </p>)}
+        <div className="table-wrap scheduler-jobs-table" role="region" aria-label={t('All jobs')} tabIndex={0}><table>
+          <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
+          <tbody>{builtIn.map(job=>{
+            const nightly = job.type === 'nightly_maintenance'
+            const expanded = nightly && expandedJob === job.id
+            return <Fragment key={job.id}>
+              <tr className="scheduler-job">
+                <td><span className="flex items-center gap-2"><StatusDot label={t(job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off')} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{nameOf(job)}</strong></span><p className="muted">{jobDescription(job.id,job.type,job.description,t)}</p>
+                  {job.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {lastFailure(job,locale)}</p>}
+                  {nightly && <button className="scheduler-steps" aria-expanded={expanded} aria-controls={expanded ? editorId : undefined}
+                    aria-label={t('Steps of {job}', { job: nameOf(job) })} onClick={()=>setExpandedJob(expanded ? undefined : job.id)}>
+                    <ChevronDown aria-hidden="true"/>{t('Steps')}
+                  </button>}
+                </td>
+                <td className="scheduler-owner" data-label={t('Single owner')}>
+                  {job.owner === 'solum_daemon' ? <span title={t('Solum daemon')}><strong className="font-medium" translate="no">Solum</strong>{' '}<span className="block muted">{t('Local daemon')}</span></span> : t(owners[job.owner])}
+                </td>
+                <td data-label={t('Schedule')}><span className="flex items-center gap-1"><ScheduleLabel schedule={job.schedule}/>
+                  {job.owner==='solum_daemon' && <button className="icon" aria-label={t('Change the schedule of {job}',{job:nameOf(job)})} disabled={!!busy} onClick={()=>{clear();setEditing(job)}}><Pencil/></button>}</span></td>
+                <td data-label={t('Next run')}>{nextRuns[job.id] ? <>{stamp(nextRuns[job.id],locale)}<p className="muted">{timeLeft(Date.parse(nextRuns[job.id])-now,locale,t)}</p></> : '—'}</td>
+                <td data-label={t('Enabled')}><Toggle label={t('Enable {job}',{job:nameOf(job)})} checked={job.enabled} disabled={!!busy||job.owner==='disabled'}
+                  onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>
+                <td>{runButton(job)}</td>
+              </tr>
+              {expanded && <tr className="scheduler-editor" id={editorId}>
+                <td colSpan={6}><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} memory={data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)} workspaceDir={data.workspaceDir} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/></td>
+              </tr>}
+            </Fragment>
+          })}</tbody>
+        </table>{!builtIn.length && <EmptyState icon={<Moon/>} title={t('A little more time for you')} description={t('Your scheduled routines will appear here.')}/>}</div>
+      </section>
+      <Disclosure title={t('Evaluation & maintenance details')} onOpen={open => { if (open) setShowReports(true) }}>
+        {showReports && <>
+          <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id} questionModel={data.settings.scheduler.questionModel} pickQuestionModel={questionModel=>run('questions',()=>api.updateSettings({scheduler:{questionModel}}))} openChat={(id,turn)=>setChat({id,turn})}/>
+          <BenchmarkHistory runs={runs}/>
+        </>}
       <div className="grid gap-4 lg:grid-cols-3">
         {highlights.map(({type,title,Icon,metrics})=>{
           const job = jobs.find(j=>j.type===type)
@@ -103,27 +154,6 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
         })}
       </div>
       </Disclosure>
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{builtIn.length}</span></h2>
-          {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause the schedule')}</button>}</div>
-        {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
-          <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
-        </p>)}
-        <div className="table-wrap scheduler-jobs-table" role="region" aria-label={t('All jobs')} tabIndex={0}><table>
-          <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
-          <tbody>{builtIn.map(job=><tr key={job.id}>
-            <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={t(job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off')} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{nameOf(job)}</strong></span><p className="muted">{jobDescription(job.id,job.type,job.description,t)}</p>
-              {job.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {lastFailure(job,locale)}</p>}</td>
-            <td><span className="chip">{t(owners[job.owner])}</span></td>
-            <td><span className="flex items-center gap-1"><span title={job.schedule}>{describeSchedule(job.schedule,locale,t)}</span>
-              {job.owner==='solum_daemon' && <button className="icon" aria-label={t('Change the schedule of {job}',{job:nameOf(job)})} disabled={!!busy} onClick={()=>{clear();setEditing(job)}}><Pencil/></button>}</span></td>
-            <td className="whitespace-nowrap">{nextRuns[job.id] ? <>{stamp(nextRuns[job.id],locale)}<p className="muted">{timeLeft(Date.parse(nextRuns[job.id])-now,locale,t)}</p></> : '—'}</td>
-            <td><Toggle label={t('Enable {job}',{job:nameOf(job)})} checked={job.enabled} disabled={!!busy||job.owner==='disabled'}
-              onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>
-            <td>{runButton(job)}</td>
-          </tr>)}</tbody>
-        </table>{!builtIn.length && <EmptyState icon={<Moon/>} title={t('A little more time for you')} description={t('Your scheduled routines will appear here.')}/>}</div>
-      </section>
       <Disclosure title={t('Recent run logs')}>
         <div className="table-wrap">{runs.length ? <table>
           <thead><tr><th>{t('Finished')}</th><th>{t('Job')}</th><th>{t('Status')}</th><th>{t('Summary')}</th></tr></thead>
