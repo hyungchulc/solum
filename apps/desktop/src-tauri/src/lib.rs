@@ -310,6 +310,8 @@ pub fn run() {
             native_shortcuts::set_quick_capture_shortcut,
             #[cfg(desktop)]
             native_shortcuts::set_timeline_shortcut,
+            #[cfg(desktop)]
+            native_shortcuts::set_freeze_shortcut,
             #[cfg(target_os = "macos")]
             native_shortcuts::set_quick_ask_shortcut,
             #[cfg(target_os = "macos")]
@@ -352,6 +354,8 @@ pub fn run() {
             native_timeline::open_timeline_overlay,
             #[cfg(target_os = "macos")]
             native_timeline::open_quick_ask_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::open_freeze_overlay,
             #[cfg(target_os = "macos")]
             native_timeline::resize_quick_ask,
             #[cfg(target_os = "macos")]

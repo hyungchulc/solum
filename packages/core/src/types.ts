@@ -729,6 +729,8 @@ export interface SolumSettings {
     meetingShortcut: string;
     captionsShortcut: string;
     answerShortcut: string;
+    /** The key that freezes the screen for a mark and a question (#954). While Solum is in front, and in every app once this device turned it on. */
+    freezeShortcut: string;
     /** How long nobody speaks before the captions look for an answer by themselves, while the user has that on. */
     answerPauseMs: number;
     language: LanguagePreference;

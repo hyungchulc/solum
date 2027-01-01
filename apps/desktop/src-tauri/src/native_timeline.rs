@@ -87,10 +87,10 @@ impl Presentation {
         self.closing(g, ticket) && self.notified.swap(ticket, Ordering::AcqRel) != ticket
     }
     fn mode(&self) -> Mode {
-        if self.mode.load(Ordering::Acquire) == Mode::QuickAsk as u64 {
-            Mode::QuickAsk
-        } else {
-            Mode::Timeline
+        match self.mode.load(Ordering::Acquire) {
+            value if value == Mode::QuickAsk as u64 => Mode::QuickAsk,
+            value if value == Mode::Freeze as u64 => Mode::Freeze,
+            _ => Mode::Timeline,
         }
     }
     fn toggle(&self, mode: Mode, pressed: Instant, shown: Option<Instant>) -> Toggle {
@@ -114,6 +114,7 @@ impl Presentation {
         match self.switch_to.swap(0, Ordering::AcqRel) {
             1 => Some(Mode::Timeline),
             2 => Some(Mode::QuickAsk),
+            3 => Some(Mode::Freeze),
             _ => None,
         }
     }
@@ -135,6 +136,8 @@ impl Presentation {
 enum Mode {
     Timeline = 1,
     QuickAsk = 2,
+    /// The same overlay, straight into the frozen screen of #954.
+    Freeze = 3,
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Toggle {
@@ -424,8 +427,9 @@ fn notice(app: &tauri::AppHandle, mode: Mode, timeout: bool) {
         let _ = main.show();
         let _ = main.set_focus();
         let _ = main.eval(format!(
-            "window.dispatchEvent(new CustomEvent('solum:timeline-failed',{{detail:{{quickAsk:{},timeout:{timeout}}}}}))",
-            mode == Mode::QuickAsk
+            "window.dispatchEvent(new CustomEvent('solum:timeline-failed',{{detail:{{quickAsk:{},freeze:{},timeout:{timeout}}}}}))",
+            mode == Mode::QuickAsk,
+            mode == Mode::Freeze
         ));
     }
 }
@@ -496,8 +500,9 @@ fn open(app: &tauri::AppHandle, mode: Mode, started: Instant) -> Result<(), Stri
     };
     let opening = PRESENTATION.begin_mode(mode);
     let query = format!(
-        "timeline=window&quickAsk={}&top={}&right={}&bottom={}&left={}&global={}&generation={}",
+        "timeline=window&quickAsk={}&freeze={}&top={}&right={}&bottom={}&left={}&global={}&generation={}",
         u8::from(mode == Mode::QuickAsk),
+        u8::from(mode == Mode::Freeze),
         insets[0],
         insets[1],
         insets[2],
@@ -774,6 +779,10 @@ pub fn toggle(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
 pub fn toggle_quick_ask(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
     toggle_mode(app, Mode::QuickAsk, pressed)
 }
+/// The frozen screen of #954: a press opens the overlay into it, and a second press closes it like the Timeline.
+pub fn toggle_freeze(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
+    toggle_mode(app, Mode::Freeze, pressed)
+}
 fn toggle_mode(app: &tauri::AppHandle, mode: Mode, pressed: Instant) -> Result<(), String> {
     match PRESENTATION.toggle(mode, pressed, SHOWN.with(Cell::get)) {
         Toggle::Close => return request_close(app, true, "shortcut"),
@@ -899,6 +908,23 @@ pub async fn open_quick_ask_overlay(
     })
     .map_err(|_| "Quick Ask unavailable")?;
     rx.recv().map_err(|_| "Quick Ask unavailable")?
+}
+/// Opens the frozen screen of #954 from the main window, as the shortcut does from any app.
+#[tauri::command]
+pub async fn open_freeze_overlay(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
+        return Err("Freeze unavailable".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(show_mode(&handle, Mode::Freeze));
+    })
+    .map_err(|_| "Freeze unavailable")?;
+    rx.recv().map_err(|_| "Freeze unavailable")?
 }
 
 fn compact_geometry(
@@ -1125,5 +1151,29 @@ mod tests {
             ),
             [24, 40, 16, 0]
         );
+    }
+    #[test]
+    fn freeze_is_a_third_mode_that_switches_from_the_timeline_like_quick_ask() {
+        let state = Presentation::new();
+        let shown = Instant::now();
+        let old = state.begin_mode(Mode::Timeline);
+        assert!(state.show(old));
+        let later = shown + Duration::from_millis(50);
+        // A press of the freeze shortcut opens it, not closes the Timeline.
+        assert_eq!(state.toggle(Mode::Freeze, later, Some(shown)), Toggle::Open);
+        state.switch(Mode::Freeze);
+        let ticket = state.start_close(old).unwrap();
+        assert!(state.closing(old, ticket));
+        assert_eq!(state.mode(), Mode::Timeline);
+        assert_eq!(state.take_switch(), Some(Mode::Freeze));
+        let freeze = state.begin_mode(Mode::Freeze);
+        assert!(state.show(freeze));
+        assert_eq!(state.mode(), Mode::Freeze);
+        // A second press closes the frozen screen; a press of the Timeline switches back.
+        assert_eq!(state.toggle(Mode::Freeze, later, Some(later - Duration::from_millis(10))), Toggle::Close);
+        assert_eq!(state.toggle(Mode::Timeline, later, Some(later - Duration::from_millis(10))), Toggle::Open);
+        state.invalidate();
+        assert!(!state.owns(freeze));
+        assert!(state.take_switch().is_none());
     }
 }

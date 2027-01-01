@@ -2,6 +2,14 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "This is the shortcut of freezing the screen. Choose another one.": "这是冻结屏幕的快捷键。请选择其他快捷键。",
+  "Freeze shortcut": "冻结屏幕快捷键",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "冻结屏幕以便在上面绘制并询问所选部分，可在任何应用中使用。",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "当 Solum 在前台时，冻结屏幕以便在上面绘制并询问所选部分。",
+  "Global freeze on this device": "在此设备上全局冻结屏幕",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "默认关闭。这可能会覆盖其他应用的快捷键，并允许从任何应用冻结屏幕。",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum 处于无痕模式，因此不会收听。请退出无痕模式后重试。",
+  "The frozen screen could not be opened.": "无法打开冻结的屏幕。",
   "Model settings": "模型设置",
   "Install and manage AI programs on this computer.": "在此电脑上安装和管理 AI 程序。",
   "Publisher unverified": "发布者未验证",

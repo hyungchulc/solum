@@ -7499,5 +7499,13 @@ export const en = {
   "Ask about this part": "Ask about this part",
   "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.": "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.",
   "Undo the last mark on the frozen screen": "Undo the last mark on the frozen screen",
+  "Freeze shortcut": "Freeze shortcut",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "Freezes the screen to draw on it and ask about a part of it, from any app.",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.",
+  "Global freeze on this device": "Global freeze on this device",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "Off by default. This can override shortcuts in other apps and freeze the screen from any app.",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum is incognito, so it does not listen. Leave incognito and try again.",
+  "The frozen screen could not be opened.": "The frozen screen could not be opened.",
+  "This is the shortcut of freezing the screen. Choose another one.": "This is the shortcut of freezing the screen. Choose another one.",
 } as const
 export type MessageKey = keyof typeof en

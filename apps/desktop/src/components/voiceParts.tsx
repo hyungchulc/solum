@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ConversationTurn } from '../../../../packages/core/src/db/conversations'
 import { SPOKEN } from '../../../../packages/core/src/captions/captions'
+import type { SolumSettings } from '../../../../packages/core/src/types'
 import type { Api, Bootstrap } from '../api'
 import { packagedDaemonUnavailable, watchManagedDaemon } from '../daemonConnection'
 import { useI18n } from '../i18n'
@@ -18,10 +19,25 @@ import { errorMessage } from './ui'
 /** How often solumd is asked whether it is still there while Solum listens. */
 const ALIVE_MS = 3000
 
-export const spokenLanguage = ({ general, appearance }: Bootstrap['settings'], locale: keyof typeof SPOKEN) => general.voiceLanguage || appearance.captionSpoken || SPOKEN[locale]
-export const macOf = (data: Bootstrap, api: Api): Mac | undefined => data.speaksHere ? { api, incognito: !!data.incognito?.session } : undefined
+/** The settings that a microphone button reads, and nothing else of the workspace. */
+export type VoiceSettings = {
+  general: Pick<SolumSettings['general'], 'voiceLanguage' | 'voiceElsewhere' | 'voiceSendOnRelease'>
+  appearance: Pick<SolumSettings['appearance'], 'captionSpoken'>
+  privacy: Pick<SolumSettings['privacy'], 'privateMode'>
+}
+/** What a microphone button needs of the window: a full bootstrap on Home, and only these on the frozen screen (issue 954). */
+export interface VoiceHost {
+  workspaceKey: string
+  /** This Mac writes down speech by itself with the helper of the app. */
+  speaksHere?: boolean
+  incognito?: { session?: unknown } | null
+  settings: VoiceSettings
+}
+
+export const spokenLanguage = ({ general, appearance }: VoiceSettings, locale: keyof typeof SPOKEN) => general.voiceLanguage || appearance.captionSpoken || SPOKEN[locale]
+export const macOf = (host: VoiceHost, api: Api): Mac | undefined => host.speaksHere ? { api, incognito: !!host.incognito?.session } : undefined
 /** Private mode cannot take a name out of a sound. */
-export const elsewhereOf = ({ settings: { privacy, general } }: Bootstrap, onDevice: boolean): Elsewhere => onDevice || privacy.privateMode ? 'never' : general.voiceElsewhere ? 'allowed' : 'ask'
+export const elsewhereOf = ({ settings: { privacy, general } }: VoiceHost, onDevice: boolean): Elsewhere => onDevice || privacy.privateMode ? 'never' : general.voiceElsewhere ? 'allowed' : 'ask'
 
 /** How far the chat of Home is. */
 export interface ChatNow {
@@ -69,7 +85,7 @@ export function SpeechHelp({ note, tell }: { note?: TalkNote | VoiceNote; tell: 
 }
 
 /** What helps when nobody could listen: the yes of the user, or the one of macOS. */
-export function VoiceHelp({ note, asks, refresh, forget, tell }: { note?: TalkNote | VoiceNote; asks?: boolean; refresh: () => Promise<void>; forget: () => void; tell: (note: VoiceNote) => void }) {
+export function VoiceHelp({ note, asks, refresh, forget, tell, canAllow = true }: { note?: TalkNote | VoiceNote; asks?: boolean; refresh: () => Promise<void>; forget: () => void; tell: (note: VoiceNote) => void; /** A small window cannot change the settings, so it shows no button that would. */ canAllow?: boolean }) {
   const { t } = useI18n(), api = useApi()
   const [failure, setFailure] = useState('')
   useEffect(() => setFailure(''), [note])
@@ -78,7 +94,7 @@ export function VoiceHelp({ note, asks, refresh, forget, tell }: { note?: TalkNo
     try { await api.updateSettings({ general: { voiceElsewhere: true } }); await refresh(); forget() } catch (problem) { setFailure(errorMessage(problem)) }
   }
   return <>
-    {asks && <> <button type="button" className="btn" onClick={() => void allow()}>{t('Allow it for voice input')}</button></>}
+    {asks && canAllow && <> <button type="button" className="btn" onClick={() => void allow()}>{t('Allow it for voice input')}</button></>}
     <SpeechHelp note={note} tell={tell}/>
     {failure && <p role="alert">{failure}</p>}
   </>

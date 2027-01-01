@@ -147,6 +147,17 @@ describe("settings", () => {
     expect(updateSettings(db, { general: { voiceAnswerVoice: "" } }).general.voiceAnswerVoice).toBe("");
   });
 
+  it("gives the frozen screen its own shortcut, changeable and never one that is already taken (#954)", () => {
+    expect(defaults.general.freezeShortcut).toBe("CommandOrControl+Shift+F");
+    expect(isAgentWritable("general.freezeShortcut")).toBe(false);
+    for (const wrong of ["Shift+F", "F", "Ctrl+Nope"]) expect(() => updateSettings(db, { general: { freezeShortcut: wrong } })).toThrow("must be a shortcut with Command, Control or Alt");
+    expect(() => updateSettings(db, { general: { freezeShortcut: "CommandOrControl+C" } })).toThrow("already use this shortcut");
+    expect(() => updateSettings(db, { general: { freezeShortcut: defaults.general.quickCaptureShortcut } })).toThrow("shortcut of Quick note");
+    expect(() => updateSettings(db, { general: { globalShortcut: defaults.general.freezeShortcut } })).toThrow("shortcut of freezing the screen");
+    expect(updateSettings(db, { general: { freezeShortcut: "Control+Alt+F" } }).general.freezeShortcut).toBe("Control+Alt+F");
+    expect(getSettings(db).general.freezeShortcut).toBe("Control+Alt+F");
+  });
+
   it("keeps Quick write off and every text of a model in sight until the user says otherwise, with keys of its own", () => {
     expect(defaults.general).toMatchObject({ quickWrite: false, quickWriteCleanUp: false, quickWritePreview: "always" });
     expect(settingPaths(defaults).filter((path) => path.startsWith("general.quickWrite")).filter(isAgentWritable)).toEqual([]);

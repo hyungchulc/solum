@@ -42,7 +42,7 @@ function RetainedTimeline() {
   return opening === undefined ? null : <><ManagedRoot key={opening}/><ContextMenuLayer/></>
 }
 
-type OverlayFailure = {quickAsk: boolean; timeout: boolean}
+type OverlayFailure = {quickAsk: boolean; freeze?: boolean; timeout: boolean}
 function OverlayNotice() {
   const {t} = useI18n()
   const [failure, setFailure] = useState<OverlayFailure>()
@@ -61,11 +61,11 @@ function OverlayNotice() {
   if (!failure) return null
   const retry = () => {
     setFailure(undefined)
-    void (failure.quickAsk ? nativeQuickAsk.open() : nativeTimelineWindow.open()).catch(() => setFailure({...failure, timeout: false}))
+    void (failure.quickAsk ? nativeQuickAsk.open() : failure.freeze ? nativeTimelineWindow.openFreeze() : nativeTimelineWindow.open()).catch(() => setFailure({...failure, timeout: false}))
   }
-  const name = t(failure.quickAsk ? 'Quick Ask' : 'Timeline')
+  const name = t(failure.quickAsk ? 'Quick Ask' : failure.freeze ? 'Freeze screen' : 'Timeline')
   return <dialog ref={dialog} className="card" aria-label={name} onCancel={() => setFailure(undefined)}>
-    <p role="alert">{failure.timeout ? t('{name} did not answer within {seconds} seconds.', {name, seconds: 3}) : t(failure.quickAsk ? 'Quick Ask could not be opened.' : 'The timeline could not be loaded.')}</p>
+    <p role="alert">{failure.timeout ? t('{name} did not answer within {seconds} seconds.', {name, seconds: 3}) : t(failure.quickAsk ? 'Quick Ask could not be opened.' : failure.freeze ? 'The frozen screen could not be opened.' : 'The timeline could not be loaded.')}</p>
     <button className="btn primary" onClick={retry}>{t('Retry')}</button>
     <button className="btn" onClick={() => setFailure(undefined)}>{t('Close')}</button>
   </dialog>

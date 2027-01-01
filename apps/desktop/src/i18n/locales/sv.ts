@@ -2,6 +2,14 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "This is the shortcut of freezing the screen. Choose another one.": "Det här är kortkommandot för att frysa skärmen. Välj ett annat.",
+  "Freeze shortcut": "Kortkommando för att frysa skärmen",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "Fryser skärmen så att du kan rita på den och fråga om en del av den, från vilken app som helst.",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "Fryser skärmen så att du kan rita på den och fråga om en del av den, medan Solum är i förgrunden.",
+  "Global freeze on this device": "Frys skärmen globalt på den här enheten",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "Av som standard. Det här kan ta över kortkommandon i andra appar och frysa skärmen från vilken app som helst.",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum är i inkognitoläge och lyssnar därför inte. Lämna inkognitoläget och försök igen.",
+  "The frozen screen could not be opened.": "Den frysta skärmen kunde inte öppnas.",
   "Model settings": "Modellinställningar",
   "Install and manage AI programs on this computer.": "Installera och hantera AI-program på den här datorn.",
   "Publisher unverified": "Utgivaren är inte verifierad",

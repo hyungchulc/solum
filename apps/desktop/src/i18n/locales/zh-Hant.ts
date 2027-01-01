@@ -2,6 +2,14 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
+  "This is the shortcut of freezing the screen. Choose another one.": "這是凍結畫面的快速鍵。請選擇其他快速鍵。",
+  "Freeze shortcut": "凍結畫面快速鍵",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "凍結畫面以便在上面繪製並詢問所選部分，可在任何應用程式中使用。",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "當 Solum 在前台時，凍結畫面以便在上面繪製並詢問所選部分。",
+  "Global freeze on this device": "在此裝置上全域凍結畫面",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "預設關閉。這可能會覆寫其他應用程式的快速鍵，並允許從任何應用程式凍結畫面。",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum 處於無痕模式，因此不會聆聽。請離開無痕模式後再試一次。",
+  "The frozen screen could not be opened.": "無法開啟凍結的畫面。",
   "Model settings": "模型設定",
   "Install and manage AI programs on this computer.": "在這部電腦上安裝及管理 AI 程式。",
   "Publisher unverified": "發行者未驗證",

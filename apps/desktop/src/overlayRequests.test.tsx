@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { showWorkspace } from './api'
+import { apiOf, showWorkspace } from './api'
 import { resetManagedDaemon } from './daemonConnection'
 import { timelineGeneration } from './timelinePresentation'
 import { DesktopRoot } from './DesktopRoot'
@@ -34,7 +34,10 @@ const models=[{id:'claude',name:'Claude',kind:'cli',available:true,note:'',effor
 const tools=[{id:'mail',name:'Mail',enabled:true,check:{ok:true},tools:[{name:'find',mode:'ask',readOnly:true}]}]
 function answer({path,method,body}:Request):unknown {
   const sent=body as Record<string,any>
-  if(path==='/api/timeline/context')return {workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance}
+  if(path==='/api/timeline/context')return {workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'',elsewhere:false,privateMode:false,speaksHere:false,incognito:false}}
+  if(path==='/api/capture/freeze')return {freeze:{state:'frozen',id:TURN,at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}}
+  if(path==='/api/speech/language')return {}
+  if(path==='/api/speech')return {lines:[],gaps:0}
   if(path.split('?')[0]==='/api/home/conversation')return home
   if(path==='/api/search/words')return {hits:[]}
   if(path==='/api/home/models')return {workspaceKey:'fixture',defaultModel:'claude',models}
@@ -244,5 +247,31 @@ it.each([true, false])('offers retry for an overlay timeout in the main window (
   expect(notice.textContent).toContain('3 seconds')
   fireEvent.click(screen.getByRole('button', {name:'Retry'}))
   await waitFor(() => expect(invoke.mock.calls.some(([name]) => name === (quickAsk ? 'open_quick_ask_overlay' : 'open_timeline_overlay'))).toBe(true))
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('opens the frozen screen of the shortcut in this window and lets it ask the speech helper only in the shapes it was given (#954)', async () => {
+  window.history.replaceState({}, '', '/?timeline=window&quickAsk=0&freeze=1&generation=1')
+  render(<DesktopRoot/>)
+  await screen.findByRole('application', {name:'Frozen screen to draw on'})
+  expect(asked.some(({path, body}) => path === '/api/capture/freeze' && (body as {ask?:boolean})?.ask === false)).toBe(true)
+  const speech = apiOf('fixture')
+  await speech.checkSpoken('ko-KR')
+  await speech.recognizeSpoken('ko-KR', 'UklGRg==', new AbortController().signal)
+  expect(refused).toEqual([])
+  expect(asked.filter(({path}) => path.startsWith('/api/speech')).map(({method, path, confirmed}) => [method, path, confirmed])).toEqual([
+    ['POST', '/api/speech/language', true], ['POST', '/api/speech', true],
+  ])
+  expect(closed()).toBe(false)
+})
+
+it('offers retry for a frozen screen that did not answer in the main window', async () => {
+  window.history.replaceState({}, '', '/')
+  render(<DesktopRoot/>)
+  lifecycle('failed', {quickAsk:false, freeze:true, timeout:true})
+  const notice = await screen.findByRole('alert')
+  expect(notice.textContent).toContain('Freeze screen did not answer within 3 seconds.')
+  fireEvent.click(screen.getByRole('button', {name:'Retry'}))
+  await waitFor(() => expect(invoke.mock.calls.some(([name]) => name === 'open_freeze_overlay')).toBe(true))
   expect(screen.queryByRole('alert')).toBeNull()
 })

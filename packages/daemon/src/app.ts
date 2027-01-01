@@ -1371,7 +1371,10 @@ async function pictureQuestionImage({ ctx, params }: RouteCall) {
 
 function timelineContext({ctx}:RouteCall) {
   const settings=getSettings(ctx.db);
-  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models),pictureOutside:settings.privacy.pictureOutside};
+  // The narrow voice fields of the frozen screen (#954): which language to speak, whether the sound may go to a speech engine that
+  // leaves this computer, whether this Mac writes speech down by itself, private mode and incognito. Nothing else of the settings.
+  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models),pictureOutside:settings.privacy.pictureOutside,
+    voice:{language:settings.general.voiceLanguage,elsewhere:settings.general.voiceElsewhere,privateMode:settings.privacy.privateMode,speaksHere:ctx.nativeSpeech?.hears===true,incognito:isIncognito(ctx.db)}};
 }
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
