@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useRef, useState } from 'react'
 import { MapPin } from 'lucide-react'
 import type { AppleLocationStatus } from '../api'
@@ -25,8 +26,9 @@ export function AppleLocation({ client = locationClient }: { client?: LocationCl
     void api.appleLocation().then(({ status }) => { if (alive.current) setStatus(status) }, failure => { if (alive.current) setFailed(errorMessage(failure)) })
     // Back from System Settings, it can be another one. What was found before that is not about now any more.
     const again = () => { if (here) void look().catch(() => { if (alive.current) setState(undefined) }) }
-    again(); window.addEventListener('focus', again)
-    return () => { alive.current = false; turn.current++; window.removeEventListener('focus', again) }
+    again();
+    const stopFocus = onWindowFocus(again)
+    return () => { alive.current = false; turn.current++; stopFocus() }
   }, [api, client])
 
   /** macOS asks the user only when it has not done so yet, and only after a press of theirs. */
