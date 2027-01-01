@@ -40,6 +40,15 @@ export interface NativeCaptureSample {
   picture?: Buffer;
 }
 
+/** The picture of a capture, sent as soon as the pixels are there and before the text is read. */
+export interface NativeCaptureFrame {
+  context: NativeCaptureContext;
+  /** Acquisition time as UTC ISO 8601 with milliseconds, not the time OCR completed. */
+  capturedAt: string;
+  /** The screen of the display in use as JPEG. */
+  picture: Buffer;
+}
+
 /** With the session, so that a ticket from before one is worth nothing in it, and one from before its end nothing after it. */
 const POLICY_KEYS = [
   INCOGNITO_KEY, CAPTURE_CONSENT_KEY,
@@ -116,6 +125,20 @@ interface PendingCapture {
   startedMonotonic: number;
 }
 
+/** A capture whose picture is already stored, with the text that may still come. */
+interface PendingText extends PendingCapture {
+  recordId: string;
+  capturedAt: string;
+  titleRemoved: number;
+}
+
+/** Acquisition time as UTC ISO 8601 with milliseconds, not before its ticket and not in the future. */
+function capturedAtOf(value: unknown, startedAt: number): number | undefined {
+  const at = typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(at) || value !== new Date(at).toISOString() || at < startedAt || at > Date.now()) return undefined;
+  return at;
+}
+
 /**
  * Internal persistence boundary. The native owner must preflight the OS permission and policy
  * before reading pixels and recheck identity and permission after capture/OCR. This is the final DB check,
@@ -127,6 +150,7 @@ interface PendingCapture {
 export class NativeCaptureWriter {
   private armed = false;
   private pending: PendingCapture | null = null;
+  private textPending: PendingText | null = null;
 
   constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean) {
     // Install before a ticket can be issued. A second DB connection can pause/resume or change/revert the rules
@@ -163,17 +187,27 @@ export class NativeCaptureWriter {
   pause(): void {
     this.armed = false;
     this.pending = null;
+    this.dropText();
   }
 
   /** A native attempt which skipped or failed must release its ticket without writing anything. */
   cancel(ticket: string): void {
     if (this.pending?.ticket === ticket) this.pending = null;
+    if (this.textPending?.ticket === ticket) this.dropText();
+  }
+
+  /** Removes a capture whose picture was stored but whose text never came, or was refused: nothing of a refused capture stays. */
+  private dropText(): void {
+    const waiting = this.textPending;
+    this.textPending = null;
+    if (!waiting) return;
+    try { this.db.deleteRecord(waiting.recordId); } catch { /* Nothing else to do: the record is refused and the next cleanup sees it. */ }
   }
 
   /** Issue at most one short-lived ticket to the trusted owner, before image acquisition. */
   begin(context: NativeCaptureContext): string | null {
     if (this.pending && performance.now() - this.pending.startedMonotonic > TICKET_MS) this.pending = null;
-    if (!this.armed || this.pending || !this.permission()) return null;
+    if (!this.armed || this.pending || this.textPending || !this.permission()) return null;
     const source = fingerprint(context);
     if (!source) return null;
     this.pending = this.db.transaction(() => {
@@ -249,6 +283,105 @@ export class NativeCaptureWriter {
       });
     } finally {
       if (file && !record) this.db.dropFile(file);
+    }
+  }
+
+  /**
+   * Stores the picture of a capture at once, before its text is read. The ticket is consumed and the capture waits for its text
+   * (`attachText`): only the picture and the name of the screen are kept until then, and no text. Nothing is stored when any check
+   * says no, exactly as in `commit`.
+   */
+  commitPicture(ticket: string, frame: NativeCaptureFrame): OneDbRecord | null {
+    const pending = this.pending;
+    if (!pending || pending.ticket !== ticket) return null;
+    this.pending = null;
+    if (!this.armed || !frame || !this.permission() ||
+        performance.now() - pending.startedMonotonic > TICKET_MS ||
+        pending.fingerprint !== fingerprint(frame.context) ||
+        !Buffer.isBuffer(frame.picture) || !isPicture(frame.picture)) return null;
+    const capturedAt = capturedAtOf(frame.capturedAt, pending.startedAt);
+    if (capturedAt === undefined) return null;
+
+    /** The settings when it may be stored now. The words of the text are checked when the text comes. */
+    const allowed = () => {
+      if (isIncognito(this.db) || isPausedForSpace(this.db)) return null;
+      const settings = getSettings(this.db);
+      return this.meetsSecureField(frame.context, settings) || this.generation() !== pending.generation || !this.permission() ||
+        !allows(frame.context, settings) ? null : settings;
+    };
+    // Not a byte of the picture is on the disk before the rules have said yes. They are asked again in the step that lists it.
+    if (!this.db.transaction(allowed)) return null;
+    const file = this.db.storeFile({ name: "screen.jpg", mimeType: "image/jpeg", bytes: frame.picture, kind: "image" });
+    let record: OneDbRecord | null = null, titleRemoved = 0;
+    try {
+      record = this.db.transaction(() => {
+        const settings = allowed();
+        if (!settings) return null;
+        const timestamp = new Date(capturedAt).toISOString();
+        const clean = (text: string) => (settings.privacy.scrubCaptures ? removeSecrets(text) : { text, removed: 0 });
+        // A window without a title is kept under the name of its app.
+        const heading = frame.context.windowTitle.trim() ? frame.context.windowTitle : frame.context.activeApp.name;
+        const title = clean(heading);
+        titleRemoved = title.removed;
+        const { id } = this.db.createRecord({
+          type: "capture", provenance: "ocr", title: title.text, body: "",
+          startAt: timestamp, tags: ["native-screen"],
+          properties: { source: "solum-native-screen", appName: frame.context.activeApp.name,
+            bundleId: frame.context.activeApp.bundleId, capturedAt: timestamp, ...(title.removed && { secretsRemoved: title.removed }) },
+        });
+        this.db.listFile(file, id);
+        return this.db.getRecord(id);
+      });
+      if (record) this.textPending = { ticket, recordId: record.id, generation: pending.generation, fingerprint: pending.fingerprint,
+        startedAt: pending.startedAt, startedMonotonic: pending.startedMonotonic, capturedAt: frame.capturedAt, titleRemoved };
+      return record;
+    } finally {
+      if (!record) this.db.dropFile(file);
+    }
+  }
+
+  /**
+   * Attaches the text that was read after the picture was stored. Everything is checked again, now also the words of the text, and
+   * the text is scrubbed before it is kept. When anything says no, the whole capture goes, its picture too: nothing of a refused
+   * capture stays, as in `commit`.
+   */
+  attachText(ticket: string, sample: NativeCaptureSample): OneDbRecord | null {
+    const waiting = this.textPending;
+    if (!waiting || waiting.ticket !== ticket) return null;
+    this.textPending = null;
+    const drop = (): null => {
+      try { this.db.deleteRecord(waiting.recordId); } catch { /* A capture that cannot be removed now is not one that may be kept. */ }
+      return null;
+    };
+    if (!sample || typeof sample.text !== "string" || sample.capturedAt !== waiting.capturedAt ||
+        waiting.fingerprint !== fingerprint(sample.context) ||
+        Buffer.byteLength(sample.text, "utf8") + Buffer.byteLength(sample.context.windowTitle, "utf8") > MAX_TEXT_BYTES ||
+        performance.now() - waiting.startedMonotonic > TICKET_MS || !this.armed || !this.permission()) return drop();
+
+    /** The settings when it may be stored now, with the words of the text checked as well. */
+    const allowed = () => {
+      if (isIncognito(this.db) || isPausedForSpace(this.db)) return null;
+      const settings = getSettings(this.db);
+      return this.meetsSecureField(sample.context, settings) || this.generation() !== waiting.generation || !this.permission() ||
+        !allows(sample.context, settings, sample.text) ? null : settings;
+    };
+    try {
+      const record = this.db.transaction(() => {
+        const settings = allowed();
+        if (!settings) return null;
+        const current = this.db.getRecord(waiting.recordId);
+        if (!current) return null;
+        const body = settings.privacy.scrubCaptures ? removeSecrets(sample.text) : { text: sample.text, removed: 0 };
+        const secretsRemoved = waiting.titleRemoved + body.removed;
+        // Its own upkeep, which may also change the count of secrets that only Solum keeps.
+        return this.db.updateOwnRecord(waiting.recordId, {
+          body: body.text,
+          properties: { ...current.properties, ...(secretsRemoved && { secretsRemoved }) },
+        });
+      });
+      return record ?? drop();
+    } catch {
+      return drop();
     }
   }
 }
