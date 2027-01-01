@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, Image, LayoutDashboard, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { errorText, said } from '../i18n/said'
-import { inEnglish, PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { homeError, homeReason } from '../homeError'
 import { type AttachmentMeta, type Bootstrap, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
 import { Disclosure, errorMessage, type ViewProps } from './ui'
@@ -71,7 +70,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   // Picking a model whose terms say that what is sent to it may learn asks first.
   const learn = useLearnChoice(data, refresh)
   const draftKey=data.workspaceKey??''
-  const legacyValue=readChatDraft(draftKey),legacyPrivate=readChatDraftPrivate(draftKey)
+  const [legacyValue,legacyPrivate]=useMemo(()=>[readChatDraft(draftKey),readChatDraftPrivate(draftKey)] as const,[draftKey])
   const canonical=useCanonicalHome(draftKey,true,{value:legacyValue,onDevice:legacyPrivate,consume:()=>{
     // Consume only the exact pre-upgrade unsent draft. Never mirror server
     // drafts to this old key: another window may already have sent them.
@@ -87,10 +86,10 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const draft=canonical.draft.value
   const onDevice=!!data.settings?.privacy?.homeLocalOnly || canonical.draft.onDevice
   const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
-  const messages:Message[]=(canonical.snapshot?.turns??[]).flatMap(turn=>[
+  const messages=useMemo<Message[]>(()=>(canonical.snapshot?.turns??[]).flatMap(turn=>[
     ...(!turn.message&&!turn.files.length?[]:[{of:turn.id,text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice,privateMode:turn.privateMode,device:turn.device}]),
     ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{of:turn.id,text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,recordContext:turn.recordContext,routing:turn.routing,rules:turn.rules,web:turn.web,unfinished:turn.unfinished,tools:turn.tools,turn}]),
-  ])
+  ]),[canonical.snapshot?.turns])
   // Twice, because the first one can be a look that began before the change.
   const rated=async()=>{await canonical.refresh();await canonical.refresh()}
   const sharedPick=canonical.draft.modelId??''
@@ -173,7 +172,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   /** Only puts the last question back into the box. The user looks at it, can choose another model, and sends it. */
   const asked=canonical.snapshot?.turns.at(-1)
   const askAgain=asked?.message&&!draft.trim()&&!files.length&&canonical.ready&&!canonical.conflict&&!preparing?()=>{
-    canonical.editDraft(current=>({value:asked.message,attachmentIds:asked.files.map(file=>file.id),onDevice:current.onDevice||onDevice||asked.onDevice}))
+    canonical.editDraft(current=>({value:asked.message,attachmentIds:asked.files.map(file=>file.id),onDevice:current.onDevice||onDevice||asked.onDevice,...(asked.privateMode&&{privateMode:true})}))
     composer.current?.focus()
   }:undefined
   const legacyHistory=canonical.snapshot?.legacyHistory===true
@@ -207,23 +206,27 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     void api.create(record).then(()=>refresh(),failure=>setError(errorMessage(failure)))
   }
   const messageMenu=(text:string)=>messageMenuItems({t,text,onReply:replyTo,onMakeTask:makeTaskOf})
+  // A keystroke can change whether Ask again is available, but does not otherwise
+  // change completed answers or their rendered Markdown.
+  const history=useMemo(()=>messages.map((m,i)=>{
+    // By its turn, so that it stays what it is when earlier ones come before it.
+    const key=m.of===undefined?i:(m.model?'answer-':'question-')+m.of
+    return m.model?<ChatAnswer key={key} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined} menu={messageMenu}
+      rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<ContextMenuArea key={key} className="message-user" items={()=>messageMenu(m.text)}>{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
+  </ContextMenuArea>}),[messages,!!active,!!askAgain,onDevice,visible,withoutAi,models,data.models,data.records,data.settings.general,
+    conversation?.id,locale,openSource,openTaskRecord,openModelSettings,openSetup,api,refresh,canonical.editDraft,canonical.refresh])
   return <div className="home-view" hidden={!visible}>
       {!empty && <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {!!canonical.snapshot?.earlier&&<p className="text-center"><button type="button" className="btn" disabled={fetching} onClick={()=>void showEarlier()}>{t('Earlier messages')}</button></p>}
-          {messages.map((m,i)=>{
-            // By its turn, so that it stays what it is when earlier ones come before it.
-            const key=m.of===undefined?i:(m.model?'answer-':'question-')+m.of
-            return m.model?<ChatAnswer key={key} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined} menu={messageMenu}
-              rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<ContextMenuArea key={key} className="message-user" items={()=>messageMenu(m.text)}>{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
-          </ContextMenuArea>})}
+          {history}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
             <ContextMenuArea className="message-user" items={()=>messageMenu(item.message)}>{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</ContextMenuArea>
             <div className="queued-line">
               <span>{item.state==='waiting'?t('Previous queued message for {model}',{model:nameOf(item.chosen)})
                 :item.state==='sending'?t('On its way to {model}…',{model:nameOf(item.chosen)})
-                :t('Not sent: {reason}',{reason:typeof item.reason==='object'?errorText(inEnglish(item.reason),item.reason,locale):item.reason??''})}
+                :t('Not sent: {reason}',{reason:homeReason(item.reason,locale)})}
                 {item.web&&<> · {t('Look it up on the web')}</>}</span>
               <span className="muted">{t('A previous message is kept. New requests wait until it is resolved.')}</span>
             </div>
@@ -256,9 +259,9 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+          <textarea ref={composer} {...canonical.composerEvents} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();void send(draft)}
+              if(!canonical.composing.current&&!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>
           <div className="home-composer-actions flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
@@ -311,7 +314,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const api=useApi()
   // A hidden inspector cannot be the only route to the live dashboard in a narrow window.
   const hasInspector=!!inspector&&inspectorOpen!==false
-  const {t}=useI18n()
+  const {t,locale}=useI18n()
   const identity=assistantIdentity(data.settings.general)
   const models=data.homeModels??data.models
   const learn=useLearnChoice(data,refresh)
@@ -383,7 +386,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       setTurns(list=>[...list,{message,reply:answer.reply,modelUsed:answer.modelUsed,onDevice,routing:answer.routing,rules:answer.rules,web:answer.web,context:answer.contextSnippets??[],files:sentFiles.map(f=>({id:f.id,name:f.name})),createdAt:at}])
       await refresh()
     } catch(failure){
-      setError(errorMessage(failure))
+      setError(homeError(failure,locale))
       setDraft(message);setFiles(sentFiles)
     } finally {setBusy(false)}
   }
@@ -412,7 +415,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           </div>}
           <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();void send(draft)}
+              if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>
           <div className="home-composer-actions flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{

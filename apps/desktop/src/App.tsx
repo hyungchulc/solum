@@ -109,7 +109,7 @@ export default function App() {
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   /** 'connect' when somebody came for an AI, so that the one that is signed in gets chosen. */
-  const [setup,setSetup] = useState<false|'again'|'connect'>(false)
+  const [setup,setSetup] = useState<false|'again'|'connect'|'memory'>(false)
   const [firstRun,setFirstRun] = useState(false)
   const firstRunNow = useRef(true)
   const setupWindowRequested=useRef(false)
@@ -897,7 +897,7 @@ export default function App() {
           <Pages page={page}><HomeView {...props} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
           </div>
           </div>
-          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
+          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>setSetup('memory')}
             go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
             writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             />}</Pages>
@@ -946,7 +946,7 @@ export default function App() {
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
     {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
-    {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} close={()=>setSetup(false)}/>}
+    {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} startAt={setup==='memory'?'memory':'models'} close={()=>setSetup(false)}/>}
     </Dialogs>
   </div></SidebarPresetsContext.Provider></OpenReport></ComputerHere></WorkspaceApi>
 }

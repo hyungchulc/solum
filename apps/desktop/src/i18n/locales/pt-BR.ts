@@ -2496,7 +2496,6 @@ export const ptBR: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Este é o atalho das legendas. Escolha outro.",
   "Solum Local cannot translate. Choose another model.": "O Solum Local não consegue traduzir. Escolha outro modelo.",
   "This app cannot recognize speech here.": "Este app não consegue reconhecer fala aqui.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "O Solum não tem permissão para usar o microfone ou o reconhecimento de fala. Permita nos ajustes do computador e tente de novo.",
   "This language cannot be recognized here.": "Este idioma não pode ser reconhecido aqui.",
   "The speech recognition stopped working. Try again later.": "O reconhecimento de fala parou de funcionar. Tente de novo mais tarde.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "O Solum não tem mais permissão para usar o microfone. O que foi gravado até então foi mantido.",
@@ -7022,4 +7021,7 @@ export const ptBR: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} agora tem {columns} colunas de largura.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Todas as partes estão ocultas. Escolha “Adicionar cartão” para mostrar uma de novo.",
   "Every card is on the screen.": "Todos os cartões estão na tela.",
+  "You have not chosen a memory yet.": "Voc\u00ea ainda n\u00e3o escolheu uma mem\u00f3ria.",
+  "{name} is in use now.": "{name} est\u00e1 em uso agora.",
+  "Do not show this again": "N\u00e3o mostrar novamente",
 }

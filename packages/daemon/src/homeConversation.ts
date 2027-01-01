@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,DeviceQuestions,LOCAL_MODEL,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText,type ConversationTurn,type ChatPart } from "@solum/core";
+import { AnswerFeedbackStore,DeviceQuestions,LOCAL_MODEL,ModelError,homeProblem,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText,type ConversationTurn,type ChatPart } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
@@ -287,14 +287,21 @@ export interface HomeAttempt {
 export class HomeConversationController {
  readonly store:HomeConversationStore;
  attempt?:HomeAttempt;
+ private failed?:{id:string;problem:SolumText};
  private preview?:{token:string;digest:string;until:number};
  constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey,ctx.holdsWorkspace);
   // Solum has just started. The message before it may be over or not, and time has passed, so nothing goes out before the user says so.
   if(!this.store.busy)this.store.next.holdAll(NEXT_HELD.closed);
  }
- state(part?:ChatPart){this.settle();return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live,part);}
+ state(part?:ChatPart){
+  this.settle();
+  const state=this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live,part);
+  if(state.active?.phase==="interrupted"&&state.active.id===this.failed?.id)state.active.problem=this.failed.problem;
+  return state;
+ }
  begin(id:string,choices:string,next?:NextRow):HomeAttempt{
   const {db}=this.ctx,controller=new AbortController(),live=new TurnLive(id,controller.signal,partial=>void db.writing(async()=>this.store.keepPartial(id,partial)).catch((error:Error)=>console.error(`An answer that is written could not be kept yet: ${error.message}`)));
+  this.failed=undefined;
   return this.attempt={id,controller,live,choices,next};
  }
  /** Only what the user has stopped, or what broke off, keeps its text. An answer that Solum does not take goes away with it. */
@@ -302,6 +309,7 @@ export class HomeConversationController {
   const stopped=attempt.controller.signal.aborted,broke=error instanceof ModelError&&(error.kind==="timeout"||!!error.uncertain);
   const partial=stopped||broke?attempt.live.partial:"";
   if(success||stopped||partial||!attempt.next||!this.store.giveBack(attempt.id,attempt.next,{reason:whyBack(error)}))this.store.finish(attempt.id,success,{partial,end:stopped?"stopped":"interrupted"});
+  if(!success&&!stopped&&error instanceof ModelError)this.failed={id:attempt.id,problem:homeProblem(whyBack(error))};
   // What comes after it was most likely written with its answer in mind. When the user stops one, the next one goes on.
   if(!success&&!stopped)this.holdBehind(attempt.next??attempt.sent);
   this.over(attempt);

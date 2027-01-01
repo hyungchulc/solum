@@ -2497,7 +2497,6 @@ export const zhHant: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "這是字幕的快速鍵，請選擇其他組合。",
   "Solum Local cannot translate. Choose another model.": "Solum Local 無法翻譯，請選擇其他模型。",
   "This app cannot recognize speech here.": "這個 App 在這裡無法辨識語音。",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum 沒有使用麥克風或語音辨識的權限。請在電腦的設定中允許，再試一次。",
   "This language cannot be recognized here.": "這裡無法辨識這種語言。",
   "The speech recognition stopped working. Try again later.": "語音辨識停止運作，請稍後再試。",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum 不再有使用麥克風的權限。在此之前錄下的內容已保留。",
@@ -7023,4 +7022,7 @@ export const zhHant: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} 現在寬 {columns} 欄。",
   "Every part is hidden. Choose “Add a card” to show one again.": "所有部分都已隱藏。選擇「新增卡片」可再次顯示。",
   "Every card is on the screen.": "所有卡片都在畫面上。",
+  "You have not chosen a memory yet.": "\u4f60\u9084\u6c92\u6709\u9078\u64c7\u8a18\u61b6\u3002",
+  "{name} is in use now.": "\u73fe\u5728\u4f7f\u7528\u7684\u662f {name}\u3002",
+  "Do not show this again": "\u4e0d\u518d\u986f\u793a",
 }

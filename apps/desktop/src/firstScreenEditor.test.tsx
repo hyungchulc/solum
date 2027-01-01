@@ -27,7 +27,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); delete (document as Partial<Document>).elementFromPoint })
 
-const show = async () => { render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={() => {}} openModelSettings={() => {}}/>); await act(async () => {}) }
+const show = async () => { render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={() => {}} openModelSettings={() => {}} chooseMemory={() => {}}/>); await act(async () => {}) }
 const cards = () => [...document.querySelectorAll<HTMLElement>('[data-card-id]')]
 const shown = () => cards().map(card => card.getAttribute('aria-label'))
 const cardOf = (name: string) => cards().find(card => card.getAttribute('aria-label') === name)!

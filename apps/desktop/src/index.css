@@ -322,7 +322,45 @@
   .one-db-table table { min-inline-size: max(100%, 760px); }
   .one-db-table th button, .one-db-table td .chip, .scheduler-run-button { white-space: nowrap; }
   .scheduler-run-button svg { flex-shrink: 0; }
-  .scheduler-jobs-table table { min-inline-size: max(100%, 780px); }
+  .scheduler-jobs-table { container-type: inline-size; font-size: calc(13px * var(--text-scale)); }
+  .scheduler-jobs-table :is(th, td) { text-align: start; padding-inline: clamp(8px, 1.25cqi, 14px); }
+  .scheduler-owner { width: 15%; }
+  .scheduler-owner .muted { text-wrap: balance; }
+  .scheduler-job > td:nth-child(3) { width: 19%; }
+  .scheduler-job > td:nth-child(3) > span { justify-content: space-between; }
+  .scheduler-job > td:nth-child(4) { width: 19%; text-wrap: balance; }
+  .scheduler-job > td:nth-last-child(-n+2) { width: 1%; }
+  .scheduler-job > td:nth-last-child(2) { text-align: center; }
+  .scheduler-steps { display: inline-flex; align-items: center; gap: 4px; padding-block: 4px; color: var(--accent); font: var(--type-callout); }
+  .scheduler-steps svg { width: 13px; height: 13px; }
+  .scheduler-steps[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .scheduler-editor > td { padding-block: 16px; background: var(--fill-subtle); }
+  @container (width < 58em) {
+    .scheduler-jobs-table :is(table, tbody, .scheduler-editor, .scheduler-editor > td) { display: block; }
+    .scheduler-jobs-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .scheduler-job { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px; }
+    .scheduler-job + .scheduler-job, .scheduler-editor + .scheduler-job { border-top: 1px solid var(--separator); }
+    .scheduler-job > td:nth-child(n) { width: auto; padding: 0; border: 0; min-width: 0; text-align: start; }
+    .scheduler-job > td:first-child { grid-column: 1 / -1; }
+    .scheduler-job > td[data-label]::before { content: attr(data-label); display: block; font: var(--type-callout); color: var(--label-secondary); margin-bottom: 3px; }
+    .scheduler-job > td:nth-child(3) > span { justify-content: start; }
+    .scheduler-job > td:nth-last-child(2) { display: flex; align-items: center; gap: 8px; }
+    .scheduler-job > td:last-child { grid-column: 2 / -1; justify-self: end; }
+  }
+  @container (44em <= width < 58em) {
+    .scheduler-job { grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, 1fr)) auto; align-items: center; }
+    .scheduler-job > td:first-child { grid-column: 1; grid-row: span 2; }
+    .scheduler-job > td:nth-child(4) { grid-column: 2 / 4; }
+    .scheduler-job > td:nth-child(5) { grid-area: 1 / 4; }
+    .scheduler-job > td:last-child { grid-column: 4; }
+  }
+  @container (width < 31em) {
+    .scheduler-job { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .scheduler-job > td:nth-child(2) { grid-column: 1 / -1; }
+    .scheduler-owner .muted { display: inline; }
+    .scheduler-job > td:nth-last-child(2) { flex-wrap: wrap; }
+    .scheduler-job .scheduler-run-button { white-space: normal; }
+  }
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
   .muted, .empty { color: var(--label-secondary); font: var(--type-callout); }
   .empty { padding: 24px; text-align: center; }
@@ -1300,6 +1338,9 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 /* The cards scroll at the edge of the window, 24 px from the bar, and keep room below the last one for the Ask button. */
 .first-screen { flex: 1; min-inline-size: 0; overflow-y: auto; overscroll-behavior: none; padding: var(--density-gap) var(--density-gap) 96px; }
 .first-brief:not(:empty), .first-screen > .example-empty { margin-block-end: 14px; }
+.first-memory-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-end: 14px; }
+.first-memory-choice > div:first-child { flex: 1 1 220px; min-inline-size: 0; }
+.first-memory-choice .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .first-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
 /* Cards fill the columns from above: each card's height spans that many one-pixel rows. */
 .first-grid[data-masonry] { grid-auto-rows: 1px; row-gap: 0; grid-auto-flow: dense; }

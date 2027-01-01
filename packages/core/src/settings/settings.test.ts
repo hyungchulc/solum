@@ -101,9 +101,9 @@ describe("settings", () => {
     expect(storedKeys()).toEqual(["memory.connectedDirs"]);
   });
 
-  it("does not ask for Setup again after the General tab is reset", () => {
-    updateSettings(db, { general: { onboardingCompleted: true, language: "ko" } });
-    expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true });
+  it("does not ask for Setup again, or bring back the memory line, after the General tab is reset", () => {
+    updateSettings(db, { general: { onboardingCompleted: true, memoryChoiceOffered: true, language: "ko" } });
+    expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true, memoryChoiceOffered: true });
   });
 
   it.each([

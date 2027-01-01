@@ -7,6 +7,7 @@ import { QuickWriteWindow } from './components/QuickWriteWindow'
 import { initializeI18n } from './i18n'
 import { WHY_NOT } from './macSpeech'
 import { createQuickWrite, MODEL_MS, NOTE_MS, TAP_MS, type QuickWriteEvent, type QuickWriteNative, type QuickWriteWhy } from './quickWrite'
+import { MICROPHONE_DENIED } from './recorder'
 import { createVoice, type VoiceState } from './voice'
 
 /**
@@ -140,7 +141,10 @@ describe('dictation', () => {
     await down('dictate'); await act(async () => { voice.end({ note: WHY_NOT.denied }) }); await pass()
     expect(screen.getByRole('status').textContent).toBe(WHY_NOT.denied); await click('Open Speech Recognition settings'); expect(desk.opened).toEqual(['speech'])
     await click('Close'); await down('dictate'); await act(async () => { voice.end({ note: WHY_NOT.permission }) }); await pass()
-    expect(screen.getByRole('status').textContent).toMatch(/under General, Quick write/); await click('Close'); untouched()
+    expect(screen.getByRole('status').textContent).toMatch(/under General, Quick write/); await click('Close')
+    await down('dictate'); await act(async () => { voice.end({ note: MICROPHONE_DENIED }) }); await pass()
+    expect(screen.getByRole('status').textContent).toBe(MICROPHONE_DENIED); await click('Open Microphone settings'); expect(desk.opened).toEqual(['speech', 'microphone'])
+    await click('Close'); untouched()
   })
   it('is cleaned up by a model only when the user wants that, seen first, and as it was said when that fails', async () => {
     general.quickWriteCleanUp = true; await hold('dictate', 'um hello'); expect([text(), desk.typed, desk.shown.at(-1)]).toEqual(['hello.', [], 'preview'])

@@ -2496,7 +2496,6 @@ export const de: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Das ist das Tastenkürzel der Untertitel. Wähle ein anderes.",
   "Solum Local cannot translate. Choose another model.": "Solum Local kann nicht übersetzen. Wähle ein anderes Modell.",
   "This app cannot recognize speech here.": "Diese App kann hier keine Sprache erkennen.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum darf das Mikrofon oder die Spracherkennung nicht benutzen. Erlaube es in den Einstellungen deines Computers und versuche es erneut.",
   "This language cannot be recognized here.": "Diese Sprache kann hier nicht erkannt werden.",
   "The speech recognition stopped working. Try again later.": "Die Spracherkennung funktioniert nicht mehr. Versuche es später erneut.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum darf das Mikrofon nicht mehr nutzen. Was bis dahin aufgezeichnet wurde, bleibt erhalten.",
@@ -7022,4 +7021,7 @@ export const de: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} ist jetzt {columns} Spalten breit.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Alle Teile sind ausgeblendet. Wähle „Karte hinzufügen“, um eines wieder anzuzeigen.",
   "Every card is on the screen.": "Jede Karte ist auf dem Bildschirm.",
+  "You have not chosen a memory yet.": "Du hast noch keinen Speicher gew\u00e4hlt.",
+  "{name} is in use now.": "{name} wird jetzt verwendet.",
+  "Do not show this again": "Nicht mehr anzeigen",
 }
