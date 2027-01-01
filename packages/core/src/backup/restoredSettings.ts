@@ -220,6 +220,7 @@ export const RESTORED: {
     "appleLocation.connection": "narrower",
     // And for recording the screen.
     "capture.consent": "narrower",
+    "capture.interruptions": "now",
     // And for the program that turns recordings into text here: another computer can have another one at the same place.
     "speech.program": "narrower",
     // And for calls: the notice, the recordings that begin by themselves, and the sound of the others.

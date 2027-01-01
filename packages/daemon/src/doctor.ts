@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, lowMark, mergeSettings, PAUSE_BELOW, roomOn, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, memoryPluginParts, usePrograms, workspaceFilesystem, workspaceRights, type ReadRoom, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, lowMark, mergeSettings, PAUSE_BELOW, roomOn, programName, PROGRAMS_KEY, type ProgramView, readManifest, memoryPluginParts, usePrograms, workspaceFilesystem, workspaceRights, type ReadRoom, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -274,7 +274,7 @@ function programLines({ programs = [], workspace }: DoctorReport): string[] {
   const place = ({ path }: { path: string }) => workspace ? JSON.stringify(path) : folderWord(path, homedir());
   return programs.flatMap(({ command, found, gone, chosen }) => [
     ...(gone ? [`     cli.${command}: the chosen program is gone from ${place({ path: chosen! })}`] : []),
-    ...found.map((one) => `     cli.${command}: ${one.used ? chosen ? "chosen" : "used" : "another one"}, ${one.is === "unknown" ? "an unknown program" : PROGRAM_NAMES[one.is]}${versionWord(one.version).replace(/^(?=.)/, " ")}, in ${place(one)}`),
+    ...found.map((one) => `     cli.${command}: ${one.used ? chosen ? "chosen" : "used" : "another one"}, ${one.is === "unknown" ? "an unknown program" : programName(one.is, one.version)}${versionWord(one.version).replace(/^(?=.)/, " ")}, in ${place(one)}`),
   ]);
 }
 export function formatDoctorReport(report: DoctorReport): string {

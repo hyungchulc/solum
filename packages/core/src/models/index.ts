@@ -1,6 +1,7 @@
 // What models of @solum/core offers, one folder to one file so two domains do not touch the same export list.
 export * from "./sentLog.js";
 export * from "./providers.js";
+export * from "./grokCompatibilityText.js";
 export * from "./liveAnswer.js";
 export * from "./quotaStatus.js";
 export * from "./ollamaInventory.js";

@@ -24,7 +24,7 @@ import { actualSize, moveView, PICTURE_AT_REST, zoomStep, ZOOM_STEPS, type Pictu
 import type { Mark } from '../timelineDraw'
 import type { Api, RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
-import { RecordingOffer } from './ScreenRecording'
+import { NEEDS_PERMISSION, PREPARING, RecordingOffer } from './ScreenRecording'
 import { errorMessage } from './ui'
 import { useContextMenu } from '../contextMenu'
 import { copyText } from '../contextMenus'
@@ -471,15 +471,19 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
     return new Intl.NumberFormat(locale, { style: 'unit', unit: unit as string, unitDisplay: 'long', maximumFractionDigits: 0 }).format(amount as number)
   }
   const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-  const pausedText = ({ from, until }: SpacePause) => until === undefined ? t('The disk has been almost full since {from}, so Solum captures nothing until there is room.', { from: moment.format(from) })
+  const pauseLabel = ({ reason }: SpacePause) => t(reason === 'permission' ? 'No screen recording permission' : reason === 'paused' ? 'Capture paused' : reason === 'incognito' ? 'Incognito' : 'Disk almost full')
+  const pausedText = ({ from, until, reason }: SpacePause) => reason
+    ? until === undefined ? t('No captures since {from} ({reason}).', { from: moment.format(from), reason: pauseLabel({ from, reason }) })
+      : t('No captures from {from} to {until} ({reason}).', { from: moment.format(from), until: moment.format(until), reason: pauseLabel({ from, reason }) })
+    : until === undefined ? t('The disk has been almost full since {from}, so Solum captures nothing until there is room.', { from: moment.format(from) })
     : t('The disk was almost full from {from} until {until}, so Solum captured nothing then.', { from: moment.format(from), until: moment.format(until) })
   /** After the newest capture there is no gap to name yet, so it is said above. */
-  const pausedNow = atNewest ? place?.history.pauses?.find(({ until = Infinity }) => current && until > current.at) : undefined
+  const edge = place?.history.pauses?.findLast(({ until = Infinity }) => !current || atNewest && until > current.at || !older && index === 0 && until <= current.at)
   const appName = (frame: Pick<TimelineFrame, 'app'>) => frame.app || t('Unknown app')
 
   const zoomed = view.zoom > 1 && canZoom
   const atRest = view.zoom === 1
-  const captureWords = (status: CaptureStatus) => t(CAPTURE_WORDS[status.state])
+  const captureWords = (status: CaptureStatus) => t(status.why === 'permission' ? NEEDS_PERMISSION : status.why === 'preparing' ? PREPARING : CAPTURE_WORDS[status.state])
   const hasChat = panels.includes('conversation'), hasSaid = panels.includes('said'), hasText = panels.includes('text')
   const chatHere = !!(workspaceKey && onExpandHome)
 
@@ -515,7 +519,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
         <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={tryClose}><X/></button>
       </span>
     </div>
-    <p className="timeline-note" role="status">{[note, pausedNow && pausedText(pausedNow)].filter(Boolean).join(' ')}</p>
+    <p className="timeline-note" role="status">{[note, edge && pausedText(edge)].filter(Boolean).join(' ')}</p>
     {!!problem && <div className="refresh-error" role="alert"><span>{t('The timeline could not be loaded.')} {errorMessage(problem.error)}</span><button type="button" className="btn" onClick={problem.again}>{t('Retry')}</button></div>}
     {hasSaid && <section className="timeline-said" data-timeline-panel aria-label={t('What was said')}>
       <h3>{t('What was said')}</h3>
@@ -549,7 +553,7 @@ export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShort
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = undefined; settle() }}>
       {items.map(item => {
-        if (item.kind === 'gap') return <span key={'gap ' + frames[item.after]!.id} className="timeline-gap" style={{ '--x': item.x + 'px' } as CSSProperties} title={item.pause ? pausedText(item.pause) : t('Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.')}>{[item.pause && t('Disk almost full'), (!item.pause || item.ms > SIZES.gapMs) && t('{time} without captures', { time: span(item.ms) })].filter(Boolean).join(': ')}</span>
+        if (item.kind === 'gap') return <span key={'gap ' + frames[item.after]!.id} className="timeline-gap" style={{ '--x': item.x + 'px' } as CSSProperties} title={item.pause ? pausedText(item.pause) : t('Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.')}>{[item.pause && pauseLabel(item.pause), (!item.pause || item.ms > SIZES.gapMs) && t('{time} without captures', { time: span(item.ms) })].filter(Boolean).join(': ')}</span>
         const frame = frames[item.index]!
         return <div key={frame.id} className="timeline-frame" data-current={item.index === index || undefined} style={{ '--x': item.x + 'px', '--app': appLook(frame.app, frame.bundleId).color } as CSSProperties} title={appName(frame)}>
           <div className="timeline-small"><FramePicture frame={frame} thumbnail={thumbnail}/></div>

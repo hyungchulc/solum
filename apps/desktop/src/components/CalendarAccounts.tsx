@@ -6,6 +6,10 @@ import { useApi } from '../workspace'
 import { useLedHere } from '../openedConnection'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n/locales/en'
+import { usesManagedDaemon } from '../daemonConnection'
+import { AppleConnections } from './AppleConnections'
+import { GoogleAccountsPanel } from './GoogleAccountsPanel'
+import { Disclosure } from './ui'
 import { CalendarChanges } from './CalendarChange'
 import { StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
@@ -18,37 +22,45 @@ const ASKED = 5
 /** How many events that could not be read are named. */
 const NAMED = 5
 
-function AddCalendar({added,mac}:{added:(account:CalendarAccountInfo)=>void; mac:boolean}) {
+const MAC_CALENDARS = ['calendar','reminders'] as const
+
+function AddCalendar({added,mac,workspaceKey}:{added:(account:CalendarAccountInfo)=>void; mac:boolean;workspaceKey:string}) {
   const api = useApi(), {t} = useI18n(), group = useId()
   const [open,setOpen] = useState(false), [kind,setKind] = useState<'ics'|'caldav'|'google'|'mac'>('ics'), [googles,setGoogles] = useState<GoogleAccountDto[]>(), [google,setGoogle] = useState('')
   const [address,setAddress] = useState(''), [username,setUsername] = useState(''), [password,setPassword] = useState('')
   const {busy,error,run,clear} = useAction(), account = kind==='caldav', signedIn = kind==='google', own = kind==='mac'
-  // Only accounts that Google lets Solum read for this. They are connected further up on the same page.
+  // A saved Google account may have granted access to neither Calendar nor Tasks.
   const look = () => void run('look',async()=>{ const list = (await api.googleAccounts()).accounts.filter(({services})=>services.some(one=>['calendar','tasks'].includes(one.serviceId)&&one.enabled.read&&['authenticated','connected','error'].includes(one.state)));setGoogles(list);setGoogle(list[0]?.accountId??'') })
   if (!open) return <div><button className="btn" onClick={()=>setOpen(true)}>{t('Add a calendar')}</button></div>
   const close = () => { setAddress('');setUsername('');setPassword('');clear();setOpen(false) }
-  return <form className="card space-y-3" aria-label={t('Add a calendar')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{
-    const {account:made} = await api.addCalendar(kind==='mac'?{kind}:kind==='google'?{kind,accountId:google}:{kind,address:address.trim(),...(account&&{username:username.trim(),password})})
-    close();added(made)
-  }) }}>
+  return <div className="card space-y-3">
     <h3>{t('Add a calendar')}</h3>
     <fieldset className="flex gap-4 flex-wrap" disabled={!!busy}>
       {(['ics','caldav','google',...(mac?['mac'] as const:[])] as const).map(value=><label key={value} className="flex items-center gap-2"><input type="radio" name={group} checked={kind===value} onChange={()=>{ setKind(value);setPassword('');clear();if (value==='google') look() }}/>{t(value==='ics'?'A calendar by its address':value==='mac'?'Calendar and Reminders on this Mac':value==='google'?'A Google account':'An account with calendars')}</label>)}
     </fieldset>
     {signedIn && !!googles?.length && <label className="block space-y-1"><span>{t('Google account')}</span><select className="field" value={google} disabled={!!busy} onChange={e=>setGoogle(e.target.value)}>{googles.map(one=><option key={one.accountId} value={one.accountId}>{one.account?.account??one.accountId}</option>)}</select></label>}
-    {signedIn && googles && !googles.length && <p role="status">{t('Connect Google Calendar or Google Tasks under Google Workspace on this page first.')}</p>}
+    {signedIn && <div className="space-y-2">
+      <GoogleAccountsPanel workspaceKey={workspaceKey} managed={usesManagedDaemon()} inline={!!googles&&!googles.length} initialService="calendar"/>
+      <button type="button" className="btn" disabled={!!busy} onClick={look}>{t('Refresh accounts')}</button>
+    </div>}
+    {own && <AppleConnections services={MAC_CALENDARS}/>}
+    <form className="space-y-3" aria-label={t('Add a calendar')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{
+    const {account:made} = await api.addCalendar(kind==='mac'?{kind}:kind==='google'?{kind,accountId:google}:{kind,address:address.trim(),...(account&&{username:username.trim(),password})})
+    close();added(made)
+  }) }}>
     {!signedIn && !own && <label className="block space-y-1"><span>{t(account?'Server or mail address':'Address of the calendar')}</span>
       <input className="field" required spellCheck={false} autoComplete="off" value={address} disabled={!!busy} placeholder={account?'caldav.icloud.com':'https://example.com/calendar.ics'} onChange={e=>setAddress(e.target.value)}/></label>}
     {account && <>
       <label className="block space-y-1"><span>{t('Name at the server')}</span><input className="field" required spellCheck={false} autoComplete="off" value={username} disabled={!!busy} onChange={e=>setUsername(e.target.value)}/></label>
       <label className="block space-y-1"><span>{t('Password for apps')}</span><input className="field" required type="password" autoComplete="off" value={password} disabled={!!busy} onChange={e=>setPassword(e.target.value)}/></label>
     </>}
-    <p className="muted">{t(own?'Solum sees the calendars and lists that you have allowed under Apple device connections on this page. You choose each one that it reads, and nothing is changed there before you switch that on.':signedIn?'Solum uses the sign-in that you made under Google Workspace. You choose each calendar and task list that it reads. Before it changes something there, Google asks you again.':account?'For iCloud, write caldav.icloud.com, for Fastmail caldav.fastmail.com, and for Nextcloud the address of your server. Make a password for one app there, and do not use your main one. Solum keeps it apart from your data and sends it only to this server.'
+    <p className="muted">{t(own?'Allow access, then choose which calendars and reminder lists to read. You can turn on writing for each one separately.':signedIn?'Solum uses the sign-in that you made under Google Workspace. You choose each calendar and task list that it reads. Before it changes something there, Google asks you again.':account?'For iCloud, write caldav.icloud.com, for Fastmail caldav.fastmail.com, and for Nextcloud the address of your server. Make a password for one app there, and do not use your main one. Solum keeps it apart from your data and sends it only to this server.'
       :'Google, Outlook and many other calendars have an address that ends in .ics or begins with webcal. Whoever has it can read the calendar, so Solum keeps it like a password.')}</p>
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={close}>{t('Cancel')}</button>
-      <button className="btn" disabled={!!busy||(own?false:signedIn?!google:!address.trim())||(account&&(!username.trim()||!password))}>{t(busy?'Looking':'Connect')}</button></div>
+      <button type="submit" className="btn" disabled={!!busy||(own?false:signedIn?!google:!address.trim())||(account&&(!username.trim()||!password))}>{t(busy?'Looking':'Connect')}</button></div>
     {error && <p role="alert">{error}</p>}
-  </form>
+    </form>
+  </div>
 }
 
 /** A list of tasks and a calendar have the same choices, in words of their own. */
@@ -168,6 +180,7 @@ function AccountCard({account,places,changed,removed}:{account:CalendarAccountIn
       <StatusPill tone={!account.enabled?'neutral':problem?'destructive':'success'}>{t(!account.enabled?'Off':account.running?'Reading':problem?.signIn?'Sign-in needed':problem?'Did not answer':'Connected')}</StatusPill>
       <span className="ml-auto"><Toggle label={t('Read the calendars of {name}',{name:called})} checked={account.enabled} disabled={!!busy} onChange={enabled=>void change('switch',{enabled})}/></span></div>
     {!mac && <p className="muted break-all">{[account.host,account.username].filter(Boolean).join(' · ')}</p>}
+    {mac && <Disclosure title={t('Permissions')}><AppleConnections services={MAC_CALENDARS}/></Disclosure>}
     {mac && <p className="muted">{t('Solum changes what is there where you allow it below, and makes nothing new there. What repeats or has guests is only read.')}</p>}
     {problem && <div role="status" className="warning rounded-lg p-3 space-y-1"><p>{errorText(problem.error,problem.errorText,locale)}</p>
       {account.enabled && account.nextAt && <p>{t('Solum tries again at {time}.',{time:stamp(account.nextAt,locale)})}</p>}</div>}
@@ -203,11 +216,10 @@ function AccountCard({account,places,changed,removed}:{account:CalendarAccountIn
 }
 
 /** Calendars of other programs that Solum reads into One DB, and writes to where the user has allowed it. */
-export function CalendarAccounts({made}:{/** One that was connected elsewhere on this page. */ made?:CalendarAccountInfo}) {
+export function CalendarAccounts({workspaceKey=''}:{workspaceKey?:string}) {
   const api = useApi(), {t} = useI18n()
   const [accounts,setAccounts] = useState<CalendarAccountInfo[]>(), [places,setPlaces] = useState<TaskPlace[]>([]), [error,setError] = useState(''), [mac,setMac] = useState(false)
   const put = (account:CalendarAccountInfo) => setAccounts(list=>[...(list??[]).filter(({id})=>id!==account.id),account])
-  useEffect(()=>{ if (made) put(made) },[made])
   const reading = !!accounts?.some(({running})=>running)
   useEffect(()=>{
     let here = true
@@ -227,7 +239,7 @@ export function CalendarAccounts({made}:{/** One that was connected elsewhere on
     {error && <p role="alert">{error}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
       {accounts?.map(account=><AccountCard key={account.id} account={account} places={places} changed={changed} removed={()=>setAccounts(list=>list?.filter(({id})=>id!==account.id))}/>)}
-      <AddCalendar added={put} mac={mac&&!accounts?.some(({kind})=>kind==='mac')}/>
+      <AddCalendar workspaceKey={workspaceKey} added={put} mac={mac&&!accounts?.some(({kind})=>kind==='mac')}/>
     </div>
   </section>
 }

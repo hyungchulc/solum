@@ -31,7 +31,7 @@ The wire is one JSON object on a line, with at most 1 MB to the helper and 12 MB
 
 What is stored is a `capture` record (`source: solum-native-screen`, provenance `ocr`) with app, title, text and time, and a JPEG with every pixel of the display below the menu bar, made to fit at most 4 MB. It is an ordinary capture from then on: the Timeline, the search, bookmarks, exclusions, the days to keep, smaller old pictures, the storage view, deletion and backups treat it like one of an import. No memory page is made of it.
 
-The pause between two pictures is `connections.captureIntervalSec` (10 seconds unless changed). Without the permission, solumd looks again every 15 seconds. After a helper that failed, it waits 15 seconds, then twice as long each time, up to 5 minutes.
+The pause between two pictures is `connections.captureIntervalSec` (10 seconds unless changed). Without permission, solumd waits 30 seconds, then doubles the pause up to 5 minutes. A fresh permission check can wake it immediately. Once allowed, the helper prepares text recognition on a synthetic picture before requesting any window or pixels. This step holds no grant and has no picture timeout. The recording limits still apply to every real picture. After a helper that failed, it waits 15 seconds, then twice as long each time, up to 5 minutes.
 
 ## The permission of macOS
 

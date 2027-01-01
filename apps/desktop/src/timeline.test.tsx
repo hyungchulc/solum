@@ -49,6 +49,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
 
 describe('Timeline', () => {
+  it.each([['permission', 'No screen recording permission'], ['incognito', 'Incognito'], ['paused', 'Capture paused']] as const)('names a %s gap and its times', async (reason, label) => {
+    all = history(20)
+    const between = all[17]!.at
+    pauses = [{ from: between + 2000, until: between + 8000, reason }]
+    await show()
+    const gap = strip().querySelector('.timeline-gap')!
+    expect(gap.textContent).toBe(label)
+    expect(gap.getAttribute('title')).toMatch(/^No captures from Dec 1.* to Dec 1/)
+    expect(gap.getAttribute('title')).toContain(label)
+  })
   it('names the disk where it was almost full, also for a short while, and says that it still is', async () => {
     all = history(20)
     const between = all[17]!.at

@@ -12,6 +12,7 @@ import SolumScreenOCR
     private var prepared=false
     func permitted()->Bool{true}
     func ask(){}
+    func warm() async throws {}
     func prepare(policy:NativeWirePolicy) async -> NativeWireContext? {
         prepared=policy.enabled
         return prepared ? context : nil

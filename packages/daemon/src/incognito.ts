@@ -25,6 +25,7 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
     }
   }
   beginIncognito(db, reads);
+  ctx.nativeCaptureRuntime?.follow();
   // A Task approval is of the moment it was given: nothing approved before this session starts in it, and nothing
   // approved inside it starts after, so moving the revision on is what makes "wait until you leave" also mean
   // "ask again when you come back".
@@ -60,6 +61,7 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
   // In this order, so that no answer on its way finds a workspace that takes it. After a stop in between, the session is still on.
   const discarded = ctx.incognito.discardAll();
   endIncognito(ctx.db);
+  ctx.nativeCaptureRuntime?.follow();
   invalidateTaskApprovals(ctx.db);
   settleHome(ctx);
   existingHomeConversation(ctx)?.free?.();

@@ -40,6 +40,9 @@ const DAEMON: &str = "127.0.0.1:47821";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayLabels {
     pub status_idle: String,
+    pub capture_settings: String,
+    pub status_waiting: String,
+    pub status_permission: String,
     pub status_recording: String,
     pub status_capturing: String,
     pub status_agents: String,
@@ -72,8 +75,9 @@ pub enum Capture {
     /// Not switched on. That needs what the settings say about it, so the menu cannot do it.
     Off,
     Paused,
-    /// Switched on, and nothing can be recorded now, such as without the permission of macOS.
     Waiting,
+    #[serde(skip)]
+    Permission,
     Recording,
 }
 
@@ -84,6 +88,7 @@ pub enum Face {
     Recording,
     /// It looks at the screen. Before the agents, because that has to be seen at all times.
     Watching,
+    Permission,
     Agents,
     Asleep,
 }
@@ -92,6 +97,7 @@ pub fn face(snapshot: &Snapshot) -> Face {
     match (snapshot.live, snapshot.capture) {
         (LiveState::Recording, _) => Face::Recording,
         (_, Capture::Recording) => Face::Watching,
+        (_, Capture::Permission) => Face::Permission,
         (LiveState::Agents, _) => Face::Agents,
         (LiveState::Idle, Capture::Off | Capture::Waiting) if snapshot.reachable && !snapshot.incognito => Face::Idle,
         (LiveState::Idle, _) => Face::Asleep,
@@ -185,6 +191,9 @@ pub fn icon_changed(shown: Option<Face>, next: Face) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct TrayLabelInput {
     status_idle: String,
+    capture_settings: String,
+    status_waiting: String,
+    status_permission: String,
     status_recording: String,
     status_capturing: String,
     status_agents: String,
@@ -251,6 +260,42 @@ impl TrayLabels {
         };
         let text = |texts: [&str; 10]| texts[at].to_string();
         Self {
+            status_permission: text([
+                "Recording needs your permission",
+                "화면 기록 권한이 필요합니다",
+                "画面収録には許可が必要です",
+                "录制屏幕需要你的许可",
+                "錄製螢幕需要你的許可",
+                "Se necesita permiso para grabar",
+                "É preciso permitir a gravação",
+                "Autorisation requise pour enregistrer",
+                "Für die Aufnahme ist deine Erlaubnis nötig",
+                "Inspelning kräver ditt tillstånd",
+            ]),
+            status_waiting: text([
+                "Waiting",
+                "대기 중",
+                "待機中",
+                "正在等待",
+                "等待中",
+                "En espera",
+                "Aguardando",
+                "En attente",
+                "Wartet",
+                "Väntar",
+            ]),
+            capture_settings: text([
+                "Open the settings for it",
+                "관련 설정 열기",
+                "関連する設定を開く",
+                "打开相关设置",
+                "打開相關設定",
+                "Abrir los ajustes para esto",
+                "Abrir os ajustes para isto",
+                "Ouvrir les réglages correspondants",
+                "Einstellungen dafür öffnen",
+                "Öppna inställningarna för det",
+            ]),
             status_idle: text([
                 "Idle",
                 "대기 중",
@@ -461,6 +506,9 @@ impl TrayLabels {
     fn from_input(input: TrayLabelInput) -> Option<Self> {
         let labels = Self {
             status_idle: input.status_idle,
+            capture_settings: input.capture_settings,
+            status_waiting: input.status_waiting,
+            status_permission: input.status_permission,
             status_recording: input.status_recording,
             status_capturing: input.status_capturing,
             status_agents: input.status_agents,
@@ -480,6 +528,9 @@ impl TrayLabels {
         };
         let fields = [
             &labels.status_idle,
+            &labels.capture_settings,
+            &labels.status_waiting,
+            &labels.status_permission,
             &labels.status_recording,
             &labels.status_capturing,
             &labels.status_agents,
@@ -514,13 +565,18 @@ impl TrayLabels {
                 // Nothing is captured in incognito, whatever the switch for it says.
                 _ if snapshot.incognito => return self.incognito.clone(),
                 Capture::Paused => &self.status_paused,
-                Capture::Off | Capture::Waiting => &self.status_idle,
+                Capture::Permission => &self.status_permission,
+                Capture::Waiting => &self.status_waiting,
+                Capture::Off => &self.status_idle,
             },
         };
         let mut text = live.clone();
         // Whatever else goes on, it is always said that the screen is being recorded.
         if snapshot.capture == Capture::Recording && snapshot.live != LiveState::Idle {
             text = format!("{text} · {}", self.status_capturing);
+        }
+        if snapshot.capture == Capture::Permission && snapshot.live != LiveState::Idle {
+            text = format!("{text} · {}", self.status_permission);
         }
         if snapshot.incognito {
             text = format!("{} · {text}", self.incognito);
@@ -543,6 +599,7 @@ impl TrayLabels {
 
     fn capture_text(&self, snapshot: &Snapshot) -> &str {
         match snapshot.capture {
+            Capture::Permission => &self.capture_settings,
             Capture::Recording | Capture::Waiting => &self.pause,
             Capture::Off | Capture::Paused => &self.resume,
         }
@@ -550,7 +607,7 @@ impl TrayLabels {
 }
 
 impl Snapshot {
-    fn can_pause(&self) -> bool {
+    fn can_control_capture(&self) -> bool {
         self.reachable && self.capture != Capture::Off
     }
 
@@ -750,7 +807,10 @@ fn snapshot_from_body(body: &str) -> Option<Snapshot> {
             value.get("recording")?.as_bool()?,
             value.get("agents")?.as_bool()?,
         ),
-        capture: serde_json::from_value(value.get("capture")?.clone()).ok()?,
+        capture: match serde_json::from_value(value.get("capture")?.clone()).ok()? {
+            Capture::Waiting if value.get("captureWait").and_then(Value::as_str) == Some("permission") => Capture::Permission,
+            other => other,
+        },
         reachable: true,
         incognito: value.get("incognito")?.as_bool()?,
         waiting: value
@@ -774,6 +834,7 @@ fn icon_bytes(face: Face) -> &'static [u8] {
         match face {
             Face::Idle => include_bytes!("../icons/tray-template@2x.png"),
             Face::Recording => include_bytes!("../icons/tray-template-recording@2x.png"),
+            Face::Permission => include_bytes!("../icons/tray-template-permission@2x.png"),
             Face::Watching => include_bytes!("../icons/tray-template-capture@2x.png"),
             Face::Agents => include_bytes!("../icons/tray-template-agents@2x.png"),
             Face::Asleep => include_bytes!("../icons/tray-template-paused@2x.png"),
@@ -786,7 +847,7 @@ fn icon_bytes(face: Face) -> &'static [u8] {
             Face::Idle | Face::Watching => include_bytes!("../icons/tray-color.png"),
             Face::Recording => include_bytes!("../icons/tray-color-recording.png"),
             Face::Agents => include_bytes!("../icons/tray-color-agents.png"),
-            Face::Asleep => include_bytes!("../icons/tray-color-paused.png"),
+            Face::Asleep | Face::Permission => include_bytes!("../icons/tray-color-paused.png"),
         }
     }
 }
@@ -847,7 +908,7 @@ fn build_menu(
         app,
         CAPTURE,
         labels.capture_text(snapshot),
-        snapshot.can_pause(),
+        snapshot.can_control_capture(),
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
@@ -916,7 +977,7 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     #[cfg(not(target_os = "macos"))]
     let _ = menu.note.set_text(&labels.note);
     let _ = menu.capture.set_text(labels.capture_text(snapshot));
-    let _ = menu.capture.set_enabled(snapshot.can_pause());
+    let _ = menu.capture.set_enabled(snapshot.can_control_capture());
     let _ = menu.end_recording.set_text(&labels.end_recording);
     let _ = menu.end_recording.set_enabled(snapshot.can_end_recording());
     let _ = menu.incognito.set_text(labels.incognito_text(snapshot));
@@ -1090,7 +1151,7 @@ fn toggle_capture(app: &tauri::AppHandle, snapshot: Snapshot) {
     };
     // It only pauses and goes on. What was never switched on stays off.
     let body = match snapshot.capture {
-        Capture::Off => return,
+        Capture::Off | Capture::Permission => return,
         Capture::Paused => r#"{"paused":false}"#,
         Capture::Waiting | Capture::Recording => r#"{"paused":true}"#,
     };
@@ -1146,6 +1207,13 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             else {
                 return;
             };
+            if snapshot.capture == Capture::Permission {
+                show_main(app);
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.eval("window.dispatchEvent(new Event('solum:capture-settings'))");
+                }
+                return;
+            }
             let handle = app.clone();
             thread::spawn(move || toggle_capture(&handle, snapshot));
         }
@@ -1312,22 +1380,34 @@ mod tests {
     }
 
     #[test]
+    fn permission_has_its_own_face_and_opens_settings_instead_of_pausing() {
+        let seen = snapshot_from_body(
+            r#"{"workspace":"key-1","recording":false,"agents":false,"capture":"waiting","captureWait":"permission","incognito":false}"#,
+        ).unwrap();
+        let labels = TrayLabels::fallback("en");
+        assert_eq!(face(&seen), Face::Permission);
+        assert_eq!(labels.status_text(&seen), "Recording needs your permission");
+        assert_eq!(labels.capture_text(&seen), "Open the settings for it");
+        assert!(seen.can_control_capture());
+    }
+
+    #[test]
     fn status_and_capture_labels_follow_the_snapshot() {
         let labels = TrayLabels::fallback("en");
         let seen = |live, capture| {
             let snapshot = Snapshot { live, capture, ..snapshot() };
-            (labels.status_text(&snapshot), labels.capture_text(&snapshot).to_string(), snapshot.can_pause())
+            (labels.status_text(&snapshot), labels.capture_text(&snapshot).to_string(), snapshot.can_control_capture())
         };
         let is = |status: &str, item: &str, can: bool| (status.to_string(), item.to_string(), can);
         assert_eq!(seen(LiveState::Idle, Capture::Off), is("Idle", "Resume capture", false));
         assert_eq!(seen(LiveState::Idle, Capture::Paused), is("Capture paused", "Resume capture", true));
-        assert_eq!(seen(LiveState::Idle, Capture::Waiting), is("Idle", "Pause capture", true));
+        assert_eq!(seen(LiveState::Idle, Capture::Waiting), is("Waiting", "Pause capture", true));
         assert_eq!(seen(LiveState::Idle, Capture::Recording), is("Recording the screen", "Pause capture", true));
         assert_eq!(seen(LiveState::Agents, Capture::Paused), is("Running agents", "Resume capture", true));
         assert_eq!(seen(LiveState::Agents, Capture::Recording), is("Running agents · Recording the screen", "Pause capture", true));
         assert_eq!(seen(LiveState::Recording, Capture::Recording), is("Recording · Recording the screen", "Pause capture", true));
         assert_eq!(labels.status_text(&Snapshot::unknown()), "Not connected");
-        assert!(!Snapshot::unknown().can_pause());
+        assert!(!Snapshot::unknown().can_control_capture());
     }
 
     #[test]
@@ -1494,6 +1574,9 @@ mod tests {
     fn rejects_blank_or_oversized_labels() {
         let blank = TrayLabelInput {
             status_idle: "Idle".into(),
+            capture_settings: "Open the settings for it".into(),
+            status_waiting: "Waiting".into(),
+            status_permission: "Recording needs your permission".into(),
             status_recording: "Recording".into(),
             status_capturing: "Recording the screen".into(),
             status_agents: "Running agents".into(),
@@ -1597,6 +1680,7 @@ mod tests {
         let mut faces = vec![Face::Idle, Face::Recording, Face::Agents, Face::Asleep];
         if cfg!(target_os = "macos") {
             faces.push(Face::Watching);
+            faces.push(Face::Permission);
         }
         for (index, face) in faces.iter().enumerate() {
             let icon = load_icon(*face).unwrap();
