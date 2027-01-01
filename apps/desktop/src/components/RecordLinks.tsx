@@ -25,11 +25,13 @@ export function RecordLinks({record,records,busy,run,open}:{
   const [adding,setAdding]=useState(false)
   const [including,setIncluding]=useState(record.type==='project')
   const [query,setQuery]=useState('')
-  const wholes=(records.find(({id})=>id===record.id)?.partOf??[]).flatMap(id=>records.find(other=>other.id===id)??[])
-  const parts=partsOf(records).get(record.id)??[]
+  // One DB links records to records (issue 957): a capture is a moment, and is not chosen here.
+  const linked=records.filter(({type})=>type!=='capture')
+  const wholes=(linked.find(({id})=>id===record.id)?.partOf??[]).flatMap(id=>linked.find(other=>other.id===id)??[])
+  const parts=partsOf(linked).get(record.id)??[]
   const taken=new Set([record.id,...wholes.map(({id})=>id),...parts.map(({id})=>id)])
   const text=query.trim().normalize('NFC').toLowerCase()
-  const found=records.filter(other=>!taken.has(other.id)&&other.title.normalize('NFC').toLowerCase().includes(text))
+  const found=linked.filter(other=>!taken.has(other.id)&&other.title.normalize('NFC').toLowerCase().includes(text))
   const link=(other:OneDbRecord,included:boolean,on:boolean)=>run('link',()=>included?api.linkRecord(other.id,record.id,on):api.linkRecord(record.id,other.id,on))
   const list=(items:OneDbRecord[],included:boolean)=><ul className="space-y-1">{items.map(other=><li key={other.id} className="flex items-center gap-2">
     <span className="size-2 rounded-full shrink-0" style={{background:colors[other.status]}} role="img" aria-label={t(statuses[other.status])}/>

@@ -25,7 +25,7 @@ afterEach(() => {
 
 const add = (id: string, days: number, more: Partial<CreateRecordInput> = {}) =>
   db.createRecord({ id, type: "capture", title: "Window", body: "heron", provenance: "ocr", startAt: ago(days), ...more });
-const left = () => db.listRecords().map(({ id }) => id).sort();
+const left = () => db.listRecords({ captures: true }).map(({ id }) => id).sort();
 
 describe("bookmarks", () => {
   it("marks a record without changing it, lists marked ones and forgets the mark with the record", () => {
@@ -34,8 +34,8 @@ describe("bookmarks", () => {
     const marked = db.setBookmark("a", true)!;
     expect(marked).toEqual({ ...record, bookmarkedAt: expect.any(String) });
     expect(db.setBookmark("a", true)).toEqual(marked);
-    expect(db.listRecords({ bookmarked: true }).map(({ id }) => id)).toEqual(["a"]);
-    expect(db.listRecords({ bookmarked: false }).map(({ id }) => id)).toEqual(["b"]);
+    expect(db.listRecords({ bookmarked: true, captures: true }).map(({ id }) => id)).toEqual(["a"]);
+    expect(db.listRecords({ bookmarked: false, captures: true }).map(({ id }) => id)).toEqual(["b"]);
     expect(db.setBookmark("gone", true)).toBeNull();
     db.deleteRecord("a");
     expect(add("a", 1).bookmarkedAt).toBeUndefined();
@@ -121,7 +121,7 @@ describe("CaptureStorage", () => {
     many();
     keep = 30;
     const longer = storage.clean(30, now, () => keep);
-    const first = 600 - db.listRecords().filter(({ startAt }) => startAt === ago(40)).length;
+    const first = 600 - db.listRecords({ captures: true }).filter(({ startAt }) => startAt === ago(40)).length;
     keep = 60;
     await longer;
     expect(left()).toHaveLength(600 - first);
@@ -147,7 +147,7 @@ describe("CaptureStorage", () => {
     const other = new OneDb({ workspaceDir: dir });
     const cleaning = storage.clean(30, now);
     // The first batch is done, and the next one waits for its turn.
-    const [spared] = other.listRecords();
+    const [spared] = other.listRecords({ captures: true });
     other.setBookmark(spared!.id, true);
     const { captures, freedBytes } = await cleaning;
     expect(captures).toBe(1199);

@@ -2525,6 +2525,7 @@ export const ja = {
   "No captures": "キャプチャはありません",
   "Loading the timeline…": "タイムラインを読み込み中…",
   "Captured moments": "キャプチャした瞬間",
+  "Moments": "瞬間",
   "{time} without captures": "{time}キャプチャなし",
   "What was said": "話した内容",
   "There is no transcript of this moment.": "この瞬間の文字起こしはありません。",

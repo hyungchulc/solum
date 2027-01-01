@@ -326,6 +326,8 @@ describe('the picture over the whole window (#956)', () => {
     all = all.slice(0, count).map(frame => ({ ...frame, picture: 'p-' + frame.id }))
     await show()
     await waitFor(() => expect(document.querySelector('.timeline-preview')).not.toBeNull())
+    // The Timeline learns that the picture is shown from the picture itself, a moment after it appears: until then it is not yet one that can be made larger.
+    await waitFor(() => expect(button('Zoom in').disabled).toBe(false))
   }
 
   it('lies alone over the picture until a panel is wanted, and Esc closes the panel before the Timeline', async () => {

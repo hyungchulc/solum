@@ -97,8 +97,11 @@ export interface ListRecordsFilter {
   bookmarked?: boolean;
   /** Only these. */
   ids?: string[];
-  /** False leaves the captures out, of which there can be very many. */
-  captures?: false;
+  /**
+   * Whether what was on the screen is among the records. One DB does not hold it (#957): left out unless asked for, and `type`
+   * "capture" or `ids` asks for it. False leaves them out even then.
+   */
+  captures?: boolean;
   limit?: number;
 }
 
@@ -610,8 +613,11 @@ function buildWhere(filter: ListRecordsFilter, excludeExamples = false): { where
     clauses.push("id IN (SELECT value FROM json_each(?))");
     params.push(JSON.stringify(filter.ids));
   }
-  // In this form SQLite takes the index over the type, and does not read the captures.
-  if (filter.captures === false) clauses.push("(type < 'capture' OR type > 'capture')");
+  // In this form SQLite takes the index over the type, and does not read the captures. One DB is for tasks, notes and what goes
+  // with them; a capture of the screen is a moment, kept in its own place and found by the Timeline and the search (#957).
+  if (filter.captures === false || filter.captures !== true && filter.type !== "capture" && filter.ids === undefined) {
+    clauses.push("(type < 'capture' OR type > 'capture')");
+  }
   const search = filter.search?.trim();
   if (search) {
     const { pattern, where } = holds(search);
@@ -1537,18 +1543,20 @@ export class OneDb {
 
   private evaluateWidget(widget: DashboardWidgetSpec, now: Date): EvaluatedWidget {
     const base = { id: widget.id, title: widget.title };
+    // A dashboard in One DB knows no capture, whatever an older widget asked for (#957).
+    const query: ListRecordsFilter = { ...widget.query, captures: false };
     // Totals cover every match; `limit` only trims what is listed.
     // The numbers leave out the examples that nobody has made their own; the lists show them with their mark.
-    const ownCounts = this.countByStatus(widget.query, true);
+    const ownCounts = this.countByStatus(query, true);
     const ownTotal = [...ownCounts.values()].reduce((sum, n) => sum + n, 0);
-    const counts = widget.kind === "kpi" || widget.kind === "status_bar" ? ownCounts : this.countByStatus(widget.query);
+    const counts = widget.kind === "kpi" || widget.kind === "status_bar" ? ownCounts : this.countByStatus(query);
     const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
 
     switch (widget.kind) {
       case "kpi": {
         const metric = widget.metric ?? "count";
         let value = ownTotal;
-        if (metric === "overdue") value = this.countOverdue(widget.query, now, true);
+        if (metric === "overdue") value = this.countOverdue(query, now, true);
         if (metric === "completed_pct") {
           value = percent(ownCounts.get("done") ?? 0, ownTotal - (ownCounts.get("archived") ?? 0));
         }
@@ -1565,14 +1573,14 @@ export class OneDb {
           }),
         };
       case "record_list":
-        return { ...base, kind: "record_list", total, records: this.listRecords({ ...widget.query, limit: widget.query.limit ?? MOST_LISTED }) };
+        return { ...base, kind: "record_list", total, records: this.listRecords({ ...query, limit: widget.query.limit ?? MOST_LISTED }) };
       case "timeline":
-        return { ...base, kind: "timeline", total, items: this.timelineItems(widget.query, now) };
+        return { ...base, kind: "timeline", total, items: this.timelineItems(query, now) };
     }
   }
 
   /** Chronological. When limited, upcoming items win and recent past ones fill the rest. */
-  private timelineItems(query: DashboardWidgetSpec["query"], now: Date): TimelineItem[] {
+  private timelineItems(query: ListRecordsFilter, now: Date): TimelineItem[] {
     const { where, params } = buildWhere(query);
     const items = this.sqlite
       .prepare(

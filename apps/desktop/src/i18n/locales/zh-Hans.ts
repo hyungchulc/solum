@@ -2380,6 +2380,7 @@ export const zhHans: LoadedTexts = {
   "No captures": "没有截屏",
   "Loading the timeline…": "正在载入时间线…",
   "Captured moments": "截屏时刻",
+  "Moments": "时刻",
   "{time} without captures": "{time} 没有截屏",
   "What was said": "说话内容",
   "There is no transcript of this moment.": "此刻没有文字稿。",

@@ -39,7 +39,7 @@ export async function withMeaningRecords(ctx: SolumContext, query: string, filte
   if (!settings.memory.openaiEmbedding) return hits;
   const sources = meaningSources(settings);
   const wantsRecords = sources.includes("records") && filters.type !== "capture";
-  const wantsCaptures = sources.includes("captures") && (filters.type === undefined || filters.type === "capture");
+  const wantsCaptures = filters.captures !== false && sources.includes("captures") && (filters.type === undefined || filters.type === "capture");
   if (!wantsRecords && !wantsCaptures) return hits;
   const since = filters.since ? toMillis(filters.since) : undefined, until = filters.until ? toMillis(filters.until, true) : undefined;
   const allowed = (record: MeaningRecord): boolean => {

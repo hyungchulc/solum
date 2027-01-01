@@ -112,4 +112,6 @@ export const searchFilters = (input: Input) => ({
   app: optString(input, "app"),
   since: optDate(input, "since"),
   until: optDate(input, "until"),
+  // Moments are their own group of a search (#957), so one part can ask for the records alone.
+  ...(optBoolean(input, "captures") === false && { captures: false as const }),
 });

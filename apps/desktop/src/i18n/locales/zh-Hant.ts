@@ -2380,6 +2380,7 @@ export const zhHant: LoadedTexts = {
   "No captures": "沒有擷取畫面",
   "Loading the timeline…": "正在載入時間軸…",
   "Captured moments": "擷取的時刻",
+  "Moments": "時刻",
   "{time} without captures": "有 {time} 沒有擷取畫面",
   "What was said": "當時說的話",
   "There is no transcript of this moment.": "這個時刻沒有逐字稿。",

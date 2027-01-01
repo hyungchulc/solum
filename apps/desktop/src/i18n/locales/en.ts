@@ -2525,6 +2525,7 @@ export const en = {
   "No captures": "No captures",
   "Loading the timeline…": "Loading the timeline…",
   "Captured moments": "Captured moments",
+  "Moments": "Moments",
   "{time} without captures": "{time} without captures",
   "What was said": "What was said",
   "There is no transcript of this moment.": "There is no transcript of this moment.",

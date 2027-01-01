@@ -41,7 +41,7 @@ function commit(ticket: NonNullable<ReturnType<NativeCaptureWriter["begin"]>>, t
   return writer.commit(ticket, { context: source, text, capturedAt });
 }
 async function noStorage() {
-  expect(db.listRecords()).toEqual([]);
+  expect(db.listRecords({ captures: true })).toEqual([]);
   expect(await search.search("syntheticheron")).toEqual([]);
   expect(db.sqlite.prepare("SELECT count(*) AS n FROM search_pending").get()!.n).toBe(0);
   expect(readdirSync(dir)).not.toContain("uploads");
@@ -68,7 +68,7 @@ describe("native OCR write boundary", () => {
     expect(result).toMatchObject({ type: "capture", provenance: "ocr", title: "Synthetic window",
       body: "syntheticheron 예산안은 다음 주에 확정한다", properties: { source: "solum-native-screen", appName: "Notes", bundleId: "example.notes" } });
     expect(commit(ticket)).toBeNull();
-    expect(db.listRecords()).toHaveLength(1);
+    expect(db.listRecords({ captures: true })).toHaveLength(1);
     expect(await search.search("예산안")).toMatchObject([{ recordId: result.id, inText: true }]);
     expect(readdirSync(dir)).not.toContain("uploads");
   });
@@ -79,7 +79,7 @@ describe("native OCR write boundary", () => {
     const result = commit(writer.begin(source)!, "Authorization: Bearer syntheticBearerToken0123456789\nkey sk-synthetic0123456789ABCDEF\npassword=syntheticPass123", source)!;
     expect(result.title).toBe("Deploy with Bearer [redacted]");
     expect(result.body).toBe("Authorization: Bearer [redacted]\nkey [redacted]\npassword=[redacted]");
-    expect(JSON.stringify(db.listRecords())).not.toMatch(/syntheticBearerToken|sk-synthetic|syntheticPass123/);
+    expect(JSON.stringify(db.listRecords({ captures: true }))).not.toMatch(/syntheticBearerToken|sk-synthetic|syntheticPass123/);
     expect(await search.search("syntheticBearerToken0123456789")).toEqual([]);
     expect(await search.search("syntheticPass123")).toEqual([]);
   });
@@ -148,7 +148,7 @@ describe("native OCR write boundary", () => {
       return file;
     });
     expect(take({})).toBeNull();
-    expect([files().length, db.countRecords(), db.sqlite.prepare("SELECT count(*) AS n FROM deleted_files").get()!.n]).toEqual([2, 2, 0]);
+    expect([files().length, db.countRecords({ captures: true }), db.sqlite.prepare("SELECT count(*) AS n FROM deleted_files").get()!.n]).toEqual([2, 2, 0]);
   });
 
   it("takes only a clear no about password fields, unless the user switched that off", () => {

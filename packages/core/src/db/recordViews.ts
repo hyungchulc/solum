@@ -5,7 +5,8 @@ import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
 export const VIEW_MODES = ["Table", "Board", "Gallery", "Calendar"] as const;
 export const VIEW_DUE = ["any", "overdue", "today", "week", "none"] as const;
 export const VIEW_GROUPS = ["status", "priority", "type"] as const;
-const TYPES: readonly RecordType[] = ["task", "event", "note", "project", "artifact", "capture", "dashboard"];
+// One DB has no capture: a capture of the screen is a moment, in the Timeline and in the search, not a record (#957).
+const TYPES: readonly RecordType[] = ["task", "event", "note", "project", "artifact", "dashboard"];
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const PRIORITIES = ["low", "medium", "high"] as const;
 const FIELDS = ["title", "type", "status", "priority", "dueAt", "tags", "attachments", "source"] as const;
@@ -71,7 +72,11 @@ export function parseView(value: unknown): RecordViewSpec {
     try {
       valid = checks[key as keyof RecordViewSpec](own);
     } catch { /* Of another shape. */ }
-    if (!valid) throw new TypeError(`"${key}" of the view is not valid.`);
+    if (!valid) {
+      // A saved view from before moments had a store of their own may still filter by capture. Nothing in One DB is one, so it stands for no filter of type.
+      if (key === "type" && own === "capture") return [key, ""];
+      throw new TypeError(`"${key}" of the view is not valid.`);
+    }
     return [key, structuredClone(own)];
   }));
   return spec as unknown as RecordViewSpec;
@@ -173,7 +178,7 @@ export function applyView(records: readonly OneDbRecord[], view: RecordViewSpec,
   const text = plain(view.text.trim());
   const same = (a: string, b: string) => plain(a.trim()) === plain(b.trim());
   const shown = records.filter((record) =>
-    (!view.type || record.type === view.type) && (!view.status || record.status === view.status) && (!view.priority || record.priority === view.priority)
+    record.type !== "capture" && (!view.type || record.type === view.type) && (!view.status || record.status === view.status) && (!view.priority || record.priority === view.priority)
     && (!view.source || madeBy(record).source === view.source)
     && (!view.bookmarked || !!record.bookmarkedAt)
     && view.tags.every((tag) => record.tags.some((own) => same(own, tag)))
