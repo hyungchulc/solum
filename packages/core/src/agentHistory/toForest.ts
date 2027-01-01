@@ -56,13 +56,14 @@ export async function forestWouldTake(db: OneDb, { dir, agent }: AgentHistoryFor
 }
 
 export interface HistoryForestKeeper {
-  /** Who makes pages from what is in the lanes, with the model that it runs on. Missing when nobody does. */
+  /** Who makes pages from what is in the lanes, with the model that it runs on. Missing when nobody does, or when another agent was only answered at setup. */
   name?: string;
   self: boolean;
+  /** Set when somebody other than Solum keeps it, also when only the answer "Another agent" says so. */
+  other?: true;
 }
 export function keeperOf(db: OneDb): HistoryForestKeeper {
-  const agent = new ForestAgent(db), { id } = agent.need(), all = agent.keepers();
-  return { ...(all.length && { name: all.map(({ name }) => name).join(", ") }), self: all.length > 0 && all.every((one) => one.id === id) };
+  return new ForestAgent(db).keeperState() ?? { self: false };
 }
 
 /** A word that the user keeps out by now stays out, also when the yes was before that. */

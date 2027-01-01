@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import axe from 'axe-core'
 import { api, type Bootstrap, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from './api'
@@ -8,6 +8,7 @@ import { MemoryView } from './components/MemoryView'
 import { dayKey } from './components/ui'
 import { initializeI18n } from './i18n'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
 const today = dayKey(new Date())
 const trip = '03-mtm/여행 계획.md', notes = '04-stm/today.md'
@@ -526,5 +527,55 @@ describe('active memory structure',()=>{
     await screen.findByRole('button',{name:'Reported entry'});expect(screen.getAllByText('fixture-agent').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button',{name:'Reported entry'}));await screen.findByRole('heading',{name:'여행 계획',level:3})
     expect(vi.mocked(api.memoryPage)).toHaveBeenCalledWith('one',trip)
+  })
+})
+
+describe('the menu of a memory page', () => {
+  let stop: (() => void) | undefined
+  beforeEach(() => {
+    list.versions = 'kept'
+    stop = installContextMenu({ development: false, onRefresh: vi.fn() })
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    HTMLDialogElement.prototype.close = function () { this.open = false }
+  })
+  afterEach(() => { stop?.(); stop = undefined })
+  const rightClick = (element: Element) => { const event = createEvent.contextMenu(element, { clientX: 1, clientY: 2 }); fireEvent(element, event); return event }
+
+  it('offers Open, Copy link, Rename and Move to trash, and changes the heading of the page', async () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    render(<><ContextMenuLayer/><MemoryPages workspace="/a" memory={memory()} refresh={refresh}/></>)
+    const item = await within(browser()).findByRole('button', { name: '여행 계획' })
+    rightClick(item)
+    expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['Open', 'Copy link', 'Rename', 'Move to trash'])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }))
+    expect(writeText).toHaveBeenCalledWith('[[03-mtm/여행 계획]]')
+    // Rename changes the heading that names the page, and keeps the rest of the text as it is.
+    const save = saves(), original = stored[trip]!.content
+    rightClick(item); fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = await screen.findByLabelText('Title') as HTMLInputElement
+    expect(input.value).toBe('여행 계획')
+    fireEvent.change(input, { target: { value: '새 제목' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ instance: 'one', path: trip, content: '# 새 제목' + original.slice('# 여행 계획'.length), seen: 'hash of ' + original }))
+    await waitFor(() => expect(screen.queryByLabelText('Title')).toBeNull())
+    // Move to trash puts the page in the trash of its memory and keeps a way to put it back.
+    fireEvent.click(within(browser()).getByRole('button', { name: '여행 계획' }))
+    await screen.findByRole('heading', { name: '새 제목', level: 3 })
+    const remove = vi.spyOn(api, 'deleteMemoryPage').mockResolvedValue({ path: trip, revision: 'rev-1' })
+    rightClick(within(browser()).getByRole('button', { name: '여행 계획' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Move to trash' }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith({ instance: 'one', path: trip, seen: stored[trip]!.seen }))
+    await screen.findByText('“여행 계획” is deleted.')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy()
+  })
+
+  it('does not offer to trash a page that its memory keeps itself, and opens the page on Open', async () => {
+    list.versions = 'plugin'
+    render(<><ContextMenuLayer/><MemoryPages workspace="/a" memory={memory()} refresh={refresh}/></>)
+    const item = await within(browser()).findByRole('button', { name: '여행 계획' })
+    rightClick(item)
+    expect(screen.getByRole('menuitem', { name: 'Move to trash' }).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
+    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
   })
 })

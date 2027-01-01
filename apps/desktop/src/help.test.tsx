@@ -169,7 +169,7 @@ describe('the list of shortcuts', () => {
     await act(async () => { fireEvent.focus(window) })
     await waitFor(() => expect(keysOf('Write a note or a task')).toEqual(['Alt+F2']))
     press('Escape'); press('F2', { code: 'F2', altKey: true })
-    expect(screen.getByRole('dialog', { name: 'Quick capture' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Quick note' })).toBeTruthy()
   })
   it('writes them as a Mac does on a Mac', async () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')

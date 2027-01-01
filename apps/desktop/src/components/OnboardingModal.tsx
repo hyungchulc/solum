@@ -363,6 +363,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
           <span>{name??memoryNames[id]}<span className="block muted">{t(id==='memory-forest'?'Organize notes automatically by memory layer.':id==='llm-wiki'?'Keep a wiki of linked Markdown pages.':'A memory plugin that you added.')}</span></span>
         </label>)}
       </fieldset>
+      <p className="muted">{looked?.is==='agent-forest'||chosen?.readOnly ? t('Solum only reads this folder and leaves it as it is. The night work there is done elsewhere.') : t('Solum’s nightly run does its night work on this memory.')}</p>
       {/* A connected folder can be another kind of memory than the one of that name in the workspace. */}
       {folder.trim()?!looked&&<p className="muted">{t('Look at the folder to see what this memory can do there.')}</p>
         :<MemoryAbout about={chosen?.about} label={t('What {name} can do',{name:chosen?.name??memoryNames[kind]})}/>}

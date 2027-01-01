@@ -151,7 +151,7 @@ describe("settings", () => {
     expect(defaults.general).toMatchObject({ quickWrite: false, quickWriteCleanUp: false, quickWritePreview: "always" });
     expect(settingPaths(defaults).filter((path) => path.startsWith("general.quickWrite")).filter(isAgentWritable)).toEqual([]);
     expect(() => updateSettings(db, { general: { quickWritePreview: "never" } })).toThrow("must be one of");
-    expect(() => updateSettings(db, { general: { quickWriteAskShortcut: defaults.general.quickCaptureShortcut } })).toThrow("shortcut of quick capture");
+    expect(() => updateSettings(db, { general: { quickWriteAskShortcut: defaults.general.quickCaptureShortcut } })).toThrow("shortcut of Quick note");
     expect(() => updateSettings(db, { general: { quickWriteAskShortcut: defaults.general.quickWriteTypeShortcut } })).toThrow("shortcut of Quick write");
     expect(() => updateSettings(db, { general: { globalShortcut: defaults.general.quickWriteDictateShortcut } })).toThrow("shortcut of Quick write");
   });

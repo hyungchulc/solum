@@ -67,20 +67,28 @@ function Keeper({status,change}:{status:ForestStatus; change:(status:ForestStatu
   const api = useApi(), {t} = useI18n(), {keeper} = status
   const [shown,setShown] = useState<KeeperPreview>(), [taking,setTaking] = useState(false)
   const {busy,error,run} = useAction()
-  const from = shown?.from
+  const from = shown?.from, recent = shown?.recent
+  // Another agent that was only answered at setup has no name to show. A record of a night that is not Solum's says so by itself.
+  const another = !!from && !from.name && status.agent?.keeper === 'other'
+  const mustTake = !!from || !!recent
+  const when = recent ? (recent.when === 'today' ? t('today') : recent.when === 'yesterday' ? t('yesterday') : recent.day) : ''
   return <section className="space-y-2" aria-label={t('Who keeps the forest')}>
     <p>{keeper?.self ? t('Solum keeps this forest. Which passes run, and with which model, is in the Scheduler, in the steps of the nightly run. None runs before you add it there.')
-      : keeper ? t('{name} keeps this forest: it writes the daily record and files it.',{name:keeper.name}) : t('Nobody keeps this forest: no daily record is written, and nothing is filed.')}</p>
+      : keeper?.name ? t('{name} keeps this forest: it writes the daily record and files it.',{name:keeper.name})
+      : keeper?.other ? t('Another agent keeps this forest: it writes the daily record and files it.')
+      : t('Nobody keeps this forest: no daily record is written, and nothing is filed.')}</p>
     {!keeper?.self && !shown && <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>void run('look',async()=>{ setTaking(false); setShown((await api.previewKeeper()).preview) })}>{t(busy==='look'?'Looking…':'Let Solum keep it')}</button></div>}
     {shown && <div role="group" aria-label={t('Let Solum keep it')} className="card space-y-2">
       <h3>{t('This is written into the forest:')}</h3>
       <ul className="list-disc pl-5">{shown.changes.map(line=><li key={line} className="break-words">{line}</li>)}</ul>
       <p className="muted">{t('No model runs because of this. You choose that for each pass, in the Scheduler.')}</p>
-      {from && <><p className="warning rounded-lg p-3">{t('{name} keeps this forest now, and only one agent may. Solum changes its answer in the forest, but cannot switch off what {name} has scheduled for itself. Do that there, or both will write.',{name:from.name})}
-        {from.when && ' '+t('It said that it runs: {when}',{when:from.when})}</p>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={taking} disabled={!!busy} onChange={e=>setTaking(e.target.checked)}/>{t('Yes, Solum takes this over from {name}.',{name:from.name})}</label></>}
+      {recent && <p className="warning rounded-lg p-3">{t('The record of {when} is there, and it is not from Solum. Somebody else seems to keep this forest.',{when})}</p>}
+      {from && (from.name || another) && <p className="warning rounded-lg p-3">{from.name ? t('{name} keeps this forest now, and only one agent may. Solum changes its answer in the forest, but cannot switch off what {name} has scheduled for itself. Do that there, or both will write.',{name:from.name})
+        : t('Another agent keeps this forest now, and only one agent may. Solum changes its answer in the forest, but cannot switch off what it has scheduled for itself. Do that there, or both will write.')}
+        {from.when && ' '+t('It said that it runs: {when}',{when:from.when})}</p>}
+      {mustTake && <label className="flex items-center gap-2"><input type="checkbox" checked={taking} disabled={!!busy} onChange={e=>setTaking(e.target.checked)}/>{from?.name ? t('Yes, Solum takes this over from {name}.',{name:from.name}) : t('Yes, Solum takes this over from that agent.')}</label>}
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setShown(undefined)}>{t('Cancel')}</button>
-        <button className="btn primary" disabled={!!busy||(!!from&&!taking)} onClick={()=>void run('keep',async()=>{ setShown(undefined); change(await api.keepForest(shown.digest,from?.id)) })}>{t('Let Solum keep it')}</button></div>
+        <button className="btn primary" disabled={!!busy||(mustTake&&!taking)} onClick={()=>void run('keep',async()=>{ setShown(undefined); change(await api.keepForest(shown.digest,from?.id)) })}>{t('Let Solum keep it')}</button></div>
     </div>}
     {error && <p role="alert">{error}</p>}
   </section>

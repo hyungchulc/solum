@@ -12,7 +12,8 @@ beforeEach(async () => {
   workspace = path.join(dir, "workspace");
   folder = path.join(dir, "out");
   await mkdir(folder);
-  ctx = await createSolumContext({ workspaceDir: workspace, port: 0 });
+  // This test needs the examples of a new workspace, so it asks for them.
+  ctx = await createSolumContext({ workspaceDir: workspace, port: 0, seedDemo: true });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
