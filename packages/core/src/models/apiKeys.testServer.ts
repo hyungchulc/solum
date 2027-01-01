@@ -17,8 +17,8 @@ export type Reply = (res: http.ServerResponse, got: Got) => void;
 
 const LISTS: Record<TestVendor, object> = {
   "openai-api": { object: "list", data: [{ id: "gpt-6.3-astra", object: "model" }, { id: "gpt-4o", object: "model" }, { id: "text-embedding-3-large", object: "model" }, { id: "../v1/files", object: "model" }] },
-  "anthropic-api": { data: [{ type: "model", id: "claude-opus-5-6", display_name: "Claude Opus 5.6", max_tokens: 128000, capabilities: { effort: { supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true }, xhigh: { supported: true }, max: { supported: false } } } }], has_more: false, last_id: "claude-opus-5-6" },
-  "xai-api": { models: [{ id: "grok-4.7", input_modalities: ["text"], output_modalities: ["text"], capabilities: { reasoning_effort: ["low", "medium", "high", "xhigh"] } }, { id: "grok-pictures", output_modalities: ["picture"] }] },
+  "anthropic-api": { data: [{ type: "model", id: "claude-opus-5-6", display_name: "Claude Opus 5.6", max_tokens: 128000, capabilities: { effort: { supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true }, xhigh: { supported: true }, max: { supported: false } }, image_input: { supported: true } } }], has_more: false, last_id: "claude-opus-5-6" },
+  "xai-api": { models: [{ id: "grok-4.7", input_modalities: ["text", "image"], output_modalities: ["text"], capabilities: { reasoning_effort: ["low", "medium", "high", "xhigh"] } }, { id: "grok-pictures", output_modalities: ["picture"] }] },
   "gemini-api": { models: [{ name: "models/gemini-3.8-flash", displayName: "Gemini 3.8 Flash", supportedGenerationMethods: ["generateContent"], thinking: true }, { name: "models/gemini-2.5-pro", displayName: "Gemini 2.5 Pro", supportedGenerationMethods: ["generateContent"], thinking: true }, { name: "models/aqa", supportedGenerationMethods: ["generateAnswer"] }] },
 };
 

@@ -100,8 +100,12 @@ ${name==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,resu
  expect(claude).toHaveLength(3);expect(codex).toHaveLength(3);
  expect([...claude,...codex].join("\n")).not.toContain(privateMarker);
  const prompt=codex.at(-1)!;
- expect(prompt.split("CORRECTION-USER-982").length-1).toBe(1);
- expect(prompt).toContain("ESTABLISHED-USER-731");expect(prompt.indexOf("ESTABLISHED-USER-731")).toBeLessThan(prompt.indexOf("CORRECTION-USER-982"));
+ // What was said in the chat names the correction once; the Home work list names the turn that ended with it once more, and nothing else repeats it.
+ const asked=JSON.parse(prompt.slice(prompt.indexOf('{"question"'))) as {question:string;earlier:{text:string}[]};
+ const chat=[asked.question,...asked.earlier.map(({text})=>text)].join("\n");
+ expect(chat.split("CORRECTION-USER-982").length-1).toBe(1);
+ expect(chat).toContain("ESTABLISHED-USER-731");expect(chat.indexOf("ESTABLISHED-USER-731")).toBeLessThan(chat.indexOf("CORRECTION-USER-982"));
+ expect(prompt.split("CORRECTION-USER-982").length-1).toBe(2);
  expect(prompt).toContain("VERIFIED-CURRENT-RECORD");expect(prompt).toContain("VERIFIED-DECOY-RECORD");expect(prompt).not.toContain("VERIFIED-OLD-RECORD");
  expect(prompt.length).toBeLessThan(40_000);
  expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM conversations").get()?.n).toBe(1);

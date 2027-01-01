@@ -201,20 +201,28 @@ export class ApiKeys {
   }
 
   /** Asks one chosen model once, see `askModel`. */
-  async ask(modelId: string, { web, tools, serviceTier, ...request }: ModelRequest, { signal, timeoutMs = 300_000, check, localOnly, live }: AskOptions = {}): Promise<ModelAnswer> {
+  async ask(modelId: string, { web, tools, serviceTier, ...request }: ModelRequest, { signal, timeoutMs = 300_000, check, localOnly, live, pictureCheck }: AskOptions = {}): Promise<ModelAnswer> {
     const choice = apiChoice(modelId), refuse = (error: ModelError) => Object.assign(error, { unsent: true as const });
     if (!choice) throw refuse(told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId }));
     if (localOnly) throw refuse(told(ModelError, "It does not run on this computer."));
     if (web || tools || serviceTier) throw new TypeError("This model can neither search the web nor use tools here.");
-    // An API model is given no picture (#520): none of the four companies' lists says which model takes one.
-    if (request.images?.length) throw refuse(told(ModelError, "The picture of the marked part cannot be used."));
     const { vendor, slot } = choice;
+    // A picture goes only to a model whose company's own list says it takes images (#520); anything else is refused before its key is asked for.
+    if (request.images?.length && this.row(slot)?.models.find(({ id }) => id === choice.model)?.seesPictures !== true)
+      throw refuse(told(ModelError, "The picture of the marked part cannot be used."));
     return this.during(slot, signal, async (stopped) => {
       const { key, models, chosen, name } = await this.use(slot, stopped), model = models.find(({ id }) => id === choice.model);
       if (!model || !chosen.includes(model.id)) throw refuse(told(ModelError, "You have not chosen the model “{model}” of {name} in the settings, or it is not offered for your key any more.", { model: choice.model, name: apiKeyLabel({ vendor, name }) }));
+      // Checked again on the row that this request runs with, in case the list changed meanwhile.
+      if (request.images?.length && model.seesPictures !== true) throw refuse(told(ModelError, "The picture of the marked part cannot be used."));
       // A level that the company does not name for this model is left to the model, as for one that has none.
       const effort = model.efforts?.find((level) => level === request.effort);
-      return askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => check?.(), live);
+      // Right before the body leaves: the routing check, and for a picture of the marked part the user's choice and
+      // private mode as they are now (#520). A model of a company's API runs outside this computer.
+      return askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => {
+        check?.();
+        if (request.images?.length) pictureCheck?.({ seesPictures: model.seesPictures === true, onThisComputer: false });
+      }, live);
     });
   }
 }

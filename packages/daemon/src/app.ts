@@ -18,7 +18,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -1582,15 +1582,21 @@ interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop
  * Only a model that positively sees pictures gets the picture, and the model's own metadata is asked right now.
  */
 async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined): Promise<{ seesPictures: boolean; onThisComputer: boolean; to: PictureConsentTo }> {
-  // Only an Ollama model can be given a picture here, and only one whose own metadata lists `vision` (asked right now).
-  if (!modelId || isChoosing(modelId) || !modelId.startsWith(OLLAMA_PREFIX)) return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
-  const support = await ollamaPictureSupport(modelId.slice(OLLAMA_PREFIX.length));
-  if (support.onThisComputer) return { ...support, to: { kind: "unknown" } };
-  // A model that is not one of this computer: who would get it is what the place of the model says (another computer
-  // by OLLAMA_HOST, the company Ollama for a model of its cloud, or unknown).
+  if (!modelId || isChoosing(modelId)) return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
+  // Who would get it is what the place of the model says (another computer by OLLAMA_HOST, the company Ollama for a
+  // model of its cloud, a company for one of its API, or unknown).
   const place = await placeOf(modelId).catch(() => ({ at: "unknown" as const }));
   const to: PictureConsentTo = place.at === "provider" || place.at === "host" ? { kind: place.at === "provider" ? "company" : "computer", name: place.name } : { kind: "unknown" };
-  return { ...support, to };
+  if (modelId.startsWith(OLLAMA_PREFIX)) {
+    // Only an Ollama model whose own metadata lists `vision` (asked right now) can be given a picture here.
+    const support = await ollamaPictureSupport(modelId.slice(OLLAMA_PREFIX.length));
+    return { ...support, to: support.onThisComputer ? { kind: "unknown" } : to };
+  }
+  // A model of a company's API with the user's key: its list says which model takes images, and it runs outside this computer.
+  const api = apiChoice(modelId);
+  if (!api) return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
+  const seesPictures = new ApiKeys(ctx.db).list().find(({ slot }) => slot === api.slot)?.models.find(({ id }) => id === api.model)?.seesPictures === true;
+  return { seesPictures, onThisComputer: false, to };
 }
 
 /**
