@@ -1936,7 +1936,7 @@ export const ja = {
   "Record the screen for Timeline or include other voices in meetings.": "タイムライン用に画面を収録したり、会議で相手の声も録音したりします。",
   "Use your voice for dictation and meetings.": "音声入力や会議で自分の声を使います。",
   "Turn speech into text on this Mac.": "このMacで音声を文字に変換します。",
-  "Insert Quick write text into other apps.": "クイック入力のテキストをほかのアプリに挿入します。",
+  "Insert Quick write text into other apps.": "クイック作成のテキストをほかのアプリに挿入します。",
   "Show Solum alerts outside the app.": "アプリの外でもSolumの通知を表示します。",
   "Look up people in Contacts.": "連絡先で人を検索します。",
   "Read events from the calendars you choose.": "選択したカレンダーの予定を読み取ります。",

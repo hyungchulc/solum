@@ -14,7 +14,7 @@ export const zhHans: LoadedTexts = {
   "Record the screen for Timeline or include other voices in meetings.": "为时间线录制屏幕，或在会议中录入其他人的声音。",
   "Use your voice for dictation and meetings.": "在听写和会议中使用你的声音。",
   "Turn speech into text on this Mac.": "在这台 Mac 上将语音转为文字。",
-  "Insert Quick write text into other apps.": "将快速写作的文本插入其他应用。",
+  "Insert Quick write text into other apps.": "将快速撰写的文本插入其他应用。",
   "Show Solum alerts outside the app.": "在应用外显示 Solum 提醒。",
   "Look up people in Contacts.": "在通讯录中查找联系人。",
   "Read events from the calendars you choose.": "读取你选择的日历中的日程。",

@@ -14,7 +14,7 @@ export const fr: LoadedTexts = {
   "Record the screen for Timeline or include other voices in meetings.": "Enregistrez l’écran pour la chronologie ou les voix des autres participants aux réunions.",
   "Use your voice for dictation and meetings.": "Utilisez votre voix pour la dictée et les réunions.",
   "Turn speech into text on this Mac.": "Transcrivez la parole sur ce Mac.",
-  "Insert Quick write text into other apps.": "Insérez le texte de la rédaction rapide dans d’autres apps.",
+  "Insert Quick write text into other apps.": "Insérez le texte d’Écriture rapide dans d’autres apps.",
   "Show Solum alerts outside the app.": "Affichez les alertes de Solum en dehors de l’app.",
   "Look up people in Contacts.": "Recherchez des personnes dans Contacts.",
   "Read events from the calendars you choose.": "Consultez les événements des calendriers choisis.",
