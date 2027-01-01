@@ -253,7 +253,7 @@
   .sidebar { width: var(--sidebar-width); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; padding: 12px 10px; background: var(--surface-sidebar); border-inline-end: 1px solid var(--separator); overflow-y: auto; overscroll-behavior: none; }
   .brand { display: flex; align-items: center; gap: 9px; padding: 6px 10px 20px; font: 600 calc(14.5px * var(--text-scale))/calc(20px * var(--text-scale)) var(--font-sans); letter-spacing: -0.024em; user-select: none; color: var(--label-primary); }
   .app-mark { color: var(--label-primary); flex-shrink: 0; }
-  .nav-group { margin-bottom: 18px; }
+  .nav-group { margin-block: 12px 18px; }
   .nav-group h2 { font: 500 calc(10.5px * var(--text-scale))/calc(14px * var(--text-scale)) var(--font-sans); text-transform: uppercase; letter-spacing: 0.05em; color: var(--label-tertiary); padding: 0 10px 6px; }
   .source-row { display: flex; align-items: center; width: 100%; height: 29px; gap: 9px; padding: 0 10px; border-radius: 7px; text-align: start; margin-bottom: 2px; color: var(--label-secondary); font: 450 calc(13px * var(--text-scale))/calc(18px * var(--text-scale)) var(--font-sans); letter-spacing: -0.008em; }
   .source-row svg { color: var(--label-tertiary); transition: color var(--motion-duration) var(--motion-ease); }
@@ -506,7 +506,8 @@
 [data-density="compact"] { --density-row: 34px; --density-pad: 8px; --density-gap: 16px; }
 [data-density="spacious"] { --density-row: 50px; --density-pad: 16px; --density-gap: 32px; }
 .source-row { min-block-size: calc(var(--density-row) - 8px); }
-.content-canvas { padding: var(--density-gap); }
+/* Pages and the first screen scroll at the edge of the window, under the toolbar, with their content inside their own padding. */
+.content-canvas { padding: 0; }
 [data-reduced-motion="on"] *, [data-reduced-motion="on"] *::before, [data-reduced-motion="on"] *::after {
   animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important; scroll-behavior: auto !important;
@@ -685,6 +686,9 @@
    Grid breakpoints follow the actual content width, not the window including both sidebars. */
 .usage-tabs { flex-shrink: 0; min-inline-size: 0; padding: 0 4px 12px; background: var(--bg-canvas); }
 .usage-page { min-inline-size: 0; overflow-x: hidden; padding: 4px 4px 16px; scroll-padding-block: 8px 16px; }
+/* The content canvas has no padding of its own, so the pinned Usage tabs and the page keep their outer inset here. */
+.content-canvas > .usage-tabs { padding-block-start: 16px; padding-inline: 28px; }
+.content-canvas > .page.usage-page { padding-inline: 28px; padding-block-end: 24px; }
 .usage-view { display: flex; flex-direction: column; gap: 24px; inline-size: 100%; min-inline-size: 0; max-inline-size: 1440px; margin-inline: auto; container: usage / inline-size; overflow-wrap: anywhere; }
 .usage-toolbar, .usage-actions, .usage-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .usage-toolbar h2 { font: var(--type-title1); }
@@ -1267,15 +1271,40 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 /* The first screen: cards that go on by themselves, and the chat of Home beside them. */
 .first-row { display: contents; }
 .first-row[data-on] { display: flex; flex: 1; gap: 14px; min-block-size: 0; position: relative; }
-.first-screen { flex: 1; min-inline-size: 0; overflow-y: auto; overscroll-behavior: none; padding-block-end: 64px; }
+/* The cards scroll at the edge of the window, 24 px from the bar, and keep room below the last one for the Ask button. */
+.first-screen { flex: 1; min-inline-size: 0; overflow-y: auto; overscroll-behavior: none; padding: var(--density-gap) var(--density-gap) 96px; }
+.first-brief { margin-block-end: 14px; }
 .first-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
-.first-card { min-inline-size: 0; }
-.first-card > h3 { display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; }
+/* Cards fill the columns from above: each card's height spans that many one-pixel rows. */
+.first-grid[data-masonry] { grid-auto-rows: 1px; row-gap: 0; grid-auto-flow: dense; }
+.first-card { min-inline-size: 0; align-self: start; position: relative; }
+.first-card > h3 { display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; min-block-size: 24px; }
+.first-card[data-card-id] > h3 { -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
+.first-card[data-card-id] > h3:active { cursor: grabbing; }
 .first-card > h3 svg { inline-size: 15px; block-size: 15px; }
+.first-card > h3 > span.first-card-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.first-card > h3 .first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
+.first-card > h3 .first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
+.first-card[data-dragging] { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 5; box-shadow: 0 12px 32px var(--shadow-color); }
+.first-card-menu { position: absolute; z-index: 9; inset-block-start: 40px; inset-inline-end: 10px; display: flex; flex-direction: column; min-inline-size: 170px; padding: 6px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 10px; box-shadow: 0 12px 32px var(--shadow-color); }
+.first-card-menu button[role="menuitem"] { display: block; inline-size: 100%; padding: 6px 10px; border-radius: var(--radius-control); text-align: start; font: var(--type-callout); }
+.first-card-menu button[role="menuitem"]:enabled:hover, .first-card-menu button[role="menuitem"]:focus-visible { background: var(--fill-subtle); }
+.first-card-menu button[role="menuitem"]:disabled { color: var(--label-tertiary); }
+.first-card-menu button[role="menuitem"] + button[role="menuitem"] { margin-block-start: 1px; }
+.first-card-resize { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 20px; block-size: 20px; opacity: .45; cursor: nwse-resize; touch-action: none; }
+.first-card-resize:hover, .first-card-resize:focus-visible { opacity: 1; }
+.first-card-resize > span { position: absolute; inset-block-end: 4px; inset-inline-end: 4px; inline-size: 8px; block-size: 8px; border-inline-end: 2px solid var(--label-secondary); border-block-end: 2px solid var(--label-secondary); border-end-end-radius: 2px; }
+:root[dir="rtl"] .first-card-resize > span { transform: scaleX(-1); }
 .first-card h4 { font: var(--type-callout); margin-block: 10px 4px; }
 .first-card .live-activity { margin: 0; }
 .first-card .live-activity > h3 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 .first-card[data-running] > h3::after { content: ""; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--accent); animation: first-alive 1.6s ease-in-out infinite; }
+.first-card[data-kind="usage"] .compact-usage { border: 0; background: transparent; padding: 0; margin: 0; }
+.first-card[data-kind="usage"] .compact-usage:hover { background: transparent; }
+.first-card[data-kind="usage"] .compact-usage-heading { display: none; }
+.first-week { margin-block-end: 10px; }
+.first-week p { font: var(--type-callout); color: var(--label-secondary); }
+.first-week strong { color: var(--label-primary); font-weight: 600; }
 .first-clock { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font: var(--type-callout); }
 .first-clock time { font-variant-numeric: tabular-nums; }
 .first-list { display: grid; gap: 1px; margin-block: 6px; }
@@ -1285,15 +1314,24 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-when { flex: none; min-inline-size: 62px; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 .first-list [data-over] button { color: var(--label-secondary); }
 .first-list [data-now] { border-block-start: 2px solid var(--accent); }
-.chat-launcher { position: absolute; z-index: 6; inset-block-end: 0; inset-inline-start: 0; max-inline-size: 100%; min-block-size: 40px; padding-inline: 12px 16px; background: var(--bg-elevated); box-shadow: 0 6px 20px var(--shadow-color); }
+/* The Ask button is at the bottom right of the first screen, with room below the last card for it. */
+.chat-launcher { position: absolute; z-index: 6; inset-block-end: 16px; inset-inline-end: 16px; inset-inline-start: auto; max-inline-size: calc(100% - 32px); min-block-size: 40px; padding-inline: 12px 16px; background: var(--bg-elevated); box-shadow: 0 6px 20px var(--shadow-color); }
 .chat-place { display: contents; }
-.chat-place[data-beside] { flex: none; inline-size: 400px; min-block-size: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: var(--radius-card); }
-.chat-place[data-beside] + .first-screen { padding-block-end: 0; }
+.chat-place[data-beside] { flex: none; inline-size: 400px; min-block-size: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: var(--radius-card); margin-block: var(--density-gap); margin-inline-end: var(--density-gap); order: 2; }
 .chat-beside-heading { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-block-end: 1px solid var(--separator); }
 .chat-beside-heading strong { flex: 1; min-inline-size: 0; }
+.first-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
+.first-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 10px; }
+.first-confirm { margin-block-start: 12px; display: grid; gap: 10px; }
+.first-add-panel { margin-block-start: 14px; display: grid; gap: 10px; }
+.first-add-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.first-add-heading h3 { font: var(--type-headline); }
+.first-add-list { display: grid; gap: 2px; }
+.first-add-list li { display: flex; align-items: center; gap: 8px; min-block-size: 32px; }
+.first-add-list li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 @keyframes first-alive { 50% { opacity: .25; } }
 @media (max-width: 1100px) { .first-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .first-grid > .first-card { grid-column: span 2 !important; } }
-@media (max-width: 900px) { .chat-place[data-beside] { inline-size: 100%; } .chat-place[data-beside] + .first-screen { display: none; } }
+@media (max-width: 900px) { .chat-place[data-beside] { inline-size: 100%; margin-inline-start: var(--density-gap); } .chat-place[data-beside] + .first-screen { display: none; } }
 /* The menus of the app on a right click (#950). The menu of the system stays only in text. */
 .context-menu { position: fixed; z-index: 2147483647; min-inline-size: 176px; max-inline-size: 320px; padding: 4px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); border-radius: var(--radius-control); box-shadow: 0 8px 24px var(--shadow-color), 0 1px 3px var(--shadow-color); font: var(--type-callout); }
 .context-menu:focus { outline: none; }

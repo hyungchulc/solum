@@ -851,7 +851,7 @@ export default function App() {
         </div>
       </header>
       <div className="workspace-body">
-        <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
+        <main id="main-content" tabIndex={-1} className="content-canvas" data-page={page} aria-label={displayPage}>
           <OfflineNotice/>
           <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('general')}}/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>

@@ -177,7 +177,7 @@ export function createSidebarPreset(id: LayoutPresetId): SidebarLayout {
 
 /**
  * The layout of a built-in dashboard preset, fresh on each call. Every preset is a valid version 1 layout and keeps
- * the live-activity card, with the bottom-left chat launcher collapsed at its default width:
+ * the live-activity card, with the bottom-right chat launcher collapsed at its default width:
  * - `default`: the seven cards in the default order (live activity first);
  * - `minimal`: the live-activity card alone, spanning the full four-column row;
  * - `focus`: what is running now, today's calendar and notes shown, with the One DB board, notices, connections and
@@ -253,7 +253,7 @@ const SIDEBAR_TARGET_KEYS: Readonly<Record<SidebarTargetKind, readonly string[]>
   command: ["kind", "commandId"],
   link: ["kind", "url"],
 };
-const DASHBOARD_LAYOUT_KEYS = ["version", "cards", "chat"] as const;
+const DASHBOARD_LAYOUT_KEYS = ["version", "cards", "chat", "narrowOrder"] as const;
 const DASHBOARD_CARD_KEYS = ["id", "kind", "label", "span", "hidden", "boardId", "widgetId"] as const;
 const DASHBOARD_CHAT_KEYS = ["mode", "width", "lastOpenMode"] as const;
 
@@ -288,6 +288,9 @@ function assertDashboardKeys(layout: unknown): void {
     });
   }
   if (isRecord(layout.chat)) assertKeys(layout.chat, DASHBOARD_CHAT_KEYS, "dashboard layout chat");
+  if (Array.isArray(layout.narrowOrder)) {
+    for (const id of layout.narrowOrder) if (typeof id !== "string") throw new TypeError("dashboard layout narrowOrder must be a list of card ids.");
+  }
 }
 
 /** The layout inside an export document, after the document itself is checked (text size, format, version, kind). */
