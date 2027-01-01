@@ -1,5 +1,7 @@
+import AppKit
 import ApplicationServices
 import Carbon
+import SolumAXTrust
 
 public enum NativeSecureFieldState: Equatable, Sendable {
     case clear, secure, unknown
@@ -21,35 +23,58 @@ public enum NativeSecureFieldProbe {
         case .nothing: return .clear
         case .noAnswer: return .unknown
         case .control(let role, let subrole):
-            return role == kAXSecureTextFieldSubrole || subrole == kAXSecureTextFieldSubrole ? .secure : .clear
+            if role == kAXSecureTextFieldSubrole || subrole == kAXSecureTextFieldSubrole { return .secure }
+            return role?.isEmpty == false ? .clear : .unknown
         }
     }
 
-    public static func read() -> NativeSecureFieldState {
-        if IsSecureEventInputEnabled() { return .secure }
-        let focus = AXIsProcessTrusted() ? focused() : nil
-        // Read again: it can have been switched on while the app was asked.
-        return classify(secureInput: IsSecureEventInputEnabled(), focus: focus)
+    struct App: Equatable {
+        let pid: pid_t
+        let bundleID: String?
     }
 
-    private static func focused() -> Focus {
-        let everything = AXUIElementCreateSystemWide()
-        guard AXUIElementSetMessagingTimeout(everything, 0.15) == .success else { return .noAnswer }
+    public static func read() -> NativeSecureFieldState {
+        read(secureInput: IsSecureEventInputEnabled, trust: SolumAXCheck, front: {
+            NSWorkspace.shared.frontmostApplication.map { App(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
+        }, focus: focused)
+    }
+
+    static func read(secureInput: () -> Bool, trust: (String?) -> SolumAXTrust,
+                     front: () -> App?, focus: (pid_t) -> Focus) -> NativeSecureFieldState {
+        if secureInput() { return .secure }
+        let scope = trust(nil)
+        if scope == .none { return classify(secureInput: secureInput(), focus: nil) }
+        guard scope == .allowed || scope == .some, let app = front(), app.pid > 0,
+              trust(app.bundleID) == .allowed else { return .unknown }
+        let answer = focus(app.pid)
+        if secureInput() { return .secure }
+        // A partial grant can leave the focused control invisible. Silence is not a clear field.
+        guard front() == app, trust(app.bundleID) == .allowed,
+              answer != .nothing || (scope == .allowed && trust(nil) == .allowed) else { return .unknown }
+        return classify(secureInput: secureInput(), focus: answer)
+    }
+
+    private static func focused(_ pid: pid_t) -> Focus {
+        let application = AXUIElementCreateApplication(pid)
+        guard AXUIElementSetMessagingTimeout(application, 0.15) == .success else { return .noAnswer }
         var found: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(everything, kAXFocusedUIElementAttribute as CFString, &found) {
+        switch AXUIElementCopyAttributeValue(application, kAXFocusedUIElementAttribute as CFString, &found) {
         case .success: break
-        // The app in front has no focused control, or does not take part in Accessibility.
-        case .noValue, .attributeUnsupported, .notImplemented: return .nothing
+        case .noValue: return .nothing
         default: return .noAnswer
         }
         guard let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return .noAnswer }
         let element = unsafeBitCast(found, to: AXUIElement.self)
-        guard AXUIElementSetMessagingTimeout(element, 0.15) == .success else { return .noAnswer }
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
+              AXUIElementSetMessagingTimeout(element, 0.15) == .success else { return .noAnswer }
         var answered = true
         func attribute(_ name: String) -> String? {
             var value: CFTypeRef?
             switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
-            case .success: return value as? String
+            case .success:
+                guard let text = value as? String else { answered = false; return nil }
+                return text
             // Most controls have no subrole.
             case .noValue, .attributeUnsupported: return nil
             default: answered = false; return nil

@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "System & App Protection Override": "系统与App保护覆盖",
+  "Device Control and Data Access": "设备控制与数据访问",
+  "All apps": "所有App",
+  "Only some apps": "仅部分App",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "选择Solum，或点按“+”添加。若仅允许部分App，请选“选取App”。若要允许所有App，请选“覆盖系统保护”。",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "开启Solum。若列表中没有，请点按“+”并选择Solum。",
+  "macOS does not let Solum read text in this app.": "macOS不允许Solum读取此App中的文本。",
+  "The text was copied. macOS does not let Solum insert it in this app.": "文本已拷贝。macOS不允许Solum在此App中插入文本。",
+  "Solum could not check the active field. Click a text field and try again.": "Solum无法检查当前输入框。请点按一个文本框，然后重试。",
+  "The text was copied because Solum could not check the active field.": "Solum无法检查当前输入框，已拷贝文本。",
   "Workspace summary": "工作区摘要",
   "Dashboard summary": "仪表盘摘要",
   "Memory Forest proposals": "Memory Forest 提议",

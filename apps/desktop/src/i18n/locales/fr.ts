@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const fr: LoadedTexts = {
+  "System & App Protection Override": "Ignorer les protections du système et des apps",
+  "Device Control and Data Access": "Contrôle de l’appareil et accès aux données",
+  "All apps": "Toutes les apps",
+  "Only some apps": "Certaines apps uniquement",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Sélectionnez Solum ou ajoutez-le avec « + ». Utilisez « Choisir des apps » pour certaines apps ou « Ignorer les protections système » pour toutes les apps.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Activez Solum. Si vous ne le voyez pas, cliquez sur « + » et sélectionnez Solum.",
+  "macOS does not let Solum read text in this app.": "macOS n’autorise pas Solum à lire le texte de cette app.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Le texte a été copié. macOS n’autorise pas Solum à l’insérer dans cette app.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum n’a pas pu vérifier le champ actif. Cliquez dans un champ de texte et réessayez.",
+  "The text was copied because Solum could not check the active field.": "Le texte a été copié, car Solum n’a pas pu vérifier le champ actif.",
   "Workspace summary": "Résumé de l’espace de travail",
   "Dashboard summary": "Résumé du tableau de bord",
   "Memory Forest proposals": "Propositions Memory Forest",
