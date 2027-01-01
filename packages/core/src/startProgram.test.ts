@@ -152,6 +152,15 @@ describe("on Windows", () => {
     expect(start("codex", files).file).toBe("D:\\Solum\\node.exe");
   });
 
+  it("preserves Codex metadata, modern and legacy search modes through the npm launcher", () => {
+    const cmd = NPM + "\\codex.CMD", script = NPM + "\\node_modules\\@openai\\codex\\bin\\codex.js";
+    const files = { [cmd]: shim("node_modules/@openai/codex/bin/codex.js"), [NODE + "\\node.exe"]: "" };
+    for (const args of [["--version"], ["exec", "--help"], ...["disabled", "live"].flatMap((mode) => [
+      ["exec", "--sandbox", "read-only", "--web-search", mode, "-"],
+      ["exec", "--sandbox", "read-only", "-c", 'web_search="' + mode + '"', "-"],
+    ])]) expect(start(cmd, files, args)).toEqual({ file: NODE + "\\node.exe", args: [script, ...args] });
+  });
+
   it("finds npx, which a tool server is mostly given with, beside Node", () => {
     const files = { [`${NODE}\\npx.CMD`]: NPX, [`${NODE}\\npx.cmd`]: NPX, [`${NODE}\\node.exe`]: "" }, script = `${NODE}\\node_modules\\npm\\bin\\npx-cli.js`;
     for (const name of ["npx", "npx.cmd"]) expect(start(name, files, ["-y", "a-server"])).toEqual({ file: `${NODE}\\node.exe`, args: [script, "-y", "a-server"] });
