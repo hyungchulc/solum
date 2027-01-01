@@ -16,7 +16,7 @@ test('architecture and pinned archive', () => {
   assert.throws(() => nodeArchiveUrl('linux-x64'));
 });
 test('overlay and headless hdiutil args do not overwrite', () => {
-  assert.deepEqual(bundleOverlayConfig('.unique'), { bundle: { resources: { '.unique/runtime': 'runtime', '.unique/daemon': 'daemon', '.unique/speech': 'speech', '.unique/capture': 'capture' } } });
+  assert.deepEqual(bundleOverlayConfig('.unique'), { bundle: { resources: { '.unique/runtime': 'runtime', '.unique/daemon': 'daemon', '.unique/licenses': 'licenses', '.unique/speech': 'speech', '.unique/capture': 'capture' } } });
   assert.deepEqual(buildHdiutilArgs({ stagingDir: '/tmp/stage', dmgPath: '/tmp/image.dmg' }), ['create', '-volname', 'Solum', '-srcfolder', '/tmp/stage', '-format', 'UDZO', '/tmp/image.dmg']);
   assert.throws(() => buildHdiutilArgs({ stagingDir: '', dmgPath: '/tmp/image.dmg' }));
 });
@@ -68,6 +68,12 @@ function fixture(t, variant = '') {
       const staged = args[3]; put(join(staged, 'bin/node'), 'synthetic runtime', 0o755); put(join(staged, 'runtime.json'), '{}'); put(join(staged, 'LICENSE'), 'synthetic license'); return;
     }
     if (bin === process.execPath && args[0].endsWith('stage-daemon.mjs')) { put(join(args[1], 'daemon/dist/server.js'), 'synthetic daemon'); put(join(args[1], 'LICENSE'), 'license'); return; }
+    if (bin === process.execPath && args[0].endsWith('stage-licenses.mjs')) {
+      put(join(args[1], 'OFL-Inter.txt'), 'Copyright (c) 2016 The Inter Project Authors\nSIL OPEN FONT LICENSE Version 1.1\n');
+      put(join(args[1], 'OFL-Pretendard.txt'), 'Copyright (c) 2021, Kil Hyung-jin\nSIL OPEN FONT LICENSE Version 1.1\n');
+      put(join(args[1], 'third-party-notices.json'), JSON.stringify({ texts: { a: 'SIL OPEN FONT LICENSE Version 1.1', b: 'SIL OPEN FONT LICENSE Version 1.1' }, groups: [{ id: 'fonts', components: [{ name: 'Inter', text: 'a' }, { name: 'Pretendard', text: 'b' }] }, { id: 'node' }, { id: 'web' }, { id: 'rust' }, { id: 'daemon' }] }));
+      return;
+    }
     if (bin === 'swift' && args[0] === 'build') {
       const scratch = args[args.indexOf('--scratch-path') + 1], out = join(scratch, 'release'), product = args[args.indexOf('--product') + 1];
       const name = { 'solum-local-speech-file': 'speech', 'solum-native-capture': 'capture' }[product];

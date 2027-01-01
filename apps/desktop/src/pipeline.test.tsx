@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -304,6 +304,42 @@ it('goes back to the default once the user has seen what goes, and lets a run be
 }, 40_000)
 
 const python = process.platform === 'win32' ? '' : execFileSync('sh', ['-c', 'command -v python3 || true'], { encoding: 'utf8' }).trim()
+
+it('names the memory the nightly run works on, follows a switch at once, and leaves a connected forest untouched for a night', async () => {
+  const refresh = async () => { data = await api.bootstrap(); view.rerender(ui()) }
+  const ui = () => <WorkspaceApi value={api}><SchedulerView data={data} refresh={refresh}/></WorkspaceApi>
+  const view = render(ui())
+  await screen.findByRole('heading', { name: /Collect daily notes/ })
+  const ownLine = "Works on Solum's own memory. Your other memories stay as they are.", readLine = 'Solum only reads this memory. Its night work is done elsewhere, and these steps are left out.'
+  screen.getByText(ownLine)
+  // An Agent Memory Forest is one that Solum only reads.
+  const root = join(realpathSync(dir), 'studio-forest')
+  writeFileSync(join(bin, 'forest'), `#!${process.execPath}\n` + readFileSync(join(import.meta.dirname, '../../../packages/core/fixtures', 'forest.cjs'), 'utf8'))
+  runnable(join(bin, 'forest'))
+  for (const folder of ['.forest/setup', '05 daily']) mkdirSync(join(root, folder), { recursive: true })
+  writeFileSync(join(root, 'forest.toml'), 'timezone = "Asia/Seoul"\n')
+  writeFileSync(join(root, '05 daily/2026-12-28.md'), 'The kiln was painted.\n')
+  writeFileSync(join(root, '.forest/setup/fern.json'), JSON.stringify({ name: 'Fern', answers: { main: 'yes', conversations: 'none', keeper: 'this' } }))
+  const everything = () => Object.fromEntries(readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => statSync(join(root, name)).isFile()).sort().map(name => [name, readFileSync(join(root, name)).toString('base64')]))
+  await api.connect('memory-forest', root)
+  await refresh()
+  await screen.findByText(readLine)
+  expect(screen.queryByText(ownLine)).toBeNull()
+  // A night leaves not one byte in that folder different.
+  const before = everything()
+  const { run } = await api.run(NIGHTLY), { detail } = await api.jobRun(NIGHTLY, run.id)
+  expect(detail.steps.every(step => step.state === 'skipped')).toBe(true)
+  expect(detail.steps.find(step => step.kind === 'collect_notes')).toMatchObject({ state: 'skipped', summary: 'Skipped. The connected memory is maintained outside Solum.' })
+  expect(everything()).toEqual(before)
+  // Switching the memory changes the line at once.
+  await api.switchMemory('llm-wiki')
+  await refresh()
+  await screen.findByText(ownLine)
+  expect(screen.queryByText(readLine)).toBeNull()
+  await api.switchMemory('memory-forest')
+  await refresh()
+  await screen.findByText(readLine)
+}, 40_000)
 
 it.skipIf(!python)('adds a pass in the forest only by a yes to what is shown, and shows with the run what became of each page', async () => {
   const root = join(realpathSync(dir), 'forest'), fixtures = join(import.meta.dirname, '../../../packages/core/fixtures')

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { ArrowDown, ArrowUp, Copy, FileCheck, GripVertical, ListTree, Pencil, Plus, RotateCcw, ScrollText, Square, Trash2 } from 'lucide-react'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { RUN_TEXTS } from '../../../../packages/core/src/texts'
-import type { Bootstrap, NewStep, PageChange, PassOffer, PassSettings, PipelineReply, PipelineStep, PromptSettings, RunDetail, SchedulerJob, StepInfo, StepRun, StepState } from '../api'
+import type { Bootstrap, MemoryAdapterStatus, NewStep, PageChange, PassOffer, PassSettings, PipelineReply, PipelineStep, PromptSettings, RunDetail, SchedulerJob, StepInfo, StepRun, StepState } from '../api'
+import { nightlyMemoryOf, type NightlyMemory } from '../../../../packages/core/src/scheduler/memorySource'
 import { useApi } from '../workspace'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText, inLocale, saidLines } from '../i18n/said'
@@ -18,6 +19,13 @@ import { errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusT
 
 const POLL = 2000
 const LOCAL = 'solum-local'
+/** The one line that names the memory that the steps of the night work on, before the first run. */
+const NIGHTLY_MEMORY: Record<NightlyMemory['works'], MessageKey> = {
+  own: "Works on Solum's own memory. Your other memories stay as they are.",
+  connected: "Works on the connected memory. Your other memories stay as they are.",
+  'read-only': "Solum only reads this memory. Its night work is done elsewhere, and these steps are left out.",
+  away: "The connected memory cannot be reached right now. The night run waits for it.",
+}
 
 const states: Record<StepState, [MessageKey, StatusTone]> = {
   waiting: ['Waiting', 'neutral'], running: ['Running…', 'info'], ok: ['Done', 'success'], error: ['Failed', 'destructive'], skipped: ['Skipped', 'neutral'],
@@ -169,7 +177,7 @@ const PassForm = dialogPart(function PassForm({ info, step, busy, error, save, c
     {failure && <p role="alert">{failure}</p>}
     {!offer ? !failure && <p role="status">{t('Loading…')}</p>
       : !forest ? <p role="alert">{t('Solum is not set up in a forest yet. Do that first, in Memory under Agent Memory Forest.')}</p>
-      : !keeper?.self ? <p role="alert">{keeper ? t('{name} keeps this forest now, so Solum does not. Only one agent may do that.', { name: keeper.name }) : t('Solum does not keep this forest. Let it do that first, in Memory under Agent Memory Forest.')}</p>
+      : !keeper?.self ? <p role="alert">{keeper ? (keeper.name ? t('{name} keeps this forest now, so Solum does not. Only one agent may do that.', { name: keeper.name }) : t('Another agent keeps this forest now, so Solum does not. Only one agent may do that.')) : t('Solum does not keep this forest. Let it do that first, in Memory under Agent Memory Forest.')}</p>
       : <>
         <label>{t('Model')}<select className="field" required value={model ? modelId : ''} disabled={busy} onChange={event => { setModelId(event.target.value); setAgreed('') }}>
           <option value="" disabled>{t('Choose a model')}</option>
@@ -194,8 +202,8 @@ const PassForm = dialogPart(function PassForm({ info, step, busy, error, save, c
 })
 
 /** The steps of a job. Every change is made for the version that is on the screen, so one from another window is never written over. */
-export function PipelineEditor({ job, jobs, models, latest, starting = false, actions }: {
-  job: SchedulerJob; jobs: SchedulerJob[]; models: Bootstrap['models']; /** The user has just started it from here. */ starting?: boolean; /** Of the runs. Changes when one is over, so the steps are read again. */ latest?: string; actions?: ReactNode
+export function PipelineEditor({ job, jobs, models, memory, workspaceDir, latest, starting = false, actions }: {
+  job: SchedulerJob; jobs: SchedulerJob[]; models: Bootstrap['models']; /** The memory in use, which the night works on. */ memory?: MemoryAdapterStatus; workspaceDir: string; /** The user has just started it from here. */ starting?: boolean; /** Of the runs. Changes when one is over, so the steps are read again. */ latest?: string; actions?: ReactNode
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -322,6 +330,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
       {!working && actions}</div>
     <p className="muted">{t('These steps run by themselves: {when}. Those that have nothing to do with each other run at the same time, and one that works on the same as a step above it waits for that. Drag one to another place, or use its arrows.', { when: describeSchedule(job.schedule, locale, t) })}
       {!job.enabled && ' ' + t('The job is off, so none of them runs.')}</p>
+    <p className="muted">{t(NIGHTLY_MEMORY[nightlyMemoryOf(memory, workspaceDir).works])}</p>
     {working && <p className="muted">{t('It runs right now, with the steps that it began with. What you change counts from the next run on.')}</p>}
     {(failure || error && !writing && !allowing) && <p role="alert">{failure || error}</p>}
     {pipeline.warnings.map((warning, index) => <p key={index} className="warning rounded-lg p-3">{inLocale(warning, locale) ?? warning.key}</p>)}

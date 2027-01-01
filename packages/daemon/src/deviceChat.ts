@@ -6,6 +6,7 @@ import type { NextHelp } from "./homeNext.js";
 import { Refused } from "./inboxServer.js";
 import { HttpError } from "./refuse.js";
 import { InputError, optBoolean, optCount, optString, reqString, type Input } from "./validate.js";
+import { validTimeZone } from "./questionClock.js";
 
 /**
  * The Home chat for a paired phone (#769). There is no second conversation and no second queue: a question goes to the messages that wait
@@ -120,7 +121,8 @@ export class DeviceChat {
   // Asking
 
   private async ask(body: Input, still: () => Known): Promise<object> {
-    const { ctx, hands } = this, { devices, db } = ctx, key = reqString(body, "key"), text = devices.readQuestion({ text: reqString(body, "text"), key }), to = reqString(body, "to");
+    const { ctx, hands } = this, { devices, db } = ctx, key = reqString(body, "key"), text = devices.readQuestion({ text: reqString(body, "text"), key }), to = reqString(body, "to"), timeZone = optString(body, "timeZone");
+    if (timeZone !== undefined && !validTimeZone(timeZone)) throw new InputError("timeZone must be an IANA time zone, such as America/New_York.");
     const models = await hands.models();
     return db.writing(async () => {
       await ctx.followSettings();
@@ -134,7 +136,7 @@ export class DeviceChat {
       const most = devices.door().questions;
       if (devices.questions.today() >= most) throw new ChatRefused(429, { why: "day_full" }, `Devices can ask ${most} questions in 24 hours. The user can change that on this computer.`, Math.ceil(devices.questions.again(most) / 1000));
       const id = db.transaction(() => {
-        const id = store.next.add({ message: text, onDevice: false, modelId, effort, files: [], help: { ...hands.help(modelId), device: true, ...((store.private() || namesPrivateProject(db, text)) && { privateMode: true }) }, chosen: hands.chosen(modelId), authorized: !!ctx.taskLifecycle });
+        const id = store.next.add({ message: text, onDevice: false, modelId, effort, files: [], help: { ...hands.help(modelId), device: true, ...(timeZone !== undefined && { timeZone }), ...((store.private() || namesPrivateProject(db, text)) && { privateMode: true }) }, chosen: hands.chosen(modelId), authorized: !!ctx.taskLifecycle });
         devices.questions.add(id, device, { key, text });
         return id;
       });

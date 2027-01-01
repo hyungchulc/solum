@@ -133,7 +133,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <h2>{t('External Agents')}</h2>
         {data.settings.connections.mcpServerEnabled && data.settings.privacy.gateStrictness!=='strict' && <p className="muted">{t('An agent over MCP that wants to add a record, run a job or change how Solum looks waits for your yes now, also one that did so without a question before. The question is here, in Security and in the notices, for an hour, or for as long as you choose in Settings under Privacy & Security.')}</p>}
         <AgentAsks data={data} refresh={refresh}/>
-        <LocalAgents enabled={data.settings.connections.mcpServerEnabled} refresh={refresh}/>
+        <LocalAgents enabled={data.settings.connections.mcpServerEnabled} refresh={refresh} workspaceKey={data.workspaceKey}/>
         {managed&&<p className="muted">{t('The address of Solum on this computer is for the app alone. An agent comes in here only when you have added it above.')}</p>}
         <div className="grid md:grid-cols-2 gap-4 items-start">
           {!managed&&<McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>}

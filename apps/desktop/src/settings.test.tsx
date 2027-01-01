@@ -290,12 +290,13 @@ describe('Settings window integration',()=>{
   })
   it('opens a deterministic URL tab and ignores invalid tabs',async()=>{
     expect(settingsTabFromUrl('?settings=bogus')).toBeUndefined()
+    expect(settingsTabFromUrl('?settings=about')).toBe('about')
     window.history.replaceState({},'','/?settings=models')
     render(<App/>);await screen.findByRole('dialog')
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
-  it('renders all nine tabs, changes panels, and supports vertical keyboard navigation',()=>{
-    modal();expect(screen.getAllByRole('tab')).toHaveLength(9)
+  it('renders all ten tabs, changes panels, and supports vertical keyboard navigation',()=>{
+    modal();expect(screen.getAllByRole('tab')).toHaveLength(10)
     for(const item of settingsTabs){tab(item.title);expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(`settings-tab-${item.id}`)}
     fireEvent.keyDown(screen.getByRole('tab',{name:'Advanced'}),{key:'Home'})
     expect(document.activeElement).toBe(screen.getByRole('tab',{name:'General'}))
@@ -308,10 +309,15 @@ describe('Settings window integration',()=>{
     select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
   })
   it('sets when Solum tells what is due, and hides the times while it does not',async()=>{
+    stored.general.dueTaskLeadMin=15
     modal()
-    const names=['Hour for a whole day','Minutes before a task is due','Minutes before an event begins'], values=()=>names.map(name=>(screen.queryByLabelText(name) as HTMLInputElement|null)?.value)
-    expect(values()).toEqual(['9','0','10'])
-    const hour=screen.getByLabelText('Hour for a whole day');fireEvent.change(hour,{target:{value:'7'}});fireEvent.blur(hour);await saved();expect(stored.general.dueDayHour).toBe(7)
+    const names=['Things without a time','Remind me of a task','Remind me of an event'], values=()=>names.map(name=>(screen.queryByRole('combobox',{name}) as HTMLSelectElement|null)?.value)
+    expect(values()).toEqual(['9','15','10'])
+    const task=screen.getByRole('combobox',{name:'Remind me of a task'}) as HTMLSelectElement
+    expect([...task.options].map(option=>option.textContent)).toEqual(['At its time','5 minutes before','10 minutes before','15 minutes before','30 minutes before','1 hour before'])
+    fireEvent.change(screen.getByRole('combobox',{name:'Things without a time'}),{target:{value:'7'}});await saved();expect(stored.general.dueDayHour).toBe(7)
+    fireEvent.change(screen.getByRole('combobox',{name:'Remind me of a task'}),{target:{value:'30'}});await saved();expect(stored.general.dueTaskLeadMin).toBe(30)
+    fireEvent.change(screen.getByRole('combobox',{name:'Remind me of an event'}),{target:{value:'60'}});await saved();expect(stored.general.dueEventLeadMin).toBe(60)
     fireEvent.click(screen.getByRole('switch',{name:'Tell me when something is due'}));await saved();expect(stored.general.dueReminders).toBe(false)
     expect(values()).toEqual([undefined,undefined,undefined])
   })
@@ -491,7 +497,8 @@ describe('Settings window integration',()=>{
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')
     const limits=()=>screen.getAllByRole('spinbutton',{name:/^Soft limit for/}).map(input=>[input.getAttribute('aria-label'),(input as HTMLInputElement).value])
-    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','0'],['Soft limit for grok, in tokens a month','500']])
+    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month',''],['Soft limit for grok, in tokens a month','500']])
+    expect((screen.getByRole('spinbutton',{name:'Soft limit for Codex, in tokens a month'}) as HTMLInputElement).placeholder).toBe('No limit')
     const set=(name:string,value:string)=>{const input=screen.getByRole('spinbutton',{name});fireEvent.change(input,{target:{value}});fireEvent.blur(input)}
     set('Soft limit for Codex, in tokens a month','200000');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000,grok:500})
     set('Soft limit for grok, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
@@ -527,7 +534,7 @@ describe('Settings window integration',()=>{
       tab(item.title)
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
-    expect((screen.getAllByRole('tab')).length).toBe(9)
+    expect((screen.getAllByRole('tab')).length).toBe(10)
     expect(disabled).toEqual([])
     for(const path of STAGED_SETTINGS)expect(document.getElementById('settings-'+path.replace('.','-')),path).toBeNull()
   })
@@ -639,15 +646,45 @@ describe('Settings window integration',()=>{
     fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
+    stored.models.monthlyBudgetUsd=25
     modal('memory');select('Active memory system','custom:notes');expect(stored.memory.activeSystem).toBe('memory-forest');fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}));await saved();select('Search method','keyword');await saved()
     tab('Connections');expect(screen.queryByText(/Reprise/)).toBeNull()
     fireEvent.click(screen.getByRole('switch',{name:'MCP server enabled'}));await saved()
     tab('Scheduler');fireEvent.click(screen.getByRole('switch',{name:'Unified scheduler enabled'}));await saved()
-    tab('Usage');const threshold=screen.getByRole('spinbutton',{name:'Budget warning at (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
+    tab('Models');const threshold=screen.getByRole('spinbutton',{name:'Tell me when this much of it is used (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
+    tab('Usage');expect(screen.queryByRole('spinbutton',{name:'Your budget starts again on day'})).toBeNull()
     tab('Privacy & Security');const interval=screen.getByRole('spinbutton',{name:'Capture interval (sec)'});fireEvent.change(interval,{target:{value:'20'}});fireEvent.blur(interval);await saved()
-    tab('Advanced')
+    tab('Advanced');fireEvent.click(screen.getByRole('switch',{name:'Delete old captures automatically'}));await saved()
     const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
-    expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{captureIntervalSec:20,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
+    expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{captureIntervalSec:20,mcpServerEnabled:false},scheduler:{enabled:false},models:{monthlyBudgetUsd:25},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
+  })
+  it('puts the budget and its day beside each other, and shows them only with a monthly limit',async()=>{
+    modal('models')
+    expect(screen.queryByRole('spinbutton',{name:'Your budget starts again on day'})).toBeNull()
+    expect(screen.queryByRole('spinbutton',{name:'Tell me when this much of it is used (%)'})).toBeNull()
+    fireEvent.click(screen.getByRole('switch',{name:'Set a monthly limit'}));await saved()
+    expect(stored.models.monthlyBudgetUsd).toBe(10)
+    expect((screen.getByRole('spinbutton',{name:'Monthly limit (USD)'}) as HTMLInputElement).value).toBe('10')
+    expect((screen.getByRole('spinbutton',{name:'Tell me when this much of it is used (%)'}) as HTMLInputElement).value).toBe('80')
+    expect((screen.getByRole('spinbutton',{name:'Your budget starts again on day'}) as HTMLInputElement).value).toBe('1')
+    fireEvent.change(screen.getByRole('spinbutton',{name:'Your budget starts again on day'}),{target:{value:'17'}});fireEvent.blur(screen.getByRole('spinbutton',{name:'Your budget starts again on day'}));await saved()
+    expect(stored.usage.resetDayOfMonth).toBe(17)
+    tab('Usage');expect(screen.queryByRole('spinbutton',{name:'Your budget starts again on day'})).toBeNull()
+    tab('Models');fireEvent.click(screen.getByRole('switch',{name:'Set a monthly limit'}));await saved()
+    expect(stored.models.monthlyBudgetUsd).toBe(0)
+    expect(screen.queryByRole('spinbutton',{name:'Your budget starts again on day'})).toBeNull()
+  })
+  it('turns a signal off at zero and back on with a weight, keeping the values that were set',async()=>{
+    stored.memory.keywordWeight=0
+    modal('memory')
+    const words=screen.getByRole('switch',{name:'Use words'}), meaning=screen.getByRole('switch',{name:'Use meaning'})
+    expect([words.getAttribute('aria-checked'),meaning.getAttribute('aria-checked')]).toEqual(['false','true'])
+    expect(screen.queryByRole('spinbutton',{name:'Weight of words'})).toBeNull()
+    expect((screen.getByRole('spinbutton',{name:'Weight of meaning'}) as HTMLInputElement).value).toBe('40')
+    fireEvent.click(words);await saved();expect(stored.memory.keywordWeight).toBe(60)
+    fireEvent.change(screen.getByRole('spinbutton',{name:'Weight of words'}),{target:{value:'0'}});fireEvent.blur(screen.getByRole('spinbutton',{name:'Weight of words'}));await saved()
+    expect(stored.memory.keywordWeight).toBe(0)
+    expect(screen.queryByRole('spinbutton',{name:'Weight of words'})).toBeNull()
   })
   it('keeps the Reprise import under Advanced, out of the main views and Connections',()=>{
     modal('connections')
@@ -657,7 +694,7 @@ describe('Settings window integration',()=>{
     tab('Advanced')
     expect(screen.getByRole('heading',{name:'Import from Reprise'})).toBeTruthy()
     expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
-    expect(screen.queryByRole('switch',{name:/capture/i})).toBeNull()
+    expect(screen.queryByRole('switch',{name:/Record the screen|Reprise/i})).toBeNull()
   })
   it('keeps a Mac awake for a Task only after a yes, and offers it nowhere else',async()=>{
     const {unmount}=modal('general'),choice=screen.getByRole('switch',{name:'Keep this Mac awake while a Task works'})
@@ -696,10 +733,11 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));await saved();expect(document.documentElement.dataset.theme).toBe('dark')
   })
   it('saves what was typed when the window closes before the field is left, and only if it is valid',async()=>{
+    stored.models.monthlyBudgetUsd=10
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const type=(value:string)=>{
-      fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
-      const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+      fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Models')
+      const day=screen.getByRole('spinbutton',{name:'Your budget starts again on day'})
       day.focus();fireEvent.change(day,{target:{value}})
     }
     type('15');fireEvent.keyDown(document.activeElement!,{key:'Escape'})
@@ -710,15 +748,16 @@ describe('Settings window integration',()=>{
     expect(api.updateSettings).toHaveBeenCalledOnce()
   })
   it('keeps Settings and the exact draft open when a close save is refused, then retries once',async()=>{
+    stored.models.monthlyBudgetUsd=10
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
-    const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Models')
+    const day=screen.getByRole('spinbutton',{name:'Your budget starts again on day'})
     day.focus();fireEvent.change(day,{target:{value:'17'}})
     vi.mocked(api.updateSettings).mockRejectedValueOnce(Error('Fixture save refused'))
     fireEvent.keyDown(day,{key:'Escape'})
     await screen.findByText(/Fixture save refused/)
     expect(screen.getByRole('dialog',{name:'Settings'})).toBeTruthy()
-    expect((screen.getByRole('spinbutton',{name:'Reset day of month'}) as HTMLInputElement).value).toBe('17')
+    expect((screen.getByRole('spinbutton',{name:'Your budget starts again on day'}) as HTMLInputElement).value).toBe('17')
     expect(api.updateSettings).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('button',{name:'Close'}))
     await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
@@ -726,9 +765,10 @@ describe('Settings window integration',()=>{
     expect(stored.usage.resetDayOfMonth).toBe(17)
   })
   it('can explicitly discard a refused draft and close without another write, only after the pending save fails',async()=>{
+    stored.models.monthlyBudgetUsd=10
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
-    const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Models')
+    const day=screen.getByRole('spinbutton',{name:'Your budget starts again on day'})
     day.focus();fireEvent.change(day,{target:{value:'17'}})
     let reject!:(err:Error)=>void
     vi.mocked(api.updateSettings).mockImplementationOnce(()=>new Promise((_,fail)=>{reject=fail}))
@@ -743,11 +783,12 @@ describe('Settings window integration',()=>{
     expect(stored.usage.resetDayOfMonth).toBe(1)
   })
   it('joins an in-flight blur save when Escape closes and never sends a duplicate',async()=>{
+    stored.models.monthlyBudgetUsd=10
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Models')
     let finish!:()=>void
     vi.mocked(api.updateSettings).mockImplementationOnce(patch=>new Promise(resolve=>{finish=()=>{stored=mergeSettings(stored,patch);resolve({settings:structuredClone(stored)})}}))
-    const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    const day=screen.getByRole('spinbutton',{name:'Your budget starts again on day'})
     day.focus();fireEvent.change(day,{target:{value:'18'}});fireEvent.blur(day)
     fireEvent.keyDown(window,{key:'Escape'})
     expect(api.updateSettings).toHaveBeenCalledOnce();expect(screen.getByRole('dialog',{name:'Settings'})).toBeTruthy()
@@ -757,7 +798,8 @@ describe('Settings window integration',()=>{
   })
   it('never saves a draft on forced workspace teardown, nor applies a delayed old preference to another workspace',async()=>{
     showWorkspace('key')
-    const view=modal('usage'),day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    stored.models.monthlyBudgetUsd=10
+    const view=modal('models'),day=screen.getByRole('spinbutton',{name:'Your budget starts again on day'})
     fireEvent.change(day,{target:{value:'19'}})
     showWorkspace('second');view.unmount()
     expect(api.updateSettings).not.toHaveBeenCalled()
@@ -780,7 +822,8 @@ describe('Settings window integration',()=>{
     fireEvent.keyDown(folder,{key:'Enter',keyCode:13});await saved();expect(stored.advanced.backupDir).toBe('/Users/me/백업')
   })
   it('rejects invalid numeric input locally',()=>{
-    modal('usage');const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    stored.models.monthlyBudgetUsd=10
+    modal('models');const day=screen.getByRole('spinbutton',{name:'Your budget starts again on day'})
     fireEvent.change(day,{target:{value:'32'}});fireEvent.blur(day)
     expect(api.updateSettings).not.toHaveBeenCalled();expect((day as HTMLInputElement).value).toBe('1')
   })
