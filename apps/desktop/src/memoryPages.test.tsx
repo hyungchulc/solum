@@ -5,7 +5,7 @@ import axe from 'axe-core'
 import { api, type Bootstrap, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from './api'
 import { MemoryPages, memoryDrafts } from './components/MemoryPages'
 import { MemoryView } from './components/MemoryView'
-import { linkLine, memoryGraph } from './components/memoryGraphLayout'
+import { memoryGraph } from './components/memoryGraphLayout'
 import { dayKey } from './components/ui'
 import { initializeI18n } from './i18n'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -624,26 +624,19 @@ describe('memory graph', () => {
     expect(api.memoryPage).not.toHaveBeenCalled()
   })
 
-  it('bounds dense networks and keeps the chosen page and its real neighbors in view', () => {
+  it('keeps dense networks and the chosen page’s real neighbors even beyond the original sample', () => {
     const pages = Array.from({length:10_000}, (_, i) => ({path:'04-stm/' + i + '.md', title:'A'.repeat(500), layer:'stm' as const}))
     const edges:[number,number][] = []
     for (let i=0; i<64; i++) for (let j=0; j<64; j++) edges.push([i,j])
     const data = {...list, pages, graph:{edges, truncated:false}}
     const selected = page(pages.at(-1)!.path, 'End', '', { links:[link('[[last]]','Last',pages.at(-2)!.path)] })
-    for (const width of [360, 720, 1080]) {
-      const graph = memoryGraph(data, pages, true, selected, width)
-      expect(graph.nodes.length).toBeLessThanOrEqual(24)
-      expect(graph.edges.length).toBeLessThanOrEqual(32)
-      expect(graph.truncated).toBe(true)
-      expect(graph.edges[0]!.from.page.path).toBe(selected.path)
-      expect(graph.edges[0]!.to.page.path).toBe(pages.at(-2)!.path)
-      for (const edge of graph.edges) expect(linkLine(edge)).not.toMatch(/NaN|Infinity/)
-      for (const node of graph.nodes) {
-        expect(node.x - graph.labelWidth / 2).toBeGreaterThanOrEqual(0)
-        expect(node.x + graph.labelWidth / 2).toBeLessThanOrEqual(width)
-        expect(node.y + 52).toBeLessThanOrEqual(graph.height)
-      }
-    }
+    const graph = memoryGraph(data, pages, 'memory-forest', selected)
+    expect(graph.nodes).toHaveLength(pages.length)
+    expect(graph.edges).toHaveLength(64 * 63 + 1)
+    expect(graph.truncated).toBe(false)
+    expect(graph.edges[0]!.from.page.path).toBe(selected.path)
+    expect(graph.edges[0]!.to.page.path).toBe(pages.at(-2)!.path)
+    expect(graph.nodes.every(node => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true)
   })
 })
 

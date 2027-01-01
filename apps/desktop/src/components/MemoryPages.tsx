@@ -313,7 +313,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
       <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{other.text}</pre>
       <div className="flex gap-2"><CopyButton text={other.text} label={t('Copy')}/>{!other.saving&&<button className="btn" onClick={()=>memoryDrafts.delete(other)}>{t('Discard')}</button>}</div>
     </div>)}
-    {list?.listed&&!listError&&<MemoryGraph list={list} groups={groups} forest={forest} branch={selectedBranch} choose={setSelectedBranch}
+    {list?.listed&&!listError&&<MemoryGraph list={list} groups={groups} kind={memory.kind} filter={filter} search={setFilter} branch={selectedBranch} choose={setSelectedBranch}
       current={page} reset={()=>{setSelectedBranch(undefined);setFilter('')}} open={path=>{
         if (busy.current) return
         if (shown?.path !== path) open(path)

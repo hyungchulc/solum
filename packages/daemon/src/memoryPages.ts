@@ -7,7 +7,7 @@ import { refuse } from "./refuse.js";
 import { InputError, optString, reqString, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
-const MOST = { chars: 1_000_000, backlinks: 200, graphEdges: 4096, graphLookups: 20_000 };
+const MOST = { chars: 1_000_000, backlinks: 200, graphEdges: 65_536, skippedLinks: 20_000 };
 
 export function requireInstance(hub: MemoryHub, instance: string | undefined) {
   if (instance && hub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
@@ -45,16 +45,18 @@ function kept(memory: MemoryAdapter): MemoryVersions {
 function pageGraph(outlines: MemoryPageListing["pages"], sorted: { path: string }[]) {
   const edges: [number, number][] = [];
   const positions = new Map(sorted.map(({ path }, i) => [path, i]));
-  let index: ReturnType<typeof pageIndex> | undefined, lookups = 0;
+  let index: ReturnType<typeof pageIndex> | undefined, skipped = 0;
   for (const { path, links } of outlines) {
     if (!links?.length) continue;
     index ??= pageIndex(outlines);
     const from = positions.get(path)!, seen = new Set<number>();
     for (const { kind, target } of links) {
-      if (++lookups > MOST.graphLookups) return { edges, truncated: true };
       const resolved = kind === "wiki" ? index.wiki(target) : index.markdown(path, target);
       const to = resolved && positions.get(resolved);
-      if (typeof to !== "number" || to === from || seen.has(to)) continue;
+      if (typeof to !== "number" || to === from || seen.has(to)) {
+        if (++skipped > MOST.skippedLinks) return { edges, truncated: true };
+        continue;
+      }
       if (edges.length === MOST.graphEdges) return { edges, truncated: true };
       edges.push([from, to]);
       seen.add(to);
