@@ -9,6 +9,7 @@ extern "C" {
     fn solum_device_notifications() -> i32;
     fn solum_device_action(action: i32) -> i32;
     fn solum_apple_ask_mail() -> i32;
+    fn solum_apple_ask_notes() -> i32;
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -107,6 +108,18 @@ pub fn device_permission_action(window: WebviewWindow, action: Action) -> Result
 // The Apple Event Manager may wait on the person. Never call it on the main thread.
 #[tauri::command]
 pub async fn request_mail_automation(window: WebviewWindow) -> Result<(), String> {
+    request_automation(window, solum_apple_ask_mail).await
+}
+
+#[tauri::command]
+pub async fn request_notes_automation(window: WebviewWindow) -> Result<(), String> {
+    request_automation(window, solum_apple_ask_notes).await
+}
+
+async fn request_automation(
+    window: WebviewWindow,
+    request: unsafe extern "C" fn() -> i32,
+) -> Result<(), String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     if !crate::speech_permission::trusted(&window) {
         return Err(UNAVAILABLE.into());
@@ -115,7 +128,7 @@ pub async fn request_mail_automation(window: WebviewWindow) -> Result<(), String
         if std::time::Instant::now() >= deadline || !crate::speech_permission::trusted(&window) {
             return Err(UNAVAILABLE.to_string());
         }
-        match unsafe { solum_apple_ask_mail() } {
+        match unsafe { request() } {
             2 | 4 => Ok(()),
             _ => Err(UNAVAILABLE.to_string()),
         }

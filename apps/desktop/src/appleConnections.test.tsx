@@ -11,15 +11,18 @@ const rows:ApplePermissionRow[]=appleServices.map(service=>({service,permission:
 describe('Apple connection permissions',()=>{
   it('native Mail bridge is fixed to local Mail and preflight cannot send an event or ask consent',()=>{
     const source=readFileSync(join(import.meta.dirname,'../src-tauri/src/apple_connections.m'),'utf8')
-    const preflight=source.slice(source.indexOf('static int mailReadPermission(bool ask)'))
-    expect(preflight).toContain('runningApplicationsWithBundleIdentifier:@"com.apple.mail"')
+    const preflight=source.slice(source.indexOf('static int readPermission(NSString *bundle'))
+    expect(preflight).toContain('runningApplicationsWithBundleIdentifier:bundle')
+    expect(preflight).toContain('readPermission(@"com.apple.mail", &mailPreflightRunning, ask)')
+    expect(preflight).toContain('readPermission(@"com.apple.Notes", &notesPreflightRunning, ask)')
+    expect(preflight).toContain('int solum_apple_notes_read_preflight(void) { return notesReadPermission(false); }')
     expect(preflight).toContain('AECreateDesc(typeKernelProcessID, &pid, sizeof(pid), &address)')
     expect(preflight).toContain('AEDeterminePermissionToAutomateTarget(&address, kAECoreSuite, kAEGetData, ask)')
     expect(preflight).toContain('int solum_apple_mail_read_preflight(void) { return mailReadPermission(false); }')
     expect(preflight).not.toMatch(/AESend|NSAppleScript|launchApplication|openApplicationAtURL|requestAccess|sqlite|osascript/)
   })
   it('only checks fixed Mail read-event preflight on explicit click and never claims mailbox access',async()=>{
-    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(rows),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn().mockResolvedValue('event-permitted')}
+    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(rows),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),notesPreflight:vi.fn(),mailPreflight:vi.fn().mockResolvedValue('event-permitted')}
     render(<AppleConnections services={[]} mail client={client}/>)
     const check=await screen.findByRole('button',{name:'Check Mail permission'})
     expect(client.mailPreflight).not.toHaveBeenCalled()
@@ -50,7 +53,7 @@ describe('Apple connection permissions',()=>{
       request:vi.fn().mockResolvedValue(undefined),
       openSettings:vi.fn().mockResolvedValue(undefined),
       verify:vi.fn().mockResolvedValue(2),
-      mailPreflight:vi.fn(),
+      notesPreflight:vi.fn(),mailPreflight:vi.fn(),
     }
     render(<AppleConnections services={appleServices} client={client}/>)
     await screen.findAllByRole('button',{name:'Allow on Mac'})
@@ -69,7 +72,7 @@ describe('Apple connection permissions',()=>{
     expect(screen.queryByText('Not available yet')).toBeNull()
   })
   it('does not invoke native methods outside a supported window',()=>{
-    const client:AppleConnectionClient={here:()=>false,status:vi.fn(),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}
+    const client:AppleConnectionClient={here:()=>false,status:vi.fn(),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),notesPreflight:vi.fn(),mailPreflight:vi.fn()}
     render(<AppleConnections services={appleServices} client={client}/>)
     expect(screen.getByText('Apple permission controls require the packaged macOS app.')).toBeTruthy()
     expect(client.status).not.toHaveBeenCalled()
@@ -91,7 +94,7 @@ describe('Apple connection permissions',()=>{
   it('refreshes lost permission on focus, clears historic counts and opens only the chosen OS settings pane',async()=>{
     const allowed=rows.map(row=>row.service==='calendar'?{...row,permission:'allowed' as const}:row)
     const denied=rows.map(row=>row.service==='calendar'?{...row,permission:'denied' as const}:row)
-    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(allowed),request:vi.fn(),openSettings:vi.fn().mockResolvedValue(undefined),verify:vi.fn().mockResolvedValue(2),mailPreflight:vi.fn()}
+    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(allowed),request:vi.fn(),openSettings:vi.fn().mockResolvedValue(undefined),verify:vi.fn().mockResolvedValue(2),notesPreflight:vi.fn(),mailPreflight:vi.fn()}
     render(<AppleConnections services={appleServices} client={client}/>)
     fireEvent.click(await screen.findByRole('button',{name:'Check available lists'}))
     expect(await screen.findByText('Local access checked. Available containers or lists: 2')).toBeTruthy()
@@ -108,7 +111,7 @@ describe('Apple connection permissions',()=>{
   })
   it('does not preserve permission-allowed UI on status failure and never verifies Photos assets',async()=>{
     const allowed=rows.map(row=>row.service==='photos'?{...row,permission:'allowed' as const}:row)
-    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(allowed),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}
+    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(allowed),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),notesPreflight:vi.fn(),mailPreflight:vi.fn()}
     render(<AppleConnections services={appleServices} client={client}/>)
     await screen.findByText('Permission allowed')
     const photos=screen.getByRole('heading',{name:'Photos'}).closest('article')!
@@ -124,7 +127,7 @@ describe('Apple connection permissions',()=>{
     const allowed=rows.map(row=>row.service==='contacts'?{...row,permission:'allowed' as const}:row)
     const limited=rows.map(row=>row.service==='contacts'?{...row,permission:'limited' as const}:row)
     const status=vi.fn().mockResolvedValue(allowed)
-    const client:AppleConnectionClient={here:()=>true,status,request:vi.fn(),openSettings:vi.fn(),verify:vi.fn().mockImplementation(async()=>{status.mockResolvedValue(limited);return 8}),mailPreflight:vi.fn()}
+    const client:AppleConnectionClient={here:()=>true,status,request:vi.fn(),openSettings:vi.fn(),verify:vi.fn().mockImplementation(async()=>{status.mockResolvedValue(limited);return 8}),notesPreflight:vi.fn(),mailPreflight:vi.fn()}
     render(<AppleConnections services={appleServices} client={client}/>)
     fireEvent.click(await screen.findByRole('button',{name:'Check available lists'}))
     await screen.findByText('Limited permission')

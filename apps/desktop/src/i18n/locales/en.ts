@@ -1956,6 +1956,8 @@ export const en = {
   "They are on one page with what was still waiting for you.": "They are on one page with what was still waiting for you.",
   "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.": "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
   "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.": "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
+  "Check Automation access without reading notes.": "Check Automation access without reading notes.",
+  "Open Notes to check access.": "Open Notes to check access.",
   "What Solum may use on this Mac": "What Solum may use on this Mac",
   "Allow all": "Allow all",
   "Later": "Later",

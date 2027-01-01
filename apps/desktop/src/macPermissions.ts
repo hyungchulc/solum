@@ -8,7 +8,7 @@ import { requestSpeechPermission } from './speechPermission'
 
 export const permissionEvent = 'solum:device-permissions'
 export const initialPermissions = ['screen', 'microphone', 'speech', 'accessibility', 'notifications'] as const
-export type PermissionId = typeof initialPermissions[number] | AppleService | 'mail' | 'messages'
+export type PermissionId = typeof initialPermissions[number] | AppleService | 'mail' | 'notes' | 'messages'
 export const permissionStatus = {
   granted: 'Allowed', missing: 'Not allowed', denied: 'Not allowed', prompt: 'Not asked yet',
   restricted: 'Restricted by system', limited: 'Limited permission', 'write-only': 'Write-only permission',
@@ -46,10 +46,11 @@ const mailStates = {
 
 /** Status only. No connector verification, recording, or permission requests. */
 export async function readMacPermissions(): Promise<MacPermission[]> {
-  const [native, access, services, mail] = await Promise.all([
+  const [native, access, services, mail, notes] = await Promise.all([
     readNativePermissions(), quickWriteAccessibility(),
     appleConnectionClient.status().catch(() => []),
     appleConnectionClient.mailPreflight().catch(() => 'unavailable' as const),
+    appleConnectionClient.notesPreflight().catch(() => 'unavailable' as const),
   ])
   const quick = quickWritePermission(access)
   const apple = (id: AppleService): MacPermission => {
@@ -65,6 +66,8 @@ export async function readMacPermissions(): Promise<MacPermission[]> {
     { id: 'notifications', name: 'System notifications', purpose: 'Show Solum alerts outside the app.', state: native.notifications },
     apple('calendar'), apple('reminders'), apple('contacts'), apple('photos'), apple('location'),
     { id: 'mail', name: 'Mail', purpose: 'Allow Automation for Apple Mail. This checks permission only.', state: mailStates[mail] },
+    { id: 'notes', name: 'Apple Notes', purpose: 'Check Automation access without reading notes.', state: mailStates[notes],
+      ...(notes === 'target-not-running' && { status: 'Open Notes to check access.' as const }) },
     { id: 'messages', name: 'Messages', purpose: 'Use BlueBubbles for iMessage. Solum does not read the Messages database.', state: 'unavailable' },
   ]
 }
@@ -93,13 +96,14 @@ export async function askPermission({ id }: MacPermission, settings: boolean) {
     if (settings) return openSettingsPane(id)
     if (id === 'speech') { await requestSpeechPermission(); return }
   }
-  if (id !== 'mail' && id !== 'notifications' && id !== 'screen' && id !== 'microphone') {
+  if (id !== 'mail' && id !== 'notes' && id !== 'notifications' && id !== 'screen' && id !== 'microphone') {
     if (appleServices.includes(id)) return settings ? appleConnectionClient.openSettings(id) : appleConnectionClient.request(id)
     return
   }
   const { invoke } = await import('@tauri-apps/api/core')
   if (id === 'mail' && !settings) return invoke<void>('request_mail_automation')
-  const action = id === 'mail' ? 'automation-settings' : id === 'notifications' && settings ? 'notification-settings' : id
+  if (id === 'notes' && !settings) return invoke<void>('request_notes_automation')
+  const action = id === 'mail' || id === 'notes' ? 'automation-settings' : id === 'notifications' && settings ? 'notification-settings' : id
   await invoke('device_permission_action', { action })
 }
 

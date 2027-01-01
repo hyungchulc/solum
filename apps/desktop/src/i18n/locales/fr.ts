@@ -33,6 +33,8 @@ export const fr: LoadedTexts = {
   "The text was copied. macOS does not let Solum insert it in this app.": "Le texte a été copié. macOS n’autorise pas Solum à l’insérer dans cette app.",
   "Solum could not check the active field. Click a text field and try again.": "Solum n’a pas pu vérifier le champ actif. Cliquez dans un champ de texte et réessayez.",
   "The text was copied because Solum could not check the active field.": "Le texte a été copié, car Solum n’a pas pu vérifier le champ actif.",
+  "Check Automation access without reading notes.": "Vérifier l’accès à Automatisation sans lire les notes.",
+  "Open Notes to check access.": "Ouvrez Notes pour vérifier l’accès.",
   "Workspace summary": "Résumé de l’espace de travail",
   "Dashboard summary": "Résumé du tableau de bord",
   "Memory Forest proposals": "Propositions Memory Forest",

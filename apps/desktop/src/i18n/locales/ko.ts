@@ -1957,6 +1957,8 @@ export const ko = {
   "They are on one page with what was still waiting for you.": "아직 결정을 기다리던 내용과 한 페이지에 있습니다.",
   "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.": "모델이 메모리 포레스트의 그날 페이지에 오간 말과 한 일을 씁니다. 복사본에서 작업하며, 포레스트 검사에서 전보다 나빠진 점이 없을 때만 며칠치씩 원래 페이지를 바꿉니다. 하룻밤에 끝나지 않은 것은 다음 날 밤에 이어서 합니다.",
   "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.": "모델이 날짜별 페이지의 내용을 메모리 포레스트의 주제별 페이지에 옮겨 적습니다. 복사본에서 작업하며, 포레스트 검사에서 전보다 나빠진 점이 없을 때만 며칠치씩 원래 페이지를 바꿉니다. 하룻밤에 끝나지 않은 것은 다음 날 밤에 이어서 합니다.",
+  "Check Automation access without reading notes.": "메모를 읽지 않고 자동화 권한만 확인해요.",
+  "Open Notes to check access.": "메모 앱을 열면 권한을 확인할 수 있어요.",
   "What Solum may use on this Mac": "이 Mac에서 Solum이 사용할 항목",
   "Allow all": "모두 허용",
   "Later": "나중에",

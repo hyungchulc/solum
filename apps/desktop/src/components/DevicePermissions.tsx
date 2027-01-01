@@ -86,7 +86,7 @@ function MacPermissions({ disabled = false, reopen, feature }: PermissionPage) {
           {(selectable || row.state === 'limited') && <button type="button" className="btn" disabled={busy || waiting}
             aria-describedby={description + '-name'} onClick={() => void page.start([row.id])}>{t(settings ? 'Open System Settings' : 'Allow')}</button>}
         </div>
-        <p id={description} className="muted">{t(row.purpose)} {row.help && t(row.help)}</p>
+        <p id={description} className="muted">{row.id === 'accessibility' && row.name !== 'Accessibility' && t('Accessibility') + ' · '}{t(row.purpose)} {row.help && t(row.help)}</p>
         {page.error === row.id && <p role="alert">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
         {needsRestart && reopen && <div className="flex flex-wrap items-center gap-2">
           <span className="muted">{t('If you already switched Solum on in System Settings, open Solum again.')}</span>

@@ -26,7 +26,7 @@ beforeEach(() => {
     if (command === 'device_permission_status') return native
     if (command === 'quick_write_accessibility') return { scope: 'all', pane: 'control' }
     if (command === 'apple_connection_permissions') return appleServices.map(service => ({ service, permission: 'not-asked', pending: false }))
-    if (command === 'check_apple_mail_read_permission') return 'target-not-running'
+    if (command === 'check_apple_mail_read_permission' || command === 'check_apple_notes_read_permission') return 'target-not-running'
     if (command === 'request_speech_recognition') { native.speech = 'denied'; return 'denied' }
     if (command === 'quick_write_settings') return true
     if (command === 'device_permission_action' || command === 'reopen_for_permissions') return
@@ -54,15 +54,35 @@ describe('Mac authorization', () => {
 
   it('only checks on mount, rechecks on a timer, and leaves unchecked services and Messages alone', async () => {
     render(<DevicePermissions/>)
-    expect(await screen.findAllByRole('article')).toHaveLength(12)
+    expect(await screen.findAllByRole('article')).toHaveLength(13)
     expect(row('Calendar').getByRole<HTMLInputElement>('checkbox').checked).toBe(false)
     expect(row('Messages').queryByRole('button')).toBeNull()
+    expect(row('Apple Notes').getByText('Open Notes to check access.')).toBeTruthy()
+    expect(row('Apple Notes').queryByRole('button')).toBeNull()
     expect(row('Mail').getByText('Mail must already be open.')).toBeTruthy()
     expect(row('Device Control and Data Access').getByText('All apps')).toBeTruthy()
     native.microphone = 'denied'
     expect(await row('Microphone').findByText('Not allowed', {}, { timeout: 2200 })).toBeTruthy()
     expect(api.capturePermission).toHaveBeenCalledWith(false)
-    expect(invoke.mock.calls.every(([command]) => ['device_permission_status', 'quick_write_accessibility', 'apple_connection_permissions', 'check_apple_mail_read_permission'].includes(command))).toBe(true)
+    expect(invoke.mock.calls.every(([command]) => ['device_permission_status', 'quick_write_accessibility', 'apple_connection_permissions', 'check_apple_mail_read_permission', 'check_apple_notes_read_permission'].includes(command))).toBe(true)
+  })
+
+  it('checks Notes separately and only requests its Automation permission on an explicit press', async () => {
+    let granted = false
+    vi.spyOn(appleConnectionClient, 'notesPreflight').mockImplementation(async () => granted ? 'event-permitted' : 'consent-required')
+    const original = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (command, args) => {
+      if (command !== 'request_notes_automation') return original(command, args)
+      granted = true
+    })
+    render(<DevicePermissions/>)
+    await screen.findByRole('article', { name: 'Apple Notes' })
+    expect(row('Apple Notes').getByRole<HTMLInputElement>('checkbox').checked).toBe(false)
+    expect(granted).toBe(false)
+    fireEvent.click(row('Apple Notes').getByRole('button', { name: 'Allow' }))
+    expect(await row('Apple Notes').findByText('Allowed')).toBeTruthy()
+    expect(invoke.mock.calls.filter(([command]) => command.startsWith('request_'))).toEqual([['request_notes_automation']])
+    expect(row('Mail').getByText('Mail must already be open.')).toBeTruthy()
   })
 
   it('asks the OS once per selected permission, waits for the answer, and routes refusal to Settings only on another press', async () => {

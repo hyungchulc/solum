@@ -177,30 +177,29 @@ int solum_apple_open_permission_settings(int service) {
 }
 
 
-// Permission for one fixed read event only. No event is sent and Mail is never launched.
-static atomic_bool mailPreflightRunning;
-static int mailReadPermission(bool ask) {
+// Only the fixed targets below may receive this permission check. No event is sent.
+static int readPermission(NSString *bundle, atomic_bool *runningCheck, bool ask) {
     @autoreleasepool {
         if (@available(macOS 10.14, *)) {
-            if (atomic_exchange(&mailPreflightRunning, true)) return -1;
-            NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.mail"];
+            if (atomic_exchange(runningCheck, true)) return -1;
+            NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle];
             if (running.count != 1 || running.firstObject.terminated) {
-                atomic_store(&mailPreflightRunning, false);
+                atomic_store(runningCheck, false);
                 return running.count == 0 ? 1 : -1;
             }
             // An exact local PID avoids an arbitrary target or auto-launch.
             pid_t pid = running.firstObject.processIdentifier;
             AEAddressDesc address = {typeNull, NULL};
             if (pid <= 0 || AECreateDesc(typeKernelProcessID, &pid, sizeof(pid), &address) != noErr) {
-                atomic_store(&mailPreflightRunning, false);
+                atomic_store(runningCheck, false);
                 return -1;
             }
             OSStatus status = AEDeterminePermissionToAutomateTarget(&address, kAECoreSuite, kAEGetData, ask);
             AEDisposeDesc(&address);
-            // If Mail exited or changed during the observation, discard it.
+            // If the target exited or changed during the observation, discard it.
             NSRunningApplication *current = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-            BOOL same = current && !current.terminated && [current.bundleIdentifier isEqualToString:@"com.apple.mail"];
-            atomic_store(&mailPreflightRunning, false);
+            BOOL same = current && !current.terminated && [current.bundleIdentifier isEqualToString:bundle];
+            atomic_store(runningCheck, false);
             if (!same || status == procNotFound) return 1;
             if (status == noErr) return 2;
             if (status == errAEEventWouldRequireUserConsent) return 3;
@@ -209,14 +208,23 @@ static int mailReadPermission(bool ask) {
         return -1;
     }
 }
-
+static atomic_bool mailPreflightRunning, notesPreflightRunning;
+static int mailReadPermission(bool ask) {
+    return readPermission(@"com.apple.mail", &mailPreflightRunning, ask);
+}
+static int notesReadPermission(bool ask) {
+    return readPermission(@"com.apple.Notes", &notesPreflightRunning, ask);
+}
 
 int solum_apple_mail_read_preflight(void) { return mailReadPermission(false); }
+int solum_apple_notes_read_preflight(void) { return notesReadPermission(false); }
 
-int solum_apple_ask_mail(void) {
+static int askReadPermission(int (*permission)(bool)) {
     @autoreleasepool {
         id reason = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSAppleEventsUsageDescription"];
         if (![reason isKindOfClass:[NSString class]] || ![reason length]) return -1;
-        return mailReadPermission(true);
+        return permission(true);
     }
 }
+int solum_apple_ask_mail(void) { return askReadPermission(mailReadPermission); }
+int solum_apple_ask_notes(void) { return askReadPermission(notesReadPermission); }

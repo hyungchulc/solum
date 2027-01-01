@@ -33,6 +33,8 @@ export const ptBR: LoadedTexts = {
   "The text was copied. macOS does not let Solum insert it in this app.": "O texto foi copiado. O macOS não permite que o Solum o insira neste app.",
   "Solum could not check the active field. Click a text field and try again.": "O Solum não conseguiu verificar o campo ativo. Clique em um campo de texto e tente novamente.",
   "The text was copied because Solum could not check the active field.": "O texto foi copiado porque o Solum não conseguiu verificar o campo ativo.",
+  "Check Automation access without reading notes.": "Verificar o acesso à Automação sem ler notas.",
+  "Open Notes to check access.": "Abra o Notas para verificar o acesso.",
   "Workspace summary": "Resumo do espaço de trabalho",
   "Dashboard summary": "Resumo do painel",
   "Memory Forest proposals": "Propostas da Memory Forest",

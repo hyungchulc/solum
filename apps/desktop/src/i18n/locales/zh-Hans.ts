@@ -33,6 +33,8 @@ export const zhHans: LoadedTexts = {
   "The text was copied. macOS does not let Solum insert it in this app.": "文本已拷贝。macOS不允许Solum在此App中插入文本。",
   "Solum could not check the active field. Click a text field and try again.": "Solum无法检查当前输入框。请点按一个文本框，然后重试。",
   "The text was copied because Solum could not check the active field.": "Solum无法检查当前输入框，已拷贝文本。",
+  "Check Automation access without reading notes.": "检查自动化权限，不读取备忘录。",
+  "Open Notes to check access.": "打开备忘录以检查权限。",
   "Workspace summary": "工作区摘要",
   "Dashboard summary": "仪表盘摘要",
   "Memory Forest proposals": "Memory Forest 提议",

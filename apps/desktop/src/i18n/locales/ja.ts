@@ -1922,6 +1922,8 @@ export const ja = {
   "They are on one page with what was still waiting for you.": "まだ確認待ちだった内容と同じページにあります。",
   "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.": "モデルが、話したことや行ったことを Memory Forest のその日のページに書きます。作業はコピーの上で行い、フォレストの検査で前より悪くなった点がないときだけ、数日分ずつ元のページに反映します。一晩で終わらない分は次の夜に続けます。",
   "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.": "モデルが、日ごとのページの内容を Memory Forest の主題ごとのページに書き移します。作業はコピーの上で行い、フォレストの検査で前より悪くなった点がないときだけ、数日分ずつ元のページに反映します。一晩で終わらない分は次の夜に続けます。",
+  "Check Automation access without reading notes.": "メモを読まずにオートメーション権限を確認します。",
+  "Open Notes to check access.": "メモを開いてアクセスを確認してください。",
   "What Solum may use on this Mac": "このMacでSolumに許可する項目",
   "Allow all": "すべて許可",
   "Later": "あとで",
