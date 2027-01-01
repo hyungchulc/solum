@@ -81,3 +81,30 @@ it.skipIf(!python)("takes each yes for itself, runs a pass, and puts back at the
   expect((await call("DELETE", "/api/forest")).data).not.toHaveProperty("unfinished");
   expect([kiln(), (await call("GET", "/api/forest/passes")).data.offer]).toEqual(["Blue.\n", { models: expect.any(Array), yes: {} }]);
 }, 40_000);
+
+it.skipIf(!python)("believes the answer Another agent and a record of yesterday from somebody else, and takes them over only by a second yes", async () => {
+  // Nobody is written down as the keeper of this forest.
+  rmSync(join(root, ".forest/setup/fern.json"));
+  const answers = { root, name: "Solum", main: true, conversations: "none", keeper: "other" };
+  const setUp = async (more: object) => {
+    const all = { ...answers, ...more };
+    return call("POST", "/api/forest/setup", { ...all, digest: (await call("POST", "/api/forest/preview", all)).data.preview.digest });
+  };
+  expect((await setUp({})).data).toMatchObject({ agent: { keeper: "other" }, keeper: { self: false, other: true } });
+  expect((await call("GET", "/api/forest")).data).toMatchObject({ agent: { keeper: "other" }, keeper: { self: false, other: true } });
+  const unnamed = (await call("POST", "/api/forest/keeper/preview", {})).data.preview;
+  expect(unnamed.from).toEqual({ id: "~other" });
+  expect(await call("POST", "/api/forest/keeper", { digest: unnamed.digest })).toMatchObject({ status: 400, data: { text: { key: "Another agent keeps this forest. Taking that over needs a yes of its own." } } });
+  expect((await call("POST", "/api/forest/keeper", { digest: unnamed.digest, takeOver: "~other" })).data).toMatchObject({ agent: { keeper: "this" }, keeper: { name: "Solum", self: true } });
+
+  // Back to "Nobody yet", and the forest has a record of yesterday that somebody other than Solum wrote.
+  writeFileSync(join(root, "forest.toml"), 'timezone = "Asia/Seoul"\n');
+  const yesterday = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short" }).format(new Date(Date.now() - 86_400_000));
+  mkdirSync(join(root, "05 daily"), { recursive: true });
+  writeFileSync(join(root, "05 daily", `${yesterday}.md`), `<!-- block: fern ${yesterday}T09:15 -->\n\nKept the kiln.\n`);
+  await setUp({ keeper: "nobody" });
+  const preview = (await call("POST", "/api/forest/keeper/preview", {})).data.preview;
+  expect(preview).toMatchObject({ from: { id: "~other" }, recent: { day: yesterday, by: "fern", when: "yesterday" } });
+  expect(await call("POST", "/api/forest/keeper", { digest: preview.digest })).toMatchObject({ status: 400, data: { text: { key: "Another agent keeps this forest. Taking that over needs a yes of its own." } } });
+  expect((await call("POST", "/api/forest/keeper", { digest: preview.digest, takeOver: "~other" })).data).toMatchObject({ agent: { keeper: "this" }, keeper: { name: "Solum", self: true } });
+}, 40_000);
