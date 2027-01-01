@@ -374,7 +374,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     if (!(target instanceof Element) || keepsNativeMenu(event.nativeEvent)) return
     const control = target.closest('button, a, input, select, textarea, label, summary, dialog, pre, code, [contenteditable], [tabindex], [draggable="true"], [role="menu"], [role="button"], [role="link"]')
     if (control && event.currentTarget.contains(control)) return
-    const { pointerId, clientX: startX, clientY: startY } = event
+    const { pointerId, buttons: startButtons, clientX: startX, clientY: startY } = event
     // WebKit can start a text selection before the first pointermove.
     event.preventDefault()
     const original = shown.map(card => card.id)
@@ -402,7 +402,8 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     document.addEventListener('selectstart', select => select.preventDefault(), { signal })
     window.addEventListener('pointermove', move => {
       if (move.pointerId !== pointerId) return
-      if (!(move.buttons & 1)) { release(); return }
+      // WebKit can report a primary press and its drag with an empty buttons mask.
+      if ((startButtons & 1) && !(move.buttons & 1)) { release(); return }
       const distance = Math.hypot(move.clientX - startX, move.clientY - startY)
       if (!moved && distance < 5) return
       if (!moved) {

@@ -176,6 +176,18 @@ it.each([
   cleanup(); await show(); expect(shown()).toEqual(preview)
 })
 
+it.each([0, 1])('recognizes a released button only if the initial mask reported it (%i)', async buttons => {
+  await show(); layCards()
+  const start = cardOf('Today').querySelector('.first-clock')!
+  await act(async () => {
+    pointer('down', start, 10, 150, { buttons })
+    pointer('move', window, 10, 310, { buttons: 0 })
+    pointer('up', window, 10, 310)
+  })
+  expect(shown().indexOf('Today')).toBe(buttons === 0 ? 2 : 1)
+  expect(api.saveDashboardLayout).toHaveBeenCalledTimes(buttons === 0 ? 1 : 0)
+})
+
 it('cancels a body drag on pointer cancellation, returning to its original slot, or leaving the page', async () => {
   await show(); layCards()
   const start = cardOf('Today').querySelector('.first-clock')!
