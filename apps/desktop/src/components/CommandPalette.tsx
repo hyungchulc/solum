@@ -1,3 +1,4 @@
+import {Impact,memoryLocation,type Status} from './MemoryChoice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
   BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
@@ -48,7 +49,7 @@ export interface PaletteActions {
   openHelp: (place: HelpPlace) => void
   runJob: (id: string) => Promise<unknown>
   /** To the connection that was confirmed, and to no other one of that kind. */
-  switchMemory: (kind: MemorySystemKind, instance?: string) => Promise<unknown>
+  switchMemory: (kind: MemorySystemKind, instance?: string|{instance?:string;replace:string}) => Promise<unknown>
   /** What it answers opens in a window of its own. */
   runPlugin: (plugin: AppPluginInfo, command: string) => Promise<unknown>
   /** solumd has another memory by now than the one on the screen. */
@@ -68,6 +69,7 @@ interface Item {
   run: () => void | Promise<unknown>
   /** Changing the memory in use asks once more, as the Memory view does not switch on a stray key. */
   confirm?: true
+  destination?: Status
   /** What a confirmation is about. With another one it is asked again. */
   target?: string
   /** Its name among the commands that are running. */
@@ -229,18 +231,21 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       const name = status.name ?? t(memoryNames[status.kind] as MessageKey)
       command({
         id: 'action:memory:' + status.kind, title: t('Switch memory to {name}', { name }), keywords: ['memory', 'switch', '메모리', name],
-        icon: <ArrowRightLeft />, confirm: true, target: status.instance ?? status.rootDir, flight: 'memory', once: true, run: () => actions.switchMemory(status.kind, status.instance),
+        icon: <ArrowRightLeft />, confirm: true, destination:status, target: JSON.stringify([memory?.instance,status.instance ?? status.rootDir]), flight: 'memory', once: true,
+        run: () => actions.switchMemory(status.kind, memory?.instance&&memory.connected!==false?{instance:status.instance,replace:memory.instance}:status.instance),
       })
     }
     return items
   }, [actions, dark, data.activeMemorySystem, data.appPlugins, data.incognito?.session, data.jobs, data.memoryStatuses, identity.assistantName, identity.assistantIcon, locale, recording, t])
 
   /** Only a command that is still there can be confirmed. */
+  const [approved,setApproved]=useState(false)
   const confirmationOf = (item: Item) => JSON.stringify([data.workspaceKey, term, mode, targetOf(item)])
   const pending = asked === undefined ? undefined : catalog.find(item => item.confirm && confirmationOf(item) === asked)
   const execute = async (item: Item) => {
     if (busy.current) return
-    if (item.confirm && confirmationOf(item) !== asked) { setRefusal(''); setAsked(confirmationOf(item)); return }
+    if (item.confirm && confirmationOf(item) !== asked) { setApproved(false); setRefusal(''); setAsked(confirmationOf(item)); return }
+    if(item.confirm&&memory&&memory.connected!==false&&!approved)return
     if (!item.once) rememberRecent(item.id)
     busy.current = true
     setWaiting(true); setRefusal('')
@@ -402,9 +407,11 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       {pending && <div className="command-palette-confirm" role="alertdialog" aria-label={pending.title}
         // The text field keeps the focus, so the keys go on working after Cancel.
         onMouseDown={event => event.preventDefault()}>
-        <span>{pending.title}?</span>
+        {memory&&memory.connected!==false&&pending.destination?
+          <Impact current={memory} to={pending.destination.name??memoryNames[pending.destination.kind]} place={memoryLocation(pending.destination)} checked={approved} change={setApproved}/>:
+          <span>{pending.title}?</span>}
         <button className="btn" onClick={() => setAsked(undefined)}>{t('Cancel')}</button>
-        <button className="btn primary" disabled={waiting} onClick={() => void execute(pending)}>{t('Switch')}</button>
+        <button className="btn primary" disabled={waiting||!!memory&&memory.connected!==false&&!approved} onClick={() => void execute(pending)}>{t('Switch')}</button>
       </div>}
       {!!indexing && <div className="px-3.5 py-2"><StillIndexing count={indexing} /></div>}
       {problem && <p className="command-palette-problem" role="alert">{problem}</p>}

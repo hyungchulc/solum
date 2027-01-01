@@ -251,6 +251,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "examples.prompt",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
   "memory.forestPassSeen",
+  // A disconnected workspace needs an explicit choice before it opens another store.
+  "memory.disconnected",
   // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
   "models.learnsCleared",
   // That an older workspace took out the defaults of its first day once, and what the line about it still asks: a note of Solum about its own work (#939).

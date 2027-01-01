@@ -1354,10 +1354,10 @@ export const api = {
   planForget: (instance:string,path?:string) => request<MemoryForgetPlan>('memory/versions/forget?'+new URLSearchParams({instance,...(path!==undefined&&{path})}),'GET',undefined,undefined,ASKED),
   forgetPageVersions: (input:{instance:string;path?:string;digest:string}) => post<{versions:number;proposals:number;filesLeft:number}>('memory/versions/forget',input),
   /** With `instance`, only to that connection of the memory. */
-  switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
+  switchMemory:(kind:MemorySystemKind,instance?:string|{instance?:string;replace:string},replace?:string) => request<MemorySelection>('memory/switch','POST',{kind,...(typeof instance==='object'?instance:{instance,replace})},undefined,ASKED),
   forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),
   previewForest:(answers:ForestAnswers) => request<{preview:ForestPreview}>('forest/preview','POST',answers,undefined,ASKED),
-  setUpForest:(answers:ForestAnswers,digest:string) => request<ForestStatus>('forest/setup','POST',{...answers,digest},undefined,ASKED),
+  setUpForest:(answers:ForestAnswers,digest:string,replace?:string) => request<ForestStatus>('forest/setup','POST',{...answers,digest,replace},undefined,ASKED),
   /** What a yes to a pass in the forest would be to, and which models can do one. */
   forestPasses:() => request<{offer:PassOffer}>('forest/passes'),
   previewKeeper:() => request<{preview:KeeperPreview}>('forest/keeper/preview','POST',{},undefined,ASKED),
@@ -1381,18 +1381,19 @@ export const api = {
   allowForestAgent:(agentId:string,wanted:object) => request<unknown>('forest-grants/'+id(agentId),'PUT',wanted,undefined,ASKED),
   revokeForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/revoke','POST',{},undefined,ASKED),
   declineForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/decline','POST',{},undefined,ASKED),
-  connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
+  connect:(kind:MemorySystemKind,dirPath:string,replace?:string) => request<MemorySelection>('memory/connect','POST',{kind,dirPath,replace},undefined,ASKED),
   /** Those that come with Solum. Each needs the folder of the user behind its `source`, with a #. */
   includedMemoryPlugins:async() => (await request<{included?:{source:string;id:string;name:string}[]}>('memory/plugins')).included??[],
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
-  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind,digest?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload,digest},undefined,ASKED),
+  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind,digest?:string,replace?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload,digest,replace},undefined,ASKED),
+  connectMem0:(server:{address:string;user:string;key?:string;consent:true},replace?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/mem0','POST',{...server,replace},undefined,ASKED),
   /** What it says of itself. None of its code runs. */
   lookAtMemoryPlugin:async(dirPath:string) => (await request<{plugin:MemoryPluginLook}>('memory/plugins/look','POST',{dirPath},undefined,ASKED)).plugin,
   lookAtMemoryFolder:async(dirPath:string) => (await request<{folder:MemoryFolderLook}>('memory/folder/look','POST',{dirPath},undefined,ASKED)).folder,
   previewMigration:async(from:MemorySystemKind,to:MemorySystemKind) => (await request<{preview:MemoryCopyPreview}>('memory/migrate/preview','POST',{from,to},undefined,ASKED)).preview,
   removeMemoryPlugin:(kind:MemorySystemKind) => request<{removed:string}>('memory/plugins/'+id(kind.replace('custom:','')),'DELETE'),
   migrate:(from:MemorySystemKind,to:MemorySystemKind,digest?:string) =>
-    post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to,digest}),
+    request<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate','POST',{from,to,digest},undefined,ASKED),
   commit:(proposalId:string) => post<{revisionId:string;path:string}>('memory/commit',{proposalId}),
   reject:(proposalId:string) => post<{proposal:MemoryProposal}>('memory/reject',{proposalId}),
   toggleJob:(key:string,enabled:boolean) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/toggle',{enabled}),

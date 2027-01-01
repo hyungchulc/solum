@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ForestAgent, type HistoryRun } from "@solum/core";
+import type { HistoryRun } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -32,10 +32,11 @@ beforeEach(async () => {
 });
 afterEach(async () => { await close(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
-async function call(method: string, what = "", body?: object, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/agent-history${what}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body && { body: JSON.stringify(body) }) });
+async function api(method: string, route: string, body?: object, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body && { body: JSON.stringify(body) }) });
   return { status: response.status, data: await response.json() as any };
 }
+const call = (method: string, what = "", body?: object, headers?: Record<string, string>) => api(method, `agent-history${what}`, body, headers);
 const ask = async (more: object = {}) => {
   const { data: { sources } } = await call("POST", "/look", {});
   return { sources: sources.filter(({ state }: { state: string }) => state === "available").map(({ id }: { id: string }) => ({ id })), language: "en", ...more };
@@ -112,9 +113,11 @@ function forest(root: string) {
 it("brings the messages into a connected forest without any model, over a restart, and says what stays there", async () => {
   const root = path.join(dir, "made-up");
   forest(root);
-  const agent = new ForestAgent(ctx.db), answers = { root, name: "Solum", main: true, conversations: "asked", earlier: false, keeper: "nobody" } as const;
-  await agent.apply(answers, (await agent.preview(answers)).digest);
-  await ctx.memoryHub.connectExisting("memory-forest", root, { reader: () => agent.readerOf(root) });
+  const answers = { root, name: "Solum", main: true, conversations: "asked", earlier: false, keeper: "nobody" } as const;
+  const look = await api("POST", "forest/preview", answers);
+  expect(look.status).toBe(200);
+  const setup = await api("POST", "forest/setup", { ...answers, digest: look.data.preview.digest });
+  expect(setup.status, JSON.stringify(setup.data)).toBe(200);
 
   const wanted = await ask(), { data: { preview } } = await call("POST", "/preview", wanted);
   expect(preview).toMatchObject({ forest: { dir: root, name: "Solum", folder: "06 istm/solum", keeper: { self: false } }, counts: { records: 2 } });
@@ -131,7 +134,7 @@ it("brings the messages into a connected forest without any model, over a restar
   expect(existsSync(path.join(dir, "lane.jsonl"))).toBe(false);
   await rm(path.join(dir, "hangs"));
   await open();
-  await ctx.memoryHub.connectExisting("memory-forest", root, { reader: () => new ForestAgent(ctx.db).readerOf(root) });
+  expect(ctx.memoryHub.rootDir).toBe(root);
   // By itself, because nobody has stopped it.
   expect((await call("GET")).data.runs[0]).toMatchObject({ state: "working", forest: { dir: root } });
   ctx.historyWork.recall();

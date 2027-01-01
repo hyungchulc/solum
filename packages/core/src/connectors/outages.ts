@@ -115,6 +115,7 @@ export const NOT_WATCHED: Readonly<Record<string, string>> = {
   "apple-mail": "Searched only on a press, on this Mac and without a sign-in. Nothing of it is kept.",
   "apple-location": "Looked up only on a press or for one message after a yes, on this Mac and without a sign-in. Nothing of it is kept.",
   notion: "Read once for an import that the user has begun and watches. The token is only in memory, and nothing is read again later.",
+  memory: "The memory adapter reports failure at connection and on use. An extra background check would contact the chosen server even when its memory is idle.",
   "model-keys": "A key for a model company is used only for a message or a job. The answer, or the notice of the job, says why it did not work.",
   devices: "The door for phones is on this computer. Its card in Connect says whether it is open and why not, and the phone says itself that it reaches nobody.",
   sync: "The sync folder is on this computer. Settings > Sync says itself when it cannot be reached.",

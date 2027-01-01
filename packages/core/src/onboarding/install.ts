@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { homedir, release, tmpdir } from "node:os";
-import { delimiter, dirname, join, posix, win32 } from "node:path";
+import { basename, delimiter, dirname, join, posix, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { checkSignIn, findExecutable } from "../models/providers.js";
+import { cachedGrok, grokEnvironment, grokIdentity, grokLoginPath } from "../models/grokCompatibility.js";
+import { programName } from "../models/programNames.js";
 import { chosenProgram } from "../models/programChoice.js";
 import { programProblem } from "../models/programs.js";
 import { accountIn } from "../models/accountIds.js";
@@ -90,6 +92,26 @@ export const INSTALLERS = {
 } as const satisfies Record<string, Installer>;
 export type InstallableId = keyof typeof INSTALLERS;
 export const isInstallable = (id: string): id is InstallableId => Object.hasOwn(INSTALLERS, id);
+
+/** There is no installer for Build. An existing login can be opened only
+ * where the signing identity of the actual program can be checked. */
+export async function grokLoginOffer(id: string, platform = process.platform) {
+  if (platform !== "darwin" || id !== "grok" && id !== "cursor-agent") return;
+  const path = await findExecutable(id);
+  if (!path) return;
+  const evidence = await cachedGrok(path);
+  if (evidence?.status !== "compatible" || evidence.family !== "grok" || !evidence.commands.includes("login")
+    || id === "cursor-agent" && evidence.flavor !== "build") return;
+  const { identity, version, flavor } = evidence;
+  const target = await realpath(identity.executable).catch(() => undefined);
+  if (!target) return;
+  const identifier = flavor === "build" ? basename(target) : INSTALLERS.grok.release.identifier;
+  // The unified binary's identifier includes its build number and architecture.
+  if (flavor === "build" && (!version || !/^\d+\.\d+\.\d+$/.test(version)
+    || !["aarch64", "x86_64"].some(arch => identifier === `agent-host-${version}-macos-${arch}`))) return;
+  const installer: Installer = { ...INSTALLERS.grok, product: programName("grok", version), release: { ...INSTALLERS.grok.release, identifier } };
+  return { installer, identity, path, target };
+}
 
 /** Such a program goes there, which needs no password of an administrator. */
 export const programFolder = (home = homedir()) => join(home, ".local", "bin");
@@ -292,9 +314,12 @@ export class AiInstaller {
    * With `after`, it goes on from exactly that installation, and only with the program that this has put there and the system has checked.
    * Without, somebody has pressed the button of a program that is here, which can be one from elsewhere.
    */
-  signIn(id: InstallableId, after?: string, scope?: string, account?: string): AiInstallState {
+  signIn(id: InstallableId, after?: string, scope?: string, account?: string, expectedKey?: string): AiInstallState {
     if (after !== undefined && !this.awaits(id, after, scope)) throw told(Error, "This installation is over. Press the button to sign in.");
-    // A program that Solum asks nothing yet has no sign-in in Setup. One for an account is asked for by its own button.
+    if (!account && (id === "grok" || id === "cursor-agent")) {
+      if (after !== undefined || this.tools.platform !== "darwin") throw told(Error, "Solum starts no sign-in for this.");
+      return this.begin(id, "check", now => this.loginGrok(now, expectedKey), scope);
+    }
     const program = account === undefined ? undefined : accountIn(account)?.program, signIn = program ? ACCOUNT_KINDS[program].signIn : (INSTALLERS[id] as Installer).signIn;
     if (!signIn) throw told(Error, "Solum starts no sign-in for this.");
     return this.begin(id, "check", (now) => this.login(now, signIn, after !== undefined), scope, account);
@@ -408,6 +433,48 @@ export class AiInstaller {
       // Windows can hold a program for a moment after it has ended.
       await rm(cwd, { recursive: true, force: true, maxRetries: 10 }).catch(() => undefined);
     }
+  }
+
+  private async loginGrok(now: NonNullable<AiInstaller["now"]>, expectedKey?: string): Promise<AiInstallStep> {
+    const refused = () => told(Error, "Solum starts no sign-in for this.");
+    const offer = await grokLoginOffer(now.id, this.tools.platform);
+    if (!offer || expectedKey !== undefined && offer.identity.key !== expectedKey) throw refused();
+    const { installer, path, target, identity } = offer, { product } = installer;
+    const { within, late } = this.limits(now, product);
+    const base = programEnvironment(this.tools.home, this.tools.platform);
+    const auth = grokLoginPath({ ...process.env, HOME: this.tools.home }, identity.profile);
+    const cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
+    try {
+      const current = async () => {
+        if (await findExecutable(now.id) !== path || (await grokIdentity(path, base))?.key !== identity.key) throw refused();
+        now.stop.signal.throwIfAborted();
+      };
+      await current();
+      const verified = await this.verified(installer, target, base, cwd, within(CHECK_MS)).catch(late);
+      const program = { ...verified, path: identity.executable };
+      now.installed = true;
+      const env = grokEnvironment(base, dirname(auth), auth);
+      const status = async () => {
+        await current();
+        const check = await checkSignIn(now.id, { signal: now.stop.signal, exactly: { program: path, env } });
+        await current();
+        return check?.compatibility === "compatible" ? check.signedIn : null;
+      };
+      const before = await status();
+      if (before === true) return "done";
+      if (before === null || (await grokLoginOffer(now.id, this.tools.platform))?.identity.key !== identity.key) throw refused();
+      // An unknown command can be interpreted as a prompt. Only a declared
+      // browser flow works here because no device code is ever read or shown.
+      const help = await this.launch(installer, program, ["login", "--help"], {
+        env: grokEnvironment(base, cwd), cwd, signal: within(CHECK_MS),
+      }).catch(late);
+      if (help.code !== 0 || !/^\s*(?:-[A-Za-z],\s*)?--oauth(?:\s|$)/m.test(help.output)) throw refused();
+      await current();
+      now.step = "sign_in";
+      await this.launch(installer, program, ["login", "--oauth"], { env, cwd, signal: within(SIGN_IN_MS), keep: false, holdInput: true, on: this.tools }).catch(late);
+      if (!await status()) throw told(Error, "{product} is installed, but nobody is signed in yet. Try again, and finish it in the browser.", { product });
+      return "done";
+    } finally { await rm(cwd, { recursive: true, force: true, maxRetries: 10 }).catch(() => undefined); }
   }
 
   private async login(now: NonNullable<AiInstaller["now"]>, signIn: readonly string[], onlyOwn: boolean): Promise<AiInstallStep> {

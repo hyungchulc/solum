@@ -199,7 +199,7 @@ it('is offered once in Setup, and does nothing there', async () => {
   const connections = { clis: [], ollama: { installed: false, running: false, modelCount: 0, note: '' }, agents: [], inboxOpen: false, signInChecked: true }
   vi.spyOn(api, 'onboarding').mockResolvedValue({ connections }); vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections })
   vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
-  const setup = { ...data, memoryStatuses: [], activeMemorySystem: 'memory-forest', exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } } } as unknown as Bootstrap
+  const setup = { ...data, memoryStatuses: [{ kind: 'memory-forest', rootDir: '/memory', fileCount: 0, pendingProposals: 0, currentRevision: '1', instance: 'existing', connected: true }], activeMemorySystem: 'memory-forest', exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } } } as unknown as Bootstrap
   const done = { ...setup, settings: { ...setup.settings, general: { ...setup.settings.general, onboardingCompleted: true } } }
   vi.spyOn(api, 'bootstrap').mockResolvedValueOnce(setup).mockResolvedValue(done); vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: done.settings })
   const complete = vi.fn()

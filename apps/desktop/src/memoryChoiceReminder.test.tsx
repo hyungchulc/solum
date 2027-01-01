@@ -33,7 +33,7 @@ const show = async (data: Bootstrap, chooseMemory = vi.fn()) => {
   return chooseMemory
 }
 
-it('tells a workspace that Setup skipped the memory choice once, with what is in use now, and opens the second page from the line', async () => {
+it('tells a workspace that Setup skipped the memory choice once, with what is in use now, and offers to manage memory', async () => {
   // A workspace finished under the old fault: onboardingCompleted is true, the memory choice never shown.
   const chooseMemory = await show(workspace({ memoryChoiceOffered: false }))
   expect(screen.getByText('You have not chosen a memory yet.')).toBeTruthy()
@@ -47,7 +47,25 @@ it('names the memory that is really in use, such as a plugin', async () => {
   expect(screen.getByText('Mem0 is in use now.')).toBeTruthy()
 })
 
-it('closes the line for good and says so to the workspace', async () => {
+it('honors a saved selection even when the old setup marker is missing', async () => {
+  const data = workspace({ memoryChoiceOffered: false })
+  data.memoryStatuses[0]!.connected = true
+  await show(data)
+  expect(screen.queryByRole('button', { name: 'Choose a memory' })).toBeNull()
+})
+
+it('does not describe a disconnected or absent memory as active', async () => {
+  const data = workspace({ memoryChoiceOffered: false })
+  data.memoryStatuses[0]!.connected = false
+  await show(data)
+  expect(screen.queryByText(/is in use now/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Choose a memory' })).toBeTruthy()
+  cleanup()
+  await show(workspace({ memoryChoiceOffered: false }, []))
+  expect(screen.queryByText(/is in use now/)).toBeNull()
+})
+
+it('saves dismissal in the workspace', async () => {
   const save = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: workspace().settings })
   await show(workspace({ memoryChoiceOffered: false }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Do not show this again' })) })

@@ -157,6 +157,7 @@ describe("links in the workspace", () => {
 
 it("names files that cannot be read or are cut, and a memory of the workspace that is gone", async () => {
   const [locked, cut, broken] = [attach("locked.txt"), attach("cut.txt", "all of it"), attach("broken.txt")];
+  db.setSetting("memory.activeSystem", "llm-wiki");
   truncateSync(join(workspace, cut.relativePath), 3);
   rmSync(join(workspace, "llm-wiki"), { recursive: true });
   at.open = (path) => { if (path === join(workspace, locked.relativePath)) fail("EACCES"); };

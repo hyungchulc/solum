@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryHub } from "./memoryHub.js";
+import { forgetMem0Server, saveMem0Server } from "./mem0.js";
+import { MEM0_PLUGIN } from "../pluginSource.js";
 import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
 
 const example = resolve(import.meta.dirname, "../../../../examples/memory-plugin-mem0");
@@ -124,6 +126,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await close(mem0.server);
   await rm(dir, { recursive: true, force: true, maxRetries: 10 });
@@ -158,6 +161,48 @@ async function failure(work: Promise<unknown>) {
 }
 
 describe("Mem0 memory plugin example (#52)", () => {
+  it("connects the included adapter with a workspace credential, keeps writes through restart and isolates reconnections", async () => {
+    vi.stubEnv("SOLUM_CREDENTIALS", "file");
+    const ws = join(dir, "workspace"), server = { address, user: "solum", key: KEY };
+    const source = await saveMem0Server(ws, server);
+    expect(source).toMatch(/^solum:memory-plugin-mem0#[a-f0-9]{32}$/);
+    expect(mem0.calls).toHaveLength(0);
+    const hub = new MemoryHub(ws);
+    await hub.init();
+    await expect(hub.usePlugin(MEM0_PLUGIN + "#other")).rejects.toThrow();
+    await expect(new MemoryHub(join(dir, "other")).usePlugin(source)).rejects.toThrow("Connect Mem0 again");
+    const kind = await hub.usePlugin(source);
+    expect(hub.activeKind).toBe("memory-forest");
+    expect(mem0.calls.every(call => call.method === "GET")).toBe(true);
+    await hub.switchSystem(kind);
+    const propose = async (content: string) => hub.proposeWrite({
+      path: "notes.md", layer: "wiki", content, mode: "replace", provenance: "tool_output",
+      baseRevision: (await hub.status()).currentRevision, authorModel: "test", evidenceRefs: [],
+    });
+    await hub.commitWrite((await propose("One page")).id, "user", "user_direct");
+    expect(mem0.page("notes.md")[0]?.memory).toBe("One page");
+    await propose("Pending");
+    await hub.switchSystem("llm-wiki");
+    await expect(hub.read("notes.md")).rejects.toThrow();
+    const again = new MemoryHub(ws);
+    await again.init();
+    await again.usePlugin(source);
+    expect(await again.switchSystem(kind)).toMatchObject({ pendingProposals: 1 });
+    expect((await again.read("notes.md")).content).toBe("One page");
+    const search = again.active.search;
+    await again.switchSystem("memory-forest");
+    again.removePlugin(kind);
+    const before = mem0.calls.length;
+    expect(() => search("must not be sent")).toThrow("connection changed");
+    expect(mem0.calls).toHaveLength(before);
+    await forgetMem0Server(ws, source);
+    await expect(again.usePlugin(source)).rejects.toThrow("Connect Mem0 again");
+    const replacement = await saveMem0Server(ws, server);
+    await again.usePlugin(replacement);
+    expect(await again.switchSystem(kind)).toMatchObject({ pendingProposals: 0 });
+    await forgetMem0Server(ws, replacement);
+  });
+
   it("passes Solum's plugin contract check, also from the command line", async () => {
     expect(await checkStore(store)).toEqual([]);
     expect(mem0.memories).toEqual([]);

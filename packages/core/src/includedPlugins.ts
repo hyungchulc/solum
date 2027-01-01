@@ -1,21 +1,19 @@
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { includedIn, WITH_SOLUM } from "./pluginSource.js";
+import { includedIn, MARKDOWN_PLUGIN, mem0Connection, ONE_FILE_PLUGIN, WITH_SOLUM } from "./pluginSource.js";
 import { told } from "./texts.js";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /**
  * The plugins that come with Solum, by the names of their folders. `scripts/stage-daemon.mjs` puts them beside the code of an installed app,
- * and without that they are the examples of the repository. Only those that work with nothing else: the plugin for Mem0 needs a server of
- * the user and a file with its key, and the others are there to be copied by somebody who writes one.
+ * and without that they are the examples of the repository.
  */
 export const INCLUDED_PLUGINS = {
   /** Can be changed by a test. */
   root: existsSync(join(packageDir, "plugins")) ? join(packageDir, "plugins") : join(packageDir, "../../examples"),
   app: ["app-plugin-connector", "app-plugin-importer", "app-plugin-exporter"] as readonly string[],
-  /** Each asks for the folder that it keeps the pages in. */
-  memory: ["memory-plugin-markdown"] as readonly string[],
+  memory: ["memory-plugin-markdown", "memory-plugin", "memory-plugin-mem0"] as readonly string[],
 };
 
 /** As the file system names it, so that it is the same as the path of a plugin that was read. */
@@ -40,8 +38,11 @@ export const includedAppPlugins = () => INCLUDED_PLUGINS.app.map(placeOf).filter
 export function memoryPluginParts(source: string): { dir: string; folder?: string } {
   const included = includedIn(source);
   if (!included) return { dir: source };
-  if (!INCLUDED_PLUGINS.memory.includes(included.name)) throw told(TypeError, "This Solum does not come with this plugin.");
+  if (source === ONE_FILE_PLUGIN || mem0Connection(source)) return { dir: placeOf(included.name) };
+  if (WITH_SOLUM + included.name !== MARKDOWN_PLUGIN) throw told(TypeError, "This Solum does not come with this plugin.");
   if (!included.folder || !isAbsolute(included.folder)) throw told(TypeError, "Choose the folder with your notes first. It must be an absolute path.");
   return { dir: placeOf(included.name), folder: included.folder };
 }
-export const includedMemoryPlugins = () => INCLUDED_PLUGINS.memory.map((name) => ({ source: WITH_SOLUM + name, dir: placeOf(name) })).filter(({ dir }) => existsSync(dir));
+/** The folder chooser only lists plugins that take a folder. */
+export const includedMemoryPlugins = () => INCLUDED_PLUGINS.memory.filter(name => WITH_SOLUM + name === MARKDOWN_PLUGIN)
+  .map((name) => ({ source: WITH_SOLUM + name, dir: placeOf(name) })).filter(({ dir }) => existsSync(dir));

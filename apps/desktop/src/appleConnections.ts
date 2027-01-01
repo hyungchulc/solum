@@ -17,6 +17,7 @@ export interface AppleConnectionClient {
   openSettings:(service:AppleService)=>Promise<void>
   verify:(service:AppleService)=>Promise<number>
   mailPreflight:()=>Promise<MailReadPreflight>
+  notesPreflight:()=>Promise<MailReadPreflight>
 }
 export function createAppleConnectionClient(invoke:Invoke,here:()=>boolean):AppleConnectionClient {
   const available=()=>{if(!here())throw Error('Apple connections are not available in this window.')}
@@ -40,6 +41,12 @@ export function createAppleConnectionClient(invoke:Invoke,here:()=>boolean):Appl
       available()
       const result=await invoke('check_apple_mail_read_permission')
       if(typeof result!=='string'||!mailPreflights.includes(result as MailReadPreflight))throw Error('Invalid Mail read preflight.')
+      return result as MailReadPreflight
+    },
+    async notesPreflight(){
+      available()
+      const result=await invoke('check_apple_notes_read_permission')
+      if(typeof result!=='string'||!mailPreflights.includes(result as MailReadPreflight))throw Error('Invalid Notes read preflight.')
       return result as MailReadPreflight
     },
     async verify(service){

@@ -103,7 +103,7 @@ describe.skipIf(NO_SHELL)("an AI that is not on this computer", () => {
     expect(vi.mocked(fetched).mock.calls.map(([address]) => address)).toEqual([`${OPENAI}/channels/latest`, `${OPENAI}/releases/0.180.0/${NAME}.tar.gz`]);
     expect(await lines("calls")).toEqual(["--version"]);
     const checked = await lines("checked");
-    expect(checked).toHaveLength(2); expect(checked[1]).toBe(`--verify --strict -R=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2" ${join(programFolder(home), "codex")}`);
+    expect(checked).toHaveLength(2); expect(checked[1]).toBe(`--verify --strict -R=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2" ${await realpath(join(programFolder(home), "codex"))}`);
     expect(await readdir(programFolder(home))).toEqual(["codex"]);
     expect((await stat(join(programFolder(home), "codex"))).mode & 0o777).toBe(0o755);
     expect(await end(installer, "signIn", "codex")).toEqual({ id: "codex", step: "done", installed: true });
@@ -135,7 +135,7 @@ describe.skipIf(NO_SHELL)("an AI that is not on this computer", () => {
     const fetched = pages({ [`${url}/darwin_arm64.json`]: list(), [own]: archive }), installer = await make({ fetch: fetched });
     expect(await end(installer, "start", "agy")).toEqual({ id: "agy", step: "installed", installed: true });
     expect(asked(fetched)).toEqual([`${url}/darwin_arm64.json`, own]);
-    expect((await lines("checked"))[1]).toBe(`--verify --strict -R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV" ${join(programFolder(home), "agy")}`);
+    expect((await lines("checked"))[1]).toBe(`--verify --strict -R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV" ${await realpath(join(programFolder(home), "agy"))}`);
     expect(await end(installer, "signIn", "agy")).toEqual({ id: "agy", step: "done", installed: true });
     expect(await lines("calls")).toEqual(["--version", "login --status", "login", "login --status"]);
     await rm(join(programFolder(home), "agy")); await rm(join(home, "calls"));
@@ -326,7 +326,8 @@ describe.skipIf(NO_SHELL)("a sign-in on Windows", () => {
   });
 
   it("ends with what it has started, through the tool of Windows", async () => {
-    await put("codex.exe", `#!/bin/sh\necho "$@" >> "${home}/calls"\ncase "$*" in "login status") exit 1 ;; login) (sleep 1; touch "${home}/late") & sleep 30 ;; esac`);
+    // The simulated Windows PATH uses semicolons. The POSIX stand-in needs its own path for sleep and touch.
+    await put("codex.exe", `#!/bin/sh\nPATH=/usr/bin:/bin\necho "$@" >> "${home}/calls"\ncase "$*" in "login status") exit 1 ;; login) (sleep 1; touch "${home}/late") & sleep 30 ;; esac`);
     const installer = await make({ platform: "win32", taskkill: await taskkill(), signature: signedBy("OpenAI OpCo, LLC") });
     installer.signIn("codex");
     await vi.waitFor(async () => expect(await lines("calls")).toEqual(["login status", "login"]), { timeout: 5000 });

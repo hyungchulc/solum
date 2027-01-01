@@ -3,7 +3,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentForestAdapter, ForestProposals, updateSettings } from "@solum/core";
+import { connectTestForest } from "./connectedForest.testFixture.js";
+import { ForestProposals, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 const WORD = "Quetzalcoatlus";
@@ -163,10 +164,9 @@ describe("a memory that somebody else looks after", () => {
   });
 
   it("offers none of it and says why for an Agent Memory Forest", async () => {
-    const forest = await mkdtemp(path.join(os.tmpdir(), "solum-agent-forest-"));
-    try {
-      ctx.memoryHub.registerAdapter(new AgentForestAdapter(forest));
-      await refused("This memory is looked after outside Solum, so its pages can only be read here.");
-    } finally { await rm(forest, { recursive: true, force: true }); }
+    const forestDir = await mkdtemp(path.join(workspaceDir, "agent-forest-"));
+    await writeFile(path.join(forestDir, "forest.toml"), "");
+    await connectTestForest(ctx, forestDir, async () => ({ agents: [] }));
+    await refused("This memory is looked after outside Solum, so its pages can only be read here.");
   });
 });
