@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const fr: LoadedTexts = {
+  "Choose one memory for this workspace.": "Choisissez une mémoire pour cet espace de travail.",
+  "Replace {from} with {to}?": "Remplacer {from} par {to} ?",
+  "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "Les nouvelles notes et les recherches utiliseront {to}. Les notes existantes et les modifications en attente resteront dans {from}. Rien ne sera copié ni supprimé.",
+  "Replace memory": "Remplacer la mémoire",
+  "Keep this memory": "Garder cette mémoire",
+  "Forget {name}": "Oublier {name}",
+  "Forget registration": "Supprimer l’inscription",
+  "Choose a memory in Connections.": "Choisissez une mémoire dans Connexions.",
+  "Ready to connect when you finish setup.": "La connexion se fera à la fin de la configuration.",
+  "Only the connected memory receives new notes and searches.": "Seule la mémoire connectée reçoit les nouvelles notes et les recherches.",
   "Workspace summary": "Résumé de l’espace de travail",
   "Dashboard summary": "Résumé du tableau de bord",
   "Memory Forest proposals": "Propositions Memory Forest",

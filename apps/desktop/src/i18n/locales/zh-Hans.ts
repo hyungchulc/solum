@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Choose one memory for this workspace.": "请为此工作区选择一个记忆系统。",
+  "Replace {from} with {to}?": "将 {from} 替换为 {to}？",
+  "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "新笔记和搜索将使用 {to}。已有笔记和待处理的更改会保留在 {from} 中。不会复制或删除任何内容。",
+  "Replace memory": "更换记忆系统",
+  "Keep this memory": "保留此记忆系统",
+  "Forget {name}": "忘记 {name}",
+  "Forget registration": "取消注册",
+  "Choose a memory in Connections.": "请在“连接”中选择记忆系统。",
+  "Ready to connect when you finish setup.": "完成设置后即可连接。",
+  "Only the connected memory receives new notes and searches.": "只有已连接的记忆系统会接收新笔记和搜索请求。",
   "Workspace summary": "工作区摘要",
   "Dashboard summary": "仪表盘摘要",
   "Memory Forest proposals": "Memory Forest 提议",

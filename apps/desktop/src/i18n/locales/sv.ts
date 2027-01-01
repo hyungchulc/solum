@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "Choose one memory for this workspace.": "Välj ett minne för den här arbetsytan.",
+  "Replace {from} with {to}?": "Ersätt {from} med {to}?",
+  "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "Nya anteckningar och sökningar använder {to}. Befintliga anteckningar och väntande ändringar stannar i {from}. Inget kopieras eller raderas.",
+  "Replace memory": "Byt minne",
+  "Keep this memory": "Behåll detta minne",
+  "Forget {name}": "Glöm {name}",
+  "Forget registration": "Ta bort registrering",
+  "Choose a memory in Connections.": "Välj ett minne i Anslutningar.",
+  "Ready to connect when you finish setup.": "Ansluts när inställningarna är klara.",
+  "Only the connected memory receives new notes and searches.": "Bara det anslutna minnet tar emot nya anteckningar och sökningar.",
   "Workspace summary": "Översikt över arbetsytan",
   "Dashboard summary": "Sammanfattning på instrumentpanelen",
   "Memory Forest proposals": "Förslag för Memory Forest",
