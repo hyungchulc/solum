@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { Copy, ExternalLink, Send } from 'lucide-react'
+import { ChevronDown, Copy, ExternalLink, MessageCircle, Send, Slack } from 'lucide-react'
 import { type Bootstrap, type ChannelChat, type ChannelLogin } from '../api'
 import { useApi } from '../workspace'
 import { useLedHere } from '../openedConnection'
@@ -205,7 +205,7 @@ function OtherChat({channel,other,refresh,add}:{channel:Channel;other:Other;add:
   </div>
 }
 
-export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps) {
+export function ChannelCard({channel,data,refresh,expanded,onExpand}:{channel:Channel;expanded:boolean;onExpand:(open:boolean)=>void} & ViewProps) {
   const api = useApi()
   const {t} = useI18n()
   /** Another chat is being connected: one that somebody wrote in, or one that the user looks for. */
@@ -214,25 +214,32 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
   const {chats = [],others = []} = channel, [first] = chats, alone = chats.length===1
   const asked = defaultModelOf(data.settings.models)
   const model = everyModel(data).find(({id})=>id===asked)?.name ?? asked
-  const led = useLedHere(channel.id)
+  const panel = useId(), [visited,setVisited] = useState(false)
+  const led = useLedHere(channel.id,undefined,()=>{setVisited(true);onExpand(true)})
+  const Icon = channel.id==='slack'?Slack:channel.id==='telegram'?Send:MessageCircle
+  const status = !channel.available?'Not available yet.':!channel.configured?'Not configured':!channel.enabled?'Disabled':channel.problem?'Needs a look':'Enabled'
   const {homeLocalOnly,privateMode,privateLocalOnly} = data.settings.privacy, athome = homeLocalOnly||privateMode&&privateLocalOnly
 
   return <article className="card space-y-2" ref={led} tabIndex={-1}>
-    <div className="flex items-center gap-2 flex-wrap">
-      <Send className="text-accent"/><h3>{channel.name}</h3>
-      <span className="ml-auto flex items-center gap-2">
-        <StatusPill tone={!channel.enabled?'neutral':channel.problem?'warning':'success'}>{t(!channel.configured?'Not configured':!channel.enabled?'Disabled':channel.problem?'Needs a look':'Enabled')}</StatusPill>
-        {first && alone && <Toggle label={t('Answer in {name}',{name:channel.name})} checked={first.enabled} disabled={!!busy} onChange={on=>void run('switch',()=>api.switchChannel(channel.id,on,first.id))}/>}
-      </span>
+    <button type="button" className="flex w-full items-center gap-3 text-start" aria-label={channel.name} aria-expanded={expanded} aria-controls={panel}
+      onClick={()=>{setVisited(true);onExpand(!expanded)}}>
+      <Icon aria-hidden="true" className="text-accent shrink-0"/><span className="min-w-0 flex-1"><strong>{channel.name}</strong><span className="muted block">{t('Get answers in the chats you choose.')}</span></span>
+      <StatusPill tone={!channel.enabled?'neutral':channel.problem?'warning':'success'}>{t(status)}</StatusPill>
+      <ChevronDown aria-hidden="true" className={expanded?'rotate-180':''}/>
+    </button>
+    <div id={panel} hidden={!expanded}>
+      {(expanded||visited)&&<div className="space-y-3 border-t pt-3">
+      {first && alone && <label className="flex items-center gap-2"><Toggle label={t('Answer in {name}',{name:channel.name})} checked={first.enabled} disabled={!!busy} onChange={on=>void run('switch',()=>api.switchChannel(channel.id,on,first.id))}/>{t('Answer in {name}',{name:channel.name})}</label>}
+      <a className="inline-flex items-center gap-1 text-accent hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
+      {!channel.available ? <p className="muted">{t('Not available yet.')}</p> : !first ? <ConnectChat channel={channel} refresh={refresh}/> : <>
+        <div className="divide-y">{chats.map(chat=><ConnectedChat key={chat.id} channel={channel} chat={chat} alone={alone} athome={athome} all={connectedChats(data.channels)} refresh={refresh}/>)}</div>
+        <p className="muted">{t('{model} answers. It gets the message, the last ones before it, and what fits it in your memory.',{model})}</p>
+        {!adding && others.map(other=><OtherChat key={other.id} channel={channel} other={other} refresh={refresh} add={()=>setAdding(other)}/>)}
+        {adding ? <ConnectChat key={adding==='any'?adding:adding.id} channel={channel} refresh={refresh} like={first.id} wanted={adding==='any'?undefined:adding.chat} close={()=>setAdding(undefined)}/>
+          : <button className="btn" onClick={()=>setAdding('any')}>{t('Answer in another chat too…')}</button>}
+      </>}
+      {error && <p role="alert">{error}</p>}
+      </div>}
     </div>
-    <a className="inline-flex items-center gap-1 text-accent hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
-    {!channel.available ? <p className="muted">{t('Not available yet.')}</p> : !first ? <ConnectChat channel={channel} refresh={refresh}/> : <>
-      <div className="divide-y">{chats.map(chat=><ConnectedChat key={chat.id} channel={channel} chat={chat} alone={alone} athome={athome} all={connectedChats(data.channels)} refresh={refresh}/>)}</div>
-      <p className="muted">{t('{model} answers. It gets the message, the last ones before it, and what fits it in your memory.',{model})}</p>
-      {!adding && others.map(other=><OtherChat key={other.id} channel={channel} other={other} refresh={refresh} add={()=>setAdding(other)}/>)}
-      {adding ? <ConnectChat key={adding==='any'?adding:adding.id} channel={channel} refresh={refresh} like={first.id} wanted={adding==='any'?undefined:adding.chat} close={()=>setAdding(undefined)}/>
-        : <button className="btn" onClick={()=>setAdding('any')}>{t('Answer in another chat too…')}</button>}
-    </>}
-    {error && <p role="alert">{error}</p>}
   </article>
 }

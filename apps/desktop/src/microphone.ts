@@ -1,4 +1,5 @@
 import { onMicrophoneDenied } from './devicePermissions'
+import { requestMicrophonePermission, type MicrophonePermission } from './microphonePermission'
 
 /** What uses the microphone. The meeting assistant only gets what the captions hear, so it is none of them. `talk` is a conversation without hands. */
 export type MicrophoneUse = 'recording' | 'captions' | 'voice' | 'talk'
@@ -33,7 +34,7 @@ const ANSWER_MS = 20_000
  * A conversation listens while the computer speaks, so its stream has the sound of the speakers taken out as far as the engine can. That
  * also changes what else is heard, so it is not for a recording: the stream goes with the conversation, and whoever comes gets a new one.
  */
-export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, ...(echoless && { echoCancellation: true, noiseSuppression: true }) } })) {
+export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, ...(echoless && { echoCancellation: true, noiseSuppression: true }) } }), askPermission: () => Promise<MicrophonePermission | undefined> = requestMicrophonePermission) {
   interface Holder { use: MicrophoneUse; alone: boolean; ended: (why: MicrophoneEnd) => void; moved?: MicrophoneMoved; streams?: boolean }
   const holders = new Set<Holder>(), listeners = new Set<() => void>()
   let opening: Promise<MediaStream> | undefined, stream: MediaStream | undefined, moving: Promise<void> | undefined, unwatch: (() => void) | undefined
@@ -62,8 +63,18 @@ export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDev
     mine.forEach(({ ended }) => ended(why))
     if (mine.length) tell()
   }
+  /**
+   * The Mac app asks macOS first, so that the web engine gets its one yes without a question of its own. Where there is no native answer,
+   * the browser or the system asks for itself as before.
+   */
+  const permitted = async () => {
+    const answer = await askPermission().catch(() => undefined)
+    if (answer === 'denied' || answer === 'restricted' || answer === 'prompt') {
+      throw new DOMException('Solum may not use the microphone.', 'NotAllowedError')
+    }
+  }
   function open(echoless: boolean): Promise<MediaStream> {
-    const mine: Promise<MediaStream> = opening ??= (async () => ask(echoless))().then(found => {
+    const mine: Promise<MediaStream> = opening ??= (async () => { await permitted(); return ask(echoless) })().then(found => {
       // The answer to the question for the microphone can come after everybody has changed their mind.
       if (opening !== mine) { switchOff(found); throw new DOMException('Nobody wants the microphone any more.', 'AbortError') }
       stream = found

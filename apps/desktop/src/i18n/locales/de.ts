@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const de: LoadedTexts = {
+  "System & App Protection Override": "Umgehen von Schutzfunktionen für System und Apps",
+  "Device Control and Data Access": "Gerätesteuerung und Datenzugriff",
+  "All apps": "Alle Apps",
+  "Only some apps": "Nur einige Apps",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Wähle Solum aus oder füge es mit „+“ hinzu. Wähle „Apps“ für einzelne Apps oder „Schutzfunktionen des Systems umgehen“ für alle Apps.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Aktiviere Solum. Wenn es fehlt, klicke auf „+“ und wähle Solum aus.",
+  "macOS does not let Solum read text in this app.": "macOS erlaubt Solum nicht, Text in dieser App zu lesen.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Der Text wurde kopiert. macOS erlaubt Solum nicht, ihn in dieser App einzufügen.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum konnte das aktive Feld nicht prüfen. Klicke in ein Textfeld und versuche es erneut.",
+  "The text was copied because Solum could not check the active field.": "Der Text wurde kopiert, weil Solum das aktive Feld nicht prüfen konnte.",
   "Workspace summary": "Arbeitsbereich im Überblick",
   "Dashboard summary": "Dashboard im Überblick",
   "Memory Forest proposals": "Vorschläge aus Memory Forest",
@@ -2496,7 +2506,6 @@ export const de: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Das ist das Tastenkürzel der Untertitel. Wähle ein anderes.",
   "Solum Local cannot translate. Choose another model.": "Solum Local kann nicht übersetzen. Wähle ein anderes Modell.",
   "This app cannot recognize speech here.": "Diese App kann hier keine Sprache erkennen.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum darf das Mikrofon oder die Spracherkennung nicht benutzen. Erlaube es in den Einstellungen deines Computers und versuche es erneut.",
   "This language cannot be recognized here.": "Diese Sprache kann hier nicht erkannt werden.",
   "The speech recognition stopped working. Try again later.": "Die Spracherkennung funktioniert nicht mehr. Versuche es später erneut.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum darf das Mikrofon nicht mehr nutzen. Was bis dahin aufgezeichnet wurde, bleibt erhalten.",
@@ -7022,4 +7031,7 @@ export const de: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} ist jetzt {columns} Spalten breit.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Alle Teile sind ausgeblendet. Wähle „Karte hinzufügen“, um eines wieder anzuzeigen.",
   "Every card is on the screen.": "Jede Karte ist auf dem Bildschirm.",
+  "You have not chosen a memory yet.": "Du hast noch keinen Speicher gew\u00e4hlt.",
+  "{name} is in use now.": "{name} wird jetzt verwendet.",
+  "Do not show this again": "Nicht mehr anzeigen",
 }

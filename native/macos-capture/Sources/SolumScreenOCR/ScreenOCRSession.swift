@@ -1,3 +1,4 @@
+import CoreText
 import CoreGraphics
 import Foundation
 
@@ -135,6 +136,21 @@ public actor ScreenOCRSession {
     private var previousScaleLimit: Int?
 
     public init() {}
+
+    /// Let Vision initialize before the first private frame and its short-lived authorization ticket.
+    func warm() throws {
+        let area = CGRect(x: 0, y: 0, width: 480, height: 96)
+        guard let canvas = CGContext(data: nil, width: 480, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+        canvas.fill(area)
+        let attributes = [kCTFontAttributeName as String: CTFontCreateWithName("Helvetica" as CFString, 38, nil)]
+        let letters = CFAttributedStringCreate(nil, "Solum 123" as CFString, attributes as CFDictionary)!
+        canvas.textPosition = CGPoint(x: 24, y: 30)
+        CTLineDraw(CTLineCreateWithAttributedString(letters), canvas)
+        guard let image = canvas.makeImage() else { return }
+        _ = try TextRecognizer().readLines(in: image, area: area, languages: ["en-US", "ko-KR"])
+    }
 
     public func reset() {
         previous = nil

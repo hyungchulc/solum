@@ -7,10 +7,13 @@ import { LEFT_OUT, listened, useCaptionsOverlay } from '../captionsOverlay'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { useComputer } from '../computer'
 import { useSaidBesideExcluded } from '../appsInFront'
 import { macEngine } from '../macCaptions'
 import { whereNow, WHY_NOT } from '../macSpeech'
 import { microphone } from '../microphone'
+import { MICROPHONE_SETTINGS } from '../microphonePermission'
+import { MICROPHONE_DENIED } from '../recorder'
 import { everyModel, MODE_NAMES } from '../modelChoice'
 import { pressed } from '../shortcuts'
 import { speech } from '../speech'
@@ -41,6 +44,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   save: (patch: Partial<Look>) => Promise<void>; savePause: (ms: number) => void; close: () => void
 }) {
   const { t, locale } = useI18n()
+  const { system } = useComputer()
   const api = useApi()
   const learn = useLearnChoice(data)
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
@@ -174,7 +178,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
       {interim && <p className="captions-interim">{interim}</p>}
     </div>
     <TurnAnswers help={help} models={data.models} openRecord={openRecord}/>
-    {heard.problem && <p role="alert">{t(heard.problem)}</p>}
+    {heard.problem && <p role="alert">{t(heard.problem)}{heard.problem === MICROPHONE_DENIED && system === 'mac' && <> <a className="btn" href={MICROPHONE_SETTINGS}>{t('Open System Settings')}</a></>}</p>}
     {problem !== undefined && <p role="alert">{errorMessage(problem)} <button className="btn" onClick={() => translator!.again()}>{t('Try again')}</button></p>}
     {options && <div className="captions-options">
       {!listening && !playing && (hasMac || speech.supported() ? <fieldset><legend>{t('Microphone')}</legend>

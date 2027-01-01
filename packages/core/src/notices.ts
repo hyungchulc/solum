@@ -4,6 +4,7 @@ import { DEVICE_HOME_KEY, type DeviceHome } from "./adapters/devices.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
+import { delayedCapture } from "./capture/interruptions.js";
 import { diskState } from "./db/diskSpace.js";
 import { CONNECTION_ASK, connectionAskWaits, type ConnectionWish } from "./connectors/connectionAsks.js";
 import { Outages, type Outage } from "./connectors/outages.js";
@@ -81,6 +82,7 @@ export type Notice = {
   | { kind: "limit"; model: string } & LimitReading
   /** There is little room where the workspace is. `paused`: so little that Solum has stopped what can wait. It is over when there is room again. */
   | { kind: "disk_space"; paused: boolean; freeBytes?: number }
+  | { kind: "capture_delayed"; permission: boolean }
   /** Tasks that are due and events that begin. What came together is one message. */
   | ({ kind: "due" } & Pick<DueNotice, "when" | "records">)
   /** All that one check has found. Nothing was switched. */
@@ -124,7 +126,7 @@ export class Notices {
     for (const job of jobs) if (job.kind === "job_done" && waiting.some(({ recordId }) => recordId === job.taskId)) job.waits = true;
     const all: Fresh[] = [...stop, ...waiting.filter((task) => !jobs.some((job) => job.kind === "job_done" && job.taskId === task.recordId)), ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.devicesElsewhere(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
-    all.push(...this.longJobs(), ...this.newModels(now), ...this.diskSpace(), ...this.brief(now));
+    all.push(...this.longJobs(), ...this.newModels(now), ...this.diskSpace(), ...delayedCapture(this.db, now), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
     all.push(...due.notices.map((notice): Fresh => ({ ...notice, kind: "due" })));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);

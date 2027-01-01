@@ -3,7 +3,7 @@ import { displayModels } from "./displayModels.js";
 import { bootstrapRecords } from "./bootstrapRecords.js";
 import { isSpokenSound, NativeSpeechService, SPOKEN_REQUEST_BYTES } from "./nativeSpeechOwner.js";
 import { tidySpeechCopies } from "./speechCopies.js";
-import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
+import { NativeCaptureRuntime, trayCapture } from './nativeCaptureRuntime.js';
 import { NativeMeetingRuntime } from './nativeMeetingRuntime.js';
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -3937,7 +3937,7 @@ const ROUTES: Route[] = [
     workspace: ctx.workspaceKey,
     recording: new Recordings(ctx.db).state()?.alive === true,
     agents: ctx.taskLifecycle?.hasRunningWorkers()===true||ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
-    capture: captureStatus(ctx).state,
+    ...trayCapture(captureStatus(ctx)),
   })),
   route("GET", "/api/devices", ({ ctx }) => deviceStatus(ctx)),
   route("PATCH", "/api/devices", changeDeviceDoor),

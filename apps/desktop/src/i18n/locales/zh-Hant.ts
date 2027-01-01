@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
+  "System & App Protection Override": "覆蓋系統與App防護",
+  "Device Control and Data Access": "裝置控制與資料取用",
+  "All apps": "所有App",
+  "Only some apps": "僅部分App",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "選取Solum，或按一下「+」加入。若只允許部分App，請選「選擇App」。若要允許所有App，請選「覆蓋系統防護」。",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "開啟Solum。若列表中沒有，請按一下「+」並選取Solum。",
+  "macOS does not let Solum read text in this app.": "macOS不允許Solum讀取此App中的文字。",
+  "The text was copied. macOS does not let Solum insert it in this app.": "文字已拷貝。macOS不允許Solum在此App中插入文字。",
+  "Solum could not check the active field. Click a text field and try again.": "Solum無法檢查目前的輸入欄位。請按一下文字欄位，然後再試一次。",
+  "The text was copied because Solum could not check the active field.": "Solum無法檢查目前的輸入欄位，已拷貝文字。",
   "Workspace summary": "工作區摘要",
   "Dashboard summary": "儀表板摘要",
   "Memory Forest proposals": "Memory Forest 提案",
@@ -2497,7 +2507,6 @@ export const zhHant: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "這是字幕的快速鍵，請選擇其他組合。",
   "Solum Local cannot translate. Choose another model.": "Solum Local 無法翻譯，請選擇其他模型。",
   "This app cannot recognize speech here.": "這個 App 在這裡無法辨識語音。",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum 沒有使用麥克風或語音辨識的權限。請在電腦的設定中允許，再試一次。",
   "This language cannot be recognized here.": "這裡無法辨識這種語言。",
   "The speech recognition stopped working. Try again later.": "語音辨識停止運作，請稍後再試。",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum 不再有使用麥克風的權限。在此之前錄下的內容已保留。",
@@ -7023,4 +7032,7 @@ export const zhHant: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} 現在寬 {columns} 欄。",
   "Every part is hidden. Choose “Add a card” to show one again.": "所有部分都已隱藏。選擇「新增卡片」可再次顯示。",
   "Every card is on the screen.": "所有卡片都在畫面上。",
+  "You have not chosen a memory yet.": "\u4f60\u9084\u6c92\u6709\u9078\u64c7\u8a18\u61b6\u3002",
+  "{name} is in use now.": "\u73fe\u5728\u4f7f\u7528\u7684\u662f {name}\u3002",
+  "Do not show this again": "\u4e0d\u518d\u986f\u793a",
 }

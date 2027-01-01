@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
+  "System & App Protection Override": "Ignorar Proteção do Sistema e dos Apps",
+  "Device Control and Data Access": "Controle do Dispositivo e Acesso a Dados",
+  "All apps": "Todos os apps",
+  "Only some apps": "Apenas alguns apps",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Selecione o Solum ou adicione-o com “+”. Use “Escolher Apps” para apps específicos ou “Ignorar Proteções do Sistema” para todos os apps.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Ative o Solum. Se não estiver na lista, clique em “+” e escolha Solum.",
+  "macOS does not let Solum read text in this app.": "O macOS não permite que o Solum leia texto neste app.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "O texto foi copiado. O macOS não permite que o Solum o insira neste app.",
+  "Solum could not check the active field. Click a text field and try again.": "O Solum não conseguiu verificar o campo ativo. Clique em um campo de texto e tente novamente.",
+  "The text was copied because Solum could not check the active field.": "O texto foi copiado porque o Solum não conseguiu verificar o campo ativo.",
   "Workspace summary": "Resumo do espaço de trabalho",
   "Dashboard summary": "Resumo do painel",
   "Memory Forest proposals": "Propostas da Memory Forest",
@@ -2496,7 +2506,6 @@ export const ptBR: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Este é o atalho das legendas. Escolha outro.",
   "Solum Local cannot translate. Choose another model.": "O Solum Local não consegue traduzir. Escolha outro modelo.",
   "This app cannot recognize speech here.": "Este app não consegue reconhecer fala aqui.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "O Solum não tem permissão para usar o microfone ou o reconhecimento de fala. Permita nos ajustes do computador e tente de novo.",
   "This language cannot be recognized here.": "Este idioma não pode ser reconhecido aqui.",
   "The speech recognition stopped working. Try again later.": "O reconhecimento de fala parou de funcionar. Tente de novo mais tarde.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "O Solum não tem mais permissão para usar o microfone. O que foi gravado até então foi mantido.",
@@ -7022,4 +7031,7 @@ export const ptBR: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} agora tem {columns} colunas de largura.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Todas as partes estão ocultas. Escolha “Adicionar cartão” para mostrar uma de novo.",
   "Every card is on the screen.": "Todos os cartões estão na tela.",
+  "You have not chosen a memory yet.": "Voc\u00ea ainda n\u00e3o escolheu uma mem\u00f3ria.",
+  "{name} is in use now.": "{name} est\u00e1 em uso agora.",
+  "Do not show this again": "N\u00e3o mostrar novamente",
 }

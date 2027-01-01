@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const fr: LoadedTexts = {
+  "System & App Protection Override": "Ignorer les protections du système et des apps",
+  "Device Control and Data Access": "Contrôle de l’appareil et accès aux données",
+  "All apps": "Toutes les apps",
+  "Only some apps": "Certaines apps uniquement",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Sélectionnez Solum ou ajoutez-le avec « + ». Utilisez « Choisir des apps » pour certaines apps ou « Ignorer les protections système » pour toutes les apps.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Activez Solum. Si vous ne le voyez pas, cliquez sur « + » et sélectionnez Solum.",
+  "macOS does not let Solum read text in this app.": "macOS n’autorise pas Solum à lire le texte de cette app.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Le texte a été copié. macOS n’autorise pas Solum à l’insérer dans cette app.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum n’a pas pu vérifier le champ actif. Cliquez dans un champ de texte et réessayez.",
+  "The text was copied because Solum could not check the active field.": "Le texte a été copié, car Solum n’a pas pu vérifier le champ actif.",
   "Workspace summary": "Résumé de l’espace de travail",
   "Dashboard summary": "Résumé du tableau de bord",
   "Memory Forest proposals": "Propositions Memory Forest",
@@ -2496,7 +2506,6 @@ export const fr: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "C’est le raccourci des sous-titres. Choisissez-en un autre.",
   "Solum Local cannot translate. Choose another model.": "Solum Local ne peut pas traduire. Choisissez un autre modèle.",
   "This app cannot recognize speech here.": "Cette app ne peut pas reconnaître la parole ici.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum n’a pas le droit d’utiliser le microphone ou la reconnaissance vocale. Autorisez-le dans les réglages de votre ordinateur, puis réessayez.",
   "This language cannot be recognized here.": "Cette langue ne peut pas être reconnue ici.",
   "The speech recognition stopped working. Try again later.": "La reconnaissance vocale s’est arrêtée. Réessayez plus tard.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum n’a plus le droit d’utiliser le microphone. Ce qui a été enregistré jusque-là est conservé.",
@@ -7022,4 +7031,7 @@ export const fr: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} fait maintenant {columns} colonnes de large.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Toutes les parties sont masquées. Choisissez « Ajouter une carte » pour en afficher une de nouveau.",
   "Every card is on the screen.": "Toutes les cartes sont à l’écran.",
+  "You have not chosen a memory yet.": "Vous n\u2019avez pas encore choisi de m\u00e9moire.",
+  "{name} is in use now.": "{name} est utilis\u00e9 maintenant.",
+  "Do not show this again": "Ne plus afficher",
 }

@@ -2,7 +2,7 @@ import type { SpeechFailure } from '../../../packages/core/src/meetings/meetingC
 import { watchWorkspace, type Api } from './api'
 import type { MessageKey } from './i18n'
 import type { MicrophoneEnd } from './microphone'
-import { base64, BYTES_PER_SECOND, createConverter, openMicrophone, RecorderProblem, type OpenMicrophone } from './recorder'
+import { base64, BYTES_PER_SECOND, createConverter, MICROPHONE_DENIED, openMicrophone, RecorderProblem, type OpenMicrophone } from './recorder'
 import type { SpeechProblem } from './speech'
 import { joinSpoken } from './voiceText'
 
@@ -26,7 +26,7 @@ export type MacProblem = (typeof WHY_NOT)[WhyNot] | typeof LOST | typeof PARTLY 
 /** Why nobody listens any more when the microphone was taken away. */
 export const TAKEN: Record<MicrophoneEnd, SpeechProblem> = {
   gone: 'The microphone is gone, so nobody listens any more.', incognito: 'Solum went incognito or left it, so nobody listens any more.',
-  denied: 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.',
+  denied: MICROPHONE_DENIED,
 }
 
 /** The Mac app with the helper that recognizes speech. Not there anywhere else. */

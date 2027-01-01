@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "System & App Protection Override": "Förbigå skydd för system och appar",
+  "Device Control and Data Access": "Enhetsstyrning och dataåtkomst",
+  "All apps": "Alla appar",
+  "Only some apps": "Bara vissa appar",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Markera Solum eller lägg till det med ”+”. Använd ”Välj appar” för vissa appar eller ”Förbigå systemskydd” för alla appar.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Slå på Solum. Om det saknas klickar du på ”+” och väljer Solum.",
+  "macOS does not let Solum read text in this app.": "macOS låter inte Solum läsa text i den här appen.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Texten har kopierats. macOS låter inte Solum infoga den i den här appen.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum kunde inte kontrollera det aktiva fältet. Klicka i ett textfält och försök igen.",
+  "The text was copied because Solum could not check the active field.": "Texten har kopierats eftersom Solum inte kunde kontrollera det aktiva fältet.",
   "Workspace summary": "Översikt över arbetsytan",
   "Dashboard summary": "Sammanfattning på instrumentpanelen",
   "Memory Forest proposals": "Förslag för Memory Forest",
@@ -2481,7 +2491,6 @@ export const sv: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Det är kortkommandot för textningen. Välj ett annat.",
   "Solum Local cannot translate. Choose another model.": "Solum Local kan inte översätta. Välj en annan modell.",
   "This app cannot recognize speech here.": "Appen kan inte känna igen tal här.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum får inte använda mikrofonen eller röstigenkänningen. Tillåt det i datorns inställningar och försök igen.",
   "This language cannot be recognized here.": "Det här språket kan inte kännas igen här.",
   "The speech recognition stopped working. Try again later.": "Röstigenkänningen slutade fungera. Försök igen senare.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum får inte längre använda mikrofonen. Det som spelades in fram till dess är sparat.",
@@ -7052,4 +7061,7 @@ export const sv: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} är nu {columns} kolumner brett.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Alla delar är dolda. Välj ”Lägg till kort” för att visa en igen.",
   "Every card is on the screen.": "Alla kort finns på skärmen.",
+  "You have not chosen a memory yet.": "Du har inte valt ett minne \u00e4n.",
+  "{name} is in use now.": "{name} anv\u00e4nds nu.",
+  "Do not show this again": "Visa inte igen",
 }
