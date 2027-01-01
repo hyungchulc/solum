@@ -255,15 +255,16 @@ describe('shared exact model selector',()=>{
       const page=render(<HomeView data={data(props.privacy)} refresh={async()=>{}} visible picked="" defaultModel={props.defaultModel??'codex'} selectModel={()=>{}}/>)
       await waitFor(()=>expect((within(page.container).getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
       const details=page.container.querySelector<HTMLDetailsElement>('.home-context-details')
-      return {page,details,summary:details?.querySelector('summary')?.textContent}
+      const note=page.container.querySelector('.home-context-note')
+      if(details)expect(details.querySelector('p')?.textContent).toBeTruthy()
+      return {page,details,summary:details?.querySelector('summary')?.textContent??note?.textContent}
     }
     const summary=async(initial:Parameters<typeof mockHome>[1],props:{defaultModel?:string;privacy?:Partial<typeof DEFAULT_SOLUM_SETTINGS.privacy>}={})=>{const view=await shown(initial,props);view.page.unmount();return view.summary}
     const draft=(extra:Partial<NonNullable<Parameters<typeof mockHome>[1]>['draft']>={})=>({value:'Hello',onDevice:false,attachmentIds:[],attachments:[],revision:1,...extra})
     // A usual message on a model elsewhere: no line at all.
     expect(await summary({conversation:homeConversationFixture(),turns:[homeTurnFixture('Earlier')],draft:draft()})).toBeUndefined()
-    // Only on this computer.
-    expect(await summary({draft:draft()},{privacy:{homeLocalOnly:true}})).toBe('Only on this computer')
-    expect(await summary({draft:draft()},{defaultModel:'solum-local'})).toBe('Only on this computer')
+    expect(await summary({draft:draft()},{privacy:{homeLocalOnly:true}})).toBeUndefined()
+    expect(await summary({draft:draft()},{defaultModel:'solum-local'})).toBeUndefined()
     // Without earlier messages: one was kept on this computer.
     const kept=await shown({conversation:homeConversationFixture(),turns:[homeTurnFixture('Kept here',{onDevice:true,modelUsed:'solum-local'})],draft:draft()})
     expect(kept.summary).toBe('Without earlier messages')
@@ -275,7 +276,10 @@ describe('shared exact model selector',()=>{
     // Files that go along, with the model by name.
     const docs=[file('a','file','a.pdf'),file('b','file','b.pdf')]
     expect(await summary({draft:draft({attachmentIds:['a','b'],attachments:docs})},{defaultModel:'claude'})).toBe('2 files go to Claude')
-    expect(await summary({draft:draft({attachmentIds:['a'],attachments:[docs[0]!]})},{defaultModel:'claude'})).toBe('1 file goes to Claude')
+    const one=await shown({draft:draft({attachmentIds:['a'],attachments:[docs[0]!]})},{defaultModel:'claude',privacy:{homeWebSearch:false}})
+    expect(one.summary).toBe('1 file goes to Claude')
+    expect(one.details).toBeNull()
+    one.page.unmount()
     // Web and tools stay inside the details of a line that is there for another reason.
     const withWeb=await shown({draft:draft({attachmentIds:['a'],attachments:[docs[0]!]})})
     expect(withWeb.summary).toBe('1 file goes to Codex')
@@ -287,7 +291,7 @@ describe('shared exact model selector',()=>{
     withWeb.page.unmount()
     // Workspace privacy remains an always visible notice of its own.
     const here=await shown({draft:draft({onDevice:true})},{privacy:{homeLocalOnly:true}})
-    expect(here.summary).toBe('Only on this computer')
+    expect(here.summary).toBeUndefined()
     expect(within(here.page.container).getByText('This Home chat stays on this computer.').closest('details')).toBeNull()
     here.page.unmount()
   })

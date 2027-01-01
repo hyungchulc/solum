@@ -52,8 +52,6 @@ type HomeProps = ViewProps & {
   activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openSource?:SourceDoor;openModelSettings?:()=>void;/** The models of Ollama, in Settings. */openLocalModels?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
-  /** Right when a message is on its way. */
-  onSend?:()=>void
 }
 
 /** While Solum is incognito for all of it, Home is the chat that is only in the memory of solumd. The shared conversation is left as it is. */
@@ -63,7 +61,7 @@ export function HomeView(props: HomeProps) {
 }
 
 /** The one shared Home conversation, saved in One DB. */
-function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openSource,openModelSettings,openLocalModels,openSetup,onSend}:HomeProps) {
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openSource,openModelSettings,openLocalModels,openSetup}:HomeProps) {
   const api = useApi()
   const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
@@ -119,7 +117,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const widget=useForChat(canonical.ready&&!canonical.conflict,question=>canonical.editDraft(now=>({value:[now.value.trimEnd(),question].filter(Boolean).join('\n\n')})))
   const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,localCards:!widget.changing,uploading:!!uploads.pending,
     more:accepted=>({...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),...(widget.changing&&{widget:widget.changing.id})}),
-    before:()=>{widget.goes();onSend?.();canonical.newest()},
+    before:()=>{widget.goes();canonical.newest()},
     failed:()=>{widget.failed();if(tools)mine.look()},
     after:async result=>{
       if('next' in result)return
@@ -190,9 +188,9 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   // What is different from an ordinary message, in words. When nothing is, no line is shown.
   const localModel=onDevice||alone||models.some(item=>item.id===model&&item.kind==='local')
   const pictures=files.filter(file=>file.kind==='image'), otherFiles=files.filter(file=>file.kind!=='image')
+  const excludesHistory=withheld&&!localModel
   const contextNotes=[
-    ...(localModel?[t('Only on this computer')]:[]),
-    ...(!localModel&&withheld?[t('Without earlier messages')]:[]),
+    ...(excludesHistory?[t('Without earlier messages')]:[]),
     ...(pictures.length?[t('With a picture of your screen')]:[]),
     ...(otherFiles.length?[otherFiles.length===1?t('1 file goes to {model}',{model:modelName(model)}):t('{count} files go to {model}',{count:otherFiles.length,model:modelName(model)})]:[]),
     ...(tools&&!localModel?[t('Tools can be used')]:[]),
@@ -265,7 +263,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(!canonical.composing.current&&!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>
-          <div className="flex flex-wrap gap-2 items-center">
+          <div className="home-composer-actions flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
@@ -286,11 +284,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
           {!modelAvailable&&!withoutAi&&<span role="status">{t(!sharedPick&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {!modelAvailable&&isOllama(model)&&openLocalModels&&<button type="button" className="btn" onClick={openLocalModels}>{t('Local models in Ollama')}</button>}
-          {!!contextNotes.length&&<details className="home-context-details"><summary>{contextNotes.join(' · ')}</summary>
-            {withheld&&!localModel&&<p>{t('Earlier messages of this chat go along with yours, except the ones that you kept on this computer.')}</p>}
+          {!!contextNotes.length&&(excludesHistory||web||tools?<details className="home-context-details"><summary>{contextNotes.join(' · ')}</summary>
+            {excludesHistory&&<p>{t('Earlier messages of this chat go along with yours, except the ones that you kept on this computer.')}</p>}
             {web&&<p>{t('{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
             {tools&&<p>{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
-          </details>}
+          </details>:<span className="home-context-note">{contextNotes.join(' · ')}</span>)}
         </div>
         {(recentError||canonical.error||uploads.error)&&<p role="alert">{recentError||canonical.error||uploads.error}</p>}
         {empty&&!draft.trim()&&!files.length&&<div className="prompts">
@@ -312,7 +310,7 @@ type IncognitoSession = NonNullable<Bootstrap['incognito']['session']>
  * the shared conversation is not written, and files are uploaded into the memory of solumd only. A program that can keep a history
  * of its own (anything but Claude and Codex) gets nothing here.
  */
-function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openLocalModels,openSetup,session,onSend}:HomeProps & {session:IncognitoSession}) {
+function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openLocalModels,openSetup,session}:HomeProps & {session:IncognitoSession}) {
   const api=useApi()
   // A hidden inspector cannot be the only route to the live dashboard in a narrow window.
   const hasInspector=!!inspector&&inspectorOpen!==false
@@ -379,7 +377,6 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     if(message&&why&&!busy) tell()
     if(!message||locked) return
     setBusy(true);setError('')
-    onSend?.()
     const sentFiles=files, beganHeld=held
     setDraft('');setFiles([])
     try {
@@ -420,7 +417,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();if(!e.repeat)void send(draft)}
             }}/>
-          <div className="flex flex-wrap gap-2 items-center">
+          <div className="home-composer-actions flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
