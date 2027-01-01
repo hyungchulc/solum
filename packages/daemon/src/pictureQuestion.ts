@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  isPictureConsentAnswer, told, updateSettings, type PictureConsentAnswer, type ToolCall, type ToolStep,
+  isPictureConsentAnswer, told, updateSettings, type PictureConsent, type PictureConsentAnswer, type ToolCall, type ToolStep,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
@@ -83,6 +83,11 @@ export class PictureQuestion implements PictureWaitingRun {
     open.settle(taken);
     this.taken = undefined;
     return undefined;
+  }
+
+  /** The picture of the question while it is still open, for the window to show; undefined once it is answered or closed. */
+  openPicture(): PictureConsent | undefined {
+    return !this.stop.signal.aborted && !this.taken ? this.open?.call.picture : undefined;
   }
 
   allowAlways(): void { throw refuse(409, "Solum asks about pictures of the screen, and remembers the answer in Settings."); }

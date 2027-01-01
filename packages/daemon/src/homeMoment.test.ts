@@ -132,10 +132,10 @@ async function ollamaStub({ vision }: { vision: boolean }) {
   return { asked, port: (stub.address() as { port: number }).port, close: () => new Promise<void>((resolve) => stub.close(() => resolve())) };
 }
 
-async function askHome(modelId: string, attachmentIds: string[]) {
+async function askHome(modelId: string, attachmentIds: string[], onDevice = false) {
   const home = async (method: string, path: string, body?: unknown) => (await call(method, path, body)).data as unknown as { draft: { revision: number }; reply?: string; error?: string };
   const { draft } = await home("GET", "home/conversation");
-  const asked = { modelId, onDevice: false, attachmentIds };
+  const asked = { modelId, onDevice, attachmentIds };
   const saved = await home("PATCH", "home/draft", { value: "Explain the part that I marked.", ...asked, expectedRevision: draft.revision });
   return home("POST", "home/ask", { message: "Explain the part that I marked.", ...asked, expectedRevision: saved.draft.revision });
 }
@@ -159,6 +159,25 @@ it("gives the picture of the marked part to a vision model on this computer, and
     for (const secret of [data.picture!.relativePath, ctx.workspaceDir]) expect(JSON.stringify(stub.asked)).not.toContain(secret);
     const entry = new SentLog(ctx.db).list({ usedFor: "chat" }).entries.find(({ parts }) => parts.some(({ kind }) => kind === "crop"));
     expect(entry?.parts).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "crop", includesImage: true, destination: "local" })]));
+  } finally { await stub.close(); }
+});
+
+it("gives the text to a local model without vision for a chat that stays on this computer, also under 'only an AI on this computer'", async () => {
+  const stub = await ollamaStub({ vision: false });
+  try {
+    vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${stub.port}`);
+    runnable(join(dir, "ollama"), `#!${process.execPath}\nprocess.exit(0)\n`);
+    updateSettings(ctx.db, { privacy: { pictureOutside: "local_only" } });
+    const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+    const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
+    // The chat stays on this computer and Auto has no model there that certainly sees pictures: the text goes, not blocked.
+    const { reply, error } = await askHome("auto", [data.attachment.id, data.picture!.id], true);
+    expect(error).toBeUndefined();
+    expect(reply).toContain("Invented answer");
+    expect(stub.asked.length).toBeGreaterThan(0);
+    for (const { messages } of stub.asked) for (const message of messages ?? []) expect(message.images).toBeUndefined();
+    expect(stub.asked.some(({ messages }) => messages?.some(({ content }) => content.includes("Not included: the picture of that part. This model cannot be given pictures here.")))).toBe(true);
+    expect(JSON.stringify(stub.asked)).not.toContain(picture.toString("base64"));
   } finally { await stub.close(); }
 });
 

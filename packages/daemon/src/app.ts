@@ -1352,6 +1352,14 @@ async function timelineImage({ ctx, params }: RouteCall) {
   return readAttachedImage(ctx,file);
 }
 
+/** Only the picture of the open question about sending a picture of the screen outside this computer (#520), and only while it waits. */
+async function pictureQuestionImage({ ctx, params }: RouteCall) {
+  const picture = ctx.toolRuns.get(params[0]!)?.run.openPicture?.();
+  if (!picture) throw refuse(404, "This question is no longer open, so nothing was done. Ask again.");
+  const file = found(ctx.db.listAttachments().find(({ id }) => id === picture.attachmentId), "Attachment");
+  return readAttachedImage(ctx, file);
+}
+
 function timelineContext({ctx}:RouteCall) {
   const settings=getSettings(ctx.db);
   return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models),pictureOutside:settings.privacy.pictureOutside};
@@ -1606,7 +1614,7 @@ async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined):
  * asked once, with the picture, the model and the company or computer that gets it. Without it (a waiting message, a
  * phone, a job) no picture goes until the user has chosen, and the text says so.
  */
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string, ask?: AskPicture): Promise<PictureSnippets> {
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string, ask?: AskPicture, staysHere = false): Promise<PictureSnippets> {
   const base = await readAttached(ctx, items), images: ModelImage[] = [];
   if (!base) return { images };
   // The two files of a mark on a Timeline picture (#520): its text and the JPEG beside it.
@@ -1618,10 +1626,14 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
   const readable = bytes !== undefined && bytes.length >= 2 && bytes.length <= ANNOTATION_CROP_BYTES_LIMIT && bytes[0] === 0xff && bytes[1] === 0xd8;
   const support = await pictureSupportOf(ctx, modelId);
+  // A message that stays on this computer is answered only by a model on it. Unless that model is positively a local
+  // one with vision, the marked part is not given a picture (the text goes as before).
+  const onThisComputer = support.onThisComputer || staysHere;
+  const seesPictures = staysHere && !support.onThisComputer ? false : support.seesPictures;
   const decide = (oneTime = false) => {
     const { privacy } = getSettings(ctx.db);
     return decideAnnotationCropDelivery({
-      modelSeesPictures: support.seesPictures, modelOnThisComputer: support.onThisComputer, incognito: isIncognito(ctx.db),
+      modelSeesPictures: seesPictures, modelOnThisComputer: onThisComputer, incognito: isIncognito(ctx.db),
       homeLocalOnly: privacy.homeLocalOnly === true, privateMode: privateMode(ctx.db).on,
       offline: taskRoutingEnvironmentOf(ctx.db).offline === true, pictureReadable: readable,
       choice: privacy.pictureOutside, ...(oneTime && { oneTime: true }),
@@ -1690,6 +1702,10 @@ export interface Question {
   allow?: SourceFilter;
   /** It was written on another day, so “today” in it is not the present one. */
   earlierDay?: boolean;
+  /** The IANA time zone of the phone that asked, when it named one. */
+  timeZone?: string;
+  /** When the message was written, for one that waited for its turn. */
+  writtenAt?: string;
   /** Home requests only; channels/meeting answers do not use Home settings. */
   home?: HomePolicy;
   /** Shows the answer while it is written. */
@@ -1752,7 +1768,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1800,12 +1816,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
       if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
       throw error;
     })
-    :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
+    :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   // Auto has found nobody elsewhere, or nobody could be reached.
@@ -1954,6 +1970,8 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
   requireHomePolicy(ctx.db,home);
   const onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
+  /** Only models on this computer answer this message: it stays here, or private mode lets only them answer. */
+  const staysHere = onDevice || privateMode(ctx.db).localOnly;
   const tools = onDevice ? undefined : optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
@@ -1964,7 +1982,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const fromDevice = optBoolean(body, "device"), chosen = chosenNow(ctx.db, modelId);
   const base = {
-    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice,
+    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice, timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
   };
   /** What is sent once the files of the message, and the picture of a marked part when it goes along (#520), are known. */
@@ -1984,10 +2002,10 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   // one that goes out by itself after waiting and a job of the scheduler have nobody to ask.
   if (asked === true && !fromDevice && !byItself) {
     const live = canonicalToken ? homeConversation(ctx).attempt?.live : undefined;
-    const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask).then(continueWith));
+    const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask, staysHere).then(continueWith));
     return goOn(ctx, { run, finish: () => run.work, live }, undefined, signal);
   }
-  return continueWith(await attachmentSnippets(ctx, files, chosen));
+  return continueWith(await attachmentSnippets(ctx, files, chosen, undefined, staysHere));
 }
 
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
@@ -2140,7 +2158,7 @@ function sendNext(ctx:SolumContext):void {
 }
 async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
   const again=next.state==="offline"&&next.waits!=="here"?next.waits:undefined;
-  const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
+  const owner=homeConversation(ctx),home=homePolicy(ctx.db),body={...next.help,message:next.message,writtenAt:next.createdAt,...(next.modelId!==undefined&&{modelId:next.modelId}),...(next.effort&&{effort:next.effort}),onDevice:next.onDevice};
   let attempt:HomeAttempt,conversationId:string;
   const same=()=>{if(whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.model,undefined,"stopped");};
   const resend=again&&{message:next.message,written:again,check:((texts,to)=>{same();ctx.chatQueue.requireAllowed({...again,...next,chosen:chosenNow(ctx.db,next.modelId)},texts,to);}) satisfies QueueCheck};
@@ -4142,6 +4160,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/home/moment", homeMoment),
   route("POST", "/api/home/calls/:id", startsPrograms(homeDecide)),
   route("DELETE", "/api/home/calls/:id", startsPrograms(homeDrop)),
+  route("GET", "/api/home/calls/:id/picture", startsPrograms(pictureQuestionImage)),
   route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
   route("GET", "/api/home/live", startsPrograms(homeLive)),
   route("PUT", "/api/home/next/:id", startsPrograms(changeNext)),

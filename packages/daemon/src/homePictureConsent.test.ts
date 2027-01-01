@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,11 +39,11 @@ async function moment() {
 }
 
 /** Sends the marked part's message to the model as a Home conversation does: draft first, then ask. */
-async function ask(modelId: string, attachmentIds: string[], message = "Explain the part that I marked.") {
+async function ask(modelId: string, attachmentIds: string[], message = "Explain the part that I marked.", onDevice = false) {
   const { data: state } = await call("GET", "home/conversation");
-  const saved = await call("PATCH", "home/draft", { value: message, modelId, onDevice: false, attachmentIds, expectedRevision: state.draft.revision });
+  const saved = await call("PATCH", "home/draft", { value: message, modelId, onDevice, attachmentIds, expectedRevision: state.draft.revision });
   expect(saved.status, JSON.stringify(saved.data)).toBe(200);
-  return call("POST", "home/ask", { message, modelId, onDevice: false, attachmentIds, expectedRevision: saved.data.draft.revision });
+  return call("POST", "home/ask", { message, modelId, onDevice, attachmentIds, expectedRevision: saved.data.draft.revision });
 }
 const answer = (id: string, choice: string) => call("POST", `home/calls/${id}`, { approved: true, pictureChoice: choice });
 
@@ -175,6 +175,63 @@ it("sends nothing at all to a model elsewhere for 'only an AI on this computer',
     expect(next.status).toBe(502);
     expect(next.data.error).toContain("only to an AI on this computer");
     expect(stub.chats()).toHaveLength(0);
+  } finally { await stub.close(); }
+});
+
+it("sends nothing at all for 'only an AI on this computer' also to a model without vision, in private mode, to a program and with Auto", async () => {
+  const refused = "You chose that screen pictures go only to an AI on this computer, so nothing was sent to ";
+  // A model outside this computer that cannot see pictures: the text of the screen went there before.
+  const stub = await ollamaStub({ vision: false, tags: () => CLOUD });
+  try {
+    stub.use();
+    updateSettings(ctx.db, { privacy: { pictureOutside: "local_only" } });
+    const { ids } = await moment();
+    const noVision = await ask("ollama/seer:1b", ids);
+    expect(noVision.status, JSON.stringify(noVision.data)).toBe(502);
+    expect(noVision.data.error).toContain(refused + "ollama/seer:1b");
+    expect(stub.chats()).toHaveLength(0);
+    // Private mode makes no difference: neither the text nor the picture goes to that model.
+    updateSettings(ctx.db, { privacy: { pictureOutside: "local_only", privateMode: true } });
+    const dark = await ask("ollama/seer:1b", ids);
+    expect(dark.status, JSON.stringify(dark.data)).toBe(502);
+    expect(dark.data.error).toContain(refused + "ollama/seer:1b");
+    expect(stub.chats()).toHaveLength(0);
+  } finally { await stub.close(); }
+  // A program is not run at all.
+  vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+  const ran = join(dir, "ran");
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, "ran");\nconsole.log(JSON.stringify({type:"result",is_error:false,result:JSON.stringify({answer:"Invented answer"})}));\n`);
+  runnable(join(dir, "claude"));
+  updateSettings(ctx.db, { privacy: { pictureOutside: "local_only", privateMode: false } });
+  const { ids } = await moment();
+  const program = await ask("claude", ids);
+  expect(program.status, JSON.stringify(program.data)).toBe(502);
+  expect(program.data.error).toContain(refused + "claude");
+  expect(existsSync(ran)).toBe(false);
+  // Auto asks no model elsewhere either.
+  const auto = await ask("auto", ids);
+  expect(auto.status, JSON.stringify(auto.data)).toBe(502);
+  expect(auto.data.error).toContain("only to an AI on this computer");
+  expect(existsSync(ran)).toBe(false);
+});
+
+it("gives the window only the picture of the open question, and nothing once it is closed", async () => {
+  const stub = await ollamaStub({ tags: () => CLOUD });
+  try {
+    stub.use();
+    const { picture, ids } = await moment();
+    // No open question under that id: nothing is given, and the text attachment is never served as a picture.
+    expect((await call("GET", `home/calls/${ids[0]}/picture`)).status).toBe(404);
+    expect((await call("GET", "home/calls/12345678-1234-4234-8234-123456789abc/picture")).status).toBe(404);
+    const asked = await ask("ollama/seer:1b", ids);
+    expect(asked.data.waiting).toMatchObject({ tool: "picture_consent" });
+    const shown = await call("GET", `home/calls/${asked.data.waiting.id}/picture`);
+    expect(shown.status, JSON.stringify(shown.data)).toBe(200);
+    expect(shown.data.dataUrl).toBe(`data:image/jpeg;base64,${jpeg.toString("base64")}`);
+    expect(picture.id).toBe(asked.data.waiting.picture.attachmentId);
+    // Closed: nothing more is given.
+    await call("DELETE", `home/calls/${asked.data.waiting.id}`);
+    expect((await call("GET", `home/calls/${asked.data.waiting.id}/picture`)).status).toBe(404);
   } finally { await stub.close(); }
 });
 
