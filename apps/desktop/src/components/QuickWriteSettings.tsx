@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useState } from 'react'
 import { shortcutsClash } from '../../../../packages/core/src/shortcuts/shortcuts'
 import type { SolumSettings } from '../api'
@@ -81,8 +82,9 @@ function Permissions() {
       void quickWriteAccessibility().then(allowed => { if (live) setAccess(allowed === undefined ? 'unknown' : allowed ? 'granted' : 'denied') })
       void readDevicePermissions().then(all => { if (live) setMicrophone(all.find(({ id }) => id === 'microphone')?.state ?? 'unknown') })
     }
-    look(); window.addEventListener('focus', look)
-    return () => { live = false; window.removeEventListener('focus', look) }
+    look();
+    const stopFocus = onWindowFocus(look)
+    return () => { live = false; stopFocus() }
   }, [])
   const open = (pane: 'accessibility' | 'microphone') => { setProblem(''); nativeQuickWrite.settings(pane).catch(failure => setProblem(errorMessage(failure))) }
   const pill = (state: PermissionState) => <StatusPill tone={state === 'granted' ? 'success' : state === 'denied' ? 'warning' : 'neutral'}>{t(STATES[state])}</StatusPill>

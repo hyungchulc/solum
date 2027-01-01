@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CaptureStatus, CaptureWait } from '../../../../packages/core/src/capture/captureConsent'
 import { SCREEN_SETTINGS } from '../devicePermissions'
@@ -42,8 +43,8 @@ function useRecording(first?: CaptureStatus, refresh?: ViewProps['refresh']) {
     // The user may have been in the System Settings. A program that runs already does not learn of that, so this starts one that looks.
     const back = () => look(() => api.capturePermission(false))
     void take(api.capture()).then(({ supported, permission }) => { if (gone || !supported) return; if (permission === 'allowed') look(); else back() }, () => { if (!gone) look() })
-    window.addEventListener('focus', back)
-    return () => { gone = true; change.current++; clearTimeout(wait); window.removeEventListener('focus', back) }
+    const stopFocus = onWindowFocus(back)
+    return () => { gone = true; change.current++; clearTimeout(wait); stopFocus() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api])
   return {

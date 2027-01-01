@@ -4,7 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import { askModel } from "./providers.js";
 import { namedChoice,parseCodexCatalog,parseClaudeHelp,parseAgyModels,agyCatalogSupported,namedModelRows,providerCatalog } from "./namedChoices.js";
-import { runnable } from "../../../../scripts/testing/stand-in.mjs";
+import { removeProgram, runnable } from "../../../../scripts/testing/stand-in.mjs";
 it("selects only uniquely listed safe catalog slugs and known advertised levels and modes",()=>{
  const base={visibility:"list",supported_reasoning_levels:[{effort:"low"},{effort:"high"},{effort:"arbitrary"}]};
  expect(parseCodexCatalog({models:[
@@ -72,4 +72,30 @@ it.skipIf(process.platform==="win32")("starts a program of Volta or mise by its 
    expect((await providerCatalog("claude")).map(row=>row.model)).toEqual(["fable","opus","sonnet"]);
    expect((await askModel("claude/opus",{system:"",prompt:"hello"})).text).toBe("from opus");
  }finally{vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});}
+});
+
+it("keeps names through a failed metadata read only for the same display and executable",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"solum-quiet-catalog-")), program=join(dir,"claude");
+  const fixture=(body:string)=>runnable(program,`#!${process.execPath}\n${body}`);
+  const clock=vi.spyOn(performance,"now").mockReturnValue(1000);
+  const displayScope={};
+  vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",dir);
+  try {
+    fixture(`if(require("node:fs").existsSync(${JSON.stringify(join(dir,"offline"))}))process.exit(1);console.log(${JSON.stringify(CLAUDE_HELP)});`);
+    const list=()=>providerCatalog("claude",true,"claude",displayScope);
+    const initial=await list();
+    expect(initial.map(row=>row.model)).toContain("opus");
+    writeFileSync(join(dir,"offline"),"");
+    clock.mockReturnValue(301_001);
+    expect(await list()).toEqual(initial);
+    expect(await providerCatalog("claude",true,"claude",{})).toEqual([]);
+    expect(await providerCatalog("claude",true)).toEqual([]);
+    expect(await list()).toEqual(initial);
+    const replacement=fixture("process.exit(1);");
+    expect(await list()).toEqual([]);
+    removeProgram(replacement);
+    expect(await list()).toEqual([]);
+  } finally {
+    clock.mockRestore();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true,maxRetries:10});
+  }
 });

@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
 import { CAPTION_LANGUAGES, SPOKEN } from '../../../../packages/core/src/captions/captions'
@@ -82,8 +83,8 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
     const look = () => void whereNow(spoken, hasMac ? { api, incognito } : undefined, speech).then(place => { if (live) setAble({ ...place, ...(place.why === 'busy' && { by: 'mac' as const }), key: placeKey }) })
     look()
     // Whoever comes back from the settings of the computer may have changed it there.
-    if (hasMac) window.addEventListener('focus', look)
-    return () => { live = false; window.removeEventListener('focus', look) }
+    const stopFocus = hasMac ? onWindowFocus(look) : undefined
+    return () => { live = false; stopFocus?.() }
   }, [api, spoken, hasMac, incognito, placeKey, idle, looks])
   const change = (patch: Partial<Look>) => {
     setLook(now => ({ ...now, ...patch }))

@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Blocks, Search } from 'lucide-react'
 import { type ExtensionPreview, type ExtensionRequest, type ExtensionResult, type ExtensionsState, type ExtensionTarget, type ShownDraft } from '../api'
@@ -255,8 +256,8 @@ function ServersPanel({chatChanged,focus}:{chatChanged:()=>void; focus:(options?
     const read = () => api.extensions().then(({state})=>{ if (here) { setState(state); setFailed('') } },failure=>{ if (here) setFailed(errorMessage(failure)) })
     void read()
     // The files can be changed elsewhere while this is open.
-    window.addEventListener('focus',read)
-    return ()=>{ here = false;window.removeEventListener('focus',read) }
+    const stopFocus = onWindowFocus(read)
+    return ()=>{ here = false;stopFocus() }
   },[api])
   const done = ({results,state}:Changed) => close(()=>{ setState(state);setResults(results);setWanted(undefined);setTab('installed'); if (results.some(({target})=>target==='solum')) chatChanged() })
   const changed = (next:ExtensionsState) => close(()=>{ setState(next);setResults([]) },{preventScroll:true})

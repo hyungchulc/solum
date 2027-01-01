@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import {useEffect,useRef,useState} from 'react'
 import {useI18n,type MessageKey} from '../i18n'
 import {appleConnectionClient,appleServices,type AppleConnectionClient,type ApplePermissionRow,type AppleService,type MailReadPreflight} from '../appleConnections'
@@ -38,6 +39,7 @@ export function AppleConnections({client=appleConnectionClient,openCalendars}:{c
   const busyRef=useRef<AppleService|undefined>(undefined)
   const setOperation=(service?:AppleService)=>{busyRef.current=service;setBusy(service)}
   const [counts,setCounts]=useState<Partial<Record<AppleService,number>>>({})
+  const [stale,setStale]=useState(false)
   const [error,setError]=useState(false)
   const choosing=useAction()
   const [available,setAvailable]=useState(client.here())
@@ -47,31 +49,33 @@ export function AppleConnections({client=appleConnectionClient,openCalendars}:{c
   const mailBusyRef=useRef(false)
   const generation=useRef(0)
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
-  const load=async(mine:number,initial=false)=>{
+  const load=async(mine:number,reason:'initial'|'focus'|'requested'='requested')=>{
     try {
       const next=await client.status()
       if(mine!==generation.current)return
-      setRows(next);setAvailable(true);setError(false)
+      setRows(next);setAvailable(true);setError(false);setStale(false)
       // Counts were observations at an earlier time, never enduring access.
       setCounts({})
       return next
     } catch {
       if(mine!==generation.current)return
-      if(initial)setAvailable(false)
-      else setError(true)
-      setRows([]);setCounts({})
+      if(reason==='initial')setAvailable(false)
+      else if(reason==='focus')setStale(true)
+      else {setRows([]);setError(true)}
+      setCounts({})
     }
   }
   useEffect(()=>{
     const mine=++generation.current
-    if(client.here())void load(mine,true)
+    setRows([]);setCounts({});setStale(false);setAvailable(client.here())
+    if(client.here())void load(mine,'initial')
     // Returning from System Settings rechecks statuses only; no permission
     // request or container list access is made automatically.
     const clearMail=()=>{mailGeneration.current++;mailBusyRef.current=false;setMailBusy(false);setMailStatus(undefined)}
-    const focus=()=>{clearMail();if(client.here()&&!busyRef.current)void load(++generation.current)}
-    window.addEventListener('focus',focus)
+    const focus=()=>{clearMail();if(client.here()&&!busyRef.current)void load(++generation.current,'focus')}
+    const stopFocus = onWindowFocus(focus)
     window.addEventListener('blur',clearMail)
-    return()=>{generation.current++;mailGeneration.current++;mailBusyRef.current=false;clearTimeout(timer.current);window.removeEventListener('focus',focus);window.removeEventListener('blur',clearMail);busyRef.current=undefined}
+    return()=>{generation.current++;mailGeneration.current++;mailBusyRef.current=false;clearTimeout(timer.current);stopFocus();window.removeEventListener('blur',clearMail);busyRef.current=undefined}
   },[client])
 
   async function checkMail(){
@@ -128,7 +132,7 @@ export function AppleConnections({client=appleConnectionClient,openCalendars}:{c
     <p className="muted">{t('Permission and a local access check are separate from a working data connector. Nothing is synchronized or sent to a model from this section.')}</p>
     {!available&&<p role="status">{t('Apple permission controls require the packaged macOS app.')}</p>}
     {choosing.error&&<p role="alert">{choosing.error}</p>}
-    {error&&<p role="alert">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
+    {(error||stale)&&<p role={error?"alert":"status"}>{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
       {appleServices.map(service=>{
         const row=rows.find(item=>item.service===service)
@@ -143,9 +147,9 @@ export function AppleConnections({client=appleConnectionClient,openCalendars}:{c
           <p className="muted">{t(next[service])}</p>
           {row&&(row.permission==='denied'||row.permission==='restricted')&&<p className="muted">{t('Review this permission in System Settings under Privacy & Security.')}</p>}
           {available&&row&&<div className="actions">
-            {requestable&&<button className="btn" disabled={!!busy||row.pending} onClick={()=>void request(service)}>{t('Allow on Mac')}</button>}
-            {openCalendars&&(service==='calendar'||service==='reminders')&&row.permission==='allowed'&&!row.pending&&<button className="btn" disabled={!!busy||!!choosing.busy} onClick={()=>void choosing.run(service,openCalendars)}>{t(service==='calendar'?'Choose calendars':'Choose lists')}</button>}
-            {canVerify(row)&&<button className="btn" disabled={!!busy||row.pending} onClick={()=>void verify(service)}>{t('Verify local access')}</button>}
+            {requestable&&<button className="btn" disabled={stale||!!busy||row.pending} onClick={()=>void request(service)}>{t('Allow on Mac')}</button>}
+            {openCalendars&&(service==='calendar'||service==='reminders')&&row.permission==='allowed'&&!row.pending&&<button className="btn" disabled={stale||!!busy||!!choosing.busy} onClick={()=>void choosing.run(service,openCalendars)}>{t(service==='calendar'?'Choose calendars':'Choose lists')}</button>}
+            {canVerify(row)&&<button className="btn" disabled={stale||!!busy||row.pending} onClick={()=>void verify(service)}>{t('Verify local access')}</button>}
             <button className="btn" disabled={!!busy} onClick={()=>void openSettings(service)}>{t('Open System Settings')}</button>
           </div>}
           {row?.pending&&<p role="status">{t('Waiting for the system permission choice.')}</p>}

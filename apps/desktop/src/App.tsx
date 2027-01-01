@@ -1,3 +1,4 @@
+import { onWindowFocus } from './windowFocus'
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
 import type { AnswerPlace } from './answerSources'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -121,7 +122,10 @@ export default function App() {
   const sidebarPresets = useSidebarPresets(data?.settings.general.onboardingCompleted&&!firstRun?data.workspaceKey:undefined)
   const [waiting,setWaiting] = useState<WaitingRecovery>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
-  const quotaStatus=useSubscriptionQuotas(data?.workspaceKey,!!data?.settings.general.onboardingCompleted,(data?.models??[]).filter(model=>model.available&&['codex','agy'].includes(model.id)).map(model=>model.id))
+  const programs=(data?.models??[]).filter(model=>model.kind==='cli'&&model.available)
+  const quotaStatus=useSubscriptionQuotas(data?.workspaceKey,!!data?.settings.general.onboardingCompleted,
+    programs.filter(model=>['codex','agy'].includes(model.id)).map(model=>model.id),
+    JSON.stringify(programs.map(({id,account})=>[id,account])))
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
   const [commandError,setCommandError] = useState('')
@@ -223,7 +227,9 @@ export default function App() {
   const heldWords = useHeldWords()
   const theme = useTheme()
   const latest = useRef(0)
-  const recordsSnapshot = useRef<Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>|undefined>(undefined)
+  const recordsSnapshot = useRef<Bootstrap|undefined>(undefined)
+  const checking = useRef<number|undefined>(undefined)
+  const checkedAt = useRef(0)
   const appearanceSave = useRef(Promise.resolve())
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
@@ -232,23 +238,27 @@ export default function App() {
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
-  const refresh = useCallback(async () => {
+  const loadWorkspace = useCallback(async (quiet:boolean) => {
+    if(quiet&&checking.current!==undefined)return
     const request = ++latest.current
-    setError('')
-    setRefreshing(true)
+    const previous = recordsSnapshot.current
+    checking.current=request
+    if(!quiet){setError('');setRefreshing(true)}
     try {
-      const state = await api.bootstrap(recordsSnapshot.current)
+      const state = await api.bootstrap(previous,quiet)
       if (request === latest.current) {
-        recordsSnapshot.current=state.recordsRevision?{workspaceKey:state.workspaceKey,records:state.records,captures:state.captures,recordsRevision:state.recordsRevision}:undefined
+        checkedAt.current=Date.now()
+        if(quiet&&state===previous)return
+        recordsSnapshot.current=state.recordsRevision?state:undefined
         showWorkspace(state.workspaceKey)
         setData(state)
         setWaiting(undefined)
-        setActivity(state.activity ?? emptyLiveActivity())
+        if(!quiet||state.activity!==previous?.activity)setActivity(state.activity ?? emptyLiveActivity())
         if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setSearchWords(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
-        syncSettingsPresentation(state.settings)
+        if(!quiet||state.settings!==previous?.settings)syncSettingsPresentation(state.settings)
         if (!loaded.current) {
           loaded.current = true
           setPage(state.settings.general.defaultLandingView)
@@ -284,18 +294,29 @@ export default function App() {
         setTimeline(false);setCapture(0);setCaptions(false);setMeeting(undefined);setMemoryPage(undefined);setSearchWords(undefined)
         setPicked('');setKept('');setTimelineDraftNotice(undefined);setOneDbIntent(undefined)
         setCommandError('')
-      }else setError(errorMessage(e))
+      }else if(!quiet||!previous)setError(errorMessage(e))
+      else checkedAt.current=Date.now()
     } finally {
-      if (request === latest.current) setRefreshing(false)
+      if(checking.current===request)checking.current=undefined
+      if (!quiet&&request===latest.current)setRefreshing(false)
     }
   },[])
+  const refresh = useCallback(()=>loadWorkspace(false),[loadWorkspace])
   useEffect(()=>{
     void refresh()
-    // The settings may have changed in another window or through an agent.
-    const onFocus = () => { void refresh() }
-    window.addEventListener('focus',onFocus)
-    return ()=>window.removeEventListener('focus',onFocus)
-  },[refresh])
+    const resume=()=>{
+      const age=Date.now()-checkedAt.current
+      if(recordsSnapshot.current?.resumeRevision&&age>=0&&age<60_000)return
+      void loadWorkspace(true)
+    }
+    const stopFocus=onWindowFocus(resume)
+    // Detect an uninstalled program even if the user stays in this window.
+    const timer=setInterval(()=>{
+      if(document.visibilityState!=='hidden'&&recordsSnapshot.current?.resumeRevision&&Date.now()-checkedAt.current>=50_000)
+        void loadWorkspace(true)
+    },5_000)
+    return ()=>{stopFocus();clearInterval(timer)}
+  },[loadWorkspace,refresh])
   useEffect(()=>{
     if (!data?.workspaceKey) return
     const here = apiOf(data.workspaceKey)
@@ -318,7 +339,6 @@ export default function App() {
       }
     }
     void look()
-    // Nobody sees it while the window is hidden. It is looked up again at once when the window is back.
     const again = () => { if (document.visibilityState !== 'hidden') void look() }
     const timer = setInterval(again, 1500)
     document.addEventListener('visibilitychange', again)
