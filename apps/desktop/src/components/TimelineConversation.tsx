@@ -73,7 +73,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // Only what the daemon said for this window: Home asks for the yes itself, and there it can be given.
   const unasked=(id:string)=>currentInventory?.models.find(item=>item.id===id)?.learns===true
   const needsYes=!!model&&unasked(model)
-  const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
+  const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id))
   // What the model gets of the marked part, as the choice in Settings stands now.
   const pictureNote: MessageKey = pictureChoice==='always' ? 'The model gets the text of the whole screen and where the marked part is. A model that can see pictures also gets the picture of the marked part, on this computer and outside it.'
     : pictureChoice==='text_only' ? 'The model gets only the text of the whole screen and where the marked part is. The picture of the marked part is not sent.'
@@ -282,7 +282,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
       {details&&<div className="actions">
         {!!draft.value.trim()&&<span role="status" className="muted"><kbd>↵</kbd> {search.selected?t('Open the result'):t('Ask')}</span>}
-        {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
+        {models&&defaultModel&&model?<HomeModelControls needsConsentInHome={unasked} models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
       </div>}
       <WhyNotSent why={why} tried={tried} words={!!draft.value.trim()}/>
