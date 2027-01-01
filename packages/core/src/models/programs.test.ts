@@ -92,13 +92,14 @@ describe("whose program it is", () => {
 
   it("names a cursor-agent by what it says, and never by its name", async () => {
     const named = async () => { const { name, note, available } = (await detectAvailableModels({ includeOllama: false })).find(({ id }) => id === "cursor-agent")!; return { name, note, available }; };
-    for (const [says, name, note] of [["2026.10.21-3f7a9c1", "Cursor", "locked down"], ["grok 2.0.7 (11c359439e88)", "Grok Build", "Grok Build and not Cursor"], ["2.0.13", "cursor-agent", "does not say whose"]] as const) {
+    for (const [says, name, note] of [["2026.10.21-3f7a9c1", "Cursor CLI", "locked down"], ["grok 2.0.7 (11c359439e88)", "Grok Build", "cannot take its prompt from a file"], ["2.0.13", "cursor-agent", "does not say whose"]] as const) {
       const { path, starts } = put(one, "cursor-agent", says);
       expect(await named()).toMatchObject({ name: "cursor-agent", note: expect.stringContaining("has not looked"), available: false });
       // Setup asks when the user looks for their programs, and then the name stands everywhere.
       expect((await detectOnboardingConnections({ inboxOpen: false, checkSignIn: true })).clis.find(({ id }) => id === "cursor-agent")).toMatchObject({ name, note: expect.stringContaining(note), runnable: false });
       expect(await named()).toEqual({ name, note: expect.stringContaining(note), available: false });
-      expect(starts()).toEqual(["--version"]);
+      expect(starts()[0]).toBe("--version");
+      expect(starts().every((one) => ["--version", "--help", "--no-auto-update"].includes(one))).toBe(true);
       removeProgram(path); rmSync(join(one, "cursor-agent.log"));
     }
   });

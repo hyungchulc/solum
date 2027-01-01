@@ -292,7 +292,7 @@ describe('limits that programs report',()=>{
 
   it('says used up, signed out, check failed and no number in four ways and in each language, and names the billing period',async()=>{
     const data=fixture(),now=at(0),resetsAt=at(50*HOUR)
-    data.models.push({id:'agy',name:'Gemini',kind:'cli',command:'agy',available:true,note:''},{id:'grok',name:'Grok',kind:'cli',command:'grok',available:false,installed:true,note:''},{id:'cursor-agent',name:'Cursor',kind:'cli',command:'cursor-agent',available:false,note:''})
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',command:'agy',available:true,note:''},{id:'grok',name:'Grok',kind:'cli',command:'grok',available:false,installed:true,note:''},{id:'cursor-agent',name:'Grok Build',kind:'cli',command:'cursor-agent',available:false,note:''})
     vi.mocked(api.usage).mockResolvedValue(report())
     const row=(model:string,usedPct:number):QuotaRow=>({...limit({model,window:'billing_period',usedPct,resetsAt,at:now})})
     const status=(model:string,values:Partial<QuotaStatus>={}):QuotaStatus=>({model,at:now,signedIn:true,supported:true,readings:[],...values})
@@ -308,14 +308,14 @@ describe('limits that programs report',()=>{
       const said=[texts.claude,texts.codex,texts.agy,texts.grok]
       expect(new Set(said).size).toBe(4)
       for(const [index,name] of ['Claude','Codex','Gemini','Grok'].entries()) for(const text of said) expect(card(name).includes(text),`${language} ${name} ${text}`).toBe(text===said[index])
-      expect(card('Cursor')).toContain(texts.period);expect(card('Cursor')).toContain(formatMoment(language as 'en',resetsAt));expect(card('Cursor')).toContain('37%')
-      expect(card('Cursor')).toContain(texts.nothing);expect(card('Grok')).toContain(texts.nothing);expect(card('Claude')).not.toContain(texts.nothing)
+      expect(card('Grok Build')).toContain(texts.period);expect(card('Grok Build')).toContain(formatMoment(language as 'en',resetsAt));expect(card('Grok Build')).toContain('37%')
+      expect(card('Grok Build')).toContain(texts.nothing);expect(card('Grok')).toContain(texts.nothing);expect(card('Claude')).not.toContain(texts.nothing)
       expect(container.textContent).not.toMatch(/(?<!\d)0% /)
       cleanup()
     }
     act(()=>initializeI18n().setPreference('en'))
     const {container}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('cursor-agent',{grokBuild:true,readings:[row('cursor-agent',10)]})]}/>)
-    expect(container.textContent).toContain('Grok Build (cursor-agent)');expect(container.textContent).not.toContain('Cursor')
+    expect(container.textContent).toContain('Grok Build');expect(container.textContent).not.toContain('Cursor')
     cleanup()
     // An account of a program that answers nothing is no model, so it stands here only while there is something to say about it.
     const {container:accounts}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('grok',{readings:[row('grok',10)]}),status('grok@1a2b3c4d',{name:'Work',readings:[row('grok@1a2b3c4d',25)]})]}/>)

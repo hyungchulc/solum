@@ -160,7 +160,7 @@ function SignIn({ model,signedIn,onChecked }: { model: string;signedIn?:boolean;
     <button type="button" className="btn" disabled={busy} onClick={async () => {
       setBusy(true); setError('')
       try { setResult(await api.signIn(model));await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
-    }}>{t(busy ? 'Checking…' : model==='grok'?'Check compatibility and sign-in':'Check sign-in')}</button>
+    }}>{t(busy ? 'Checking…' : model==='grok'||model==='cursor-agent'?'Check compatibility and sign-in':'Check sign-in')}</button>
   </>
 }
 function NativeNoticeSetting() {
@@ -533,7 +533,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
-          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli' && (model.installed ?? model.available))).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{!model.id.includes('/')&&(model.available||model.signedIn!==undefined||model.id==='grok')
+          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli' && (model.installed ?? model.available))).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&model.id!=="cursor-agent"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{!model.id.includes('/')&&(model.available||model.signedIn!==undefined||model.id==='grok'||model.id==='cursor-agent'&&model.name==='Grok Build')
               ? <SignIn model={model.id} signedIn={model.signedIn} onChecked={onData}/>
               : !model.available&&<StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
