@@ -16,12 +16,13 @@ export const PAGE_PATHS = [
   "/docs/backups/",
   "/docs/updates/",
   "/docs/privacy/",
+  "/docs/collect/",
   "/changelog/",
 ] as const;
 export type PagePath = (typeof PAGE_PATHS)[number];
 
 // The guides under /docs/, in the order the sidebar and the pager show them.
-export const DOC_PAGES = ["install", "connect-cli", "memory", "backups", "updates", "privacy"] as const;
+export const DOC_PAGES = ["install", "connect-cli", "memory", "backups", "updates", "privacy", "collect"] as const;
 export type DocPage = (typeof DOC_PAGES)[number];
 export const docPath = (page: DocPage): PagePath => `/docs/${page}/` as PagePath;
 
