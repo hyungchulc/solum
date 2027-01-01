@@ -18,6 +18,8 @@ import { StoppedCalendars } from './StoppedCalendars'
 import { dateOf, errorMessage, shortDate, StatusDot } from './ui'
 import { WidgetCard } from './WidgetCard'
 import { AddWidget, WidgetForm } from './WidgetForms'
+import { useContextMenu, type ContextMenuItems } from '../contextMenu'
+import { ExampleBadge, isExample } from './Examples'
 
 const names = {
   'live-activity': 'What Solum is doing', 'today-calendar': 'Today', 'onedb-board': 'Tasks', notifications: 'Notices', notes: 'Latest notes', connections: 'Connections', usage: 'Usage', widget: 'Widget',
@@ -97,26 +99,28 @@ function Today({ data, now, open, go }: { data: Bootstrap; now: number; open: (i
     <p className="first-clock"><span>{new Date(now).toLocaleDateString(intlLocale(locale), { weekday: 'long', month: 'long', day: 'numeric' })}</span><time>{new Date(now).toLocaleTimeString(intlLocale(locale))}</time></p>
     {next && <p className="muted">{t('Next: {what}, {when}', { what: next.title, when: timeLeft(next.at! - now, locale, t) })}</p>}
     <StoppedCalendars records={data.records} always fresh={data}/>
-    {!entries.length && <p className="muted">{t('Nothing is planned for today.')}</p>}
+    {!entries.length && <div className="space-y-2"><p className="muted">{t('Events and what is due today will show here.')}</p>
+      <button type="button" className="btn" onClick={() => go('Connections')}>{t('Connect a calendar')}</button></div>}
     <ul className="first-list">{listed.map((entry, i) => <li key={entry.id} data-over={over(entry) || undefined} data-now={i === mark || undefined}>
       <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler')}>
-        <span className="first-when">{entry.at === undefined ? t('Today') : time(entry.at)}</span><span className="min-w-0" dir="auto">{entry.title}</span></button></li>)}</ul>
+        <span className="first-when">{entry.at === undefined ? t('Today') : time(entry.at)}</span><span className="min-w-0 flex items-center gap-1.5" dir="auto"><span className="truncate">{entry.title}</span>{entry.record && isExample(entry.record) && <ExampleBadge/>}</span></button></li>)}</ul>
     {entries.length > listed.length && <button type="button" className="btn" onClick={() => go('One DB')}>{t('{count} more', { count: entries.length - listed.length })}</button>}
   </>
 }
 
-function Tasks({ data, card, open }: { data: Bootstrap; card: DashboardCard; open: (id: string) => void }) {
+function Tasks({ data, card, open, go, newRecord }: { data: Bootstrap; card: DashboardCard; open: (id: string) => void; go: (place: Place) => void; newRecord?: () => void }) {
   const { t, locale } = useI18n()
   const board = card.boardId && data.evaluatedDashboards.find(({ dashboard }) => dashboard.id === card.boardId)
   const tasks = data.records.filter(record => record.type === 'task')
   // A new task is in the inbox until somebody sorts it, and it waits just the same.
   const groups = ([['in_progress', 'In Progress'], ['todo', 'To Do'], ['inbox', 'Inbox']] as const).map(([status, label]) => ({ label, items: tasks.filter(task => task.status === status) }))
   if (board) return <DashboardPicker boards={[board]} records={data.records} onRecordSelect={record => open(record.id)}/>
-  if (groups.every(({ items }) => !items.length)) return <p className="muted">{t('No open tasks.')}</p>
+  if (groups.every(({ items }) => !items.length)) return <div className="space-y-2"><p className="muted">{t('Tasks you add will show here.')}</p>
+    <button type="button" className="btn" onClick={() => newRecord ? newRecord() : go('One DB')}>{t('Write your first task')}</button></div>
   return <>{groups.filter(({ items }) => items.length).map(({ label, items }) => <section key={label} aria-label={t(label)}>
-    <h4>{t(label)} <span className="muted">{items.length}</span></h4>
+    <h4>{t(label)} <span className="muted">{items.filter(task => !isExample(task)).length}</span></h4>
     <ul className="first-list">{items.slice(0, SHOWN / 2).map(task => <li key={task.id}><button type="button" onClick={() => open(task.id)}>
-      <span className="min-w-0 flex-1" dir="auto">{task.title}</span>{task.dueAt && <span className="muted">{shortDate(task.dueAt, locale)}</span>}</button></li>)}</ul>
+      <span className="min-w-0 flex-1 flex items-center gap-1.5" dir="auto"><span className="truncate">{task.title}</span>{isExample(task) && <ExampleBadge/>}</span>{task.dueAt && <span className="muted">{shortDate(task.dueAt, locale)}</span>}</button></li>)}</ul>
   </section>)}</>
 }
 
@@ -136,16 +140,17 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
 }
 
 /** One card on the first screen: its heading moves it, its menu offers every change, and its corner changes how many columns it spans. */
-function FirstScreenCard({ card, name, place, count, span, narrow, rows, editable, dragging, onDragStart, onMenu, menuOpen, onMenuClose, onMove, onShrink, onGrow, onResizeStart, onHide, widget, onEditWidget, onRemoveWidget, widgetForm, running, icon, children }: {
+function FirstScreenCard({ card, name, place, count, span, narrow, rows, editable, dragging, onDragStart, onMenu, menuOpen, onMenuClose, onMove, onShrink, onGrow, onResizeStart, onHide, widget, onEditWidget, onRemoveWidget, widgetForm, running, icon, contextItems, children }: {
   card: DashboardCard; name: string; place: number; count: number; span: number; narrow: boolean; rows?: number; editable: boolean; dragging: boolean
   onDragStart: (event: ReactPointerEvent<HTMLElement>) => void
   onMenu: () => void; menuOpen: boolean; onMenuClose: () => void
   onMove: (direction: -1 | 1) => void; onShrink: () => void; onGrow: () => void
   onResizeStart: (event: ReactPointerEvent<HTMLElement>) => void; onHide: () => void
   widget?: SavedWidget; onEditWidget?: () => void; onRemoveWidget?: () => void; widgetForm?: ReactNode
-  running?: boolean; icon?: ReactNode; children: ReactNode
+  running?: boolean; icon?: ReactNode; contextItems: () => ContextMenuItems; children: ReactNode
 }) {
   const { t } = useI18n()
+  const context = useContextMenu(contextItems)
   const describedBy = useId(), menuRef = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null)
   // From the menu button to the first item, and back on Escape.
   useEffect(() => {
@@ -160,7 +165,7 @@ function FirstScreenCard({ card, name, place, count, span, narrow, rows, editabl
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
   }, [menuOpen, onMenuClose])
-  return <section data-card-id={card.id} className="card first-card" data-kind={card.kind} data-dragging={dragging || undefined} data-running={running || undefined}
+  return <section ref={context.ref} onContextMenu={context.onContextMenu} data-card-id={card.id} className="card first-card" data-kind={card.kind} data-dragging={dragging || undefined} data-running={running || undefined}
     style={{ gridColumn: `span ${span}`, ...(rows ? { gridRowEnd: `span ${rows}` } : {}) }} aria-label={name} aria-describedby={describedBy}>
     <span id={describedBy} className="sr-only">{t('Card {name}, {place} of {count}', { name, place, count })}</span>
     <h3 onPointerDown={editable ? onDragStart : undefined}>
@@ -215,10 +220,13 @@ export function droppedOrder(ids: readonly string[], id: string, x: number, y: n
  * app has already, and it goes on by itself: the time each second, what runs with each look at it, and the rest within a minute.
  * Cards are moved where they are, by their heading or their menu, resized at their corner, hidden and brought back from "Add a card".
  */
-export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, writeNote, askInChat, chat }: {
+export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, writeNote, newRecord, askInChat, chat }: {
   data: Bootstrap; activity: LiveActivityData; quotas?: QuotaStatus[]; refresh: () => Promise<unknown>
   open: (recordId: string) => void; go: (place: Place, recordId?: string) => void; openModelSettings: () => void
-  /** Opens the quick note. */ writeNote?: () => void
+  /** Opens the quick note. */
+  writeNote?: () => void
+  /** Opens a new record, such as the first task. */
+  newRecord?: () => void
   /** Opens the chat beside this screen: with a question in its field, or for a change of this widget. */
   askInChat?: (what: { question: string } | { change: { id: string; title: string } }) => void
   /** The button for the chat. */ chat: ReactNode
@@ -235,6 +243,14 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const [confirm, setConfirm] = useState(false), [said, setSaid] = useState('')
   const [last, setLast] = useState<{ said: string; undo?: () => Promise<unknown> }>()
   const [working, setWorking] = useState(false), [problem, setProblem] = useState('')
+  const [starting, setStarting] = useState(false)
+  async function showExamples() {
+    if (starting) return
+    setStarting(true); setProblem('')
+    try { await api.seedExamples(); await refresh() }
+    catch (error) { setProblem(errorMessage(error)) }
+    finally { setStarting(false) }
+  }
   const grid = useRef<HTMLDivElement>(null), addCard = useRef<HTMLButtonElement>(null), undoes = useRef<HTMLButtonElement>(null), focusUndo = useRef(false)
   const [rows, setRows] = useState<Record<string, number>>({})
   const base = layout ? orderedDashboardCards(layout, width) : []
@@ -285,14 +301,15 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const body = useCallback((card: DashboardCard): ReactNode => {
     switch (card.kind) {
       case 'live-activity': return <LiveActivity activity={activity} models={data.homeModels ?? data.models} onOpenModelSettings={openModelSettings}/>
-      case 'onedb-board': return <Tasks data={data} card={card} open={open}/>
+      case 'onedb-board': return <Tasks data={data} card={card} open={open} go={go} newRecord={newRecord}/>
       case 'notifications': return <Notices data={data} open={open} go={go}/>
-      case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><span className="min-w-0" dir="auto">{note.title}</span></button></li>)}</ul> : <p className="muted">{t('No notes yet.')}</p>
+      case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><span className="min-w-0 flex items-center gap-1.5" dir="auto"><span className="truncate">{note.title}</span>{isExample(note) && <ExampleBadge/>}</span></button></li>)}</ul>
+        : <div className="space-y-2"><p className="muted">{t('Notes you write will show here.')}</p>{writeNote && <button type="button" className="btn" onClick={() => writeNote()}>{t('Write your first note')}</button>}</div>
       case 'connections': return <><p className="muted">{answering.length ? t('AI that can answer: {names}', { names: [...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ') }) : t('No AI is connected yet.')}</p><button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></>
       case 'usage': return <FirstScreenUsage data={data} live={quotas} open={() => go('Usage')}/>
       default: return null
     }
-  }, [activity, answering, data, go, notes, open, openModelSettings, quotas, t])
+  }, [activity, answering, data, go, newRecord, notes, open, openModelSettings, quotas, t, writeNote])
   const busy = stored.status !== 'ready', editing = !!layout && (stored.status === 'ready' || stored.status === 'saving')
   /** Saves one change and keeps the way back to what was there before it. */
   const apply = async (next: DashboardLayout, word: string, before: DashboardLayout = layout!) => {
@@ -435,8 +452,21 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     const { id, updatedAt, widget: { title } } = made, gone = await api.removeWidget(id, updatedAt)
     return { said: t('“{name}” is removed.', { name: title }), undo: () => api.addWidget(gone) }
   })
+  /** What a card offers on a right click: Hide, Smaller, Larger. */
+  const cardMenu = (card: DashboardCard): ContextMenuItems => {
+    const span = spanOf(card), ready = !!layout && !busy
+    return [
+      { id: 'hide', label: t('Hide'), disabled: !ready, run: () => hideCard(card.id) },
+      { id: 'smaller', label: t('Smaller'), disabled: !ready || narrow || span <= 1, run: () => spanBy(card.id, -1) },
+      { id: 'larger', label: t('Larger'), disabled: !ready || narrow || span >= 4, run: () => spanBy(card.id, 1) },
+    ]
+  }
   return <div className="first-screen">
     {!empty && <div className="first-brief"><MorningBrief data={data} open={open} go={go}/></div>}
+    {data.records.length === 0 && !(data.examples?.count) && <section className="card space-y-3 example-empty">
+      <p className="muted">{t('This workspace is empty. Add a record, or look around with examples you can remove whenever you like.')}</p>
+      <button type="button" className="btn primary" disabled={starting} onClick={() => void showExamples()}>{t('Show me with examples')}</button>
+      {problem && <p role="alert">{problem}</p>}</section>}
     {empty && <p className="muted">{t('Every part is hidden. Choose “Add a card” to show one again.')}</p>}
     <div ref={grid} className="first-grid" data-masonry={Object.keys(rows).length ? true : undefined}>
       {shown.map((card, index) => {
@@ -449,7 +479,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
           widget={own} onEditWidget={own ? () => setChanging(changing === own.id ? undefined : own.id) : undefined} onRemoveWidget={own ? () => void removeWidget(own) : undefined}
           widgetForm={own && changing === own.id ? <WidgetForm key={own.id + own.updatedAt} made={own} busy={working} close={() => setChanging(undefined)} ask={inChat && (() => inChat({ change: { id: own.id, title: own.widget.title } }))}
             save={widget => changeWidget('change', async () => { const now = await api.changeWidget(own.id, { widget, seen: own.updatedAt, agreed: true }); return { said: t('“{name}” is changed.', { name: widget.title }), undo: () => api.changeWidget(own.id, { widget: own.widget, seen: now.updatedAt, agreed: true }) } })}/> : undefined}
-          running={card.kind === 'live-activity' && activity.running > 0} icon={card.kind === 'today-calendar' ? <CalendarDays aria-hidden="true"/> : undefined}>
+          running={card.kind === 'live-activity' && activity.running > 0} icon={card.kind === 'today-calendar' ? <CalendarDays aria-hidden="true"/> : undefined} contextItems={() => cardMenu(card)}>
           {card.kind === 'widget' ? <WidgetCard made={own} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
         </FirstScreenCard>
       })}

@@ -15,7 +15,7 @@ export type DocsGuide = {
   sections: DocsSection[];
 };
 
-type DocsPageKey = "install" | "connect-cli" | "memory" | "backups" | "updates" | "privacy";
+type DocsPageKey = "install" | "connect-cli" | "memory" | "backups" | "updates" | "privacy" | "collect";
 
 export type DocsText = {
   kicker: string;
@@ -56,7 +56,7 @@ const docs: DocsText = {
   indexDescription: "How to build and run Solum today, connect the AI command-line tools you already use, work with Memory Forest, back up and restore, update, and keep your data private.",
   indexLead: "How to build and run Solum today, connect the AI tools you already use, work with its memory, back it up, and keep what is yours on your computer.",
   indexNote: "Solum is in development. There is no public download, released version, or release date yet. These pages describe what the source on main does now, and say when something is not built yet.",
-  updated: "Written from the repository on December 31, 2026 (main at 6a22f8794)",
+  updated: "Written from the repository on January 1, 2027 (main at b3d7d91ed)",
   navTitle: "Docs",
   navLabel: "Documentation pages",
   readMore: "Read",
@@ -90,6 +90,11 @@ const docs: DocsText = {
       href: "/docs/privacy/",
       title: "Privacy and your data",
       body: "What stays on your computer, what leaves it, and the switches in Privacy & Security that control it.",
+    },
+    {
+      href: "/docs/collect/",
+      title: "What Solum collects",
+      body: "Every field an opt-in telemetry payload may carry, what is never sent, and how to turn it off, reset, or delete it.",
     },
   ],
   moreTitle: "More about Solum",
@@ -394,9 +399,12 @@ const docs: DocsText = {
           h: "What stays on your computer",
           p: [
             "Notes, tasks, projects, chats, meetings, memory pages, settings, and the audit log live in the workspace folder (by default ~/.solum). The local database is not encrypted, so anyone who can read your files or an unencrypted backup can read it; backups can be encrypted with a passphrase.",
-            "solumd listens only on 127.0.0.1 and refuses requests from other websites. Search runs on this computer. The current build sends no usage or crash reports; the switch to share anonymous usage in Settings → Privacy & Security is off and still sends nothing.",
+            "solumd listens only on 127.0.0.1 and refuses requests from other websites. Search runs on this computer. The current build sends no usage data and no crash reports. The Share anonymous usage data switch in Settings → Privacy & Security is off, and turning it on is never a yes by itself: this workspace also needs an explicit consent to field list version 1, and the place in the app to give it is still to come. The exact field list, what is never sent, and how to reset or turn it off are on What Solum collects.",
           ],
-          links: [["Full privacy and data page", "/privacy/"]],
+          links: [
+            ["What Solum collects", "/docs/collect/"],
+            ["Full privacy and data page", "/privacy/"],
+          ],
         },
         {
           id: "leaves",
@@ -423,6 +431,118 @@ const docs: DocsText = {
           ],
           links: [
             ["Memory Forest", "/docs/memory/"],
+            ["Privacy and data", "/privacy/"],
+          ],
+        },
+      ],
+    },
+    "collect": {
+      nav: "What Solum collects",
+      title: "What Solum collects",
+      description: "Every field Solum's opt-in telemetry can carry, what is never sent, and why this build sends no usage data or crash reports over the network.",
+      lead: "Solum's telemetry is off by default and opt-in only. This build sends no usage data and no crash reports over the network: no sender exists. This page lists every field a payload may carry, taken from the app's own telemetry schema, and everything that is never sent.",
+      sections: [
+        {
+          id: "today",
+          h: "This build sends no telemetry",
+          p: [
+            "The telemetry schema declares transport: \"none\" and sendsNothing: true. There is no sender in this build: the telemetry code alone opens no socket, makes no fetch and sends no extra request. After you opt in, a payload is built only as a local preview, and nothing leaves your computer.",
+            "Telemetry and crash sharing are off by default, twice. The Share anonymous usage data switch in Settings → Privacy & Security starts off, and turning it on is never a yes by itself: a separate explicit consent to this exact field list (terms version 1) must be given in this workspace. There is no place in the app to give that second yes yet (#170); today only the local daemon's PUT /api/telemetry/consent records it. First-run setup asks no telemetry question. Update checks (#134) and the server (#172) are later work; until they land, no transport exists that could send anything.",
+            "The fields exist to count installs and active installs, know which Solum versions, platforms and languages to support, and fix crashes. No server-side retention period is set yet, and none can apply while no telemetry is sent.",
+          ],
+          list: [
+            "Schema version: 1",
+            "Terms (field list) version: 1",
+            "Transport: none — this build sends no telemetry over the network.",
+            "Payload limit: at most 20 crash summaries, each counting 1 to 1000 occurrences.",
+            "Local send history: at most 50 payloads; it is empty in this build because no telemetry is sent.",
+          ],
+        },
+        {
+          id: "fields",
+          h: "Payload fields",
+          p: [
+            "A payload may carry only these top-level fields, in this shape. The validator refuses a missing or unknown field, a value outside its fixed form, and any forbidden field name at any depth.",
+          ],
+          list: [
+            "schema (integer) — Payload schema version (1).",
+            "installId (uuid) — Random install ID (UUID v4), generated only after opt-in. Not derived from hardware, account, name or disk; reset or deleted when telemetry is turned off.",
+            "version (string) — Solum version, for example 0.1.0.",
+            "channel (enum) — Update channel: stable or beta.",
+            "platform (enum) — OS family: macos, windows, linux (or unknown).",
+            "osVersion (string) — Coarse OS version as dotted numbers only (for example 26.1), or unknown.",
+            "arch (enum) — CPU architecture: arm64 or x64 (or unknown).",
+            "language (enum) — App language from the fixed list (en, ko, ja, ...), or unknown.",
+            "locale (string) — OS locale tag such as ko-KR, or unknown.",
+            "firstSeenDay (date) — UTC day (YYYY-MM-DD) this install was first seen, rounded to the day.",
+            "lastSeenDay (date) — UTC day (YYYY-MM-DD) of this check, rounded to the day.",
+            "crashes (array) — Up to 20 locally stored crash summaries, only while crash sharing is on; empty otherwise.",
+          ],
+        },
+        {
+          id: "crashes",
+          h: "Crash summaries",
+          p: [
+            "Crash summaries are kept locally first, only while crash sharing is on; otherwise crashes is an empty list. At most 20 summaries are kept in telemetry/crashes.jsonl. Each summary has these fields:",
+          ],
+          list: [
+            "day (date) — UTC day (YYYY-MM-DD) of the crash or error, rounded to the day.",
+            "errorType (string) — Error class name such as TypeError, or UncleanStop.",
+            "code (string) — A fixed system or Node.js error code such as ENOENT, when there is one.",
+            "where (string) — Scrubbed place: a path inside Solum's own code (relative, no user folder), or outside, node or unknown.",
+            "count (integer) — How many times this error was seen, 1 to 1000.",
+            "fatal (boolean) — Whether it ended the daemon or the app.",
+            "version (string) — Solum version that reported it.",
+          ],
+        },
+        {
+          id: "scrubbed",
+          h: "What a crash summary never holds",
+          p: [
+            "An error message is never included, because a message can hold a file name or a path such as ENOENT: no such file, open '/Users/kim/private.md'. A place is a relative path inside Solum's own code (for example core/... or daemon/...), or one of the fixed words outside, node or unknown. An absolute path, a home folder, a Windows path, a file URL, a .. path, or a path with a user name or an email becomes outside.",
+            "Harvesting copies only the kind, code, scrubbed place and version from the local crash and error logs, which never hold an error message. Harvesting again replaces the local summaries with the current logs, so one crash is not counted again for every opt-in.",
+          ],
+        },
+        {
+          id: "never",
+          h: "What is never sent",
+          p: [
+            "These never appear in a telemetry payload or a stored telemetry record:",
+          ],
+          list: [
+            "names", "emails", "account names", "file names", "notes", "chats", "memory", "recordings", "transcripts",
+            "prompts or answers", "CLI account details", "IP addresses", "home folder paths", "user names in stack traces",
+          ],
+        },
+        {
+          id: "forbidden",
+          h: "Forbidden field names",
+          p: [
+            "The validator also refuses any field whose name is on this forbidden key list, at any depth in a payload or a stored record:",
+          ],
+          code: {
+            label: "Forbidden field names (case-insensitive, refused at any depth)",
+            text: "name, userName, username, user, email, emailAddress, account, accountName, cliAccount,\nfile, fileName, filename, path, filePath, homeDir, home, host, hostname, ip, address,\nprompt, answer, message, text, content, title, note, notes, chat, memory, recording,\ntranscript, record, token, key, secret, password, hardware, serial, mac, stack",
+          },
+        },
+        {
+          id: "off",
+          h: "Turn it off, reset, or delete",
+          p: [
+            "Turn telemetry off with the Share anonymous usage data switch in Settings → Privacy & Security; it is off by default. Turning the switch off ends the consent record in the same step and deletes the whole telemetry folder in the workspace (telemetry/): the random install ID (install.json), the local crash summaries (crashes.jsonl) and the send history (history.jsonl). Resetting settings deletes the same folder.",
+            "To reset the install ID, the local daemon offers POST /api/telemetry/install-id/reset while consent is on; it needs the header X-Solum-Request: 1. The old ID is replaced with a new random UUID v4, and the send history already recorded stays. Opting in fresh again after turning it off also starts clean: an earlier install ID, crash summaries and history are removed before a new ID is made.",
+            "A backup does not carry the telemetry folder. A restore deletes the consent record and the telemetry folder, so a yes kept in a backup never comes back as a yes. Exporting everything leaves the consent record behind.",
+            "The place in the app to give the second yes, and a Settings → Privacy & data panel that shows the exact last and next payload, the send history and a reset button, are still to come (#170). Today the read-only preview is available from the local daemon at GET /api/telemetry, and the explicit consent is recorded only by PUT /api/telemetry/consent.",
+          ],
+        },
+        {
+          id: "more",
+          h: "More about privacy",
+          p: [
+            "How Solum handles your data in the rest of the app:",
+          ],
+          links: [
+            ["Privacy and your data", "/docs/privacy/"],
             ["Privacy and data", "/privacy/"],
           ],
         },
@@ -870,7 +990,7 @@ export const en = {
       {
         "h": "Usage and crash reports",
         "p": [
-          "The current build sends no usage or crash reports. Before public release, we plan to add opt-in anonymous diagnostics asked at onboarding — off unless you choose to turn it on."
+          "Telemetry and crash sharing are off by default and opt-in only. The Share anonymous usage data switch in Settings → Privacy & Security starts off, and turning it on is never a yes by itself: a separate explicit consent to field list version 1 must be given in this workspace. There is no place in the app to give that second yes yet; today only the local daemon's PUT /api/telemetry/consent records it. First-run setup asks no telemetry question. This build sends no usage data and no crash reports: there is no sender yet. The exact fields a future payload may carry, what is never sent, and how to turn it off or reset it are on the What Solum collects page."
         ]
       },
       {

@@ -4,10 +4,10 @@ import {
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
-import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit, type SettingsSection } from '../api'
+import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
-import { settingsTabs } from './SettingsModal'
+import { settingsTabs, type SettingsTab } from './SettingsModal'
 import { AssistantAvatar } from './AssistantIdentity'
 import { LayoutDashboard } from 'lucide-react'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
@@ -24,7 +24,7 @@ export type PaletteMode = 'commands' | 'goto'
 
 export interface PaletteActions {
   goToView: (view: string) => void
-  openSettings: (tab: SettingsSection) => void
+  openSettings: (tab: SettingsTab) => void
   openRecord: (id: string) => Promise<unknown>
   newRecord: () => void
   quickCapture: () => void
@@ -188,7 +188,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     })
     const command = (item: Omit<Item, 'group'>) => items.push({ ...item, group: 'actions' })
     command({ id: 'action:new-record', title: t('New record'), keywords: ['new record', 'create', '새 기록', '추가'], icon: <Plus />, run: actions.newRecord })
-    command({ id: 'action:quick-capture', title: t('Quick capture'), keywords: ['quick capture', 'note', 'task', '빠른 캡처', '메모'], icon: <SquarePen />, shortcut: 'quickCapture', run: actions.quickCapture })
+    command({ id: 'action:quick-capture', title: t('Quick note'), keywords: ['quick note', 'note', 'task', '빠른 메모', '메모'], icon: <SquarePen />, shortcut: 'quickCapture', run: actions.quickCapture })
     command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: 'timeline', run: actions.timeline })
     command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
     command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: 'meeting', run: actions.meeting })

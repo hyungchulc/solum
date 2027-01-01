@@ -1,5 +1,5 @@
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
-import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
@@ -16,6 +16,7 @@ import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { OlderChats } from './OlderChats'
 import { PrivacyOverview } from './PrivacyOverview'
+import { TelemetryPanel } from './TelemetryPanel'
 import { RemovalPanel } from './RemovalPanel'
 import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
@@ -65,6 +66,9 @@ import { MeetingSettings } from './MeetingSettings'
 import { RECORDING, ScreenRecording } from './ScreenRecording'
 import { RecordSources } from './RecordSources'
 import { UpdateSettings } from './Updates'
+import { AboutSolum } from './AboutSolum'
+
+export type SettingsTab = SettingsSection | 'about'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -76,11 +80,12 @@ export const settingsTabs = [
   { id: 'privacy', title: 'Privacy & Security', description: 'Control what enters your workspace.', icon: ShieldCheck },
   { id: 'usage', title: 'Usage', description: 'Stay aware of your model usage.', icon: BarChart3 },
   { id: 'advanced', title: 'Advanced', description: 'Fine-tune your local workspace.', icon: Wrench },
+  { id: 'about', title: 'About Solum', description: 'What Solum is made of, with the licence of every part.', icon: Info },
 ] as const
 
-export function settingsTabFromUrl(search = window.location.search): SettingsSection | undefined {
+export function settingsTabFromUrl(search = window.location.search): SettingsTab | undefined {
   const value = new URLSearchParams(search).get('settings')
-  return SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsSection : undefined
+  return value === 'about' || SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsTab : undefined
 }
 export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general' | 'appearance'>) {
   initializeTheme().syncFromSettings(settings.appearance)
@@ -100,12 +105,10 @@ function ActiveMemoryChoice({value,statuses,disabled,save}:{value:MemorySystemKi
   const options=[...new Set([...statuses.map(status=>status.kind),value])]
   const selected=statuses.find(status=>status.kind===picked)
   return <Row label={t('Active memory system')} id="settings-memory-activeSystem">
-    <div className="flex flex-wrap items-center gap-2 min-w-0">
-      <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
-        {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
-      </select>
-      <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
-    </div>
+    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
+      {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
+    </select>
+    <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
   </Row>
 }
 function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
@@ -223,7 +226,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
 
 export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
 
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
@@ -245,7 +248,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const sidebarPresets = useSidebarPresetsContext()
   const can = useComputer(), hears = can.system === 'mac' || voiceSpeech.supported()
   const { t, locale } = useI18n()
-  const [tab, setTab] = useState<SettingsSection>(initialTab)
+  const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -356,7 +359,30 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     return <Row key={id} label={t(label)} id={id} hint={staged ? t('Not available yet.') : hint && t(hint)}>
       {typeof value === 'boolean' ? <button id={id} disabled={staged} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={value} onClick={() => update(!value)}><span/></button>
         : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!data.models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select>
-          : <ValueInput id={id} disabled={staged} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} onChange={update}/>}
+          : <ValueInput id={id} disabled={staged} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} zeroAsBlank={path==='models.tokenCapMonth'||path==='models.tokenCapDay'} placeholder={path==='models.tokenCapMonth'||path==='models.tokenCapDay'?t('No limit'):undefined} onChange={update}/>}
+    </Row>
+  }
+  /** A number whose 0 means off. The switch says it in words; the field shows the number only when it is on. */
+  function numberWithSwitch({ id, switchLabel, fieldLabel, hint, value, onValue, range, onChange }: {
+    id: string; switchLabel: MessageKey; fieldLabel: MessageKey; hint?: MessageKey; value: number; onValue: number; range?: readonly [number, number]; onChange: (value: number) => Promise<boolean>
+  }) {
+    // The switch keeps the id that what controls it points to, so a link to this setting lands on a control that is always there.
+    return <>
+      <Row label={t(switchLabel)} id={id} hint={hint && t(hint)}>
+        <button id={id} type="button" role="switch" className="mac-switch" aria-label={t(switchLabel)} aria-checked={value>0} disabled={busy} onClick={()=>void onChange(value>0?0:onValue)}><span/></button>
+      </Row>
+      {value>0&&<Row label={t(fieldLabel)} id={id+'-value'}><ValueInput id={id+'-value'} disabled={busy} label={t(fieldLabel)} value={value} min={range?.[0]} max={range?.[1]} onChange={next=>onChange(Number(next))}/></Row>}
+    </>
+  }
+  /** 0 means at its time, so the choices say what the number means. */
+  function leadChoice(key: 'dueTaskLeadMin' | 'dueEventLeadMin', label: MessageKey) {
+    const value = settings.general[key], id = `settings-general-${key}`
+    const text = (minutes: number) => minutes === 0 ? t('At its time') : minutes === 60 ? t('1 hour before') : minutes % 60 === 0 ? t('{count} hours before', { count: minutes / 60 }) : t('{count} minutes before', { count: minutes })
+    const values = [...new Set([0, 5, 10, 30, 60, value])].sort((a, b) => a - b)
+    return <Row key={id} label={t(label)} id={id}>
+      <select id={id} aria-label={t(label)} value={String(value)} onChange={event => void change('general', key, Number(event.target.value))}>
+        {values.map(minutes => <option key={minutes} value={String(minutes)}>{text(minutes)}</option>)}
+      </select>
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
@@ -392,9 +418,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Tasks and events that are due')}>
           {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}
           {settings.general.dueReminders&&<>
-            {field('general', 'dueDayHour', 'Hour for a whole day', undefined, 'A task or event without a time is told at this hour of its day, from 0 to 23.')}
-            {field('general', 'dueTaskLeadMin', 'Minutes before a task is due', undefined, '0 tells it at its time.')}
-            {field('general', 'dueEventLeadMin', 'Minutes before an event begins', undefined, '0 tells it at its time.')}
+            <Row label={t('Things without a time')} id="settings-general-dueDayHour" hint={t('A task or an event without a time is told at this time.')}>
+              <select id="settings-general-dueDayHour" aria-label={t('Things without a time')} value={String(settings.general.dueDayHour)} onChange={event => void change('general', 'dueDayHour', Number(event.target.value))}>
+                {Array.from({ length: 24 }, (_, hour) => <option key={hour} value={String(hour)}>{new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(new Date(2020, 0, 1, hour, 0))}</option>)}
+              </select>
+            </Row>
+            {leadChoice('dueTaskLeadMin', 'Remind me of a task')}
+            {leadChoice('dueEventLeadMin', 'Remind me of an event')}
           </>}
         </Group>
         <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button and the voice conversation below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
@@ -437,14 +467,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             {nativeTimelineStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
             {nativeTimelineStatus==='fallback'&&nativeTimelineEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
           </Row>}
-          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens quick capture from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
-            <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
+          <Row label={t('Quick note shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens Quick note from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick note shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
           </Row>
-          {isNativeQuickCapture()&&!can.globalKeys&&<Row label={t('Global quick capture on this device')} hint={t('This system has no key that works in every app. Choose “Write a note or a task” in the menu of the Solum icon in the tray instead.')}><StatusPill>{t('Not on this computer')}</StatusPill></Row>}
-          {isNativeQuickCapture()&&onNativeCaptureEnabled&&can.globalKeys&&<Row label={t('Global quick capture on this device')} id="native-quick-capture" hint={t(can.system==='mac'?'Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.':'Off by default. Enabling this shortcut can override shortcuts in other apps, including Ctrl+Shift+C, which copies in most terminals and opens the inspector in browsers.')}>
-            <button id="native-quick-capture" type="button" role="switch" className="mac-switch" aria-label={t('Global quick capture on this device')} aria-checked={nativeCaptureEnabled} disabled={nativeCaptureStatus==='checking'} onClick={()=>onNativeCaptureEnabled(!nativeCaptureEnabled)}><span/></button>
-            {nativeCapturePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global quick capture is off for this session.')}</span>}
+          {isNativeQuickCapture()&&!can.globalKeys&&<Row label={t('Global Quick note on this device')} hint={t('This system has no key that works in every app. Choose “Write a note or a task” in the menu of the Solum icon in the tray instead.')}><StatusPill>{t('Not on this computer')}</StatusPill></Row>}
+          {isNativeQuickCapture()&&onNativeCaptureEnabled&&can.globalKeys&&<Row label={t('Global Quick note on this device')} id="native-quick-capture" hint={t(can.system==='mac'?'Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.':'Off by default. Enabling this shortcut can override shortcuts in other apps, including Ctrl+Shift+C, which copies in most terminals and opens the inspector in browsers.')}>
+            <button id="native-quick-capture" type="button" role="switch" className="mac-switch" aria-label={t('Global Quick note on this device')} aria-checked={nativeCaptureEnabled} disabled={nativeCaptureStatus==='checking'} onClick={()=>onNativeCaptureEnabled(!nativeCaptureEnabled)}><span/></button>
+            {nativeCapturePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global quick note is off for this session.')}</span>}
             {nativeCaptureStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
             {nativeCaptureStatus==='fallback'&&nativeCaptureEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
           </Row>}
@@ -523,7 +553,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           </Row>
           {defaultGone && <div className="settings-list"><p role="status">{t('The default model is not available now. No other model answers in its place. Choose another one here.')}</p></div>}
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
-          {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
+          <Row label={t('Set a monthly limit')} id="settings-models-monthlyLimit" hint={t('Only the cost that a provider reports counts.')}>
+            <button id="settings-models-monthlyLimit" type="button" role="switch" className="mac-switch" aria-label={t('Set a monthly limit')} aria-checked={settings.models.monthlyBudgetUsd>0} disabled={busy} onClick={()=>void change('models','monthlyBudgetUsd',settings.models.monthlyBudgetUsd>0?0:10)}><span/></button>
+          </Row>
+          {settings.models.monthlyBudgetUsd>0&&<>
+            {field('models','monthlyBudgetUsd','Monthly limit (USD)')}
+            {field('usage','quotaWarningThresholdPct','Tell me when this much of it is used (%)')}
+            {field('usage','resetDayOfMonth','Your budget starts again on day',undefined,'The day of each month when your own limit starts over. The limits of Claude, Codex and Grok each start over at their own time.')}
+          </>}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama or Apple Intelligence answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
@@ -535,14 +572,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.')}>
           {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
         </Group>
-        <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
-          {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0}
+        <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked.')}>
+          {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0} zeroAsBlank placeholder={t('No limit')}
             min={SETTING_RANGES['models.tokenLimits'][0]} max={SETTING_RANGES['models.tokenLimits'][1]} onChange={tokens=>change('models','tokenLimits',{[model]:tokens as number})}/></Row>)}
           {!limited.length && <p className="muted">{t('No model outside this computer is installed.')}</p>}
           {field('models','tokenCapMonth','All models together, in tokens a month')}
         </Group>
         <Group title={t('Soft limits for a day')} hint={t('Counted in the same way, from midnight to midnight. Models in Ollama and Apple Intelligence are not part of “All models together”.')}>
-          {limited.map(({value:model,label}) => <Row key={model} id={`daily-limit-${model}`} label={label}><ValueInput id={`daily-limit-${model}`} label={t('Daily limit for {model}, in tokens',{model:label})} value={settings.models.dailyTokenLimits[model]??0}
+          {limited.map(({value:model,label}) => <Row key={model} id={`daily-limit-${model}`} label={label}><ValueInput id={`daily-limit-${model}`} label={t('Daily limit for {model}, in tokens',{model:label})} value={settings.models.dailyTokenLimits[model]??0} zeroAsBlank placeholder={t('No limit')}
             min={SETTING_RANGES['models.dailyTokenLimits'][0]} max={SETTING_RANGES['models.dailyTokenLimits'][1]} onChange={tokens=>change('models','dailyTokenLimits',{[model]:tokens as number})}/></Row>)}
           {field('models','tokenCapDay','All models together, in tokens a day')}
         </Group>
@@ -558,11 +595,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Memory connections and migration')}><MemoryManagement data={data} refresh={onData}/></Group>
         <Group title={t('Earlier conversations')}><EarlierConversations data={data} refresh={onData}/></Group>
-        <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
+        <Group title={t('Search')} hint={t('Weights say how much each signal counts in a search.')}>
           {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
           {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}
           <Row label={t('Local models in Ollama')} hint={t('See which ones are here, and get one that is missing.')}><button type="button" className="btn" onClick={()=>goTo('models','local-models')}>{t('Open')}</button></Row>
-          {field('memory','keywordWeight','Weight of words')}{field('memory','vectorWeight','Weight of meaning')}{field('memory','hierarchyWeight','Weight of memory layers')}
+          {numberWithSwitch({ id:'settings-memory-keywordWeight', switchLabel:'Use words', fieldLabel:'Weight of words', value:settings.memory.keywordWeight, onValue:60, range:SETTING_RANGES['memory.keywordWeight'], onChange:value=>change('memory','keywordWeight',value) })}
+          {numberWithSwitch({ id:'settings-memory-vectorWeight', switchLabel:'Use meaning', fieldLabel:'Weight of meaning', value:settings.memory.vectorWeight, onValue:40, range:SETTING_RANGES['memory.vectorWeight'], onChange:value=>change('memory','vectorWeight',value) })}
+          {numberWithSwitch({ id:'settings-memory-hierarchyWeight', switchLabel:'Use memory layers', fieldLabel:'Weight of memory layers', value:settings.memory.hierarchyWeight, onValue:20, range:SETTING_RANGES['memory.hierarchyWeight'], onChange:value=>change('memory','hierarchyWeight',value) })}
           {field('memory','rerank','Rank the best hits again')}{field('memory','defaultSearchLimit','Default search limit')}
         </Group>
       </>
@@ -575,7 +614,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
-        {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
+        {numberWithSwitch({ id:'settings-scheduler-evalAlertPct', switchLabel:'Tell me when an evaluation scores below', fieldLabel:'Score below (%)', hint:'By top 1 for retrieval and grounded answers for answers.', value:settings.scheduler.evalAlertPct, onValue:50, range:SETTING_RANGES['scheduler.evalAlertPct'], onChange:value=>change('scheduler','evalAlertPct',value) })}
         {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions.filter(({value})=>value!=='solum-local'),...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
@@ -586,7 +625,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Meeting automation')}>
           {can.capture&&<MeetingSettings refresh={onData}/>}
-          {can.speech&&field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
+          {can.speech&&field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.')}
           {can.system!=='mac'&&<div className="p-3"><SpeechSetup all ready={()=>onData?.()}/></div>}
         </Group>
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
@@ -601,7 +640,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('What you have allowed')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openPermissions)}>{t('Look at it')}</button></Row>
         </Group>}
         <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model, every call of your tools and every answer in a messenger: when, where to, and what was in it by name. The list stays on this computer.')}>
-          {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
+          {numberWithSwitch({ id:'settings-privacy-sentRetentionDays', switchLabel:'Delete old entries of the list automatically', fieldLabel:'Keep the list for (days)', hint:'Entries older than this are deleted every night.', value:settings.privacy.sentRetentionDays, onValue:30, range:SETTING_RANGES['privacy.sentRetentionDays'], onChange:value=>change('privacy','sentRetentionDays',value) })}
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSent)}>{t('Open the list')}</button></Row>}
         </Group>
@@ -627,9 +666,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('GitHub, for skills')}><StatusPill>{t('Only when you look for one')}</StatusPill></Row>
         </Group>
         <Group title={t('Anonymous usage')} hint={t('Off unless you opt in. This version still sends nothing. You can change this later.')}>
-          <Row label={t('Share anonymous usage data')} hint={t('Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.')}>
-            <button type="button" role="switch" className="mac-switch" aria-label={t('Share anonymous usage data')} aria-checked={settings.privacy.telemetryShare} onClick={() => void save({ privacy: { telemetryShare: !settings.privacy.telemetryShare, telemetryAsked: true } })}><span/></button>
-          </Row>
+          <TelemetryPanel shareSetting={settings.privacy.telemetryShare} changed={onData}/>
         </Group>
         <Group title={t('Problem reports')} hint={t('Solum never sends diagnostics. A report is made only when you ask for it, and you see all of it before you save or copy it.')}>
           <Row label={t('Report a problem')}><button type="button" className="btn" aria-haspopup="dialog" onClick={() => help('report')}>{t('Report a problem')}</button></Row>
@@ -637,15 +674,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
         {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
-        {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
-          {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
-          {can.system==='mac'&&field('advanced','shrinkCapturePicturesDays','Shrink old capture pictures (days)',undefined,"Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.")}
-          {field('advanced','soundRetentionDays','Keep the sound of meetings for (days)',undefined,'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.')}
-          {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
-          {field('advanced','versionRetentionDays','Keep earlier versions of memory pages for (days)',undefined,'What a page was before a change is removed for good this many days after the change, every night. Deleted pages go by the days for the trash. 0 keeps them all.')}
+          {numberWithSwitch({ id:'settings-advanced-dataRetentionDays', switchLabel:'Delete old captures automatically', fieldLabel:'Keep captures for (days)', hint:'Older ones are deleted every night, except bookmarked ones and those in use.', value:settings.advanced.dataRetentionDays, onValue:30, range:SETTING_RANGES['advanced.dataRetentionDays'], onChange:value=>change('advanced','dataRetentionDays',value) })}
+          {can.system==='mac'&&numberWithSwitch({ id:'settings-advanced-shrinkCapturePicturesDays', switchLabel:'Shrink old capture pictures', fieldLabel:'Shrink old capture pictures (days)', hint:"Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture.", value:settings.advanced.shrinkCapturePicturesDays, onValue:7, range:SETTING_RANGES['advanced.shrinkCapturePicturesDays'], onChange:value=>change('advanced','shrinkCapturePicturesDays',value) })}
+          {numberWithSwitch({ id:'settings-advanced-soundRetentionDays', switchLabel:'Delete old meeting sound automatically', fieldLabel:'Keep the sound of meetings for (days)', hint:'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound.', value:settings.advanced.soundRetentionDays, onValue:30, range:SETTING_RANGES['advanced.soundRetentionDays'], onChange:value=>change('advanced','soundRetentionDays',value) })}
+          {numberWithSwitch({ id:'settings-advanced-trashRetentionDays', switchLabel:'Empty the trash automatically', fieldLabel:'Keep the trash for (days)', hint:'Records that have been in the trash for longer are removed for good every night. Captures in the trash also go when they are older than captures are kept.', value:settings.advanced.trashRetentionDays, onValue:30, range:SETTING_RANGES['advanced.trashRetentionDays'], onChange:value=>change('advanced','trashRetentionDays',value) })}
+          {numberWithSwitch({ id:'settings-advanced-versionRetentionDays', switchLabel:'Remove earlier versions of memory pages automatically', fieldLabel:'Keep earlier versions of memory pages for (days)', hint:'What a page was before a change is removed for good this many days after the change, every night. Deleted pages go by the days for the trash.', value:settings.advanced.versionRetentionDays, onValue:90, range:SETTING_RANGES['advanced.versionRetentionDays'], onChange:value=>change('advanced','versionRetentionDays',value) })}
         </Group>
         <Group title={t('Chats')}><OlderChats data={data}/></Group>
         <Group title={t('Backups')}>
@@ -667,6 +703,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>
+      case 'about': return <AboutSolum/>
     }
   }
   return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); navigate(close) }}>
@@ -691,7 +728,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
         </section>}
       </div>
-      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}<button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button></div></footer>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{tab === 'about' ? '' : error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}{tab !== 'about' && <button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button>}</div></footer>
     </div>
     {asking && <LearnConsentDialog model={asking.model} error={askError || undefined} onChoose={how => void answerLearn(how)} />}
   </dialog>

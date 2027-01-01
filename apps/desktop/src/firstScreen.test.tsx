@@ -10,6 +10,7 @@ import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 import { createDefaultDashboardLayout } from '../../../packages/core/src/settings/dashboardLayout'
 import { bills, mockWidgets } from './widgetTestFixture'
+import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
 const at = (hours: number, minutes = 0, day = 0) => new Date(2026, 11, 30 + day, hours, minutes)
 const record = (id: string, extra: Partial<OneDbRecord> = {}) => ({
@@ -225,5 +226,31 @@ describe('the first screen', () => {
     fireEvent.click(launcher()!); fireEvent.change(field(), { target: { value: 'Half a thought' } }); fireEvent.keyDown(field(), { key: 'Escape' })
     fireEvent.click(await screen.findByRole('button', { name: 'What is next?' }))
     await waitFor(() => expect(field().value).toBe('Half a thought\n\nWhat is next?')); expect(home.ask).not.toHaveBeenCalled()
+  })
+
+  it('gives a card on a right click Hide, Smaller and Larger, and saves what was chosen', async () => {
+    const stop = installContextMenu({ development: false, onRefresh: vi.fn() })
+    try {
+      vi.spyOn(api, 'dashboardLayout').mockResolvedValue({ layout: createDefaultDashboardLayout() })
+      const save = vi.spyOn(api, 'saveDashboardLayout').mockImplementation(async layout => ({ layout }))
+      render(<><App/><ContextMenuLayer/></>)
+      await screen.findByRole('region', { name: 'Today' })
+      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
+      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Hide', 'Smaller', 'Larger'])
+      const cardIn = (call: number) => (save.mock.calls[call]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.find(item => item.id === 'today-calendar')!
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Smaller' }))
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+      expect(cardIn(0).span).toBe(1)
+      // One step larger brings it back to the span of its kind, which is no longer written out.
+      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Larger' }))
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+      expect(cardIn(1).span).toBeUndefined()
+      // Hide takes it off the screen, and the layout keeps it as hidden.
+      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Today' })).toBeNull())
+      expect(cardIn(2).hidden).toBe(true)
+    } finally { stop() }
   })
 })

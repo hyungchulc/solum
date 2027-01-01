@@ -247,21 +247,48 @@ describe('shared exact model selector',()=>{
     rerender(picker([]))
     expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: codex/fixture-one · Unavailable',true])
   })
-  it('keeps ordinary draft notices collapsed while preserving clear web and local-only warnings',async()=>{
-    mockHome('key')
-    const data={settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:true}},workspaceKey:'key',workspaceDir:'/synthetic',models:models.filter(row=>!row.provider),homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
-    const props={data,refresh:async()=>{},visible:true,picked:'',defaultModel:'codex',selectModel:()=>{}}
-    const page=render(<HomeView {...props}/>)
-    await waitFor(()=>expect(select('Chat model').disabled).toBe(false))
-    const details=page.container.querySelector<HTMLDetailsElement>('.home-context-details')!
-    expect(details.open).toBe(false)
-    expect(details.querySelector('summary')?.textContent).toContain('Web allowed')
-    expect(details.textContent).toContain('may search the web')
-    fireEvent.click(details.querySelector('summary')!)
-    expect(details.open).toBe(true)
-    // Workspace privacy remains a separate, always visible notice.
-    page.rerender(<HomeView {...props} data={{...data,settings:{...data.settings,privacy:{...data.settings.privacy,homeLocalOnly:true}}}}/>)
-    expect(screen.getByText('This Home chat stays on this computer.').closest('details')).toBeNull()
-    expect(screen.queryByText('Web allowed')).toBeNull()
+  it('shows a context line only when something is different from usual, and says what it is',async()=>{
+    const file=(id:string,kind:'file'|'image',name:string)=>({id,name,mimeType:kind==='image'?'image/jpeg':'application/pdf',sizeBytes:1,relativePath:'uploads/'+id,kind,uploadedAt:'2026-12-01T00:00:00Z'})
+    const data=(privacy:Partial<typeof DEFAULT_SOLUM_SETTINGS.privacy>={})=>({settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:true,...privacy}},workspaceKey:'key',workspaceDir:'/synthetic',models:models.filter(row=>!row.provider),homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap)
+    const shown=async(initial:Parameters<typeof mockHome>[1],props:{defaultModel?:string;privacy?:Partial<typeof DEFAULT_SOLUM_SETTINGS.privacy>}={})=>{
+      mockHome('key',initial)
+      const page=render(<HomeView data={data(props.privacy)} refresh={async()=>{}} visible picked="" defaultModel={props.defaultModel??'codex'} selectModel={()=>{}}/>)
+      await waitFor(()=>expect((within(page.container).getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+      const details=page.container.querySelector<HTMLDetailsElement>('.home-context-details')
+      return {page,details,summary:details?.querySelector('summary')?.textContent}
+    }
+    const summary=async(initial:Parameters<typeof mockHome>[1],props:{defaultModel?:string;privacy?:Partial<typeof DEFAULT_SOLUM_SETTINGS.privacy>}={})=>{const view=await shown(initial,props);view.page.unmount();return view.summary}
+    const draft=(extra:Partial<NonNullable<Parameters<typeof mockHome>[1]>['draft']>={})=>({value:'Hello',onDevice:false,attachmentIds:[],attachments:[],revision:1,...extra})
+    // A usual message on a model elsewhere: no line at all.
+    expect(await summary({conversation:homeConversationFixture(),turns:[homeTurnFixture('Earlier')],draft:draft()})).toBeUndefined()
+    // Only on this computer.
+    expect(await summary({draft:draft()},{privacy:{homeLocalOnly:true}})).toBe('Only on this computer')
+    expect(await summary({draft:draft()},{defaultModel:'solum-local'})).toBe('Only on this computer')
+    // Without earlier messages: one was kept on this computer.
+    const kept=await shown({conversation:homeConversationFixture(),turns:[homeTurnFixture('Kept here',{onDevice:true,modelUsed:'solum-local'})],draft:draft()})
+    expect(kept.summary).toBe('Without earlier messages')
+    expect(kept.details!.textContent).toContain('except the ones that you kept on this computer')
+    kept.page.unmount()
+    // With a picture of your screen.
+    const picture=file('pic','image','Screen.jpg')
+    expect(await summary({draft:draft({attachmentIds:['pic'],attachments:[picture]})})).toBe('With a picture of your screen')
+    // Files that go along, with the model by name.
+    const docs=[file('a','file','a.pdf'),file('b','file','b.pdf')]
+    expect(await summary({draft:draft({attachmentIds:['a','b'],attachments:docs})},{defaultModel:'claude'})).toBe('2 files go to Claude')
+    expect(await summary({draft:draft({attachmentIds:['a'],attachments:[docs[0]!]})},{defaultModel:'claude'})).toBe('1 file goes to Claude')
+    // Web and tools stay inside the details of a line that is there for another reason.
+    const withWeb=await shown({draft:draft({attachmentIds:['a'],attachments:[docs[0]!]})})
+    expect(withWeb.summary).toBe('1 file goes to Codex')
+    expect(withWeb.details!.open).toBe(false)
+    const net=withWeb.page.container.querySelector<HTMLDetailsElement>('.home-context-details')!
+    fireEvent.click(net.querySelector('summary')!)
+    expect(net.open).toBe(true)
+    expect(net.textContent).toContain('may search the web')
+    withWeb.page.unmount()
+    // Workspace privacy remains an always visible notice of its own.
+    const here=await shown({draft:draft({onDevice:true})},{privacy:{homeLocalOnly:true}})
+    expect(here.summary).toBe('Only on this computer')
+    expect(within(here.page.container).getByText('This Home chat stays on this computer.').closest('details')).toBeNull()
+    here.page.unmount()
   })
 })

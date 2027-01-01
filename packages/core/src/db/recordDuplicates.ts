@@ -1,4 +1,5 @@
 import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
+import { isUntouchedExample } from "./exampleRecord.js";
 
 // Before a record is made, look whether the matter is there already (#903). This file is the pure part: it writes nothing and
 // never merges on words alone. Only the same outside thing (a calendar UID, a plugin key) is "the same record" without a
@@ -104,7 +105,7 @@ export function wordsOf(text: string): Set<string> {
  */
 export function sourceKeysOf(record: SourceLike): string[] {
   const properties = record.properties ?? {};
-  if (properties.demo) return [];
+  if (isUntouchedExample(record)) return [];
   const keys: string[] = [];
   const calendarEvent = textOf(properties.calendarEvent);
   if (calendarEvent) keys.push(`calendar-event:${calendarEvent}`);
@@ -120,7 +121,7 @@ export function sourceKeysOf(record: SourceLike): string[] {
 
 /** The source key that both have, or their id when it is the same. Undefined when they are not the same source. */
 export function sameSourceKey(incoming: SourceLike, existing: SourceLike): string | undefined {
-  if (incoming.properties?.demo || existing.properties?.demo) return undefined;
+  if (isUntouchedExample(incoming) || isUntouchedExample(existing)) return undefined;
   if (incoming.id && existing.id && incoming.id === existing.id) return `id:${incoming.id}`;
   const existingKeys = new Set(sourceKeysOf(existing));
   return sourceKeysOf(incoming).find((key) => existingKeys.has(key));
@@ -212,7 +213,7 @@ export function lookForExisting(
 
   for (const record of records) {
     if (record.id === incoming.id || record.id === options.exceptId) continue;
-    if (record.properties.demo) continue;
+    if (isUntouchedExample(record)) continue;
     const sourceKey = sameSourceKey(incoming, record);
     if (!sourceKey && record.type !== incoming.type) continue;
     const finished = isFinishedRecord(record);

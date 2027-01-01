@@ -14,6 +14,7 @@ import { Mark, SegmentedControl, StatusDot, errorMessage } from './components/ui
 import { OpenReport, Part } from './components/Part'
 import { Dialogs, Pages } from './components/Parts'
 import { KeptWords } from './components/KeptWords'
+import { ExampleNotice } from './components/Examples'
 import { diskText, WorkspaceFacts } from './components/WorkspaceFacts'
 import { LayoutDashboard, Maximize2, X } from 'lucide-react'
 import { FirstScreen } from './components/FirstScreen'
@@ -35,7 +36,7 @@ import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { AssistantAvatar } from './components/AssistantIdentity'
 import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
 import { triedModel } from './triedModel'
-import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
+import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation, type SettingsTab } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
 import { ariaKeys, isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
@@ -96,7 +97,7 @@ const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]
 export default function App() {
   const {t,locale} = useI18n()
   const [usageTab,setUsageTab] = useState<'usage'|'sent'>('usage')
-  const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
+  const [settingsTab,setSettingsTab] = useState<SettingsTab | undefined>(()=>settingsTabFromUrl())
   /** Settings were opened for the models of Ollama. */
   const [settingsPlace,setSettingsPlace] = useState<string>()
   useEffect(()=>{if(!settingsTab)setSettingsPlace(undefined)},[settingsTab])
@@ -831,7 +832,7 @@ export default function App() {
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd><span className="sr-only">{t('Open command palette')}</span></button>
           <RecordingBar/>
-          <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
+          <button className="icon" aria-label={t('Quick note')} aria-haspopup="dialog" title={t('Quick note')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId,jobId)=>{
@@ -868,6 +869,7 @@ export default function App() {
             setIncognitoNote(t('You have left incognito. Discarded: {what}',{what:heldWords(discarded)}))
             void refresh()
           }}/>
+          {!data.incognito?.session && <ExampleNotice data={data} refresh={refresh}/>}
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
             <button className="btn" onClick={()=>{ setKept('');showView('Meetings',true) }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
@@ -888,7 +890,7 @@ export default function App() {
           </div>
           <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
             go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
-            writeNote={openCapture} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
+            writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}</Pages>
           </div>
           <Pages page={page}>
@@ -925,7 +927,7 @@ export default function App() {
       onFailed={problem=>{
         // Another workspace is open by now. The panel goes there too, and what was written waits in its own.
         if ((problem as {status?:number}).status===409) void refresh()
-        if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
+        if (!captureNow.current) setCommandError(t('What you wrote in Quick note is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={can.smallWindows&&can.globalKeys&&nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}

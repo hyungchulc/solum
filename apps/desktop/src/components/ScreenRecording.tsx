@@ -66,16 +66,16 @@ export function ScreenRecording({ first, children, refresh }: { first: CaptureSt
   const last = status.last && t('Last capture: {time}', { time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(status.last)) })
   return <>
     <Row label={t('Record the screen')} id="capture-switch" hint={[status.why && t(WHY[status.why]), last].filter(Boolean).join(' ') || t('Off until you switch it on. After that it also goes on when Solum starts again.')}>
-      <div className="flex items-center gap-2"><State status={status}/>
-      <button id="capture-switch" type="button" role="switch" className="mac-switch" aria-label={t('Record the screen')} aria-checked={on} disabled={busy} onClick={() => void turn(!on)}><span/></button></div>
+      <State status={status}/>
+      <button id="capture-switch" type="button" role="switch" className="mac-switch" aria-label={t('Record the screen')} aria-checked={on} disabled={busy} onClick={() => void turn(!on)}><span/></button>
     </Row>
     {on && <Row label={t('Pause')} hint={t('It stays so until you go on, also after Solum starts again. The menu bar has the same button.')}>
       <button type="button" className="btn" disabled={busy} onClick={() => void pause(status.state !== 'paused')}>{t(status.state === 'paused' ? 'Resume capture' : 'Pause capture')}</button>
     </Row>}
     <Row label={t('Permission of macOS')} hint={t(status.permission === 'missing' ? SCREEN_HOW : 'macOS gives it to Solum together with the programs that Solum starts, such as AI programs and your tools. After an update it can ask again.')}>
-      <div className="flex flex-wrap items-center justify-end gap-2"><StatusPill tone={status.permission === 'allowed' ? 'success' : on && status.permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[status.permission])}</StatusPill>
+      <StatusPill tone={status.permission === 'allowed' ? 'success' : on && status.permission === 'missing' ? 'warning' : 'neutral'}>{t(({ allowed: 'Allowed', missing: 'Not allowed', unknown: 'Unknown' } as const)[status.permission])}</StatusPill>
       {status.permission !== 'allowed' && <><button type="button" className="btn" disabled={busy} onClick={() => void ask()}>{t('Ask macOS')}</button>
-        <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}</div>
+        <a className="btn" href={SCREEN_SETTINGS}>{t('Open System Settings')}</a></>}
     </Row>
     {children}
     {error && <p role="alert" className="settings-hint">{error}</p>}

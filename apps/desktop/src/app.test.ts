@@ -439,6 +439,34 @@ describe('HIG design contracts', () => {
     expect(css).toContain('[data-macos-overlay="true"] .timeline > .timeline-header { padding-left: 88px; }')
   })
 
+  it('keeps the shared spacing and alignment parts repaired (#948)', () => {
+    const rule = (selector: string) => css.split('\n').filter(line => line.trimStart().startsWith(selector + ' {')).join(' ')
+    // One place gives a settings control its gap, wrapping and right edge; row headings keep no margin.
+    expect(rule('.settings-control')).toContain('display: flex')
+    expect(rule('.settings-control')).toContain('flex-wrap: wrap')
+    expect(rule('.settings-control')).toContain('justify-content: flex-end')
+    expect(rule('.settings-control')).toContain('gap: 8px')
+    expect(css).toContain('.settings-list-head > h4, .settings-row :is(h1,h2,h3,h4,h5,h6) { margin-block: 0; }')
+    // The list padding lives on the bordered group body, not on a list that stands outside one.
+    expect(css).toContain('.settings-list { padding: 0; }')
+    expect(css).toContain('.settings-group-body .settings-list { padding: 16px; }')
+    // A role's disclosure has the same room above the summary as below it.
+    expect(css).toContain('.settings-role > .disclosure { padding: 0 16px; }')
+    expect(css).toContain('.settings-role > .disclosure > summary { padding-block: 10px; }')
+    // "Answer details" opens below the buttons over the full answer width, and compact lists keep caption text.
+    expect(rule('.chat-answer-actions')).toContain('display:flex')
+    expect(rule('.chat-answer-actions')).toContain('flex-wrap:wrap')
+    expect(css).toContain('.answer-rating, .chat-answer-details { flex:1 0 100%; min-width:0; }')
+    expect(css).toMatch(/\.task-reconciliation,\.task-reconciliation-detail,\.task-reconciliation-list \{[^}]*font:var\(--type-callout\)/)
+    // A heading focused only for screen readers draws no box; keyboard controls keep theirs.
+    expect(css).toContain(':is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus-visible { outline: none; }')
+    // A list with lines has the same room in its first and last row as in the middle ones.
+    for (const file of ['ConnectionsView', 'RegisteredMemoryCatalog', 'LocalAgents', 'AppleContacts', 'AppleMail', 'Dashboard']) {
+      expect(source('./components/' + file + '.tsx'), file).not.toMatch(/first:pt-0|last:pb-0/)
+    }
+    expect(source('./components/ModelKeys.tsx')).toContain('className="settings-list-head"')
+  })
+
   it('integrates native traffic lights in the Tauri window', () => {
     const config = JSON.parse(source('../src-tauri/tauri.conf.json'))
     const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
