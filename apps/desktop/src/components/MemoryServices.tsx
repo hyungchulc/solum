@@ -6,6 +6,8 @@ import {useI18n} from '../i18n'
 import {useApi} from '../workspace'
 import {GuideLink} from './ui'
 
+const mem0AddressExample = 'http://localhost:8888'
+
 export const memoryServices = [
   {kind:'custom:mem0',name:'Mem0',Icon:Server,description:'Experimental. Use your own Mem0 server. Its embedding model may charge for pages and searches.'},
   {kind:'custom:one-file',name:'SQLite',Icon:Database,description:'Keep pages in one local database in this workspace. No account or service fees.'},
@@ -33,7 +35,7 @@ export function MemoryServiceAction({service,busy,register}:Props & {service:typ
     void register(()=>api.connectMem0({address,user,key,consent:true})).then(ok=>{if(ok)setOpen(false)})
   }}>
     <p>{t('Use HTTPS or a server on this computer. Hosted Mem0 uses a different API.')} <GuideLink file="memory-mem0.md"/></p>
-    <label className="block">{t('Address of the server')}<input className="field" type="url" name="address" placeholder="http://localhost:8888" required maxLength={2048} spellCheck={false} disabled={busy}/></label>
+    <label className="block">{t('Address of the server')}<input className="field" type="url" name="address" placeholder={mem0AddressExample} required maxLength={2048} spellCheck={false} disabled={busy}/></label>
     <div className="flex flex-wrap gap-2">
       <label className="flex-1">{t('Mem0 user ID')}<input className="field" name="user" required pattern="\S+" defaultValue="solum" maxLength={128} spellCheck={false} disabled={busy}/></label>
       <label className="flex-1">{t('Server API key (optional)')}<input className="field" type="password" name="key" autoComplete="new-password" maxLength={1024} disabled={busy}/></label>

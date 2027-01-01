@@ -833,7 +833,7 @@ describe('desktop workflow preservation', () => {
     openMemoryManagement()
     const wiki=screen.getByRole('heading',{name:'LLM Wiki'}).closest('article')!
     fireEvent.click(within(wiki).getByRole('button',{name:'Switch'}))
-    await waitFor(()=>expect(switchMemory).toHaveBeenCalledWith('llm-wiki'))
+    await waitFor(()=>expect(switchMemory).toHaveBeenCalledWith('llm-wiki', undefined))
     settings.unmount()
     render(h(MemoryView,{data:{...data,activeMemorySystem:'llm-wiki'},refresh}))
     expect(screen.queryByText('Memory Forest')).toBeNull();expect(screen.queryByText('/memory/wiki')).toBeNull();expect(screen.getByText('All caught up')).toBeTruthy()
@@ -853,7 +853,7 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    for (const name of ['Installed Models', 'Messaging Channels', 'Memory', 'External Agents']) expect(screen.getByRole('heading', { name })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Reprise Import' })).toBeNull()
     expect(screen.queryByText(/Reprise/)).toBeNull()
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
@@ -1116,7 +1116,7 @@ describe('desktop workflow preservation', () => {
     fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: ' /mcp-check ' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
     expect(check).toHaveBeenCalledWith('/mcp-check')
-    expect(screen.getByText('Connected')).toBeTruthy()
+    expect(within(screen.getByRole('heading', { name: 'Check an MCP server' }).closest('article')!).getByText('Connected')).toBeTruthy()
     expect(screen.getByText(/Server: Grok Bot VM 1\.2\.0/)).toBeTruthy()
     expect(screen.getByText(/Latency: 12 ms/)).toBeTruthy()
     const details = screen.getByText('Tools: 1').closest('details')!
