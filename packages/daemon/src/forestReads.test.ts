@@ -277,7 +277,9 @@ describe("MCP Memory Forest reads with a grant (#524)", () => {
 
   it("says that a connected forest cannot be searched with some folders only, and never gives an empty list", async () => {
     const asked: string[][] = [];
-    await connectTestForest(ctx, async (args) => {
+    const forestDir = await mkdtemp(path.join(workspaceDir, "agent-forest-"));
+    await writeFile(path.join(forestDir, "forest.toml"), "");
+    await connectTestForest(ctx, forestDir, async (args) => {
       if (args[0] === "agents") return { agents: [] };
       asked.push(args);
       return { results: [{ path: "02 ltm/HIDDEN.md", sections: [{ text: "heron" }] }] };
@@ -383,7 +385,9 @@ describe("what the user can choose from (#524)", () => {
   });
 
   it("offers only the layers of a connected forest, which gives out no list", async () => {
-    await connectTestForest(ctx, async () => ({ agents: [] }));
+    const forestDir = await mkdtemp(path.join(workspaceDir, "agent-forest-"));
+    await writeFile(path.join(forestDir, "forest.toml"), "");
+    await connectTestForest(ctx, forestDir, async () => ({ agents: [] }));
     expect(await ok("GET", "/api/forest-grants/choices")).toEqual({ folders: [], tags: [], layers: ["xltm", "ltm", "mtm", "stm", "daily"], unlisted: true });
     // The path of such a page tells its layer too.
     await grant("pickle", { kind: "layers", layers: ["daily"] });
