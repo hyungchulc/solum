@@ -167,8 +167,8 @@ describe('Search',()=>{
     const recordsOf=vi.spyOn(api,'recordsOf').mockResolvedValue({records:[old()]}),mark=vi.spyOn(api,'bookmark').mockResolvedValue({record:old()})
     const openCapture=vi.fn(),data=fixture(),view=await open({data,openCapture});type('page');fireEvent.click(button('Search'))
     await waitFor(()=>expect((button('A page') as HTMLButtonElement).disabled).toBe(false))
-    expect([recordsOf.mock.calls,(button('Deleted') as HTMLButtonElement).disabled]).toEqual([[[['old','gone']]],true])
     await waitFor(()=>expect(button('Bookmark A page')).toBeTruthy())
+    expect([recordsOf.mock.calls,(button('Deleted') as HTMLButtonElement).disabled]).toEqual([[[['old','gone']]],true])
     fireEvent.click(button('Bookmark A page'));await waitFor(()=>expect(refresh).toHaveBeenCalled());expect(mark).toHaveBeenCalledWith('old',true)
     // The moment is its own group, and opens in the timeline, not in a form of One DB (#957).
     expect(within(screen.getByRole('region',{name:'Moments'})).getByRole('button',{name:'A page'})).toBeTruthy()

@@ -166,6 +166,8 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             if !down && !action.held() {
                 break;
             }
+            #[cfg(target_os = "macos")]
+            let pressed = std::time::Instant::now();
             let opener = handle.clone();
             let _ = handle.run_on_main_thread(move || {
                 let state = opener.state::<NativeShortcuts>();
@@ -195,7 +197,7 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Action::QuickAsk => {
                         #[cfg(target_os = "macos")]
-                        if !tauri::is_dev() && crate::native_timeline::toggle_quick_ask(&opener).is_err() {
+                        if !tauri::is_dev() && crate::native_timeline::toggle_quick_ask(&opener, pressed).is_err() {
                             eprintln!("Quick Ask unavailable");
                         }
                     }
@@ -213,7 +215,7 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     Action::Timeline => {
                         #[cfg(target_os = "macos")]
                         if !tauri::is_dev() {
-                            if crate::native_timeline::toggle(&opener).is_err(){ eprintln!("Timeline overlay unavailable"); }
+                            if crate::native_timeline::toggle(&opener, pressed).is_err(){ eprintln!("Timeline overlay unavailable"); }
                             return;
                         }
                         // Use the existing main Timeline. No second window, capture, or history

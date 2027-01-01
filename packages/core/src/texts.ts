@@ -1,4 +1,4 @@
-import { GROK_COMPATIBILITY_NOTES } from "./models/grokCompatibilityText.js";
+import { GROK_COMPATIBILITY_NOTES, GROK_MISSING_TEXT } from "./models/grokCompatibilityText.js";
 export { GROK_COMPATIBILITY_NOTES };
 
 /**
@@ -281,8 +281,7 @@ const APPLE_TEXTS = [
 /** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
 export const NOTE_TEXTS = [
   ...Object.values(GROK_COMPATIBILITY_NOTES),
-  "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",
-  "Grok's account status could not be checked. Solum did not start sign-in.",
+  GROK_MISSING_TEXT,
 
   "Picks for each message and says why. It may ask {models}.",
   "None of the models Auto may ask is available.",
@@ -291,8 +290,6 @@ export const NOTE_TEXTS = [
   "Offline workspace tools; no language model.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
-  "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks.",
-  "Installed, but this is Grok Build and not Cursor. Solum does not ask it yet.",
   "Installed, but Solum does not ask it yet, and it does not say whose program it is.",
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.",
@@ -335,7 +332,6 @@ export const ERROR_TEXTS = [
   "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices.",
   "Solum cannot read its saved passwords, because Windows does not hand them over now. Press “Try again” in the notices.",
   "{name} was stopped, because you took back what it may do. What it had done until then stays.",
-  "Solum does not start this program yet, so there is nothing to choose.",
   "Solum starts this program with a setup that refuses it every tool, so it can only run in Manual.",
   "This program has no such way to run.",
   "The installed program could not be checked, so only Manual is possible.",
@@ -368,6 +364,7 @@ export const ERROR_TEXTS = [
   "The model executable changed after catalog verification. No request was sent.",
   "Fast requires an explicit supported named model. No request was sent.",
   ...Object.values(GROK_COMPATIBILITY_NOTES),
+  GROK_MISSING_TEXT,
 
   // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",

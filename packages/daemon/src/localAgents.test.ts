@@ -158,7 +158,7 @@ describe.runIf(elsewhere)("agents on this computer", () => {
     // Only the two installed in the first place are shown.
     expect((await state()).programs.map(({ cli, name }) => [cli, name])).toEqual([["claude", "Claude Code"], ["codex", "Codex"]]);
     sixPrograms();
-    const names = { claude: "Claude Code", codex: "Codex", grok: "Grok CLI", grokBuild: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode" } as const;
+    const names = { claude: "Claude Code", codex: "Codex", grok: "Grok CLI", grokBuild: "Grok Build", antigravity: "Antigravity CLI", opencode: "OpenCode" } as const;
     const all = await state();
     expect(all.programs.map(({ cli, name, here, entry }) => [cli, name, here, entry])).toEqual(ALL.map((cli) => [cli, names[cli], true, "none"]));
     const before = Object.fromEntries(ALL.map((cli) => [cli, read(cli)]));

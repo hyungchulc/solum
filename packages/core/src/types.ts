@@ -510,9 +510,11 @@ export interface ModelProviderInfo {
   name: string;
   kind: "cli" | "local" | "api" | "builtin";
   available: boolean;
-  /** Installed executable and separate runtime-safety compatibility evidence (currently Grok). */
+  /** Installed executable and separate runtime-safety compatibility evidence (Grok CLI and Grok Build). */
   installed?: boolean;
   compatibility?: GrokCompatibility;
+  /** What the installed Grok version cannot do, when a required property is missing (#941). */
+  compatibilityMissing?: string;
   command?: string;
   /** Explicit named CLI choice, not an additional provider. */
   provider?: string;

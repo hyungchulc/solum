@@ -468,13 +468,14 @@ describe("each program that can keep several logins", () => {
     expect((await removeAccount(work.id, signOutAccount)).signedOut).toBe(false);
     expect(starts("grok").map(({ args }) => args)).toEqual([["--help"], ["--help"]]);
   });
-  it("answers with none of its accounts while Solum sends no message to it, and is asked for nothing but the usage of each", async () => {
+  it("answers with its own account, and is asked for the usage of each", async () => {
     installPrograms(bin, { grok: true });
     const work = add("grok", "Work", { email: "work@example.com" });
-    expect(() => chooseAccount(work.id)).toThrow("Solum sends nothing to Grok CLI yet");
-    expect(() => chooseAccount("grok@login")).toThrow("Solum sends nothing to Grok CLI yet");
+    expect(() => chooseAccount(work.id)).not.toThrow();
+    expect(atAccount("grok")).toBe(work.id);
+    chooseAccount("grok@login");
     expect(atAccount("grok")).toBe("grok");
-    expect(withAccounts(await detectAvailableModels()).map(({ id }) => id)).not.toContain(work.id);
+    expect(withAccounts(await detectAvailableModels()).map(({ id }) => id)).toContain(work.id);
     await expect(askModel(work.id, { system: "s", prompt: "p" })).rejects.toMatchObject({ unsent: true });
     const theirs = () => starts("grok").filter(({ home }) => home === accountHome(work.id));
     expect(theirs()).toEqual([]);

@@ -75,3 +75,58 @@ it('asks by itself also where only Claude Code, Grok or Cursor is there, for whi
   await waitFor(()=>expect(result.current.results?.[0]?.readings[0]?.usedPct).toBe(33))
   expect(vi.mocked(api.subscriptionQuotas).mock.calls.map(([,automatic])=>automatic)).toEqual([true])
 })
+
+it('keeps a last reading throughout an automatic check and offline failure, with its original time',async()=>{
+  const saved=row('codex',31)
+  vi.mocked(api.subscriptionQuotas).mockResolvedValueOnce([saved])
+  const {result}=renderHook(()=>useSubscriptionQuotas('a',true,['codex']))
+  await waitFor(()=>expect(result.current.results).toEqual([saved]))
+  let reject!:(err:Error)=>void
+  vi.mocked(api.subscriptionQuotas).mockImplementationOnce(()=>new Promise((_,no)=>{reject=no}))
+  const clock=vi.spyOn(Date,'now').mockReturnValue(Date.now()+QUOTA_FOREGROUND_COOLDOWN_MS+1)
+  act(()=>window.dispatchEvent(new Event('focus')))
+  expect(result.current.results).toEqual([saved])
+  await act(async()=>reject(new Error('offline')))
+  expect(result.current.results).toEqual([{...saved,failed:true}])
+  expect(result.current.error).toBe('')
+  for(const status of [
+    {...saved,readings:[],failed:true},
+    {...saved,readings:[],signedIn:false},
+    {...saved,readings:[],failed:true},
+  ]){
+    vi.mocked(api.subscriptionQuotas).mockResolvedValueOnce([status])
+    clock.mockReturnValue(Date.now()+QUOTA_FOREGROUND_COOLDOWN_MS+1)
+    await act(async()=>{window.dispatchEvent(new Event('focus'))})
+    if(status.signedIn===false)expect(result.current.results?.[0]?.readings).toEqual([])
+  }
+  expect(result.current.results?.[0]?.readings).toEqual([])
+})
+
+it('drops the prior reading when the daemon observes an account change, even on a failed probe',async()=>{
+  const saved=row('codex',31)
+  vi.mocked(api.subscriptionQuotas).mockResolvedValueOnce([saved])
+  const {result}=renderHook(()=>useSubscriptionQuotas('a',true,['codex']))
+  await waitFor(()=>expect(result.current.results).toEqual([saved]))
+  const next={...saved,readings:[],failed:true,since:new Date(Date.now()+1).toISOString()}
+  vi.mocked(api.subscriptionQuotas).mockResolvedValueOnce([next])
+  vi.spyOn(Date,'now').mockReturnValue(Date.now()+QUOTA_FOREGROUND_COOLDOWN_MS+1)
+  await act(async()=>{window.dispatchEvent(new Event('focus'))})
+  expect(result.current.results).toEqual([next])
+})
+
+it('lets an explicit check supersede a passive read and ignores its late response',async()=>{
+  const saved=row('codex',40),fresh=row('codex',42)
+  vi.mocked(api.subscriptionQuotas).mockResolvedValueOnce([saved])
+  const {result}=renderHook(()=>useSubscriptionQuotas('a',true,['codex']))
+  await waitFor(()=>expect(result.current.results).toEqual([saved]))
+  let finish!:(rows:QuotaStatus[])=>void
+  vi.mocked(api.subscriptionQuotas).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce([fresh])
+  vi.spyOn(Date,'now').mockReturnValue(Date.now()+QUOTA_FOREGROUND_COOLDOWN_MS+1)
+  act(()=>window.dispatchEvent(new Event('focus')))
+  const signal=vi.mocked(api.subscriptionQuotas).mock.calls.at(-1)![0]!
+  await act(async()=>result.current.refresh())
+  expect(signal.aborted).toBe(true)
+  expect(result.current.results).toEqual([fresh])
+  await act(async()=>finish([row('codex',11)]))
+  expect(result.current.results).toEqual([fresh])
+})

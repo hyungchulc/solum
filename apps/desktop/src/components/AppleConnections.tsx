@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import {useEffect,useRef,useState} from 'react'
 import {useI18n,type MessageKey} from '../i18n'
 import {appleConnectionClient,type AppleConnectionClient,type ApplePermissionRow,type AppleService,type MailReadPreflight} from '../appleConnections'
@@ -22,6 +23,7 @@ export function AppleConnections({services,mail=false,client=appleConnectionClie
   const busyRef=useRef<AppleService|undefined>(undefined)
   const setOperation=(service?:AppleService)=>{busyRef.current=service;setBusy(service)}
   const [counts,setCounts]=useState<Partial<Record<AppleService,number>>>({})
+  const [stale,setStale]=useState(false)
   const [error,setError]=useState(false)
   const [available,setAvailable]=useState(client.here())
   const [mailStatus,setMailStatus]=useState<MailReadPreflight>()
@@ -30,31 +32,33 @@ export function AppleConnections({services,mail=false,client=appleConnectionClie
   const mailBusyRef=useRef(false)
   const generation=useRef(0)
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
-  const load=async(mine:number,initial=false)=>{
+  const load=async(mine:number,reason:'initial'|'focus'|'requested'='requested')=>{
     try {
       const next=await client.status()
       if(mine!==generation.current)return
-      setRows(next);setAvailable(true);setError(false)
+      setRows(next);setAvailable(true);setError(false);setStale(false)
       // Counts were observations at an earlier time, never enduring access.
       setCounts({})
       return next
     } catch {
       if(mine!==generation.current)return
-      if(initial)setAvailable(false)
-      else setError(true)
-      setRows([]);setCounts({})
+      if(reason==='initial')setAvailable(false)
+      else if(reason==='focus')setStale(true)
+      else {setRows([]);setError(true)}
+      setCounts({})
     }
   }
   useEffect(()=>{
     const mine=++generation.current
-    if(services.length && client.here())void load(mine,true)
+    setRows([]);setCounts({});setError(false);setStale(false);setAvailable(client.here())
+    if(services.length && client.here())void load(mine,'initial')
     // Returning from System Settings rechecks statuses only; no permission
     // request or container list access is made automatically.
     const clearMail=()=>{mailGeneration.current++;mailBusyRef.current=false;setMailBusy(false);setMailStatus(undefined)}
-    const focus=()=>{clearMail();if(services.length && client.here()&&!busyRef.current)void load(++generation.current)}
-    window.addEventListener('focus',focus)
+    const focus=()=>{clearMail();if(services.length && client.here()&&!busyRef.current)void load(++generation.current,'focus')}
+    const stopFocus = onWindowFocus(focus)
     window.addEventListener('blur',clearMail)
-    return()=>{generation.current++;mailGeneration.current++;mailBusyRef.current=false;clearTimeout(timer.current);window.removeEventListener('focus',focus);window.removeEventListener('blur',clearMail);busyRef.current=undefined}
+    return()=>{generation.current++;mailGeneration.current++;mailBusyRef.current=false;clearTimeout(timer.current);stopFocus();window.removeEventListener('blur',clearMail);busyRef.current=undefined}
   },[client,services])
 
   async function checkMail(){
@@ -108,15 +112,15 @@ export function AppleConnections({services,mail=false,client=appleConnectionClie
   }
   return <section className="space-y-3" aria-label={t('Permissions')}>
     {!available&&<p className="muted" role="status">{t('Apple permission controls require the packaged macOS app.')}</p>}
-    {error&&<p role="alert">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
+    {(error||stale)&&<p role={error?"alert":"status"}>{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
     {services.map(service=>{
       const row=rows.find(item=>item.service===service), count=counts[service]
       return <article key={service} className="space-y-2">
         <div className="flex flex-wrap items-center gap-2"><h4>{t(names[service])}</h4><StatusPill tone="neutral">{t(row?states[row.permission]:'Unknown')}</StatusPill></div>
         {row&&(row.permission==='denied'||row.permission==='restricted')&&<p className="muted">{t('Review this permission in System Settings under Privacy & Security.')}</p>}
         {available&&row&&<div className="actions">
-          {(row.permission==='not-asked'||row.permission==='write-only')&&<button type="button" className="btn" disabled={!!busy||row.pending} onClick={()=>void request(service)}>{t('Allow on Mac')}</button>}
-          {canVerify(row)&&<button type="button" className="btn" disabled={!!busy} onClick={()=>void verify(service)}>{t('Check available lists')}</button>}
+          {(row.permission==='not-asked'||row.permission==='write-only')&&<button type="button" className="btn" disabled={stale||!!busy||row.pending} onClick={()=>void request(service)}>{t('Allow on Mac')}</button>}
+          {canVerify(row)&&<button type="button" className="btn" disabled={stale||!!busy} onClick={()=>void verify(service)}>{t('Check available lists')}</button>}
           <button type="button" className="btn" disabled={!!busy} onClick={()=>void openSettings(service)}>{t('Open System Settings')}</button>
         </div>}
         {row?.pending&&<p role="status">{t('Waiting for the system permission choice.')}</p>}

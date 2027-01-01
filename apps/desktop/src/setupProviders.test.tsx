@@ -19,7 +19,7 @@ type State = 'ready' | 'signed-out' | 'installed'
 const PROGRAMS: readonly { key: ProgramKey; id: string; name: string; display: string }[] = [
   { key: 'claude', id: 'claude', name: 'Claude', display: 'Claude Code' },
   { key: 'codex', id: 'codex', name: 'Codex', display: 'Codex' },
-  { key: 'agy', id: 'agy', name: 'Gemini', display: 'Antigravity' },
+  { key: 'agy', id: 'agy', name: 'Gemini', display: 'Antigravity CLI' },
   { key: 'grok', id: 'grok', name: 'Grok', display: 'Grok CLI' },
   { key: 'cursor-agent', id: 'cursor-agent', name: 'Grok Build', display: 'Grok Build' },
   { key: 'opencode', id: 'opencode', name: 'OpenCode', display: 'OpenCode' },
@@ -171,7 +171,7 @@ describe('the first page of Setup in three groups', () => {
     expect(shownTiles(programs)).toEqual([])
     const tiles = moreTiles(programs)
     // The six programs of the issue in the catalogue's order, then Cursor CLI, which cursor-agent is when it says Cursor.
-    expect(tiles.map(labelText)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok CLI', 'Grok Build', 'Cursor CLI', 'OpenCode'])
+    expect(tiles.map(labelText)).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'Cursor CLI', 'OpenCode'])
     expect(tiles.every(tile => tile.disabled)).toBe(true)
     expect((within(region('On this computer')).getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
   })
@@ -192,7 +192,7 @@ describe('the first page of Setup in three groups', () => {
     await waitFor(() => expect(auto().checked).toBe(true))
     const programs = region('Your AI programs')
     const tiles = shownTiles(programs)
-    expect(tiles.map(labelText)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok Build', 'OpenCode'])
+    expect(tiles.map(labelText)).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok Build', 'OpenCode'])
     expect(tiles[0]!.checked).toBe(true)
     // Same logo or name alone everywhere: Claude Code has no logo (written reason), the others show the maker's file.
     const tile = (name: string) => tiles.find(tile => labelText(tile) === name)!.closest('label')!
@@ -200,7 +200,7 @@ describe('the first page of Setup in three groups', () => {
     expect(tile('Codex').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('codex')
     expect(tile('Codex').querySelector('img.for-light')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_Black.svg')
     expect(tile('Codex').querySelector('img.for-dark')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_White.svg')
-    expect(tile('Antigravity').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('antigravity')
+    expect(tile('Antigravity CLI').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('antigravity')
     expect(tile('Grok Build').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('grok-build')
     expect(tile('OpenCode').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('opencode')
     const quota = screen.getByRole('checkbox', { name: 'Quota' }) as HTMLInputElement
@@ -237,7 +237,7 @@ describe('same logo, name and order in Settings and the pickers', () => {
     const section = screen.getByRole('heading', { name: 'Detected CLI providers' }).closest('section')!
     const group = within(section)
     const names = [...section.querySelectorAll('.settings-row label .program-name')].map(node => node.textContent)
-    expect(names).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok CLI', 'Grok Build', 'OpenCode'])
+    expect(names).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'OpenCode'])
     const marks = section.querySelectorAll('.program-name .program-mark')
     expect([...marks].map(mark => mark.getAttribute('data-logo'))).toEqual(['codex', 'antigravity', 'grok-cli', 'grok-build', 'opencode'])
     expect(group.getByText('Codex')).toBeTruthy()
@@ -250,7 +250,7 @@ describe('same logo, name and order in Settings and the pickers', () => {
     const provider = screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement
     const picker = [...provider.options].filter(option => option.value && option.value !== '__no_ai__')
     expect(picker.map(option => option.value)).toEqual(['claude', 'codex', 'agy', 'grok', 'cursor-agent', 'auto', 'quota', 'auto_quota'])
-    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Claude Code', 'Codex', 'Antigravity', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
+    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
     expect(view.container.querySelector('.home-model-controls .program-mark')?.getAttribute('data-logo')).toBe('codex')
   })
 })

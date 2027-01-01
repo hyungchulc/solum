@@ -1,3 +1,4 @@
+import { onWindowFocus } from './windowFocus'
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
 import type { AnswerPlace } from './answerSources'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -16,6 +17,7 @@ import { OpenReport, Part } from './components/Part'
 import { Dialogs, Pages } from './components/Parts'
 import { KeptWords } from './components/KeptWords'
 import { ExampleNotice } from './components/Examples'
+import { DefaultsNotice } from './components/DefaultsNotice'
 import { diskText, WorkspaceFacts } from './components/WorkspaceFacts'
 import { LayoutDashboard, Maximize2, X } from 'lucide-react'
 import { FirstScreen } from './components/FirstScreen'
@@ -103,7 +105,9 @@ export default function App() {
   const [settingsPlace,setSettingsPlace] = useState<string>()
   useEffect(()=>{if(!settingsTab)setSettingsPlace(undefined)},[settingsTab])
   const loaded = useRef(false)
-  const [page,setPage] = useState<Page>('Dashboard')
+  // Undefined until the settings are read: neither Home nor the Dashboard is drawn before the workspace says which one is first (#939).
+  const [page,setPage] = useState<Page | undefined>(undefined)
+  /** The chat of Home beside the first screen. It is the same one, only in another place. */
   const [chatBeside,setChatBeside] = useState(false)
   const chatButton = useRef<HTMLButtonElement>(null)
   const [timelineDraftNotice,setTimelineDraftNotice] = useState<'unsynced'|'expired'>()
@@ -121,7 +125,10 @@ export default function App() {
   const sidebarPresets = useSidebarPresets(data?.settings.general.onboardingCompleted&&!firstRun?data.workspaceKey:undefined)
   const [waiting,setWaiting] = useState<WaitingRecovery>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
-  const quotaStatus=useSubscriptionQuotas(data?.workspaceKey,!!data?.settings.general.onboardingCompleted,(data?.models??[]).filter(model=>model.available&&['codex','agy'].includes(model.id)).map(model=>model.id))
+  const programs=(data?.models??[]).filter(model=>model.kind==='cli'&&model.available)
+  const quotaStatus=useSubscriptionQuotas(data?.workspaceKey,!!data?.settings.general.onboardingCompleted,
+    programs.filter(model=>['codex','agy'].includes(model.id)).map(model=>model.id),
+    JSON.stringify(programs.map(({id,account})=>[id,account])))
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
   const [commandError,setCommandError] = useState('')
@@ -228,12 +235,15 @@ export default function App() {
   const incognitoFromTray = useRef<(on:boolean)=>Promise<void>>(async()=>{})
   const incognitoTurn = useRef<Promise<unknown>>(Promise.resolve())
   const timelineNow = useRef(false)
+  const timelineOverDialog = useRef(false)
   const [leaving,setLeaving] = useState(false)
   const [incognitoNote,setIncognitoNote] = useState('')
   const heldWords = useHeldWords()
   const theme = useTheme()
   const latest = useRef(0)
-  const recordsSnapshot = useRef<Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>|undefined>(undefined)
+  const recordsSnapshot = useRef<Bootstrap|undefined>(undefined)
+  const checking = useRef<number|undefined>(undefined)
+  const checkedAt = useRef(0)
   const appearanceSave = useRef(Promise.resolve())
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
@@ -242,23 +252,27 @@ export default function App() {
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
-  const refresh = useCallback(async () => {
+  const loadWorkspace = useCallback(async (quiet:boolean) => {
+    if(quiet&&checking.current!==undefined)return
     const request = ++latest.current
-    setError('')
-    setRefreshing(true)
+    const previous = recordsSnapshot.current
+    checking.current=request
+    if(!quiet){setError('');setRefreshing(true)}
     try {
-      const state = await api.bootstrap(recordsSnapshot.current)
+      const state = await api.bootstrap(previous,quiet)
       if (request === latest.current) {
-        recordsSnapshot.current=state.recordsRevision?{workspaceKey:state.workspaceKey,records:state.records,captures:state.captures,recordsRevision:state.recordsRevision}:undefined
+        checkedAt.current=Date.now()
+        if(quiet&&state===previous)return
+        recordsSnapshot.current=state.recordsRevision?state:undefined
         showWorkspace(state.workspaceKey)
         setData(state)
         setWaiting(undefined)
-        setActivity(state.activity ?? emptyLiveActivity())
+        if(!quiet||state.activity!==previous?.activity)setActivity(state.activity ?? emptyLiveActivity())
         if (workspace.current !== state.workspaceKey) { setChatBeside(false); setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setSearchWords(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
-        syncSettingsPresentation(state.settings)
+        if(!quiet||state.settings!==previous?.settings)syncSettingsPresentation(state.settings)
         if (!loaded.current) {
           loaded.current = true
           setPage(state.settings.general.defaultLandingView)
@@ -294,18 +308,29 @@ export default function App() {
         setTimeline(false);setCapture(0);setCaptions(false);setMeeting(undefined);setMemoryPage(undefined);setSearchWords(undefined)
         setPicked('');setKept('');setTimelineDraftNotice(undefined);setOneDbIntent(undefined)
         setCommandError('')
-      }else setError(errorMessage(e))
+      }else if(!quiet||!previous)setError(errorMessage(e))
+      else checkedAt.current=Date.now()
     } finally {
-      if (request === latest.current) setRefreshing(false)
+      if(checking.current===request)checking.current=undefined
+      if (!quiet&&request===latest.current)setRefreshing(false)
     }
   },[])
+  const refresh = useCallback(()=>loadWorkspace(false),[loadWorkspace])
   useEffect(()=>{
     void refresh()
-    // The settings may have changed in another window or through an agent.
-    const onFocus = () => { void refresh() }
-    window.addEventListener('focus',onFocus)
-    return ()=>window.removeEventListener('focus',onFocus)
-  },[refresh])
+    const resume=()=>{
+      const age=Date.now()-checkedAt.current
+      if(recordsSnapshot.current?.resumeRevision&&age>=0&&age<60_000)return
+      void loadWorkspace(true)
+    }
+    const stopFocus=onWindowFocus(resume)
+    // Detect an uninstalled program even if the user stays in this window.
+    const timer=setInterval(()=>{
+      if(document.visibilityState!=='hidden'&&recordsSnapshot.current?.resumeRevision&&Date.now()-checkedAt.current>=50_000)
+        void loadWorkspace(true)
+    },5_000)
+    return ()=>{stopFocus();clearInterval(timer)}
+  },[loadWorkspace,refresh])
   useEffect(()=>{
     if (!data?.workspaceKey) return
     const here = apiOf(data.workspaceKey)
@@ -328,7 +353,6 @@ export default function App() {
       }
     }
     void look()
-    // Nobody sees it while the window is hidden. It is looked up again at once when the window is back.
     const again = () => { if (document.visibilityState !== 'hidden') void look() }
     const timer = setInterval(again, 1500)
     document.addEventListener('visibilitychange', again)
@@ -356,7 +380,6 @@ export default function App() {
       }
       if (hit('timeline')) {
         event.preventDefault()
-        // Not over another dialog, because a record can be opened from here and would close what is being written there.
         if (!nativeTimelineActive.current && !event.repeat) toggleTimelineFromShortcut()
         return
       }
@@ -403,7 +426,7 @@ export default function App() {
       if(hit('inspector') && inspectorToggle.current) {event.preventDefault();inspectorToggle.current.click()}
     }
     const toggleTimelineFromShortcut=()=>{
-      if (timelineNow.current || !document.querySelector('dialog[open]')) showTimeline(!timelineNow.current)
+      showTimeline(!timelineNow.current)
     }
     const nativeTimelineToggle=()=>{
       if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
@@ -467,6 +490,9 @@ export default function App() {
     if(!isNativeQuickCapture()||!quickCaptureShortcut&&!waiting)return
     void nativeQuickCapture.register(can.globalKeys&&!waiting&&!firstRun&&nativeCaptureEnabled?quickCaptureShortcut??null:null,setNativeCaptureStatus)
   },[quickCaptureShortcut,nativeCaptureEnabled,firstRun,waiting?.workspaceKey,can.globalKeys])
+  const [timelineAttempt, retryTimeline] = useState(0)
+  const [askAttempt, retryAsk] = useState(0)
+  const [dismissedShortcut, dismissShortcut] = useState<string>()
   const timelineShortcut=data?.settings.general.globalShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!timelineShortcut&&!waiting)return
@@ -474,12 +500,18 @@ export default function App() {
       nativeTimelineActive.current=!firstRunNow.current&&status==='active'
       setNativeTimelineStatus(status)
     })
-  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey,can.globalKeys])
+  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey,can.globalKeys,timelineAttempt])
   const quickAskReady=!!data?.settings.general.onboardingCompleted&&!firstRun
   useEffect(()=>{
     if(!isNativeQuickAsk())return
     void nativeQuickAsk.register(quickAskReady&&quickAskEnabled&&quickAskValid?quickAskShortcut:null,setQuickAskStatus)
-  },[quickAskReady,quickAskEnabled,quickAskShortcut,quickAskValid])
+  },[quickAskReady,quickAskEnabled,quickAskShortcut,quickAskValid,askAttempt])
+  const failedShortcut = nativeTimelineStatus === 'fallback' && nativeTimelineEnabled && timelineShortcut
+    ? {key: 'timeline-' + timelineShortcut, name: t('Timeline'), retry: () => retryTimeline(n => n + 1)}
+    : quickAskStatus === 'fallback' && quickAskEnabled && quickAskValid
+      ? {key: 'ask-' + quickAskShortcut, name: t('Quick Ask'), retry: () => retryAsk(n => n + 1)}
+      : undefined
+  useEffect(() => { if (!failedShortcut) dismissShortcut(undefined) }, [failedShortcut?.key])
   const quickWriteStatus=useQuickWriteShortcuts(data?.settings.general,quickAskReady&&!waiting)
   useEffect(()=>{
     if(!isNativeQuickCapture())return
@@ -497,6 +529,8 @@ export default function App() {
     if(open && usesManagedDaemon() && isApplePlatform()){
       void nativeTimelineWindow.open().catch(failure=>setCommandError(errorMessage(failure)));return
     }
+    // A record would replace the editor underneath and discard its unfinished work.
+    timelineOverDialog.current = open && !!document.querySelector('dialog[open]')
     timelineNow.current = open;setTimeline(open);setTimelineStart(undefined)
   }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
@@ -674,6 +708,11 @@ export default function App() {
     setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
     setSettingsTab(histories?'memory':undefined)
   }}/></WorkspaceApi>
+  // The settings are here, and the first page is still being set: the window keeps its empty frame, not Home (#939).
+  if (page === undefined) return <main className="loading-screen" data-tauri-drag-region>
+    <Mark width={40}/>
+    <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>
+  </main>
   const modelId = picked || defaultModel
   const View = page==='Dashboard' || page==='Search' || page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
@@ -704,7 +743,7 @@ export default function App() {
       } else await paletteActions.openRecord(place.id)
     } catch (failure) { setCommandError(errorMessage(failure)) }
   }
-  const searchAll = (query = '') => { if (page!=='Search') setBeforeSearch(page); setSearchWords({query}); showView('Search',!!query) }
+  const searchAll = (query = '') => { if (page && page!=='Search') setBeforeSearch(page); setSearchWords({query}); showView('Search',!!query) }
   /** In this window, as for a source of an answer. */
   const showMoment = (moment: Moment) => { setCommandError('');timelineNow.current = true;setTimeline(true);setTimelineStart(moment) }
   toggleMeeting.current = () => {
@@ -872,10 +911,16 @@ export default function App() {
           {data.capture?.supported && data.capture.state !== 'off' && <CaptureNotice key={data.workspaceKey} first={data.capture} openSettings={openCaptureSettings}/>}
           <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('general')}}/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
+          <DefaultsNotice data={data} refresh={refresh} openSettings={(tab, place)=>{ setSettingsPlace(place); setSettingsTab(tab) }}/>
           <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
             if(to==='Import'){setSettingsTab('advanced');return}
             if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>
+          {!firstRun && !settingsTab && failedShortcut && dismissedShortcut !== failedShortcut.key && <div className="refresh-notice" role="alert">
+            <span>{t('Solum couldn’t register the {name} shortcut. Another app may already use it.', {name: failedShortcut.name})}</span>
+            <button className="btn" onClick={failedShortcut.retry}>{t('Retry')}</button>
+            <button className="btn" onClick={() => dismissShortcut(failedShortcut.key)}>{t('Close')}</button>
+          </div>}
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{diskText(data.workspaceFilesystem,t)}</span></div>}
           <RecordingProblem/>
@@ -952,7 +997,7 @@ export default function App() {
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={can.smallWindows&&can.globalKeys&&nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} pictureChoice={data.settings.privacy.pictureOutside} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={openSource} openRecord={id=>{
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} pictureChoice={data.settings.privacy.pictureOutside} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={timelineOverDialog.current ? undefined : openSource} openRecord={timelineOverDialog.current ? undefined : id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}

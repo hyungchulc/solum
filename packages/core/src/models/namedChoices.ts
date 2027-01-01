@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Effort, ModelProviderInfo } from "../types.js";
 import { openPlain, READ_NOW } from "../openPlain.js";
-import {accountIn,withoutAccount} from "./accountIds.js";
+import {accountChangedAt,accountIn,withoutAccount} from "./accountIds.js";
 import {accountHome,atAccount} from "./aiAccounts.js";
 import {catalogIdentity,findExecutable,metadataCommand,type CatalogIdentity} from "./catalogProcess.js";
 
@@ -125,7 +125,8 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
     if(provider==="claude")rows=parseClaudeHelp(text);
     else if(agyCatalogSupported(text)){
       const listing=await metadataCommand(path,"agy-models");
-      rows=listing?parseAgyModels(listing.stdout):[];
+      if (!listing) return;
+      rows=parseAgyModels(listing.stdout);
     }else rows=[];
     if((await catalogIdentity(path))?.key!==identity.key)return;
     const observed={identity,rows,at:performance.now()};
@@ -134,7 +135,38 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
   inFlight.set(key,promise);
   try{return await promise;}finally{if(inFlight.get(key)===promise)inFlight.delete(key);}
 }
-export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false,at=atAccount(provider)):Promise<NamedChoice[]>{
+// Display history belongs to one open workspace. Sending and explicit
+// verification never consult it, even when sharing an in-flight probe.
+type DisplayCatalog = { observed: CatalogObservation; account: string; failures: number; retryAt: number };
+const displayed = new WeakMap<object, Map<MetadataProvider, DisplayCatalog>>();
+
+async function catalogForDisplay(scope: object, provider: MetadataProvider, path: string | undefined, at: string) {
+  let history = displayed.get(scope);
+  if (!history) displayed.set(scope, history = new Map());
+  const account = JSON.stringify([at, accountChangedAt(at)]);
+  const previous = history.get(provider);
+  if (!path) {
+    history.delete(provider);
+    return [];
+  }
+  const sameProgram = async () => previous && previous.account === account
+    && (await catalogIdentity(path))?.key === previous.observed.identity.key;
+  if (previous && performance.now() < previous.retryAt && await sameProgram()) return previous.observed.rows;
+  const observed = await observedCatalog(provider, path);
+  if (observed) {
+    history.set(provider, { observed, account, failures: 0, retryAt: 0 });
+    return observed.rows;
+  }
+  if (previous && previous.failures < 2 && await sameProgram()) {
+    previous.failures++;
+    previous.retryAt = performance.now() + CATALOG_TTL;
+    return previous.observed.rows;
+  }
+  history.delete(provider);
+  return [];
+}
+
+export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false,at=atAccount(provider),displayScope?:object):Promise<NamedChoice[]>{
   // Each account has a list of its own.
   if(provider==="codex")return codexCatalog(accountHome(at));
   if((provider==="agy"||provider==="grok")&&!includeAccountCatalogs)return [];
@@ -142,6 +174,7 @@ export async function providerCatalog(provider:NamedChoice["provider"],includeAc
   // Grok runtime can be launched from a verified isolated account profile.
   if(provider==="grok")return [];
   const path=await findExecutable(provider);
+  if (displayScope) return catalogForDisplay(displayScope, provider, path, at);
   return path?(await observedCatalog(provider,path))?.rows??[]:[];
 }
 /** Reconfirm the metadata identity/row before starting an explicit named CLI
@@ -150,10 +183,16 @@ export async function verifyMetadataChoice(provider:MetadataProvider,path:string
   const observed=await observedCatalog(provider,path);
   return observed?.rows.some(row=>row.model===model)?observed.identity:undefined;
 }
-export async function namedModelRows(models:ModelProviderInfo[],{includeAccountCatalogs=false,includeCliCatalogs=true,at}:{includeAccountCatalogs?:boolean;includeCliCatalogs?:boolean;/** Whose list, where that is another account than the one that is chosen. */at?:string}={}):Promise<ModelProviderInfo[]>{
+export async function namedModelRows(models:ModelProviderInfo[],{includeAccountCatalogs=false,includeCliCatalogs=true,at,displayScope}:{displayScope?:object;includeAccountCatalogs?:boolean;includeCliCatalogs?:boolean;/** Whose list, where that is another account than the one that is chosen. */at?:string}={}):Promise<ModelProviderInfo[]>{
+  if (displayScope) {
+    const history = displayed.get(displayScope);
+    for (const provider of history?.keys() ?? []) {
+      if (!includeCliCatalogs || !models.some(model => model.id === provider && model.available)) history?.delete(provider);
+    }
+  }
   const groups=await Promise.all(models.filter(model=>model.available&&(model.takesModel||model.id==="agy"||model.id==="grok")).map(async provider=>{
     if(!["claude","codex","agy","grok"].includes(provider.id)||!includeCliCatalogs&&provider.id!=="codex")return [];
-    const choices=await providerCatalog(provider.id as NamedChoice["provider"],includeAccountCatalogs,at&&withoutAccount(at).startsWith(provider.id)?at:undefined);
+    const choices=await providerCatalog(provider.id as NamedChoice["provider"],includeAccountCatalogs,at&&withoutAccount(at).startsWith(provider.id)?at:undefined,displayScope);
     return choices.map(({label,...choice}):ModelProviderInfo=>({...provider,...choice,id:[choice.provider,choice.model,choice.serviceTier].filter(Boolean).join("/"),
       name:choice.provider==="claude"?label??choice.model:choice.provider==="agy"||choice.provider==="grok"?label??choice.model:`${label??choice.model} (Codex)${choice.serviceTier?" · Fast":""}`,
       note:choice.serviceTier?"Fast may consume more subscription usage or billed credits.":"Explicit model selection; account access is verified by the CLI on send."}));

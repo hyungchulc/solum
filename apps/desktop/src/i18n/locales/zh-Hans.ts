@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum 无法注册{name}快捷键。其他应用可能已在使用此快捷键。",
   "System & App Protection Override": "系统与App保护覆盖",
   "Device Control and Data Access": "设备控制与数据访问",
   "All apps": "所有App",
