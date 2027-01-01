@@ -3,6 +3,16 @@ import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum kunde inte registrera kortkommandot för {name}. Det kan redan användas av en annan app.",
+  "System & App Protection Override": "Förbigå skydd för system och appar",
+  "Device Control and Data Access": "Enhetsstyrning och dataåtkomst",
+  "All apps": "Alla appar",
+  "Only some apps": "Bara vissa appar",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Markera Solum eller lägg till det med ”+”. Använd ”Välj appar” för vissa appar eller ”Förbigå systemskydd” för alla appar.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Slå på Solum. Om det saknas klickar du på ”+” och väljer Solum.",
+  "macOS does not let Solum read text in this app.": "macOS låter inte Solum läsa text i den här appen.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Texten har kopierats. macOS låter inte Solum infoga den i den här appen.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum kunde inte kontrollera det aktiva fältet. Klicka i ett textfält och försök igen.",
+  "The text was copied because Solum could not check the active field.": "Texten har kopierats eftersom Solum inte kunde kontrollera det aktiva fältet.",
   "Workspace summary": "Översikt över arbetsytan",
   "Dashboard summary": "Sammanfattning på instrumentpanelen",
   "Memory Forest proposals": "Förslag för Memory Forest",

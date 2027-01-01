@@ -3,6 +3,16 @@ import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
   "Solum couldn’t register the {name} shortcut. Another app may already use it.": "O Solum não conseguiu registrar o atalho de {name}. Outro aplicativo pode já estar usando esse atalho.",
+  "System & App Protection Override": "Ignorar Proteção do Sistema e dos Apps",
+  "Device Control and Data Access": "Controle do Dispositivo e Acesso a Dados",
+  "All apps": "Todos os apps",
+  "Only some apps": "Apenas alguns apps",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Selecione o Solum ou adicione-o com “+”. Use “Escolher Apps” para apps específicos ou “Ignorar Proteções do Sistema” para todos os apps.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Ative o Solum. Se não estiver na lista, clique em “+” e escolha Solum.",
+  "macOS does not let Solum read text in this app.": "O macOS não permite que o Solum leia texto neste app.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "O texto foi copiado. O macOS não permite que o Solum o insira neste app.",
+  "Solum could not check the active field. Click a text field and try again.": "O Solum não conseguiu verificar o campo ativo. Clique em um campo de texto e tente novamente.",
+  "The text was copied because Solum could not check the active field.": "O texto foi copiado porque o Solum não conseguiu verificar o campo ativo.",
   "Workspace summary": "Resumo do espaço de trabalho",
   "Dashboard summary": "Resumo do painel",
   "Memory Forest proposals": "Propostas da Memory Forest",
