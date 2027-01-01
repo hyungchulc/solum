@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const fr: LoadedTexts = {
+  "System & App Protection Override": "Ignorer les protections du système et des apps",
+  "Device Control and Data Access": "Contrôle de l’appareil et accès aux données",
+  "All apps": "Toutes les apps",
+  "Only some apps": "Certaines apps uniquement",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Sélectionnez Solum ou ajoutez-le avec « + ». Utilisez « Choisir des apps » pour certaines apps ou « Ignorer les protections système » pour toutes les apps.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Activez Solum. Si vous ne le voyez pas, cliquez sur « + » et sélectionnez Solum.",
+  "macOS does not let Solum read text in this app.": "macOS n’autorise pas Solum à lire le texte de cette app.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Le texte a été copié. macOS n’autorise pas Solum à l’insérer dans cette app.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum n’a pas pu vérifier le champ actif. Cliquez dans un champ de texte et réessayez.",
+  "The text was copied because Solum could not check the active field.": "Le texte a été copié, car Solum n’a pas pu vérifier le champ actif.",
   "Workspace summary": "Résumé de l’espace de travail",
   "Dashboard summary": "Résumé du tableau de bord",
   "Memory Forest proposals": "Propositions Memory Forest",
@@ -274,7 +284,7 @@ export const fr: LoadedTexts = {
   "Ask Solum": "Demander à Solum",
   "Open the whole chat": "Ouvrir toute la conversation",
   "Close the chat": "Fermer la conversation",
-  "The first screen shows what Solum is doing, what today has, and what waits, and goes on by itself. The button at the bottom right opens the chat of Home beside it: the same conversation and the same draft. Enter sends and goes on in the whole chat. Move a card by its heading or its menu, make it wider or smaller at its corner, hide it or bring it back from \u201cAdd a card\u201d, and reset the screen to how it came. Or ask for a widget in the chat, such as a widget with the bills of this month: it is shown first, and saved only with your yes. In Settings, General, you can choose another view to open first.": "Le premier écran montre ce que fait Solum, ce que la journée contient et ce qui attend, et vit tout seul. Le bouton en bas à droite ouvre le chat de Home à côté : la même conversation et le même brouillon. Entrée envoie et continue dans le chat complet. Déplacez une carte par son titre ou son menu, changez sa largeur à son coin, masquez-la et retrouvez-la depuis « Ajouter une carte », et remettez l’écran comme au départ. Ou demandez un widget dans le chat, comme un widget avec les factures de ce mois : il est d’abord montré, et enregistré seulement avec votre oui. Dans Réglages, Général, vous pouvez choisir une autre vue à ouvrir d’abord.",
+  "The dashboard shows running work, today’s events and tasks, and what is waiting. The bottom-right button opens Home chat over the cards. Your conversation, draft and selected model stay with you when you expand the chat or send with Enter. Drag a card by its heading or body, or move it with the card menu. Hold Shift or Alt/Option while dragging to select text. Escape cancels a move. Resize at a corner, restore hidden cards with “Add a card”, or use Reset for the original layout. Ask for a widget in chat to preview it before adding it. In Settings, General, you can choose which page opens first.": "Le tableau de bord affiche les travaux en cours, les événements et tâches du jour et les travaux en attente. Le bouton en bas à droite ouvre le chat de Home par-dessus les cartes. La conversation, le brouillon et le modèle choisi sont conservés lorsque vous agrandissez le chat ou envoyez un message avec Entrée. Faites glisser une carte par son titre ou son contenu, ou déplacez-la depuis son menu. Maintenez Maj ou Alt/Option pendant le glissement pour sélectionner du texte. Échap annule le déplacement. Faites glisser un coin pour modifier la largeur, restaurez les cartes masquées avec « Ajouter une carte » ou rétablissez la disposition initiale. Demandez un widget dans le chat pour voir son aperçu avant de l’ajouter. Dans Réglages, Général, vous pouvez choisir la page à ouvrir au démarrage.",
   "Your local workspace": "Votre espace de travail local",
   "Your ideas, knowledge, and routines in one place.": "Vos idées, vos connaissances et vos routines au même endroit.",
   "Records": "Fiches",
@@ -2496,7 +2506,6 @@ export const fr: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "C’est le raccourci des sous-titres. Choisissez-en un autre.",
   "Solum Local cannot translate. Choose another model.": "Solum Local ne peut pas traduire. Choisissez un autre modèle.",
   "This app cannot recognize speech here.": "Cette app ne peut pas reconnaître la parole ici.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum n’a pas le droit d’utiliser le microphone ou la reconnaissance vocale. Autorisez-le dans les réglages de votre ordinateur, puis réessayez.",
   "This language cannot be recognized here.": "Cette langue ne peut pas être reconnue ici.",
   "The speech recognition stopped working. Try again later.": "La reconnaissance vocale s’est arrêtée. Réessayez plus tard.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum n’a plus le droit d’utiliser le microphone. Ce qui a été enregistré jusque-là est conservé.",
@@ -7022,4 +7031,7 @@ export const fr: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} fait maintenant {columns} colonnes de large.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Toutes les parties sont masquées. Choisissez « Ajouter une carte » pour en afficher une de nouveau.",
   "Every card is on the screen.": "Toutes les cartes sont à l’écran.",
+  "You have not chosen a memory yet.": "Vous n\u2019avez pas encore choisi de m\u00e9moire.",
+  "{name} is in use now.": "{name} est utilis\u00e9 maintenant.",
+  "Do not show this again": "Ne plus afficher",
 }

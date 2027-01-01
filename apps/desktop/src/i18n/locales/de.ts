@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const de: LoadedTexts = {
+  "System & App Protection Override": "Umgehen von Schutzfunktionen für System und Apps",
+  "Device Control and Data Access": "Gerätesteuerung und Datenzugriff",
+  "All apps": "Alle Apps",
+  "Only some apps": "Nur einige Apps",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Wähle Solum aus oder füge es mit „+“ hinzu. Wähle „Apps“ für einzelne Apps oder „Schutzfunktionen des Systems umgehen“ für alle Apps.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Aktiviere Solum. Wenn es fehlt, klicke auf „+“ und wähle Solum aus.",
+  "macOS does not let Solum read text in this app.": "macOS erlaubt Solum nicht, Text in dieser App zu lesen.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Der Text wurde kopiert. macOS erlaubt Solum nicht, ihn in dieser App einzufügen.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum konnte das aktive Feld nicht prüfen. Klicke in ein Textfeld und versuche es erneut.",
+  "The text was copied because Solum could not check the active field.": "Der Text wurde kopiert, weil Solum das aktive Feld nicht prüfen konnte.",
   "Workspace summary": "Arbeitsbereich im Überblick",
   "Dashboard summary": "Dashboard im Überblick",
   "Memory Forest proposals": "Vorschläge aus Memory Forest",
@@ -274,7 +284,7 @@ export const de: LoadedTexts = {
   "Ask Solum": "Solum fragen",
   "Open the whole chat": "Ganzen Chat öffnen",
   "Close the chat": "Chat schließen",
-  "The first screen shows what Solum is doing, what today has, and what waits, and goes on by itself. The button at the bottom right opens the chat of Home beside it: the same conversation and the same draft. Enter sends and goes on in the whole chat. Move a card by its heading or its menu, make it wider or smaller at its corner, hide it or bring it back from \u201cAdd a card\u201d, and reset the screen to how it came. Or ask for a widget in the chat, such as a widget with the bills of this month: it is shown first, and saved only with your yes. In Settings, General, you can choose another view to open first.": "Der erste Bildschirm zeigt, was Solum gerade tut, was heute ansteht und worauf etwas wartet, und läuft von selbst weiter. Die Schaltfläche unten rechts öffnet den Chat von Home daneben: dieselbe Unterhaltung und derselbe Entwurf. Enter sendet und führt in den ganzen Chat. Eine Karte verschiebst du an ihrer Überschrift oder über ihr Menü, änderst ihre Breite an ihrer Ecke, blendest sie aus und holst sie über „Karte hinzufügen“ zurück; der Bildschirm lässt sich auf den Anfang zurücksetzen. Oder bitte im Chat um ein Widget, etwa mit den Rechnungen dieses Monats: Es wird zuerst gezeigt und nur mit deinem Ja gespeichert. In Einstellungen, Allgemein wählst du eine andere Ansicht zum Öffnen.",
+  "The dashboard shows running work, today’s events and tasks, and what is waiting. The bottom-right button opens Home chat over the cards. Your conversation, draft and selected model stay with you when you expand the chat or send with Enter. Drag a card by its heading or body, or move it with the card menu. Hold Shift or Alt/Option while dragging to select text. Escape cancels a move. Resize at a corner, restore hidden cards with “Add a card”, or use Reset for the original layout. Ask for a widget in chat to preview it before adding it. In Settings, General, you can choose which page opens first.": "Das Dashboard zeigt laufende Arbeiten, heutige Termine und Aufgaben sowie ausstehende Arbeiten. Die Schaltfläche unten rechts öffnet den Home-Chat über den Karten. Beim Vergrößern oder Senden mit Enter bleiben Unterhaltung, Entwurf und Modell erhalten. Ziehe eine Karte an der Überschrift oder am Inhalt oder verschiebe sie über das Kartenmenü. Halte beim Ziehen Umschalt oder Alt/Option gedrückt, um Text auszuwählen. Esc bricht das Verschieben ab. Ziehe an einer Ecke, um die Breite zu ändern. Unter „Karte hinzufügen“ kannst du ausgeblendete Karten wiederherstellen, und mit „Zurücksetzen“ erhältst du das ursprüngliche Layout. Bitte im Chat um ein Widget, um es vor dem Hinzufügen anzusehen. Die Startseite wählst du in Einstellungen unter Allgemein.",
   "Your local workspace": "Dein lokaler Arbeitsbereich",
   "Your ideas, knowledge, and routines in one place.": "Deine Ideen, dein Wissen und deine Routinen an einem Ort.",
   "Records": "Einträge",
@@ -2496,7 +2506,6 @@ export const de: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Das ist das Tastenkürzel der Untertitel. Wähle ein anderes.",
   "Solum Local cannot translate. Choose another model.": "Solum Local kann nicht übersetzen. Wähle ein anderes Modell.",
   "This app cannot recognize speech here.": "Diese App kann hier keine Sprache erkennen.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum darf das Mikrofon oder die Spracherkennung nicht benutzen. Erlaube es in den Einstellungen deines Computers und versuche es erneut.",
   "This language cannot be recognized here.": "Diese Sprache kann hier nicht erkannt werden.",
   "The speech recognition stopped working. Try again later.": "Die Spracherkennung funktioniert nicht mehr. Versuche es später erneut.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum darf das Mikrofon nicht mehr nutzen. Was bis dahin aufgezeichnet wurde, bleibt erhalten.",
@@ -7022,4 +7031,7 @@ export const de: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} ist jetzt {columns} Spalten breit.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Alle Teile sind ausgeblendet. Wähle „Karte hinzufügen“, um eines wieder anzuzeigen.",
   "Every card is on the screen.": "Jede Karte ist auf dem Bildschirm.",
+  "You have not chosen a memory yet.": "Du hast noch keinen Speicher gew\u00e4hlt.",
+  "{name} is in use now.": "{name} wird jetzt verwendet.",
+  "Do not show this again": "Nicht mehr anzeigen",
 }

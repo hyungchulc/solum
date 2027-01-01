@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const es: LoadedTexts = {
+  "System & App Protection Override": "Anulación de las protecciones del sistema y las apps",
+  "Device Control and Data Access": "Control del dispositivo y acceso a datos",
+  "All apps": "Todas las apps",
+  "Only some apps": "Solo algunas apps",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "Selecciona Solum o añádelo con “+”. Elige “Seleccionar apps” para permitir solo algunas apps o “Anular protecciones del sistema” para permitirlas todas.",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "Activa Solum. Si no aparece, haz clic en “+” y elige Solum.",
+  "macOS does not let Solum read text in this app.": "macOS no permite que Solum lea texto en esta app.",
+  "The text was copied. macOS does not let Solum insert it in this app.": "Se ha copiado el texto. macOS no permite que Solum lo inserte en esta app.",
+  "Solum could not check the active field. Click a text field and try again.": "Solum no ha podido comprobar el campo activo. Haz clic en un campo de texto y vuelve a intentarlo.",
+  "The text was copied because Solum could not check the active field.": "Se ha copiado el texto porque Solum no ha podido comprobar el campo activo.",
   "Workspace summary": "Resumen del espacio de trabajo",
   "Dashboard summary": "Resumen del panel",
   "Memory Forest proposals": "Propuestas de Memory Forest",
@@ -274,7 +284,7 @@ export const es: LoadedTexts = {
   "Ask Solum": "Preguntar a Solum",
   "Open the whole chat": "Abrir el chat completo",
   "Close the chat": "Cerrar el chat",
-  "The first screen shows what Solum is doing, what today has, and what waits, and goes on by itself. The button at the bottom right opens the chat of Home beside it: the same conversation and the same draft. Enter sends and goes on in the whole chat. Move a card by its heading or its menu, make it wider or smaller at its corner, hide it or bring it back from \u201cAdd a card\u201d, and reset the screen to how it came. Or ask for a widget in the chat, such as a widget with the bills of this month: it is shown first, and saved only with your yes. In Settings, General, you can choose another view to open first.": "La primera pantalla muestra lo que hace Solum, lo que hay hoy y lo que espera, y sigue viva por sí sola. El botón de abajo a la derecha abre el chat de Home al lado: la misma conversación y el mismo borrador. Intro envía y sigue en el chat completo. Mueve una tarjeta por su título o su menú, cambia su anchura en la esquina, ocúltala y recupérala desde «Añadir una tarjeta», y restablece la pantalla a como era. O pide un widget en el chat, como uno con las facturas de este mes: se muestra primero y solo se guarda con tu sí. En Ajustes, General puedes elegir otra vista para abrir primero.",
+  "The dashboard shows running work, today’s events and tasks, and what is waiting. The bottom-right button opens Home chat over the cards. Your conversation, draft and selected model stay with you when you expand the chat or send with Enter. Drag a card by its heading or body, or move it with the card menu. Hold Shift or Alt/Option while dragging to select text. Escape cancels a move. Resize at a corner, restore hidden cards with “Add a card”, or use Reset for the original layout. Ask for a widget in chat to preview it before adding it. In Settings, General, you can choose which page opens first.": "El panel muestra el trabajo en curso, los eventos y tareas de hoy y lo que está pendiente. El botón inferior derecho abre el chat de Home sobre las tarjetas. Al ampliar el chat o enviar con Intro se conservan la conversación, el borrador y el modelo elegido. Arrastra una tarjeta por su título o contenido, o muévela desde su menú. Mantén pulsada Mayús o Alt/Opción al arrastrar para seleccionar texto. Esc cancela el movimiento. Arrastra una esquina para cambiar el ancho, recupera las tarjetas ocultas con «Añadir una tarjeta» o restablece la disposición original. Pide un widget en el chat para verlo antes de añadirlo. En Ajustes, General, puedes elegir qué página se abre primero.",
   "Your local workspace": "Tu espacio de trabajo local",
   "Your ideas, knowledge, and routines in one place.": "Tus ideas, conocimientos y rutinas en un solo lugar.",
   "Records": "Registros",
@@ -2496,7 +2506,6 @@ export const es: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "Este es el atajo de los subtítulos. Elige otro.",
   "Solum Local cannot translate. Choose another model.": "Solum Local no puede traducir. Elige otro modelo.",
   "This app cannot recognize speech here.": "Esta app no puede reconocer la voz aquí.",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum no tiene permiso para usar el micrófono o el reconocimiento de voz. Permítelo en los ajustes de tu equipo e inténtalo de nuevo.",
   "This language cannot be recognized here.": "Aquí no se puede reconocer este idioma.",
   "The speech recognition stopped working. Try again later.": "El reconocimiento de voz dejó de funcionar. Inténtalo más tarde.",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum ya no puede usar el micrófono. Se conserva lo grabado hasta entonces.",
@@ -7022,4 +7031,7 @@ export const es: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} ocupa ahora {columns} columnas.",
   "Every part is hidden. Choose “Add a card” to show one again.": "Todas las partes están ocultas. Elige «Añadir una tarjeta» para mostrar una de nuevo.",
   "Every card is on the screen.": "Todas las tarjetas están en la pantalla.",
+  "You have not chosen a memory yet.": "A\u00fan no has elegido una memoria.",
+  "{name} is in use now.": "{name} est\u00e1 en uso ahora.",
+  "Do not show this again": "No mostrar de nuevo",
 }

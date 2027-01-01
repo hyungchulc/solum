@@ -38,14 +38,25 @@ When one of these does not hold, nothing is typed. The text is copied instead, a
 
 It never writes into Solum itself, where a field can be an approval or a password, and never into an app on the list **Excluded Apps** in Settings → Privacy & Security. That list also keeps captures away, and starts with password managers and Keychain Access.
 
-An app that does not tell Accessibility what has the focus gets the paste all the same, because a password field switches Secure Event Input on. That is up to the app: a prompt for a password in a terminal, for example, is no password field to macOS, unless its Secure Keyboard Entry is on. Some apps, such as many that are made with Electron, do not tell what is selected or in the window either. There, say or type what you want.
+A password field or Secure Event Input stops Quick write before it reads text or starts listening. If Solum has permission but cannot check the focused control, it stops as well. If you switch to a password field while composing, Quick write copies the result and leaves it out of the history.
+
+Without access to the app, Solum can only check Secure Event Input. Most browsers enable it in password fields. A custom control or a password prompt in a terminal may not. Leave sensitive apps on the exclusion list, or turn on Secure Keyboard Entry in Terminal.
 
 ## Permissions of macOS
 
-- **Accessibility**: to see what is selected, and to insert. Without it, texts are copied.
-- **Microphone** and **Speech Recognition**: only for speaking.
+Solum checks the Mac’s current settings without asking for permission. To let Quick write read a selection and insert text, open **System Settings → Privacy & Security** and follow the steps for your Mac.
 
-Settings shows the state of the first two and opens System Settings at the right place. Nothing is asked for before you press something.
+| macOS | Pane | What to do |
+| --- | --- | --- |
+| Through 26 | **Accessibility** | Turn on Solum. If it is missing, click **+** and choose Solum. |
+| 27.0 to 27.2 | **Device Control and Data Access** | Turn on Solum. If it is missing, click **+** and choose Solum. |
+| 27.3 and later | **System & App Protection Override** | Select Solum or click **+** and choose Solum. Use **Choose Apps** to allow just the apps you work in. **Override System Protections** allows all apps. |
+
+**Only some apps** is enough. In an allowed app, Quick write can read a selection and insert your text. In an app without permission, it skips reading the selection, field and window. You can still dictate or type a request. Solum copies the result and tells you why. Close the instruction card when you finish in System Settings.
+
+**All apps** includes permissions kept after a macOS update. **Not allowed** means Solum has no current grant. **Unknown** means Solum could not verify the state. Solum checks the target again at use time, including when permissions change between presses.
+
+Speaking also needs **Microphone** and **Speech Recognition**. **Type instead** works without either.
 
 ## The list
 
@@ -61,8 +72,9 @@ The last 50 texts that were inserted or copied, with your request, the app and t
 | Window and settings | `apps/desktop/src/components/QuickWriteWindow.tsx`, `QuickWriteSettings.tsx` |
 | When anything may be read or inserted | `apps/desktop/src-tauri/src/quick_write.rs`, with the Mac behind `Desk` |
 | AppKit, Accessibility, the pasteboard | `apps/desktop/src-tauri/src/quick_write.m` |
+| Accessibility scope and target checks shared with screen capture | `native/macos-capture/Sources/SolumAXTrust` |
 
-The tests use a made-up Mac on both sides. **None of this has been tried on a real Mac yet**, in no app.
+The automated tests use stand-ins for the target apps and permissions. To check the installed app, grant one editor access and keep a second one outside the grant. Confirm insertion and pasteboard restoration in the first, clipboard fallback in the second, and no listening or selection reads in a password field. Repeat after revoking access and after allowing all apps.
 
 ## Not there yet
 

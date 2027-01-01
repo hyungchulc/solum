@@ -2,6 +2,16 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "System & App Protection Override": "系统与App保护覆盖",
+  "Device Control and Data Access": "设备控制与数据访问",
+  "All apps": "所有App",
+  "Only some apps": "仅部分App",
+  "Select Solum or add it with “+”. Use “Choose Apps” for specific apps or “Override System Protections” for all apps.": "选择Solum，或点按“+”添加。若仅允许部分App，请选“选取App”。若要允许所有App，请选“覆盖系统保护”。",
+  "Turn on Solum. If it is missing, click “+” and choose Solum.": "开启Solum。若列表中没有，请点按“+”并选择Solum。",
+  "macOS does not let Solum read text in this app.": "macOS不允许Solum读取此App中的文本。",
+  "The text was copied. macOS does not let Solum insert it in this app.": "文本已拷贝。macOS不允许Solum在此App中插入文本。",
+  "Solum could not check the active field. Click a text field and try again.": "Solum无法检查当前输入框。请点按一个文本框，然后重试。",
+  "The text was copied because Solum could not check the active field.": "Solum无法检查当前输入框，已拷贝文本。",
   "Workspace summary": "工作区摘要",
   "Dashboard summary": "仪表盘摘要",
   "Memory Forest proposals": "Memory Forest 提议",
@@ -274,7 +284,7 @@ export const zhHans: LoadedTexts = {
   "Ask Solum": "问 Solum",
   "Open the whole chat": "打开完整对话",
   "Close the chat": "关闭对话",
-  "The first screen shows what Solum is doing, what today has, and what waits, and goes on by itself. The button at the bottom right opens the chat of Home beside it: the same conversation and the same draft. Enter sends and goes on in the whole chat. Move a card by its heading or its menu, make it wider or smaller at its corner, hide it or bring it back from \u201cAdd a card\u201d, and reset the screen to how it came. Or ask for a widget in the chat, such as a widget with the bills of this month: it is shown first, and saved only with your yes. In Settings, General, you can choose another view to open first.": "首屏显示 Solum 正在做什么、今天有什么、在等什么，并自行保持鲜活。右下角按钮在旁侧打开 Home 的对话：同一段对话、同一份草稿。按 Enter 发送并继续到完整对话。通过标题或菜单移动卡片，在角落调整宽度，隐藏后可从头“添加卡片”中重新显示，也可把首屏恢复原样。也可以在对话中要求一个小组件，比如本月账单：它会先显示出来，只有你同意才会保存。在设置的常规中可以选择先打开其他视图。",
+  "The dashboard shows running work, today’s events and tasks, and what is waiting. The bottom-right button opens Home chat over the cards. Your conversation, draft and selected model stay with you when you expand the chat or send with Enter. Drag a card by its heading or body, or move it with the card menu. Hold Shift or Alt/Option while dragging to select text. Escape cancels a move. Resize at a corner, restore hidden cards with “Add a card”, or use Reset for the original layout. Ask for a widget in chat to preview it before adding it. In Settings, General, you can choose which page opens first.": "仪表盘显示正在进行的工作、今天的日程和任务，以及等待处理的工作。点击右下角按钮，即可在卡片上方打开主页聊天窗口。展开聊天或按 Enter 发送消息时，会保留同一段对话、草稿和所选模型。拖动卡片标题或正文可以移动卡片，也可以使用卡片菜单。按住 Shift 或 Alt/Option 拖动可以选择文本。按 Esc 可取消移动。拖动卡片边角可调整宽度，通过“添加卡片”可恢复隐藏的卡片，也可重置为原始布局。在聊天中请求小组件，添加前即可预览。在设置的“常规”中可以选择启动时打开的页面。",
   "Your local workspace": "你的本地工作区",
   "Your ideas, knowledge, and routines in one place.": "想法、知识和日常事务，都在一处。",
   "Records": "记录",
@@ -2497,7 +2507,6 @@ export const zhHans: LoadedTexts = {
   "This is the shortcut of the captions. Choose another one.": "这是字幕的快捷键。请另选一个。",
   "Solum Local cannot translate. Choose another model.": "Solum Local 不能翻译。请选择其他模型。",
   "This app cannot recognize speech here.": "此 App 无法在这里识别语音。",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solum 没有麦克风或语音识别的权限。请在电脑的设置中允许，然后重试。",
   "This language cannot be recognized here.": "这里无法识别此语言。",
   "The speech recognition stopped working. Try again later.": "语音识别已停止工作。请稍后重试。",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solum 不再有麦克风使用权限。在此之前录制的内容已保留。",
@@ -7023,4 +7032,7 @@ export const zhHans: LoadedTexts = {
   "{item} is now {columns} columns wide.": "{item} 现在宽 {columns} 列。",
   "Every part is hidden. Choose “Add a card” to show one again.": "所有部分都已隐藏。选择“添加卡片”可再次显示。",
   "Every card is on the screen.": "所有卡片都在屏幕上。",
+  "You have not chosen a memory yet.": "\u4f60\u8fd8\u6ca1\u6709\u9009\u62e9\u8bb0\u5fc6\u3002",
+  "{name} is in use now.": "\u73b0\u5728\u4f7f\u7528\u7684\u662f {name}\u3002",
+  "Do not show this again": "\u4e0d\u518d\u663e\u793a",
 }

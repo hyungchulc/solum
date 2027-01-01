@@ -224,7 +224,7 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   // That a model may ask where the user is: the same.
   "appleLocation.connection",
   // That Solum may record the screen: a yes for this workspace on this disk.
-  "capture.consent",
+  "capture.consent", "capture.interruptions",
   // Which whisper.cpp may turn recordings into text: a yes for this very file on this disk.
   "speech.program",
   // That Solum may notice calls, record some by itself and hear the call app: the same.

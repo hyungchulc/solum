@@ -10,6 +10,8 @@ export interface HomeDraft {value:string;onDevice:boolean;attachmentIds:string[]
 export interface HomeActive {
  id:string;message:string;onDevice:boolean;phase:"running"|"waiting"|"cancelling"|"interrupted";startedAt:string;modelId?:string;effort?:Effort;
  waiting?:ToolCall;
+ /** A safe explanation of an interruption, available for this daemon session only. */
+ problem?:SolumText;
  privateMode?:true;
  /** Real completed/declined receipts already returned by the current tool run, never speculative. */
  tools?:ToolStep[];

@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it as each } from "vitest";
+import { surroundings } from "../../../../scripts/testing/stoppable.mjs";
 import { Credentials, systemVault } from "./credentials.js";
 import { KeychainVault, keychainAccount, type SecurityRun } from "./keychain.js";
 import { StoreRefused } from "./passwordGate.js";
@@ -285,6 +286,16 @@ describe("macOS keychain vault", () => {
 });
 
 describe("Credentials with and without the keychain", () => {
+  each("keeps a spawned test daemon off the OS credential store even without Vitest's environment", async () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-test-daemon-"));
+    // An existing index selects the OS store even on headless Linux and Windows without PowerShell.
+    mkdirSync(join(dir, ".solum-keyring", "credentials"), { recursive: true, mode: 0o700 });
+    for (const platform of ["darwin", "linux", "win32"]) {
+      expect(await systemVault(dir, "credentials", platform, {}), platform).toBeDefined();
+      expect(await systemVault(dir, "credentials", platform, surroundings), platform).toBeUndefined();
+    }
+  });
+
   it("stores in the keychain, cleans up old unused items through removeUnused, and leaves no password file in the workspace", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity();

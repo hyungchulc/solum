@@ -3,6 +3,7 @@ import type { SolumSettings } from '../../../packages/core/src/types'
 import { usesManagedDaemon } from './daemonConnection'
 import { createNativeCaptureController, isNativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import type { QuickWriteEvent, QuickWriteInserted, QuickWriteNative, QuickWriteSeen } from './quickWrite'
+import { readQuickWriteAccess } from './quickWritePermission'
 import { isApplePlatform } from './shortcuts'
 
 /** Only the packaged Mac app can put text into other apps. */
@@ -12,7 +13,9 @@ export const isQuickWriteWindow = () => usesManagedDaemon() && new URLSearchPara
 const call = async <T>(command: string, args?: Record<string, unknown>) => (await import('@tauri-apps/api/core')).invoke<T>(command, args)
 /** The other side is apps/desktop/src-tauri/src/quick_write.rs, which looks again right before it reads or inserts anything. */
 export const nativeQuickWrite: QuickWriteNative = {
+  accessibility: () => quickWriteAccessibility(),
   events: () => call<QuickWriteEvent[]>('quick_write_events'),
+  check: ticket => call<QuickWriteSeen>('quick_write_read', { ticket, around: false, checkOnly: true }).then(result => result.why),
   read: (ticket, around) => call<QuickWriteSeen>('quick_write_read', { ticket, around }),
   show: (ticket, stage) => call<void>('quick_write_show', { ticket, stage }),
   insert: (ticket, text) => call<QuickWriteInserted>('quick_write_insert', { ticket, text }),
@@ -21,7 +24,7 @@ export const nativeQuickWrite: QuickWriteNative = {
   settings: pane => call<boolean>('quick_write_settings', { pane }),
 }
 /** Asks nobody. `undefined` where nothing can tell. */
-export const quickWriteAccessibility = () => call<boolean>('quick_write_accessibility').then(allowed => allowed === true, () => undefined)
+export const quickWriteAccessibility = () => call<unknown>('quick_write_accessibility').then(readQuickWriteAccess, () => undefined)
 
 type General = SolumSettings['general']
 /** The three actions, with the setting that holds the keys of each. */

@@ -94,6 +94,8 @@ export const RESTORED: {
       defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
+      // The one-time line about the memory that Setup skipped is never brought back by a restore.
+      memoryChoiceOffered: "now",
     },
     appearance: {
       theme: "back", accent: "back", density: "back", sidebarDefaultOpen: "back", inspectorDefaultOpen: "back", reducedMotion: "back", highContrast: "back", textSize: "back",
@@ -218,6 +220,7 @@ export const RESTORED: {
     "appleLocation.connection": "narrower",
     // And for recording the screen.
     "capture.consent": "narrower",
+    "capture.interruptions": "now",
     // And for the program that turns recordings into text here: another computer can have another one at the same place.
     "speech.program": "narrower",
     // And for calls: the notice, the recordings that begin by themselves, and the sound of the others.
