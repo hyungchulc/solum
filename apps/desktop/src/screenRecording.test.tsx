@@ -121,6 +121,18 @@ it('shows the one-line question in the empty Timeline and lets the person answer
   expect(asked()).toEqual(['PATCH capture {"on":true}'])
 })
 
+it('keeps the whole-screen consent visible and opens the explanation without granting access (#1009)', async () => {
+  now = { supported: true, state: 'waiting', why: 'scope', permission: 'allowed' }
+  const open = vi.fn()
+  await show(<CaptureNotice first={now} openSettings={open}/>)
+  expect(screen.getByRole('status').textContent).toContain('Whole-screen recording needs your permission.')
+  expect(screen.queryByText(/So far Solum kept a picture of one window/)).toBeNull()
+  await press('Review access…')
+  expect(open).toHaveBeenCalledOnce()
+  expect(asked()).toEqual([])
+  expect(now.state).toBe('waiting')
+})
+
 it('keeps the permission action visible outside Settings until granted, and restores it on revocation', async () => {
   now = { supported: true, state: 'waiting', why: 'permission', permission: 'missing' }
   const open = vi.fn()
