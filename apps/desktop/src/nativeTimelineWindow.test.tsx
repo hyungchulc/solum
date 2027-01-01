@@ -45,15 +45,15 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})
 
 /** The conversation lies over the picture only when it is wanted (#956). */
-const openChat=async()=>{const button=await screen.findByRole('button',{name:'Conversation'});if(button.getAttribute('aria-pressed')!=='true')fireEvent.click(button)}
+const openChat=async()=>{const button=await screen.findByRole('button',{name:'Find a moment'});if(button.getAttribute('aria-pressed')!=='true')fireEvent.click(button)}
 
 describe('protected native timeline window',()=>{
   it('reads minimal context, not full bootstrap or record writes, and focuses a real control when empty',async()=>{
     const full=vi.spyOn(api,'bootstrap').mockRejectedValue(new Error('must not run'))
     const record=vi.spyOn(api,'create').mockRejectedValue(new Error('must not run'))
     render(<NativeTimelineWindow/>)
-    await screen.findByRole('heading',{name:'Nothing is captured yet'})
-    expect(screen.getByRole('slider').tabIndex).toBe(-1)
+    await screen.findByRole('heading',{name:'No captures yet'})
+    expect(screen.queryByRole('slider')).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('button',{name:'Close'}))
     expect(full).not.toHaveBeenCalled();expect(record).not.toHaveBeenCalled()
     expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
@@ -64,15 +64,15 @@ describe('protected native timeline window',()=>{
     render(<NativeTimelineWindow/>)
     expect(nativeTimelineWindow.ready).not.toHaveBeenCalled()
     finish({...context('fixture'),appearance:{...DEFAULT_SOLUM_SETTINGS.appearance,theme:'dark'}})
-    await screen.findByRole('heading',{name:'Nothing is captured yet'})
+    await screen.findByRole('heading',{name:'No captures yet'})
     await waitFor(()=>expect(nativeTimelineWindow.ready).toHaveBeenCalledExactlyOnceWith('dark'))
   })
   it('closes rather than displaying another workspace generation',async()=>{
     vi.mocked(api.timelineContext).mockResolvedValueOnce(context('fixture')).mockResolvedValue(context('restored'))
     render(<NativeTimelineWindow/>)
-    await screen.findByRole('heading',{name:'Nothing is captured yet'})
+    await screen.findByRole('heading',{name:'No captures yet'})
     await waitFor(()=>expect(nativeTimelineWindow.close).toHaveBeenCalledOnce(),{timeout:2500})
-    expect(screen.queryByRole('heading',{name:'Nothing is captured yet'})).toBeNull()
+    expect(screen.queryByRole('heading',{name:'No captures yet'})).toBeNull()
   })
   it('takes the moment on the screen along only when asked to, shows it, and leaves it out again',async()=>{
     const frame=(id:string,text:string,app:string)=>({id,at:Date.parse('2026-12-30T05:00:00Z'),app,title:'Invented page',text,bookmarked:false})
@@ -244,6 +244,7 @@ describe('protected native timeline window',()=>{
     ],draft:{...home.draft,modelId:'claude',effort:'medium',value:'Shared unsent'}}
     render(<NativeTimelineWindow/>)
     await openChat()
+    fireEvent.click(screen.getByRole('button',{name:'Options'}))
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect(screen.getByRole('log').textContent).not.toContain('prior one')
     expect(screen.getByRole('log').textContent).not.toContain('prior two')
@@ -303,6 +304,7 @@ describe('protected native timeline window',()=>{
     home={...home,draft:{...home.draft,modelId:'claude',effort:'medium',value:'Privacy fixture'}}
     render(<NativeTimelineWindow/>)
     await openChat()
+    fireEvent.click(screen.getByRole('button',{name:'Options'}))
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect((model as HTMLSelectElement).value).toBe('auto')
     await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
@@ -316,6 +318,7 @@ describe('protected native timeline window',()=>{
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     expect(screen.queryByRole('checkbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Options'}))
     expect(screen.getByText('Only on this computer')).toBeTruthy()
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect(model.textContent).not.toContain('Cloud (Ollama)')

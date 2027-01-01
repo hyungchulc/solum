@@ -530,12 +530,15 @@ describe('Settings window integration',()=>{
     fireEvent.change(mark,{target:{value:'60'}});fireEvent.blur(mark);await saved()
     fireEvent.click(on);await saved();expect(stored.models).toMatchObject({limitWarnings:false,limitWarningPct:60})
   })
-  it('asks a command about its sign-in only when told to',async()=>{
+  it('checks on opening Models and lets the user recheck one command',async()=>{
+    const opened=vi.spyOn(api,'onboardingSignIn').mockResolvedValue({connections:{clis:[],agents:[],inboxOpen:false,signInChecked:true,ollama:{installed:false,running:false,modelCount:0,note:''}}})
     const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
     modal('models')
-    const installed = screen.getByRole('heading',{name:'Detected CLI providers'}).closest('section')!
+    const installed = screen.getByRole('heading',{name:'Your AI programs'}).closest('section')!
     expect(within(installed).queryByText('Command unavailable on PATH.')).toBeNull()
     expect(signIn).not.toHaveBeenCalled()
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Check sign-in'}).hasAttribute('disabled')).toBe(false))
+    expect(opened).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('button',{name:'Check sign-in'}))
     expect(await screen.findByText('Not signed in')).toBeTruthy()
     expect(screen.getByText(/in a terminal/)).toBeTruthy()

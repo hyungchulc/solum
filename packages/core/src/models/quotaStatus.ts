@@ -59,7 +59,8 @@ export function codexQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[
 export function agyQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[] {
   const root = obj(value);
   if (root.status !== "SUCCESS") return [];
-  const groups = array(obj(obj(root.command).data).groups), result: QuotaRow[] = [];
+  const raw = obj(obj(root.command).data).groups, groups = array(raw), result: QuotaRow[] = [];
+  if (Array.isArray(raw) && raw.length !== groups.length) odd();
   for (const item of groups) {
     const group = obj(item), name = groupName(group.description);
     if (!name) { odd(); continue; }
@@ -71,9 +72,12 @@ export function agyQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[] 
       if (seen.has(window)) { odd(); rows.length = 0; break; }
       seen.add(window);
       const reset = typeof x.reset_time === "string" && /(?:Z|[+-]\d\d:\d\d)$/.test(x.reset_time) ? Date.parse(x.reset_time) : NaN;
-      rows.push(reading("agy", window, 100 - x.remaining_fraction * 100, reset, now, name));
+      const row = reading("agy", window, 100 - x.remaining_fraction * 100, reset, now, name);
+      if (x.reset_time != null && x.reset_time !== "" && (!Number.isFinite(reset) || window === "five_hour" && !row.resetsAt)) odd();
+      rows.push(row);
     }
-    if (!result.some(x => x.group === name)) result.push(...rows);
+    if (!rows.length || result.some(x => x.group === name)) odd();
+    else result.push(...rows);
   }
   return result;
 }
@@ -235,7 +239,8 @@ async function quotaOf(id: string, signal: AbortSignal): Promise<QuotaStatus | u
     // It named its account with these numbers. When that is another one than before, they are of the one that is there now.
     const at = new Date(), since = accountChangedAt(id), began = asked.toISOString();
     let whole = answer.data !== undefined;
-    const readings = whole ? PARSERS[answer.grokBuild ? "grok" : program](answer.data, at, () => { whole = false; }).map((row) => ({ ...row, model: id })) : [];
+    const parse = answer.grokPlan ? cursorQuota : PARSERS[answer.grokBuild ? "grok" : program];
+    const readings = whole ? parse(answer.data, at, () => { whole = false; }).map((row) => ({ ...row, model: id })) : [];
     return { model: id, ...(name !== undefined && { name }), at: at.toISOString(), asked: since > began ? since : began, signedIn: answer.signedOut ? false : apart ? readings.length ? true : null : problem ? null : signedIn,
       // Without a number of its own, what Claude has reported with its answers is still the best that is known.
       supported: program !== "claude" || readings.length > 0, readings, ...(since && { since }),

@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import {
   assertNotIncognito, detectAvailableModels, getSettings, homePolicy, INBOX_LIMITS, isSafeMode, ledgerOf, modelsHere, namedModelRows, quotaOrder, recordInputDigest,
   resolveRecordTaskRouting, taskRoutingEnvironmentOf, told, withoutAccount, workspaceKey,
-  type Destination, type ModelProviderInfo, type OneDbRecord, type RecordWork, type StartAgent, type StartModel, type StartPlan, type TaskPlan, type TaskRoutingReason,
+  type Destination, type Effort, type TaskThinking, type ModelProviderInfo, type OneDbRecord, type RecordWork, type StartAgent, type StartModel, type StartPlan, type TaskPlan, type TaskRoutingReason,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { taskRecipients, WORKER } from "./homeTaskPlanner.js";
+import { taskRecipients, taskThinking, WORKER } from "./homeTaskPlanner.js";
 import { HttpError, refuse } from "./refuse.js";
 import type { TaskLifecycle } from "./taskLifecycle.js";
 import { InputError, optString, reqString, type Input } from "./validate.js";
@@ -65,25 +65,25 @@ function routeOf({ db }: SolumContext, record: OneDbRecord, installed: readonly 
 const STAYS: readonly TaskRoutingReason[] = ["explicit_local", "requires_local", "local_only", "offline"];
 
 /** Who could do it: the models on this computer, and before them the user's own programs where the task may leave it, those with room first. */
-function modelsFor({ db }: SolumContext, { installed, exact, here }: Looked, onlyHere: boolean): (StartModel & { destination: Destination })[] {
+function modelsFor({ db }: SolumContext, { installed, exact, here }: Looked, onlyHere: boolean): (StartModel & { destination: Destination; efforts?: readonly Effort[] })[] {
   const nameOf = (id: string) => [...exact, ...installed].find((model) => model.id === withoutAccount(id))?.name ?? id;
   const local = here.filter((id) => id.startsWith("ollama/")).map((id) => ({ id, name: nameOf(id), place: { at: "here" } as const, destination: { model: id, place: { at: "here" } as const } }));
   if (onlyHere) return local;
   const order = quotaOrder(db), rank = (id: string) => { const at = order.findIndex(({ model }) => model === ledgerOf(id)); return at < 0 ? order.length : at; };
-  const away = taskRecipients(getSettings(db).models.providerPriority, installed, exact).map(({ id, destination }) => {
+  const away = taskRecipients(getSettings(db).models.providerPriority, installed, exact).map(({ id, destination, efforts }) => {
     const why = order.find(({ model }) => model === ledgerOf(id))?.why;
-    return { id, name: nameOf(id), place: destination.place, destination, ...(why && { why }) };
+    return { id, name: nameOf(id), place: destination.place, destination, efforts, ...(why && { why }) };
   });
   return [...away.sort((a, b) => rank(a.id) - rank(b.id)), ...local];
 }
 
-function planFor(record: OneDbRecord, destination: Destination): TaskPlan {
+function planFor(record: OneDbRecord, destination: Destination, thinking?: TaskThinking): TaskPlan {
   const here = destination.place.at === "here", budget = here ? { maxTokens: WORKER.maxTokens, maxCostMicros: 0 } : { ...WORKER };
   const model = { destination, fallback: [], inputs: [{ kind: "record" as const, id: record.id, digest: recordInputDigest(record) }] };
   return {
     // One worker leaves nothing to put together, so the main model is asked nothing.
     main: { ...model, budget: { maxTokens: 0, maxCostMicros: 0 } },
-    workers: [{ ...model, id: "task", role: "Solum", instruction: INSTRUCTION, dependsOn: [], deadlineMs: here ? DEADLINE_MS.here : DEADLINE_MS.away, budget }],
+    workers: [{ ...model, thinking, id: "task", role: "Solum", instruction: INSTRUCTION, dependsOn: [], deadlineMs: here ? DEADLINE_MS.here : DEADLINE_MS.away, budget }],
     maxConcurrent: 1, budget, localOnly: here,
   };
 }
@@ -111,22 +111,23 @@ export async function planRecordStart(tasks: TaskLifecycle, { ctx, params, body,
   return ctx.db.transaction(() => {
     looked.now();
     const record = taskOf(ctx, id), route = routeOf(ctx, record, looked.installed);
+    tasks.requireFree(id);
     if (route.target === "cloud") {
-      tasks.requireFree(id); requireNoAgent(ctx, id);
+      requireNoAgent(ctx, id);
       const text = quoted(record);
       requireShort(text);
       return { plan: { ...route, text, agents: agentsFor(ctx, record, text) } };
     }
     if (route.target !== "local") return { plan: route };
     requireShort(record.title + record.body);
-    const onlyHere = STAYS.includes(route.reason), models = modelsFor(ctx, looked, onlyHere), known = models.map(({ destination: _, ...model }) => model);
+    const onlyHere = STAYS.includes(route.reason), models = modelsFor(ctx, looked, onlyHere), known = models.map(({ destination: _, efforts: _efforts, ...model }) => model);
     // Another window can have it open with another model already. Without a choice of its own this one shows the same.
     const kept = tasks.ownWork(id).proposal?.model, model = models.find((one) => one.id === (asked ?? kept)) ?? (asked === undefined ? models[0] : undefined);
     if (!model) {
       if (asked !== undefined) throw refuse(409, "This model cannot take the task now. Look at the plan again.");
       return { plan: { ...route, onlyHere, models: known } };
     }
-    const run = tasks.proposeOwn(id, planFor(record, model.destination), () => requireNoAgent(ctx, id));
+    const run = tasks.proposeOwn(id, planFor(record, model.destination, taskThinking(ctx.db, model.destination, INSTRUCTION, model.efforts)), () => requireNoAgent(ctx, id));
     return { plan: { ...route, onlyHere, models: known, proposal: { runId: run.id, model: model.id } } };
   });
 }
