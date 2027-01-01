@@ -46,7 +46,7 @@ function fixture(state: Partial<Record<ProgramKey, State>> = {}) {
       }
       continue
     }
-    const runnable = installed && program.key !== 'grok'
+    const runnable = installed
     const available = installed && runnable
     const shownName = program.key === 'cursor-agent' ? installed ? 'Grok Build' : 'Cursor' : program.name
     models.push({ id: program.id, name: shownName, kind: 'cli', command: program.id, installed, available, note: installed ? `Runs through the ${program.id} command.` : 'Command unavailable on PATH.' })
@@ -272,7 +272,7 @@ describe('the first page of Setup in three groups', () => {
 
 describe('same logo, name and order in Settings and the pickers', () => {
   it('shows the same program names, logos and order in Settings → Models', async () => {
-    const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', grok: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
     data.settings.general.onboardingCompleted = true
     vi.spyOn(api, 'bootstrap').mockResolvedValue(data)
     vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data.settings })
@@ -284,12 +284,12 @@ describe('same logo, name and order in Settings and the pickers', () => {
     const names = [...section.querySelectorAll('.settings-row label .program-name')].map(node => node.textContent)
     expect(names).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'OpenCode'])
     const marks = section.querySelectorAll('.program-name .program-mark')
-    expect([...marks].map(mark => mark.getAttribute('data-logo'))).toEqual(['codex', 'antigravity', 'grok-build', 'opencode'])
+    expect([...marks].map(mark => mark.getAttribute('data-logo'))).toEqual(['codex', 'antigravity', 'grok-cli', 'grok-build', 'opencode'])
     expect(group.getByText('Codex')).toBeTruthy()
   })
 
   it('uses the same names and order, with the mark of the chosen program, in the model pickers', async () => {
-    const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', grok: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
     const models = data.models.filter(model => model.id !== 'solum-local' && model.id !== 'opencode/model-one')
     const view = render(<HomeModelControls models={models} picked="codex" defaultModel="claude" disabled={false} change={vi.fn()} />)
     const provider = screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement
