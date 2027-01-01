@@ -7,6 +7,7 @@ import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { KeptProject } from "../db/projects.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
+import type { TaskThinking } from "../scheduler/taskAdmission.js";
 import type { TaskAnswerWhy } from "../scheduler/taskAnswer.js";
 import type { TaskOutcome } from "../scheduler/taskResults.js";
 import type { JobDraft } from "../scheduler/ownJobs.js";
@@ -89,8 +90,9 @@ export interface TaskAnswerReceipt {
   runId: string; recordId: string; title: string;
   /** The model that put the results together. Missing when none did, and then `why` says why not. */
   model?: string;
+  thinking?: TaskThinking;
   why?: TaskAnswerWhy;
-  workers: { role: string; model: string; place: string; state: TaskOutcome }[];
+  workers: { role: string; model: string; place: string; thinking?: TaskThinking; state: TaskOutcome }[];
 }
 
 /** What became of a call. */
@@ -102,8 +104,11 @@ export interface ToolStep {
   outcome: "answered" | "failed" | "declined" | "unused";
   /** What the tool said, or why it failed. By somebody else. */
   text: string;
-  /** Durable local Task receipt, not permission to start a worker. */
-  taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
+  /** The host records a start and its exact authorization with the turn. A receipt never grants permission. */
+  taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted"} & (
+    {start:"not_started";authorization?:never} |
+    {start:"running";authorization:{source:"home_full_access";scopeDigest:string;requestDigest:string;payloadDigests:string[];acceptsSoftBudget:true}}
+  );
   /** What became of a Task that this chat began. It is written by Solum, not by a model. */
   taskAnswer?: TaskAnswerReceipt;
   /** A job that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */

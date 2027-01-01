@@ -4,7 +4,8 @@
 
 import { networkInterfaces } from "node:os";
 import { roomOf } from "../models/choice.js";
-import { LimitLog, type ModelLimit } from "../models/limits.js";
+import { quotaLimits } from "../models/limitChecks.js";
+import type { ModelLimit } from "../models/limits.js";
 import { canAsk } from "../models/providers.js";
 import { ledgerOf } from "../models/namedChoices.js";
 import { atAccount } from "../models/aiAccounts.js";
@@ -153,7 +154,7 @@ export interface TaskRoutingEnvironmentOptions {
 /** The limit reports kept in One DB. Reading creates no table, so a read of routing conditions changes nothing. */
 function storedLimits(db: OneDb, now: Date): ModelLimit[] {
   if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'model_limits'").get()) return [];
-  return new LimitLog(db).list(now);
+  return quotaLimits(db, now).limits;
 }
 
 /** The providers that could answer for cloud work: the user's own list, minus local ones and ones Solum cannot ask. */

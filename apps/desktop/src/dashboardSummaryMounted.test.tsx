@@ -36,11 +36,12 @@ it('opens the actual Home dashboard summary on demand, scopes the request and sh
  await waitFor(()=>expect(calls(send)).toHaveLength(2))
 })
 
-it('does not load a hidden dashboard; closing the inspector makes the one summary available through the narrow Home disclosure',async()=>{
+it('keeps hidden summaries out of chat until the inspector is reopened',async()=>{
  const send=sendFixture(),page=render(view(false,true));expect(inspector.textContent).not.toContain('Workspace summary');expect(calls(send)).toHaveLength(0)
  page.rerender(view(true,false));expect(calls(send)).toHaveLength(0)
  expect(inspector.textContent).not.toContain('Workspace summary')
- fireEvent.click(screen.getByText('Live Dashboard'))
+ expect(screen.queryByText('Live Dashboard')).toBeNull()
+ page.rerender(view(true,true))
  fireEvent.click(await screen.findByText('Workspace summary'))
  await screen.findByText('Memory Forest proposals');expect(calls(send)).toHaveLength(1)
  page.rerender(view(false,false));await waitFor(()=>expect(screen.queryByRole('region',{name:'Dashboard summary'})).toBeNull())
@@ -70,7 +71,7 @@ it.each([['ko','작업 공간 요약','대시보드 요약','메모리 포레스
  expect(within(region).queryByText('Memory Forest proposals')).toBeNull()
 });
 
-it('keeps the chosen dashboard when switching between inspector and narrow Home',()=>{
+it('keeps the chosen dashboard across closing and reopening the inspector',()=>{
  sendFixture()
  const data={...fixture('workspace-a'),evaluatedDashboards:['a','b'].map((id,index)=>({dashboard:{id,title:index===0?'First board':'Second board',description:'Synthetic dashboard',widgets:[],createdAt:'2026-12-30T00:00:00Z',updatedAt:'2026-12-30T00:00:00Z'},widgets:[],evaluatedAt:'2026-12-30T00:00:00Z'})) as Bootstrap['evaluatedDashboards']}
  const page=(open:boolean)=><WorkspaceApi value={apiOf('workspace-a')}><HomeView {...props} data={data} visible inspector={inspector} inspectorOpen={open}/></WorkspaceApi>
@@ -78,7 +79,8 @@ it('keeps the chosen dashboard when switching between inspector and narrow Home'
  select.focus();fireEvent.change(select,{target:{value:'b'}})
  expect(document.activeElement).toBe(select)
  expect((within(inspector).getByRole('combobox',{name:'Live dashboard'}) as HTMLSelectElement).value).toBe('b')
- shown.rerender(page(false));fireEvent.click(screen.getByText('Live Dashboard'))
- expect((screen.getByRole('combobox',{name:'Live dashboard'}) as HTMLSelectElement).value).toBe('b')
+ shown.rerender(page(false))
+ expect(screen.queryByText('Live Dashboard')).toBeNull()
+ expect(screen.queryByRole('combobox',{name:'Live dashboard'})).toBeNull()
  shown.rerender(page(true));expect((within(inspector).getByRole('combobox',{name:'Live dashboard'}) as HTMLSelectElement).value).toBe('b')
 });

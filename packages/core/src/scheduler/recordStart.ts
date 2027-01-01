@@ -5,6 +5,8 @@ import type { SolumText } from "../texts.js";
 
 /** What solumd and the app say to each other about the start of a task in One DB. The rules are in `recordStart.ts` of solumd. */
 export interface OwnWork {
+  /** Only the admission of this record and workspace can identify a chat proposal. */
+  chat?: {runId:string; pending:boolean};
   /** A plan that waits for the user's yes. */
   proposal?:{runId:string;model:string};
   run?:{runId:string;state:"running"|"done"|"failed"|"cancelled"|"uncertain"|"reviewed";startedAt:string};
