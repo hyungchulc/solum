@@ -118,6 +118,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...["advanced.dataRetentionDays", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "advanced.versionRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
+  // The one-time line about the memory that Setup skipped follows this computer, never the backup.
+  ["general.memoryChoiceOffered", true, false, false], ["general.memoryChoiceOffered", false, true, true],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["general.voiceAnswerVoice", "voice:Yuna", "", "voice:Yuna"], ["general.voiceAnswerSpeed", "fast", "slow", "fast"], ["memory.embeddingModel", "nomic", "", "nomic"],
   // Both are of Solum. A plugin has a test of its own below.
   ["scheduler.briefModel", "claude", "claude", "claude"], ["scheduler.briefModel", "claude", "", ""], ["scheduler.briefModel", "", "claude", ""], ["scheduler.briefModel", "claude", "codex", ""],

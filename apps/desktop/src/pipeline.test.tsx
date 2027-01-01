@@ -56,10 +56,42 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
+it('keeps the nightly editor out of the first schedule and loads it from the job on request', async () => {
+  const pipeline = vi.spyOn(api, 'pipeline')
+  const history = vi.spyOn(api, 'jobRuns')
+  render(<WorkspaceApi value={api}><SchedulerView data={data} refresh={async () => {}}/></WorkspaceApi>)
+  const jobs = within(screen.getByRole('region', { name: 'All jobs' }))
+  const button = jobs.getByRole('button', { name: 'Steps of Nightly Memory Maintenance' })
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  expect(pipeline).not.toHaveBeenCalled()
+  expect(history).not.toHaveBeenCalled()
+  expect(screen.queryByText('Offline retrieval benchmark')).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Steps of Nightly Memory Maintenance' })).toBeNull()
+  const row = within(button.closest('tr')!)
+  row.getByText('Solum')
+  row.getByText('Background service')
+  row.getByText('Every day')
+  row.getByText('2:00 AM')
+  row.getByRole('button', { name: 'Change the schedule of Nightly Memory Maintenance' })
+  row.getByRole('button', { name: 'Run Now' })
+  fireEvent.click(button)
+  await screen.findByRole('heading', { name: /Collect daily notes/ })
+  expect(button.getAttribute('aria-expanded')).toBe('true')
+  expect(pipeline).toHaveBeenCalledWith(NIGHTLY)
+  fireEvent.click(button)
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByRole('heading', { name: /Collect daily notes/ })).toBeNull()
+  expect(data.runs).toHaveLength(0)
+  fireEvent.click(screen.getByText('Evaluation & maintenance details'))
+  await screen.findByText('Offline retrieval benchmark')
+  expect(history).toHaveBeenCalled()
+})
+
 async function show() {
   const refresh = async () => { data = await api.bootstrap(); view.rerender(ui()) }
   const ui = () => <WorkspaceApi value={api}><SchedulerView data={data} refresh={refresh}/></WorkspaceApi>
   const view = render(ui())
+  fireEvent.click(screen.getByRole('button', { name: 'Steps of Nightly Memory Maintenance' }))
   await screen.findByRole('heading', { name: /Collect daily notes/ })
   return view
 }
@@ -309,6 +341,7 @@ it('names the memory the nightly run works on, follows a switch at once, and lea
   const refresh = async () => { data = await api.bootstrap(); view.rerender(ui()) }
   const ui = () => <WorkspaceApi value={api}><SchedulerView data={data} refresh={refresh}/></WorkspaceApi>
   const view = render(ui())
+  fireEvent.click(screen.getByRole('button', { name: 'Steps of Nightly Memory Maintenance' }))
   await screen.findByRole('heading', { name: /Collect daily notes/ })
   const ownLine = "Works on Solum's own memory. Your other memories stay as they are.", readLine = 'Solum only reads this memory. Its night work is done elsewhere, and these steps are left out.'
   screen.getByText(ownLine)

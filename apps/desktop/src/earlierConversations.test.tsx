@@ -41,7 +41,11 @@ beforeEach(() => {
 afterEach(() => { cleanup(); showWorkspace(undefined); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
-const press = (name: string) => act(async () => fireEvent.click(button(name)))
+/** Presses a button once it is there and can be pressed: Finish setup settles for a moment after the last page appears (#935). */
+const press = async (name: string) => {
+  await waitFor(() => expect(button(name).disabled).toBe(false))
+  await act(async () => fireEvent.click(button(name)))
+}
 const of = (route: string) => asked.filter(one => one.route === route)
 const show = async () => { render(<WorkspaceApi value={apiOf('key')}><EarlierConversations data={data} refresh={refresh}/></WorkspaceApi>); await screen.findByRole('button', { name: 'Look for conversations' }) }
 const preview1 = async () => { await show(); await press('Look for conversations'); fireEvent.click(screen.getByRole('checkbox', { name: /Claude Code/ })); await press('Show what would come in') }
