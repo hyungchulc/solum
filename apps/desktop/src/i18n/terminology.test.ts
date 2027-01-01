@@ -28,8 +28,8 @@ const rules: Record<Locale, readonly Rule[]> = {
   ],
 }
 const identical: Record<Locale, ReadonlySet<MessageKey>> = {
-  ko: new Set(['One DB', 'Node.js', '{name}: {reason}', '{cli}: {problem}', 'Agent Memory Forest', 'Ollama', 'OpenAI']),
-  ja: new Set(['One DB', 'Node.js', 'Memory Forest', 'Agent Memory Forest', 'LLM Wiki', 'Wiki', 'Ollama', 'OpenAI']),
+  ko: new Set(['One DB', 'Node.js', '{name}: {reason}', '{cli}: {problem}', 'Agent Memory Forest', 'Ollama', 'OpenAI', 'Solum Local']),
+  ja: new Set(['One DB', 'Node.js', 'Memory Forest', 'Agent Memory Forest', 'LLM Wiki', 'Wiki', 'Ollama', 'OpenAI', 'Solum Local']),
 }
 
 function violations(locale: Locale, source: Catalog, translations: Catalog): string[] {

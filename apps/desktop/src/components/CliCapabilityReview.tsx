@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import {useEffect,useId,useRef,useState} from 'react'
 import type {CliPermissionCli,CliPermissionPreset} from '../../../../packages/core/src/models/cliPermissions'
 import type {CliProbeHistoryEntry} from '../../../../packages/core/src/models/cliPermissionStore'
@@ -34,8 +35,9 @@ export function CliCapabilityReview({refresh}:{refresh?:()=>unknown}={}){
     const controller=new AbortController()
     const look=()=>void api.cliPermissions(controller.signal).then(({clis})=>{if(!controller.signal.aborted){setPresets(Object.fromEntries(clis.map(({cli,preset})=>[cli,preset])));setPresetsFailed(false)}},()=>{if(!controller.signal.aborted)setPresetsFailed(true)})
     // It can be taken back in the list above, or in another window.
-    if(open){look();window.addEventListener('focus',look)}
-    return()=>{controller.abort();window.removeEventListener('focus',look)}
+    if (open) look()
+    const stopFocus = open ? onWindowFocus(look) : undefined
+    return()=>{controller.abort();stopFocus?.()}
   },[api,open,reload])
   async function probe(){
     if(probeLock.current)return
