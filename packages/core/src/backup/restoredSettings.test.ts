@@ -532,3 +532,26 @@ describe("a restore", () => {
     expect(readdirSync(folder)).toHaveLength(1);
   });
 });
+
+describe("no row for a setting that is no choice of the user (#939)", () => {
+  it("leaves the rows of chosen settings as they were around a restore", async () => {
+    updateSettings(db, { appearance: { theme: "dark" }, privacy: { gateStrictness: "strict" }, advanced: { dataRetentionDays: 30 } });
+    // Set back to the default of today: no row stays for it.
+    updateSettings(db, { general: { defaultLandingView: "Home" } });
+    updateSettings(db, { general: { defaultLandingView: "Dashboard" } });
+    const rows = () => db.sqlite.prepare("SELECT key, value FROM settings ORDER BY key").all() as { key: string; value: string }[];
+    const chosen = ["advanced.dataRetentionDays", "appearance.theme", "privacy.gateStrictness"];
+    expect(rows().map(({ key }) => key)).toEqual(chosen);
+    const before = rows();
+    await restored(() => { updateSettings(db, { appearance: { theme: "system" } }); });
+    // The restore writes an explicit Off for automatic meeting summaries, which is not the default of today.
+    const settingsRows = () => rows().filter(({ key }) => {
+      const [section, field] = key.split(".") as [string, string];
+      return Object.hasOwn(DEFAULT_SOLUM_SETTINGS, section) && Object.hasOwn(DEFAULT_SOLUM_SETTINGS[section as keyof typeof DEFAULT_SOLUM_SETTINGS], field);
+    });
+    expect(settingsRows().filter(({ key }) => key !== "privacy.meetingAutoSummary")).toEqual(before);
+    expect(getSettings(db).privacy.meetingAutoSummary).toBe("off");
+    expect(getSettings(db).appearance.theme).toBe("dark");
+    expect(getSettings(db).general.defaultLandingView).toBe("Dashboard");
+  });
+});

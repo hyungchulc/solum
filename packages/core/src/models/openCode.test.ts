@@ -449,7 +449,9 @@ it("removes a stored choice of a model that may learn when there is no yes to th
   db.setSetting("models.learnsConsent", { "opencode/big-pickle": "2025-01-01", [MODEL]: OPENCODE_TERMS_VERSION });
   moveOldSettings(db);
   expect(db.getSetting("models.providerPriority")).toEqual(["claude", MODEL]);
-  expect(db.getSetting("models.defaultProvider")).toBe("solum-local");
+  // The default of today is no choice, so no row says it (#939).
+  expect(getSettings(db).models.defaultProvider).toBe("solum-local");
+  expect(db.getSetting("models.defaultProvider")).toBeNull();
   expect(db.getSetting("models.taskOverrides")).toMatchObject({ chat: "", coding: "claude", summary: "" });
   expect(db.getSetting("models.roles")).toMatchObject({
     chat: { order: ["codex"] }, coding: { order: ["claude"] },

@@ -49,7 +49,9 @@ describe('Rules',()=>{
   })
   it('knows the same commands as solumd',async()=>{
     const known=(await detectAvailableModels()).filter(model=>model.kind==='cli')
-    expect(ruleScopes(known,[])).toEqual(['global',...known.map(model=>model.id).filter(canAsk)])
+    // When OpenCode is ready the inventory lists concrete models in place of the program row.
+    const scopes = known.flatMap(({id}) => id.startsWith('opencode/') ? ['opencode', id] : [id])
+    expect(ruleScopes(known,[])).toEqual(['global',...new Set(scopes.filter(canAsk))])
   })
   it('saves only what changed and keeps text that is not saved, per model and across views',async()=>{
     const {rerender}=await open()

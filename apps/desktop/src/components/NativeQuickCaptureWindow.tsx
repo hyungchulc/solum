@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect,useRef,useState } from 'react'
 import { api,apiOf,showWorkspace,type Bootstrap } from '../api'
 import { WorkspaceApi } from '../workspace'
@@ -44,9 +45,9 @@ export function NativeQuickCaptureWindow() {
     const focus=()=>{if(visibleNow.current)void refresh()}
     window.addEventListener('solum:quick-capture-open',open)
     window.addEventListener('solum:quick-capture-hide',hidden)
-    window.addEventListener('focus',focus)
+    const stopFocus = onWindowFocus(focus)
     void refresh()
-    return ()=>{++request.current;window.removeEventListener('solum:quick-capture-open',open);window.removeEventListener('solum:quick-capture-hide',hidden);window.removeEventListener('focus',focus)}
+    return ()=>{++request.current;window.removeEventListener('solum:quick-capture-open',open);window.removeEventListener('solum:quick-capture-hide',hidden);stopFocus()}
   // The events carry no page or draft data.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[])
