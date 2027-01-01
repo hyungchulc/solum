@@ -246,7 +246,7 @@ export class EventWriting {
       .map((one): Errand => ({ kind: one.updated_at === null ? "delete" : one.sent ? "new" : "change", uid: one.uid as string, record: one.record_id as string, at: one.updated_at as string, href: one.href as string, etag: one.etag as string | null }));
     // Made here after the user has said that new ones go to this calendar. Not what was read or imported from elsewhere, and not a meeting that was recorded: its record has what was said there.
     const fresh = row.new_since === null ? [] : (sqlite.prepare(`SELECT id FROM records WHERE type = 'event' AND start_at IS NOT NULL AND status <> 'archived' AND provenance NOT IN ('web', 'file', 'ocr') AND created_at >= ?
-      AND json_extract(properties, '$.demo') IS NULL AND json_extract(properties, '$.kind') IS NOT 'meeting' AND id NOT IN (SELECT record_id FROM calendar_events) ORDER BY created_at, id`).all(row.new_since!) as Row[])
+      AND NOT (json_extract(properties, '$.demo') IS 1 AND created_at = updated_at) AND json_extract(properties, '$.kind') IS NOT 'meeting' AND id NOT IN (SELECT record_id FROM calendar_events) ORDER BY created_at, id`).all(row.new_since!) as Row[])
       .flatMap(({ id: record }): Errand[] => { const one = this.db.getRecord(record as string)!; return localOf(one, name) ? [{ kind: "new", uid: one.id, record: one.id, at: one.updatedAt, href: pathFor(href, one.id), etag: null }] : []; });
     return [...known, ...fresh];
   }

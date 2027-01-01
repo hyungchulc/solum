@@ -2,11 +2,11 @@ import { mkdtempSync,mkdirSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect,it } from "vitest";
-import { OneDb,createBackup,prepareRestore } from "@solum/core";
+import { OneDb,createBackup,prepareRestore,seedExamples } from "@solum/core";
 import { createSolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 
-it("fresh managed workspace with daemon scaffolding gets samples once; deleting them does not reseed",async()=>{
+it("a fresh managed workspace stays empty; examples are put in only when asked and deleting them does not reseed",async()=>{
  const root=mkdtempSync(join(tmpdir(),"solum-demo-fresh-")),workspaceDir=join(root,".solum");
  let ctx:Awaited<ReturnType<typeof createSolumContext>>|undefined;
  const release=await acquireDaemonWorkspace(workspaceDir);
@@ -14,7 +14,10 @@ it("fresh managed workspace with daemon scaffolding gets samples once; deleting 
  try{
   ctx=await createSolumContext({workspaceDir,port:0,finishRestore:true,deferUntilOnboarding:true,cliPlace:{home:root,env:{}}});
   expect(ctx.db.createdDatabase).toBe(true);
-  const seeded=ctx.db.listRecords();expect(seeded.length).toBeGreaterThan(0);expect(seeded.every(x=>x.properties.demo===true)).toBe(true);
+  expect(ctx.db.listRecords()).toEqual([]);
+  expect(ctx.db.listDashboards()).toEqual([]);
+  expect(seedExamples(ctx.db)).toBe(true);
+  const seeded=ctx.db.listRecords();expect(seeded).toHaveLength(13);expect(seeded.every(x=>x.properties.demo===true)).toBe(true);
   for(const sample of seeded)ctx.db.deleteRecord(sample.id);
   ctx.db.close();ctx=undefined;
   ctx=await createSolumContext({workspaceDir,port:0,finishRestore:true,deferUntilOnboarding:true,cliPlace:{home:root,env:{}}});

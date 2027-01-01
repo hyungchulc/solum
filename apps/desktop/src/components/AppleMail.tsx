@@ -86,7 +86,7 @@ export function AppleMail({ flag }: { flag: boolean }) {
           <input className="field flex-1 min-w-48" aria-label={t('Words in the sender, the subject or the text')} placeholder={t('Words in the sender, the subject or the text, or nothing for the newest')} maxLength={200} value={query} disabled={!!busy} onChange={event => setQuery(event.target.value)}/>
           <button className="btn" disabled={!!busy}>{t('Search')}</button></form>}
         {!mailboxes && hits && <div className="space-y-2">
-          {hits.mails.length ? <ul className="divide-y max-h-96 overflow-y-auto" aria-label={t('Mails that were found')}>{hits.mails.map(mail => <li key={mail.id} className="flex items-start gap-2 py-2 first:pt-0">
+          {hits.mails.length ? <ul className="divide-y max-h-96 overflow-y-auto" aria-label={t('Mails that were found')}>{hits.mails.map(mail => <li key={mail.id} className="flex items-start gap-2 py-2">
             <div className="min-w-0 flex-1 break-words"><p><strong>{mail.subject || t('No subject')}</strong></p><p>{mail.sender}</p><p className="muted">{[mail.receivedAt && when(mail.receivedAt), placeOf(mail.mailbox)].filter(Boolean).join(' · ')}</p></div>
             <button className="btn" disabled={!!busy} aria-label={t('Read “{title}”', { title: mail.subject || t('No subject') })} onClick={() => void read(mail)}>{t('Read')}</button></li>)}</ul> : <p>{t('No mails were found.')}</p>}
           {hits.more && <p className="muted">{t('There are more. Search for other words to see them.')}</p>}

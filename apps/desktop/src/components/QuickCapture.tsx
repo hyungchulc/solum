@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { ClipboardPaste, X } from 'lucide-react'
 import { WorkspaceGone, type Api } from '../api'
 import { useApi } from '../workspace'
@@ -91,6 +91,9 @@ export function QuickCapture({ workspace, folder, shortcut, asked, close, onSave
   const earlier = useSyncExternalStore(quickCaptures.watch, () => quickCaptures.before(folder, workspace))
   const capture = useSyncExternalStore(quickCaptures.watch, () => quickCaptures.get(workspace))
   const { text, type, tags, dueDate, saving = false, problem, saved } = capture
+  /** One line the first time this window is used, then never again. */
+  const [intro, setIntro] = useState(() => { try { return localStorage.getItem('solum.quickNote.intro') !== '1' } catch { return false } })
+  useEffect(() => { if (saved) { setIntro(false); try { localStorage.setItem('solum.quickNote.intro', '1') } catch { /* private or full storage */ } } }, [saved])
   const dialog = useRef<HTMLDialogElement>(null), field = useRef<HTMLTextAreaElement>(null)
   const change = (next: Partial<Capture>) => quickCaptures.change(workspace, { folder, ...next })
 
@@ -131,10 +134,11 @@ export function QuickCapture({ workspace, folder, shortcut, asked, close, onSave
     if (!event.repeat) void submit()
   }
 
-  return <dialog ref={dialog} className="quick-capture" aria-label={t('Quick capture')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}
+  return <dialog ref={dialog} className="quick-capture" aria-label={t('Quick note')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}
     onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <div className="quick-capture-body">
-      <div className="quick-capture-header"><h2>{t('Quick capture')}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></div>
+      <div className="quick-capture-header"><h2>{t('Quick note')}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></div>
+      {intro && !saved && <p className="muted">{t('Write something down without leaving your app.')}</p>}
       {saved ? <>
         <p role="status">{t(saved.type === 'task' ? 'Saved the task “{title}” in the inbox of One DB.' : 'Saved the note “{title}” in the inbox of One DB.', { title: saved.title })}</p>
         <footer><button type="button" className="btn" autoFocus onClick={() => change({ saved: undefined })}>{t('Write another')}</button>

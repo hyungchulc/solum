@@ -4,7 +4,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RESTORED, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS, pageHash, RetrievalQuestions } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, isExampleRecord, MeetingCompletion, prepareRestore, Recordings, RESTORED, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS, pageHash, RetrievalQuestions } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { forestGrantsOf } from "./forestGrants.js";
@@ -44,7 +44,8 @@ beforeEach(async () => {
     if(!["127.0.0.1","localhost","[::1]"].includes(url.hostname))throw Error("Server test attempted a non-loopback request.");
     return actualFetch(input,{...init,redirect:"error"});
   });
-  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  // These tests need the examples of a new workspace, so they ask for them.
+  ctx = await createSolumContext({ workspaceDir, port: 0, seedDemo: true });
   forestGrantsOf(ctx.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -268,7 +269,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "capture", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "examples", "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "providerActivity", "records", "recordsRevision", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
@@ -720,10 +721,11 @@ describe("records, uploads and dashboards", () => {
 
   it("limits native timeline context and images to capture-frame history",async()=>{
     const context=await ok("GET","/api/timeline/context");
-    expect(Object.keys(context).sort()).toEqual(["appearance","defaultModel","homeLocalOnly","identity","language","shortcut","workspaceKey"]);
+    expect(Object.keys(context).sort()).toEqual(["appearance","defaultModel","homeLocalOnly","identity","language","pictureOutside","shortcut","workspaceKey"]);
     expect(context.workspaceKey).toBe(ctx.workspaceKey);
     expect(context.identity).toEqual({assistantName:"",assistantIcon:"solum"});
     expect(context.homeLocalOnly).toBe(false);
+    expect(context.pictureOutside).toBe("");
     expect(typeof context.defaultModel).toBe("string");
     const create=(id:string,type:"capture"|"note",properties:Record<string,string>={})=>ctx.db.createRecord({id,type,title:"Synthetic",body:"Synthetic",provenance:"ocr",properties});
     create("native-frame","capture");create("native-line","capture",{kind:"transcript"});create("native-note","note");
@@ -868,7 +870,8 @@ describe("records, uploads and dashboards", () => {
     const created = await ok("POST", "/api/dashboards", {
       title: "Mine", widgets: [{ kind: "kpi", title: "Tasks", query: { type: "task" } }],
     });
-    expect(created.evaluated.widgets[0].value).toBe(ctx.db.listRecords({ type: "task" }).length);
+    // The numbers leave out the examples of a new workspace.
+    expect(created.evaluated.widgets[0].value).toBe(ctx.db.listRecords({ type: "task" }).filter((record) => !isExampleRecord(record)).length);
     expect((await call("POST", "/api/dashboards", { title: "Bad", widgets: [{ kind: "pie", title: "x" }] })).status).toBe(400);
     // Only solumd says that Solum drew one, also for the same parts and titles.
     const { generatedDashboard } = await ok("POST", "/api/chat", { message: "Make a dashboard", modelId: "solum-local" });
@@ -2371,7 +2374,8 @@ describe("backups", () => {
     await expect(createSolumContext({ workspaceDir })).rejects.toThrow(/has started/);
     const second = await createSolumContext({ workspaceDir, finishRestore: true });
     expect(second.db.getRecord("since")).toBeNull();
-    expect(second.db.listRecords().length).toBeGreaterThan(0);
+    // The backup of a workspace that was empty restores empty; it gains no examples by itself.
+    expect(second.db.listRecords()).toEqual([]);
     // What an app still shows is of the workspace from before, though it is in the same folder. A restart alone changes nothing.
     expect(second.workspaceKey).not.toBe(first.workspaceKey);
     const third = await createSolumContext({ workspaceDir });

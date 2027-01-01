@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { assertExecutionAllowed, CLI_NAMES, OWN_CLIS } from "@solum/core";
+import { assertExecutionAllowed, OWN_CLIS, OWN_CLI_NAMES } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { reqEnum, reqString, type Input } from "./validate.js";
@@ -48,7 +48,7 @@ export const previewAgentEntry = async ({ ctx, body }: Call) => ({ preview: awai
 export async function applyAgentEntry(call: Call) {
   const { ctx, body } = call, action = reqEnum(body, "action", ACTIONS), cli = reqEnum(body, "cli", OWN_CLIS), id = reqString(body, "id"), digest = reqString(body, "digest");
   if (action === "add") requireOwner(call);
-  authorize(ctx, action === "add" ? `add Solum to ${CLI_NAMES[cli]} and let that agent in` : `take back the agent ${CLI_NAMES[cli]} and take Solum out of its settings`);
+  authorize(ctx, action === "add" ? `add Solum to ${OWN_CLI_NAMES[cli]} and let that agent in` : `take back the agent ${OWN_CLI_NAMES[cli]} and take Solum out of its settings`);
   const result = await ctx.agentEntries[action]({ cli, id }, digest);
   return { result, state: await ctx.agentEntries.state() };
 }

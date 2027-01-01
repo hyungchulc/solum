@@ -128,13 +128,23 @@ export function enrichOllamaModel(model: OllamaInventoryModel, value: unknown): 
   // Ollama exposes architecture-specific context length among many fields.
   // Do not substitute the vision/audio context or configured num_ctx.
   const contextLength = arch ? integer(info?.[`${arch}.context_length`], 1) : null;
-  const capabilities = show?.capabilities;
   return {
     ...model,
     parameterSize: text(details?.parameter_size) ?? model.parameterSize,
     quantization: text(details?.quantization_level) ?? model.quantization,
     contextLength,
-    capabilities: Array.isArray(capabilities) && capabilities.every((item): item is string => typeof item === "string" && item.trim().length > 0)
-      ? [...new Set(capabilities)] : null,
+    capabilities: ollamaCapabilities(value),
   };
+}
+
+/**
+ * The capabilities that Ollama's `/api/show` names for one model, deduplicated, or null when it names none that can be
+ * trusted (an error envelope, a missing field, or a value that is not all non-empty text). Never inferred from a name.
+ */
+export function ollamaCapabilities(value: unknown): string[] | null {
+  const envelope = object(value);
+  const show = envelope && !Object.hasOwn(envelope, "error") ? envelope : undefined;
+  const capabilities = show?.capabilities;
+  return Array.isArray(capabilities) && capabilities.every((item): item is string => typeof item === "string" && item.trim().length > 0)
+    ? [...new Set(capabilities)] : null;
 }
