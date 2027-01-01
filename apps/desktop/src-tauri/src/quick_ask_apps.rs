@@ -172,8 +172,11 @@ fn admitted(window: &WebviewWindow) -> Result<u64, String> {
 pub async fn quick_ask_apps(
     window: WebviewWindow,
     query: String,
+    generation: u64,
 ) -> Result<Vec<AppChoice>, String> {
-    let generation = admitted(&window)?;
+    if admitted(&window)? != generation {
+        return Err("Quick Ask unavailable".into());
+    }
     if query.len() > 320 {
         return Err("Invalid app search".into());
     }

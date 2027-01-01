@@ -88,12 +88,15 @@ export async function detectOnboardingConnections({
     const installed = model.installed??model.note !== "Command unavailable on PATH.";
     let signedIn: boolean | null = null;
     let note = model.note,runnable=model.available,compatibility=model.compatibility,compatibilityNote=model.compatibility?model.note:undefined;
-    if (askSignIn && installed && (model.available||model.id==="grok")) {
+    if (askSignIn && installed && (model.available || model.id === "grok" || model.id === "cursor-agent" && model.compatibility !== undefined)) {
       const auth: SignInCheck | null = await checkSignIn(model.id, { signal }).catch(() => null);
       if (auth) {
         signedIn = auth.signedIn;
         note = auth.note;
-        if(model.id==="grok"){compatibility=auth.compatibility??"unknown";compatibilityNote=auth.compatibilityNote??model.note;runnable=false;}
+        if (auth.compatibility) {
+          compatibility = auth.compatibility; compatibilityNote = auth.compatibilityNote ?? model.note;
+          runnable = auth.compatibility === "compatible" && model.kind === "cli";
+        } else if (model.id === "grok" || model.id === "cursor-agent") runnable = false;
       }
     }
     return {

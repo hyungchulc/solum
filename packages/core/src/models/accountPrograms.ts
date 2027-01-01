@@ -96,7 +96,7 @@ export const ACCOUNT_KINDS: Record<AccountProgram, AccountProgramInfo> = {
     },
   },
   grok: {
-    product: "Grok CLI", asked: false, args: [],
+    product: "Grok CLI", asked: true, args: [],
     folder: (home) => ({ GROK_HOME: home, GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }),
     // GROK_AUTH and GROK_AUTH_PATH would win over the folder.
     others: /^(?:GROK_|XAI_)/i,

@@ -8,7 +8,7 @@ import {useApi} from '../workspace'
 import {CliPresetChoice} from './CliPresetChoice'
 import {StatusPill} from './ui'
 
-const CLIS={claude:'Claude Code',codex:'Codex',grok:'Grok',agy:'Antigravity',opencode:'OpenCode'} satisfies Record<CliPermissionCli,string>
+const CLIS={claude:'Claude Code',codex:'Codex',grok:'Grok CLI',agy:'Antigravity CLI',opencode:'OpenCode'} satisfies Record<CliPermissionCli,string>
 const knownCli=(value:unknown):value is CliPermissionCli=>typeof value==='string'&&Object.hasOwn(CLIS,value)
 const options = Object.keys(CLIS) as CliPermissionCli[]
 const safeVersion=(value:unknown)=>typeof value==='string'&&/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(value)&&value.length<=80?value:undefined

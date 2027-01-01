@@ -159,8 +159,8 @@ function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void
     {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
     <button type="button" className="btn" disabled={busy} onClick={async () => {
       setBusy(true); setError('')
-      try { setResult(await api.signIn(model));if(model==="grok")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
-    }}>{t(busy ? 'Checking…' : model==='grok'?'Check compatibility and sign-in':'Check sign-in')}</button>
+      try { setResult(await api.signIn(model));if(model==="grok"||model==="cursor-agent")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
+    }}>{t(busy ? 'Checking…' : model==='grok'||model==='cursor-agent'?'Check compatibility and sign-in':'Check sign-in')}</button>
   </>
 }
 function NativeNoticeSetting() {
@@ -529,7 +529,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
-          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli')).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli')).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&model.id!=="cursor-agent"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||((model.id==='grok'||model.id==='cursor-agent')&&model.installed&&(model.id!=='cursor-agent'||model.name==='Grok Build')) ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         {data.models.filter(({id}) => id === APPLE_MODEL).map(model => <Group key={model.id} title={t('The model of this Mac')}>
           <Row label={<span className="program-name"><MarkOfModel id={model.id} name={model.name} size={18}/>{brandNameOf(model.id,model.name)}</span>} hint={said(model.note, NOTE_TEXTS, locale)}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Available' : 'Unavailable')}</StatusPill>

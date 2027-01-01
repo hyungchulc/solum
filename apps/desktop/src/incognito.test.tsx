@@ -167,12 +167,12 @@ it('sends nothing to a program that keeps a history of its own, and says so befo
   await command('Go incognito')
   await inIncognitoHome()
   const sending = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled
-  expect(await screen.findByText('Grok can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.')).toBeTruthy()
+  expect(await screen.findByText('Grok CLI can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.')).toBeTruthy()
   type(`The ${SECRET}`)
   expect(sending()).toBe(true)
   // Another model that forgets its runs can be chosen.
   fireEvent.change(screen.getByRole('combobox', { name: 'Chat model' }), { target: { value: 'claude' } })
-  await waitFor(() => expect(screen.queryByText(/^Grok can keep a history of its own/)).toBeNull())
+  await waitFor(() => expect(screen.queryByText(/^Grok CLI can keep a history of its own/)).toBeNull())
   expect(sending()).toBe(false)
 }, 20_000)
 

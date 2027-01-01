@@ -26,6 +26,7 @@ export interface TaskReconciliationPreview {
 }
 export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[];otherWorkspace:number;truncated:boolean}
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
+import type { FirstDayDefaultsNotice } from '../../../packages/core/src/settings/settings'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 import type { MeaningEstimate, MeaningProblem, MeaningStatus } from '../../../packages/core/src/memory/meaningSearch'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
@@ -365,6 +366,8 @@ export interface UsageReport {
 
 export interface Bootstrap {
   settings: SolumSettings
+  /** Defaults of today that an older workspace just took over, or still asks about, said once (#939). Missing when there is nothing to say. */
+  defaultsNotice?: FirstDayDefaultsNotice
   budget: BudgetStatus
   /** Last provider quota reports, optionally absent on older daemons. No provider is asked for this snapshot. */
   limits?: ModelLimit[]
@@ -883,6 +886,8 @@ export const api = {
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
+  /** Answers the line about the defaults of today: take one over, keep the old one, or close it (#939). */
+  answerFirstDayDefaults: (body: {accept?: string; keep?: string; close?: boolean}) => post<{settings: SolumSettings; defaultsNotice?: FirstDayDefaultsNotice}>('settings/first-day-defaults', body),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: async(previous?:Bootstrap,resume=false):Promise<Bootstrap>=>{
     type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}

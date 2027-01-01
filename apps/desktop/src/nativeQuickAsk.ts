@@ -1,3 +1,4 @@
+import {timelineGeneration,timelineQuery} from './timelinePresentation'
 import {usesManagedDaemon} from './daemonConnection'
 import {createNativeCaptureController,createNativeCapturePreference,isNativeQuickCapture} from './nativeQuickCapture'
 import {isTakenOnMac,normalizeShortcut,shortcutsClash} from '../../../packages/core/src/shortcuts/shortcuts'
@@ -6,7 +7,7 @@ import {isApplePlatform} from './shortcuts'
 export const DEFAULT_QUICK_ASK_SHORTCUT='Alt+Space'
 const shortcutKey='solum.native-quick-ask.shortcut'
 export const isNativeQuickAsk=()=>isNativeQuickCapture()&&isApplePlatform()&&usesManagedDaemon()
-export const isNativeQuickAskWindow=()=>usesManagedDaemon()&&new URLSearchParams(location.search).get('timeline')==='window'&&new URLSearchParams(location.search).get('quickAsk')==='1'
+export const isNativeQuickAskWindow=()=>usesManagedDaemon()&&new URLSearchParams(location.search).get('timeline')==='window'&&timelineQuery().get('quickAsk')==='1'
 export function validQuickAskShortcut(value:string,otherShortcuts:readonly string[]=[]):string|null {
   const normalized=normalizeShortcut(value)
   // Do not take Spotlight, macOS input-source switching, the normal editing/
@@ -37,6 +38,6 @@ export function validatedQuickAskApps(value:unknown):QuickAskApp[] {
 export const nativeQuickAsk={
   register:controller.register,
   open:async()=>{await call('open_quick_ask_overlay')},
-  apps:async(query:string)=>validatedQuickAskApps(await call('quick_ask_apps',{query})),
+  apps:async(query:string)=>validatedQuickAskApps(await call('quick_ask_apps',{query,generation:timelineGeneration()})),
   launch:async(id:string)=>{await call('launch_quick_ask_app',{id})},
 }

@@ -269,9 +269,13 @@ describe('the shortcut of the timeline', () => {
     press(); expect(timeline()).toBeNull()
   })
 
-  it('stays away from another dialog, where something may be written', async () => {
+  it('opens over another dialog without replacing its draft or opening a record there', async () => {
     await openCapture(); write('Not saved yet')
-    press(); expect(timeline()).toBeNull()
+    press(); await screen.findByText('A page')
+    expect(screen.queryByRole('button', {name: 'Open the record'})).toBeNull()
+    fireEvent.keyDown(timeline()!, {key: 'Escape'})
+    await waitFor(() => expect(timeline()).toBeNull())
+    expect(text().value).toBe('Not saved yet')
     fireEvent.keyDown(text(), { key: 'Escape' })
     press(); await screen.findByText('A page')
     // The app does not hold every capture.
@@ -448,8 +452,9 @@ describe('device-local native timeline', () => {
     expect(toggle().getAttribute('aria-checked')).toBe('true')
     expect(api.updateSettings).not.toHaveBeenCalled()
     expect(localStorage.getItem('solum.native-quick-capture.enabled')).toBeNull()
-    // Do not interrupt Settings, even from an active global event.
+    nativeEvent(); expect(timeline()).toBeTruthy()
     nativeEvent(); expect(timeline()).toBeNull()
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
     fireEvent.keyDown(window,{key:'Escape'})
     nativeEvent(); expect(timeline()).toBeTruthy()
     press(); expect(timeline()).toBeTruthy()
@@ -480,6 +485,11 @@ describe('device-local native timeline', () => {
     expect(screen.getByText('The global shortcut is unavailable. The shortcut still works in Solum.')).toBeTruthy()
     expect(quick).toHaveBeenCalledTimes(1)
     fireEvent.keyDown(window,{key:'Escape'})
+    const warning = await screen.findByText(/couldn’t register the Timeline shortcut/)
+    expect(warning.textContent).toContain('Another app may already use it.')
+    const attempts = register.mock.calls.length
+    fireEvent.click(within(warning.parentElement!).getByRole('button', {name:'Retry'}))
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(attempts + 1))
     nativeEvent(); expect(timeline()).toBeNull()
     press(); expect(timeline()).toBeNull()
     fireEvent.keyDown(window,{key:'y',code:'KeyY',ctrlKey:true,altKey:true})

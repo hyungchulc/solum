@@ -1,4 +1,4 @@
-import { findExecutables, isOther, isProgramCommand, lookAtPrograms, PROGRAM_NAMES, programChoices, programOf, PROGRAMS_KEY, shownPath, type ProgramKind, type ProgramView } from "@solum/core";
+import { findExecutables, isOther, isProgramCommand, lookAtPrograms, programName, programChoices, programOf, PROGRAMS_KEY, shownPath, type ProgramKind, type ProgramView } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError, refuse } from "./refuse.js";
 import { InputError } from "./validate.js";
@@ -18,7 +18,7 @@ export async function chooseProgram({ ctx, params, body, authorize }: { ctx: Sol
     if (!(await findExecutables(command)).includes(path)) throw refuse(409, "Solum does not find this program any more, so nothing was changed. Look at the list again.");
     const [view] = await lookAtPrograms([command]), one = view!.found.find((found) => found.path === path);
     if (!view!.choice) throw new InputError("Solum asks this program nothing, so there is nothing to choose.");
-    if (isOther(command, one)) throw refuse(409, "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.", { path: shownPath(path), other: PROGRAM_NAMES[one!.is as ProgramKind], name: PROGRAM_NAMES[programOf(command)] });
+    if (isOther(command, one)) throw refuse(409, "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.", { path: shownPath(path), other: programName(one!.is as ProgramKind, one!.version), name: programName(programOf(command)) });
     if (ctx.db !== db) throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
   authorize(path === null ? `use the first ${command} that is found` : `use ${command} at ${shownPath(path)}`);
