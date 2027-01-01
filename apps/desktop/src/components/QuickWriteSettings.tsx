@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useState } from 'react'
 import { shortcutsClash } from '../../../../packages/core/src/shortcuts/shortcuts'
 import type { SolumSettings } from '../api'
@@ -87,8 +88,9 @@ function Permissions() {
         setMicrophone(all.find(({ id }) => id === 'microphone')?.state ?? 'unknown')
       })
     }
-    look(); window.addEventListener('focus', look)
-    return () => { live = false; window.removeEventListener('focus', look) }
+    look();
+    const stopFocus = onWindowFocus(look)
+    return () => { live = false; stopFocus() }
   }, [])
   const pill = (state: PermissionState) => <StatusPill tone={state === 'granted' ? 'success' : state === 'denied' ? 'warning' : 'neutral'}>{t(STATES[state])}</StatusPill>
   return <>

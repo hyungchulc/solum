@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CaptureStatus, CaptureWait } from '../../../../packages/core/src/capture/captureConsent'
 import { DevicePermissionLink } from './DevicePermissions'
@@ -56,8 +57,8 @@ function useRecording(first?: CaptureStatus, refresh?: ViewProps['refresh'], she
       look(true)
     }
     look(false, true)
-    window.addEventListener('focus', back)
-    return () => { gone = true; change.current++; clearTimeout(wait); window.removeEventListener('focus', back) }
+    const stopFocus = onWindowFocus(back)
+    return () => { gone = true; change.current++; clearTimeout(wait); stopFocus() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, shell])
   return {

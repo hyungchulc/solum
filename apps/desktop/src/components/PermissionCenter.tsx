@@ -1,5 +1,6 @@
 import { appleConnectionClient } from '../appleConnections'
 import { DevicePermissionLink } from './DevicePermissions'
+import { onWindowFocus } from '../windowFocus'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ShieldOff } from 'lucide-react'
 import type { Permission, PermissionList, PermissionLogEntry } from '../api'
@@ -187,8 +188,8 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
     void look()
     // Another window or an agent can change it at any time.
     const again = () => { if (!document.hidden) void look() }, timer = setInterval(again, LOOK_MS)
-    window.addEventListener('focus', again)
-    return () => { newest.current++; clearInterval(timer); window.removeEventListener('focus', again) }
+    const stopFocus = onWindowFocus(again)
+    return () => { newest.current++; clearInterval(timer); stopFocus() }
   }, [look, data])
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
 
