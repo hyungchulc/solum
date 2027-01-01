@@ -4268,6 +4268,7 @@ export const ko = {
   "The last step was cut off, so some more can be there.": "마지막 단계가 도중에 끊겨 몇 개가 더 들어가 있을 수 있습니다.",
   "Solum forgot what it kept. In the forest stay: {count} messages. Only you can take them out, by hand, in the files of their days. Each line there names its conversation.": "Solum이 보관한 내용을 지웠습니다. 포레스트에는 메시지 {count}개가 남아 있습니다. 이 메시지는 날짜별 파일에서 직접 지워야만 없앨 수 있습니다. 파일의 줄마다 어느 대화인지 적혀 있습니다.",
   "Taken back. Nothing had gone into the forest.": "되돌렸습니다. 포레스트에 들어간 메시지는 없습니다.",
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "규칙 입력칸이 비어 있어도 Solum의 기본 지침은 항상 적용됩니다. 기본 지침은 Solum에 들어 있어 여기서 고칠 수 없으며, 아래에 쓰는 규칙이 기본 지침에 더해집니다.",
   "A connected Agent Memory Forest gets the messages themselves instead, and you can read all of them before that.": "Agent Memory Forest를 연결했다면 페이지 대신 메시지 원문이 들어가며, 그 전에 모두 읽어 볼 수 있습니다.",
   "This sign-in was ended.": "이 로그인은 중단되었습니다.",
   "What the server says about signing in is for another address, so Solum does not use it.": "서버가 알려 준 로그인 정보가 다른 주소에 대한 것이어서 사용하지 않습니다.",

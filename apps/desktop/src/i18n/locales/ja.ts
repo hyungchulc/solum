@@ -4267,6 +4267,7 @@ export const ja = {
   "The last step was cut off, so some more can be there.": "最後の段階が途中で切れたため、もう少し入っている可能性があります。",
   "Solum forgot what it kept. In the forest stay: {count} messages. Only you can take them out, by hand, in the files of their days. Each line there names its conversation.": "Solum が保存した内容を消しました。フォレストには {count} 件のメッセージが残っています。これらは、日ごとのファイルから手作業で消す以外に取り除けません。各行にどの会話かが書かれています。",
   "Taken back. Nothing had gone into the forest.": "取り消しました。フォレストに入ったメッセージはありません。",
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "ルール欄が空でも、Solum の組み込みの指示は常に適用されます。組み込みの指示は Solum に含まれており、ここでは編集できません。下に書くルールは、その指示に追加されます。",
   "A connected Agent Memory Forest gets the messages themselves instead, and you can read all of them before that.": "Agent Memory Forest を接続している場合は、ページの代わりにメッセージそのものが入り、その前にすべて読むことができます。",
   "This sign-in was ended.": "このサインインは中止されました。",
   "What the server says about signing in is for another address, so Solum does not use it.": "サーバーが示したサインインの情報は別のアドレスのものなので、使いません。",
