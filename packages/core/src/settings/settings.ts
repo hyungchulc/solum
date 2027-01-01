@@ -7,6 +7,7 @@ import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { Effort, ExclusionRules, ModelRole, RoleSettings, SettingsPatch, SettingsSection, SolumSettings, Tier } from "../types.js";
 import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
 import { OPENCODE_LEARNS, OPENCODE_TERMS_VERSION } from "../models/openCodeTerms.js";
+import { DEFAULT_MEANING_SOURCES, MEANING_SOURCES, OPENAI_EMBEDDING_MODEL_IDS } from "../memory/meaningOptions.js";
 import { told } from "../texts.js";
 import { normalizeAccent } from "./accent.js";
 import { ASSISTANT_ICONS, normalizeAssistantName } from "./assistantIdentity.js";
@@ -70,6 +71,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
     retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "", homePlugin: "",
+    openaiEmbedding: "", openaiEmbeddingSources: [...DEFAULT_MEANING_SOURCES], openaiEmbeddingAgreed: "",
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
@@ -136,6 +138,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],
   "models.routingMode": ["manual", "auto", "quota", "auto_quota"],
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
+  "memory.openaiEmbedding": ["", ...OPENAI_EMBEDDING_MODEL_IDS],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", ...EFFORTS],
   "models.roles.*.effort": ["", "auto", ...EFFORTS],
@@ -229,6 +232,11 @@ function parseTierModels(path: string, value: unknown) {
 function parse(path: string, value: unknown, fallback: unknown): unknown {
   if (Array.isArray(fallback)) {
     if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new TypeError(`${path} must be a list of strings.`);
+    if (path === "memory.openaiEmbeddingSources") {
+      const sources = [...new Set(value.map((item: string) => item.trim()).filter(Boolean))];
+      if (sources.some((source) => !(MEANING_SOURCES as readonly string[]).includes(source))) throw new TypeError(`${path} must be a list of: ${MEANING_SOURCES.join(", ")}.`);
+      return MEANING_SOURCES.filter((source) => sources.includes(source));
+    }
     return [...new Set(value.map((item: string) => item.trim()).filter(Boolean))];
   }
   // Any model can have one, also one that is not installed now.
@@ -273,6 +281,10 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
     }
     if (path === "memory.homePlugin" && value && !/^custom:[a-z0-9-]+$/.test(value)) throw new TypeError(`${path} must be custom: and the id of a memory plugin, or empty.`);
+    if (path === "memory.openaiEmbeddingAgreed") {
+      // Only a token of the agreement (meaningConsent) or empty; anything else is no agreement, and the engine checks which.
+      if (value.length > 200 || !/^[\w.:,+-]*$/.test(value)) throw new TypeError(`${path} must be the agreement to one model and its places, or empty.`);
+    }
     if (path === "scheduler.timeZone" && value.trim()) {
       try {
         zoneOffset(value.trim());

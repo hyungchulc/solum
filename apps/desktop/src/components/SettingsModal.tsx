@@ -41,6 +41,7 @@ import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
 import { LocalModels } from './LocalModels'
+import { MeaningSearch } from './MeaningSearch'
 import { AiAccounts } from './AiAccounts'
 import { ModelKeys } from './ModelKeys'
 import { ModelPrograms } from './ModelPrograms'
@@ -599,7 +600,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Earlier conversations')}><EarlierConversations data={data} refresh={onData}/></Group>
         <Group title={t('Search')} hint={t('Weights say how much each signal counts in a search.')}>
           {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
-          {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}
+          <MeaningSearch settings={settings} save={save} busy={busy} onData={onData}/>
           <Row label={t('Local models in Ollama')} hint={t('See which ones are here, and get one that is missing.')}><button type="button" className="btn" onClick={()=>goTo('models','local-models')}>{t('Open')}</button></Row>
           {numberWithSwitch({ id:'settings-memory-keywordWeight', switchLabel:'Use words', fieldLabel:'Weight of words', value:settings.memory.keywordWeight, onValue:60, range:SETTING_RANGES['memory.keywordWeight'], onChange:value=>change('memory','keywordWeight',value) })}
           {numberWithSwitch({ id:'settings-memory-vectorWeight', switchLabel:'Use meaning', fieldLabel:'Weight of meaning', value:settings.memory.vectorWeight, onValue:40, range:SETTING_RANGES['memory.vectorWeight'], onChange:value=>change('memory','vectorWeight',value) })}
