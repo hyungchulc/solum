@@ -1268,7 +1268,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .home-fast-confirm p { flex:1 0 100%; color:var(--label-secondary); }
 .home-composer-notices { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; inline-size:100%; margin-block-start:6px; font:var(--type-caption); color:var(--label-secondary); }
 .home-composer-notices:empty { display:none; }
-.home-context-details { min-inline-size:0; margin-inline-start:auto; }
+.home-context-details, .home-context-note { min-inline-size:0; margin-inline-start:auto; overflow-wrap:anywhere; }
 .home-context-details summary { text-align:end; cursor:pointer; }
 .home-context-details[open] { flex-basis:100%; }
 .home-context-details p { margin-block:6px; overflow-wrap:anywhere; }
@@ -1332,12 +1332,12 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .recovery-notice>div:first-child {flex:1 1 220px;min-inline-size:0}
 .recovery-notice-actions {display:flex;flex-wrap:wrap;gap:6px}
 
-/* The first screen: cards that go on by themselves, and the chat of Home beside them. */
+/* The dashboard scrolls independently from its floating chat. */
 .first-row { display: contents; }
-.first-row[data-on] { display: flex; flex: 1; gap: 14px; min-block-size: 0; position: relative; }
+.first-row[data-on] { display: flex; flex: 1; min-block-size: 0; position: relative; }
 /* The cards scroll at the edge of the window, 24 px from the bar, and keep room below the last one for the Ask button. */
 .first-screen { flex: 1; min-inline-size: 0; overflow-y: auto; overscroll-behavior: none; padding: var(--density-gap) var(--density-gap) 96px; }
-.first-brief { margin-block-end: 14px; }
+.first-brief:not(:empty), .first-screen > .example-empty { margin-block-end: 14px; }
 .first-memory-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-end: 14px; }
 .first-memory-choice > div:first-child { flex: 1 1 220px; min-inline-size: 0; }
 .first-memory-choice .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1352,6 +1352,7 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-card > h3 > span.first-card-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .first-card > h3 .first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
 .first-card > h3 .first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
+.first-grid:has(> [data-dragging]) { -webkit-user-select: none; user-select: none; cursor: grabbing; }
 .first-card[data-dragging] { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 5; box-shadow: 0 12px 32px var(--shadow-color); }
 .first-card-menu { position: absolute; z-index: 9; inset-block-start: 40px; inset-inline-end: 10px; display: flex; flex-direction: column; min-inline-size: 170px; padding: 6px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 10px; box-shadow: 0 12px 32px var(--shadow-color); }
 .first-card-menu button[role="menuitem"] { display: block; inline-size: 100%; padding: 6px 10px; border-radius: var(--radius-control); text-align: start; font: var(--type-callout); }
@@ -1381,11 +1382,51 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-when { flex: none; min-inline-size: 62px; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 .first-list [data-over] button { color: var(--label-secondary); }
 .first-list [data-now] { border-block-start: 2px solid var(--accent); }
-/* The Ask button is at the bottom right of the first screen, with room below the last card for it. */
-.chat-launcher { position: absolute; z-index: 6; inset-block-end: 16px; inset-inline-end: 16px; inset-inline-start: auto; max-inline-size: calc(100% - 32px); min-block-size: 40px; padding-inline: 12px 16px; background: var(--bg-elevated); box-shadow: 0 6px 20px var(--shadow-color); }
-.chat-place { display: contents; }
-.chat-place[data-beside] { flex: none; inline-size: 400px; min-block-size: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: var(--radius-card); margin-block: var(--density-gap); margin-inline-end: var(--density-gap); order: 2; }
+.dashboard-chat-dock, .chat-place { display: contents; }
+.first-row[data-on] > .dashboard-chat-dock {
+  position: absolute;
+  z-index: 12;
+  right: 16px;
+  inset-block: 16px;
+  inline-size: min(516px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  pointer-events: none;
+}
+.chat-launcher {
+  align-self: end;
+  flex: none;
+  max-inline-size: 100%;
+  min-block-size: 40px;
+  padding-inline: 12px 16px;
+  background: var(--bg-elevated);
+  box-shadow: 0 6px 20px var(--shadow-color);
+  pointer-events: auto;
+}
+:root[dir="rtl"] .chat-launcher { align-self: start; }
+.chat-place[data-beside] {
+  flex: 0 1 560px;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-card);
+  box-shadow: 0 12px 32px var(--shadow-color);
+  pointer-events: auto;
+}
 .chat-beside-heading { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-block-end: 1px solid var(--separator); }
+.chat-place[data-beside] .compose-area { padding: 12px 16px 16px; }
+.chat-place[data-beside] .composer { padding: 12px 12px 10px; container: floating-composer / inline-size; }
+.chat-place[data-beside] .composer textarea { margin-block-end: 8px; }
+.chat-place[data-beside] .home-composer-actions { gap: 6px; }
+.chat-place[data-beside] .home-model-controls { flex: 1 1 0; }
+.chat-place[data-beside] .program-picker-mark:not(:empty) + .home-model-provider { max-inline-size: calc(100% - 22px); }
+@container floating-composer (max-width: 350px) {
+  .chat-place[data-beside] .home-model-controls { order: -1; flex-basis: 100%; }
+}
 .chat-beside-heading strong { flex: 1; min-inline-size: 0; }
 .first-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
 .first-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 10px; }
@@ -1398,7 +1439,6 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-add-list li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 @keyframes first-alive { 50% { opacity: .25; } }
 @media (max-width: 1100px) { .first-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .first-grid > .first-card { grid-column: span 2 !important; } }
-@media (max-width: 900px) { .chat-place[data-beside] { inline-size: 100%; margin-inline-start: var(--density-gap); } .chat-place[data-beside] + .first-screen { display: none; } }
 /* The menus of the app on a right click (#950). The menu of the system stays only in text. */
 .context-menu { position: fixed; z-index: 2147483647; min-inline-size: 176px; max-inline-size: 320px; padding: 4px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); border-radius: var(--radius-control); box-shadow: 0 8px 24px var(--shadow-color), 0 1px 3px var(--shadow-color); font: var(--type-callout); }
 .context-menu:focus { outline: none; }

@@ -103,8 +103,7 @@ export default function App() {
   const [settingsPlace,setSettingsPlace] = useState<string>()
   useEffect(()=>{if(!settingsTab)setSettingsPlace(undefined)},[settingsTab])
   const loaded = useRef(false)
-  const [page,setPage] = useState<Page>('Home')
-  /** The chat of Home beside the first screen. It is the same one, only in another place. */
+  const [page,setPage] = useState<Page>('Dashboard')
   const [chatBeside,setChatBeside] = useState(false)
   const chatButton = useRef<HTMLButtonElement>(null)
   const [timelineDraftNotice,setTimelineDraftNotice] = useState<'unsynced'|'expired'>()
@@ -131,6 +130,7 @@ export default function App() {
   const [picked,setPicked] = useState('')
   const [sidebarOpen,setSidebarOpen] = useState(true)
   const [inspectorOpen,setInspectorOpen] = useState(()=>window.innerWidth>=1200)
+  const inspectorToggle = useRef<HTMLButtonElement>(null)
   const [inspector,setInspector] = useState<HTMLElement|null>(null)
   /** The commands that solumd has not answered yet. They go on when the palette is closed, and none starts twice. */
   const inFlight = useRef<ReadonlySet<string>>(new Set())
@@ -254,7 +254,7 @@ export default function App() {
         setData(state)
         setWaiting(undefined)
         setActivity(state.activity ?? emptyLiveActivity())
-        if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setSearchWords(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setChatBeside(false); setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setSearchWords(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -400,7 +400,7 @@ export default function App() {
       if(hit('close') && !paletteNow.current && !captureNow.current && !helpNow.current) {const settings=document.querySelector('dialog.settings-window[open]');if(settings){event.preventDefault();settings.dispatchEvent(new Event('solum:settings-close-request'))}}
       if (event.repeat) return
       if(hit('sidebar')) {event.preventDefault();setSidebarOpen(value=>!value)}
-      if(hit('inspector')) {event.preventDefault();setInspectorOpen(value=>!value)}
+      if(hit('inspector') && inspectorToggle.current) {event.preventDefault();inspectorToggle.current.click()}
     }
     const toggleTimelineFromShortcut=()=>{
       if (timelineNow.current || !document.querySelector('dialog[open]')) showTimeline(!timelineNow.current)
@@ -548,7 +548,7 @@ export default function App() {
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }
-  const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); setShownRun(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
+  const showView = (view: Page, moveFocus = false) => { setPage(view); if(view!=='Dashboard')setChatBeside(false); setMemoryPage(undefined); setShownRun(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
 
   function showIncognito(incognito: IncognitoState) {
     setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
@@ -862,8 +862,8 @@ export default function App() {
             void refresh()}}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
-          <span className="toolbar-divider"/>
-          <button className="icon" title={t('Toggle inspector')+shown('inspector')} aria-label={t('Toggle inspector')} aria-keyshortcuts={ariaKeys('inspector',general)} aria-controls="workspace-inspector" aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(value=>!value)}><PanelRight/></button>
+          {page==='Home'&&<><span className="toolbar-divider"/>
+          <button ref={inspectorToggle} className="icon" title={t('Toggle inspector')+shown('inspector')} aria-label={t('Toggle inspector')} aria-keyshortcuts={ariaKeys('inspector',general)} aria-controls="workspace-inspector" aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(value=>!value)}><PanelRight/></button></>}
         </div>
       </header>
       <div className="workspace-body">
@@ -894,8 +894,10 @@ export default function App() {
           {page==='Memory' && memoryPage?.found && <div className="refresh-notice"><button className="btn" onClick={()=>showView('Search',true)}><ChevronLeft/>{t('Back to the results')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
-          {/* Home keeps its place in here, so that its conversation and draft go on beside the first screen and back. */}
+          {/* Home stays mounted across the popup and full page, including its composer and conversation. */}
           <div className="first-row" data-on={page==='Dashboard'||undefined}>
+          <div className="dashboard-chat-dock">
+          {page==='Dashboard'&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={beside} aria-controls="chat-beside" onClick={()=>{if(beside)closeBeside();else{setChatBeside(true);toComposer()}}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{t('Ask {assistant}',{assistant:homeName})}</span></button>}
           <div id="chat-beside" className="chat-place" data-beside={beside||undefined} {...(beside&&{role:'complementary','aria-label':homeName})} onKeyDown={event=>{
             if(!beside||event.key!=='Escape'||event.defaultPrevented||isImeEvent(event.nativeEvent)||(event.target as Element).closest('dialog'))return
             event.preventDefault();event.stopPropagation();closeBeside()
@@ -903,12 +905,13 @@ export default function App() {
           {beside&&<header className="chat-beside-heading"><AssistantAvatar icon={identity.assistantIcon} size={18}/><strong className="truncate" dir="auto">{homeName}</strong>
             <button type="button" className="icon" aria-label={t('Open the whole chat')} title={t('Open the whole chat')} onClick={()=>{setChatBeside(false);showView('Home',true)}}><Maximize2/></button>
             <button type="button" className="icon" aria-label={t('Close the chat')} title={t('Close the chat')} onClick={closeBeside}><X/></button></header>}
-          <Pages page={page}><HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
+          <Pages page={page}><HomeView {...props} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
+          </div>
           </div>
           <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>setSetup('memory')}
             go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Capture'){openCaptureSettings();return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
             writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
-            chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}</Pages>
+            />}</Pages>
           </div>
           <Pages page={page}>
           <SearchView {...props} visible={page==='Search'} words={searchWords} back={()=>showView(beforeSearch,true)} openCapture={hit=>showMoment(momentOf(hit))} openMemory={(hit,instance)=>{ showView('Memory',true);setMemoryPage({path:hit.path,instance,line:hit.line,found:true}) }}/>
@@ -925,10 +928,10 @@ export default function App() {
           </Pages>
           </Fragment>
         </main>
-        <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
-          <header className="inspector-heading"><h2>{t(page==='Home'?'Live Dashboard':'Workspace')}</h2><StatusDot tone="info"/></header>
+        <aside id="workspace-inspector" className="inspector" hidden={page!=='Home'||!inspectorOpen} aria-label={t('Inspector')}>
+          <header className="inspector-heading"><h2>{t('Live Dashboard')}</h2><StatusDot tone="info"/></header>
           <div ref={setInspector} className="inspector-content" hidden={page!=='Home'}/>
-          {page!=='Home'&&<div className="inspector-content space-y-4">
+          {page==='Home'&&inspectorOpen&&<div className="inspector-content space-y-4">
             <Part kind="inspector" visible={inspectorOpen}><WorkspaceFacts data={data} modelId={modelId}/></Part>
           </div>}
         </aside>
