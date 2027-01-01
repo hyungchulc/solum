@@ -2,9 +2,8 @@ import { dirname, win32 } from "node:path";
 import { type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
 import { inboxSight } from "../adapters/agentServices.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
-import { askedProgram } from "../models/programs.js";
 import type { CallOptions } from "../models/providers.js";
-import { canInstall, INSTALLERS, isInstallable, programFolder, type Installer } from "./install.js";
+import { canInstall, grokLoginOffer, INSTALLERS, isInstallable, programFolder, type Installer } from "./install.js";
 import { takeNewFolders } from "./windowsPath.js";
 
 export interface OnboardingCli {
@@ -80,28 +79,41 @@ export async function detectOnboardingConnections({
 } & CallOptions): Promise<OnboardingConnections> {
   // Setup shows first what it knows already, and then looks anew, as with "Check again".
   if (askSignIn) await takeNewFolders({ signal });
-  // Two makers have a command of this name, so setup asks it for its version before it names it.
-  const agent = askSignIn ? await findExecutable("cursor-agent") : undefined;
-  if (agent) await askedProgram("cursor-agent", agent);
+  // The version determines the maker and the right login method for both
+  // command names. Complete those checks before naming them for Setup.
+  const checked = new Map<string, SignInCheck | null>();
+  if (askSignIn) await Promise.all(["cursor-agent", "grok"].map(async id => {
+    if (await findExecutable(id)) checked.set(id, await checkSignIn(id, { signal }).catch(() => null));
+  }));
   const models = await detectAvailableModels({ includeOllama: askSignIn });
   const clis = await Promise.all(models.filter((model) => model.kind === "cli").map(async (model): Promise<OnboardingCli> => {
     const installed = model.installed??model.note !== "Command unavailable on PATH.";
     let signedIn: boolean | null = null;
     let note = model.note,runnable=model.available,compatibility=model.compatibility,compatibilityNote=model.compatibility?model.note:undefined;
-    if (askSignIn && installed && (model.available || model.id === "grok" || model.id === "cursor-agent" && model.compatibility !== undefined)) {
-      const auth: SignInCheck | null = await checkSignIn(model.id, { signal }).catch(() => null);
+    if (askSignIn && installed && (model.available || model.compatibility !== undefined)) {
+      const auth = checked.has(model.id) ? checked.get(model.id) : await checkSignIn(model.id, { signal }).catch(() => null);
       if (auth) {
         signedIn = auth.signedIn;
         note = auth.note;
         if (auth.compatibility) {
           compatibility = auth.compatibility; compatibilityNote = auth.compatibilityNote ?? model.note;
-          runnable = auth.compatibility === "compatible" && model.kind === "cli";
+          runnable = auth.compatibility === "compatible" && model.available;
         } else if (model.id === "grok" || model.id === "cursor-agent") runnable = false;
+      }
+    }
+    let install: OnboardingCli["install"];
+    if (isInstallable(model.id)) {
+      const grok = model.id === "grok" || model.id === "cursor-agent";
+      if (installed && grok && model.name !== model.id && model.name !== "Cursor CLI") {
+        const offer = await grokLoginOffer(model.id);
+        install = { product: model.name, maker: INSTALLERS.grok.maker, page: INSTALLERS.grok.page, ...(offer && { signIn: true }) };
+      } else if (!installed || !grok || model.name === "Cursor CLI") {
+        install = installFrom(model.id, installed ? await findExecutable(model.id) : undefined);
       }
     }
     return {
       id: model.id, name: model.name, command: model.command ?? model.id,
-      installed, runnable, signedIn, note, ...(isInstallable(model.id) && { install: installFrom(model.id, installed ? await findExecutable(model.id) : undefined) }),...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
+      installed, runnable, signedIn, note, ...(install && { install }), ...(compatibility && { compatibility }), ...(compatibilityNote && { compatibilityNote }),
     };
   }));
   const ollamaModels = models.filter((model) => model.command === "ollama");

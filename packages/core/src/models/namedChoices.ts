@@ -2,21 +2,22 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Effort, ModelProviderInfo } from "../types.js";
 import { openPlain, READ_NOW } from "../openPlain.js";
-import {accountIn,withoutAccount} from "./accountIds.js";
+import {accountChangedAt,accountIn,withoutAccount} from "./accountIds.js";
 import {accountHome,atAccount} from "./aiAccounts.js";
 import {catalogIdentity,findExecutable,metadataCommand,type CatalogIdentity} from "./catalogProcess.js";
+import { listedGrokModels } from "./grokCompatibility.js";
 
 const SLUG=/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const CLAUDE_ALIASES=["fable","opus","sonnet","haiku"] as const;
 const EFFORTS:readonly Effort[]=["low","medium","high","xhigh","max"];
 const MAX_BYTES=4*1024*1024;
-export type NamedChoice={provider:"claude"|"codex"|"agy"|"grok";model:string;serviceTier?:"fast";efforts?:readonly Effort[];label?:string};
+export type NamedChoice={provider:"claude"|"codex"|"agy"|"grok"|"cursor-agent";model:string;serviceTier?:"fast";efforts?:readonly Effort[];label?:string};
 export function namedChoice(id:string):NamedChoice|undefined {
   const [provider,model,mode,...other]=withoutAccount(id).split("/");
   if(other.length||!model||!SLUG.test(model))return;
   if(provider==="claude"&&mode===undefined&&CLAUDE_ALIASES.some(alias=>alias===model))return {provider,model};
   if(provider==="agy"&&mode===undefined)return {provider,model};
-  if(provider==="grok"&&mode===undefined&&/^grok-[A-Za-z0-9]/.test(model))return {provider,model};
+  if((provider==="grok"||provider==="cursor-agent")&&mode===undefined&&/^grok-[A-Za-z0-9]/.test(model))return {provider,model};
   if(provider==="codex"&&(mode===undefined||mode==="fast"))return {provider,model,...(mode&&{serviceTier:"fast" as const})};
 }
 export const providerOfChoice=(id:string)=>namedChoice(id)?.provider??withoutAccount(id);
@@ -137,11 +138,13 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
 export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false,at=atAccount(provider)):Promise<NamedChoice[]>{
   // Each account has a list of its own.
   if(provider==="codex")return codexCatalog(accountHome(at));
-  if((provider==="agy"||provider==="grok")&&!includeAccountCatalogs)return [];
-  // An account catalog is not passive inventory. Do not query it until the
-  // Grok runtime can be launched from a verified isolated account profile.
-  if(provider==="grok")return [];
+  if(provider!=="claude"&&!includeAccountCatalogs)return [];
   const path=await findExecutable(provider);
+  if (provider === "grok" || provider === "cursor-agent") {
+    if (accountIn(at) && accountIn(at)?.program !== provider) return [];
+    const listing = path && await listedGrokModels(path, provider, accountHome(at), accountChangedAt(ledgerOf(at)));
+    return listing ? listing.models.map(model => ({ provider, model, efforts: listing.efforts })) : [];
+  }
   return path?(await observedCatalog(provider,path))?.rows??[]:[];
 }
 /** Reconfirm the metadata identity/row before starting an explicit named CLI
@@ -151,11 +154,11 @@ export async function verifyMetadataChoice(provider:MetadataProvider,path:string
   return observed?.rows.some(row=>row.model===model)?observed.identity:undefined;
 }
 export async function namedModelRows(models:ModelProviderInfo[],{includeAccountCatalogs=false,includeCliCatalogs=true,at}:{includeAccountCatalogs?:boolean;includeCliCatalogs?:boolean;/** Whose list, where that is another account than the one that is chosen. */at?:string}={}):Promise<ModelProviderInfo[]>{
-  const groups=await Promise.all(models.filter(model=>model.available&&(model.takesModel||model.id==="agy"||model.id==="grok")).map(async provider=>{
-    if(!["claude","codex","agy","grok"].includes(provider.id)||!includeCliCatalogs&&provider.id!=="codex")return [];
+  const groups=await Promise.all(models.filter(model=>model.available&&(model.takesModel||model.id==="agy"||model.id==="grok"||model.id==="cursor-agent")).map(async provider=>{
+    if(!["claude","codex","agy","grok","cursor-agent"].includes(provider.id)||!includeCliCatalogs&&provider.id!=="codex")return [];
     const choices=await providerCatalog(provider.id as NamedChoice["provider"],includeAccountCatalogs,at&&withoutAccount(at).startsWith(provider.id)?at:undefined);
     return choices.map(({label,...choice}):ModelProviderInfo=>({...provider,...choice,id:[choice.provider,choice.model,choice.serviceTier].filter(Boolean).join("/"),
-      name:choice.provider==="claude"?label??choice.model:choice.provider==="agy"||choice.provider==="grok"?label??choice.model:`${label??choice.model} (Codex)${choice.serviceTier?" · Fast":""}`,
+      name:choice.provider!=="codex"?label??choice.model:`${label??choice.model} (Codex)${choice.serviceTier?" · Fast":""}`,
       note:choice.serviceTier?"Fast may consume more subscription usage or billed credits.":"Explicit model selection; account access is verified by the CLI on send."}));
   }));
   return groups.flat();

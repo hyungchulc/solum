@@ -19,7 +19,7 @@ import {
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, grokLoginOffer, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -821,7 +821,7 @@ function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
   const pending=observingModels.get(ctx);if(pending?.setup===setup)return pending.promise;
   const next=(async()=>{
-    const detected=await detectAvailableModels();
+    const detected=await detectAvailableModels({ checkGrok: setup });
     if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
     const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup})];
     if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
@@ -3346,8 +3346,13 @@ function undoTasks({ ctx, params, body }: RouteCall) {
   return undoMeetingTasks(ctx.db, params[0]!, ids.map((id, index) => ({ id, updatedAt: times[index]! })), UI_ACTOR);
 }
 
-async function modelSignIn({ params, signal }: RouteCall) {
-  return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
+async function modelSignIn({ ctx, params, signal }: RouteCall) {
+  const id = params[0]!;
+  const result = found(await checkSignIn(id, { signal }), "Model with a sign-in");
+  if (!signal.aborted) {
+    modelInventory.delete(ctx);
+  }
+  return result;
 }
 
 /** Looks for CLIs and agents. This does not start a sign-in command. */
@@ -3375,7 +3380,7 @@ const currentInstallerWorkspace = (ctx: SolumContext): string => {
   return current;
 };
 /** What is started is in the audit log, under the name that the button had. Only the app itself can ask, for the workspace that it shows. */
-const withInstaller = (what: "install" | "signIn"): Handler => ({ ctx, body, taskAuthorized }) => {
+const withInstaller = (what: "install" | "signIn"): Handler => async ({ ctx, body, taskAuthorized }) => {
   const id = reqString(body, "id");
   if (!isInstallable(id)) throw new InputError("Solum has no installer for this.");
   const workspace = currentInstallerWorkspace(ctx);
@@ -3384,9 +3389,13 @@ const withInstaller = (what: "install" | "signIn"): Handler => ({ ctx, body, tas
   if (installer.busyFor(workspace)) throw refuse(409, "Another AI is being installed. Wait until that is done, or stop it.");
   const after = what === "signIn" ? optString(body, "after") : undefined;
   if (after !== undefined && !installer.awaits(id, after, workspace)) throw refuse(409, "This installation is over. Press the button to sign in.");
-  const { product }: Installer = INSTALLERS[id];
+  const grok = what === "signIn" && (id === "grok" || id === "cursor-agent");
+  const offer = grok ? await grokLoginOffer(id) : undefined;
+  if (grok && !offer) throw new InputError("Solum starts no sign-in for this.");
+  if (grok) currentInstallerWorkspace(ctx);
+  const { product }: Installer = offer?.installer ?? INSTALLERS[id];
   authorizeUserAction(ctx, "shell_exec", what === "install" ? `Install ${product}` : `Sign in to ${product}`);
-  return { install: what === "install" ? installer.start(id, workspace) : installer.signIn(id, after, workspace) };
+  return { install: what === "install" ? installer.start(id, workspace) : installer.signIn(id, after, workspace, undefined, offer?.identity.key) };
 };
 /** The installation of this workspace generation only. Nothing begun for another one is read or stopped. */
 const readInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
@@ -3401,14 +3410,16 @@ const stopInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
 };
 
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
-  return {
-    connections: await detectOnboardingConnections({
-      inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
-      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
-      checkSignIn,
-      signal,
-    }),
-  };
+  const connections = await detectOnboardingConnections({
+    inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
+    inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
+    checkSignIn,
+    signal,
+  });
+  if (checkSignIn && !signal.aborted) {
+    modelInventory.delete(ctx);
+  }
+  return { connections };
 }
 
 /** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
