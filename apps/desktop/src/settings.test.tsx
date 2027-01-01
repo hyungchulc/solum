@@ -75,6 +75,20 @@ describe('Settings window integration',()=>{
     view.rerender(show(fixture()))
     expect(screen.queryByRole('heading',{name:'The model of this Mac'})).toBeNull()
   })
+  it('shows the current chat model separately when there is no workspace default',()=>{
+    const onSettings=vi.fn()
+    const data=fixture()
+    data.homeModels=[...data.models,{id:'codex/fixture',provider:'codex',model:'fixture',name:'Codex fixture',kind:'cli',available:true,note:''}]
+    render(<SettingsModal data={data} currentChatModel="codex/fixture" initialTab="models" close={vi.fn()} onSettings={onSettings}/>)
+    const models=within(screen.getByRole('heading',{name:'Models and budget'}).closest('section')!)
+    const row=models.getByText('Chat model').closest('.settings-row')!
+    expect(row.textContent).toContain('Codex fixture')
+    expect(models.getByRole<HTMLSelectElement>('combobox',{name:'Default provider'}).selectedOptions[0].textContent).toBe('Choose a model')
+    expect(models.queryByText('No model')).toBeNull()
+    expect(onSettings).not.toHaveBeenCalled()
+    expect(api.updateSettings).not.toHaveBeenCalled()
+  })
+
   it('names each place that adds records by itself with the way to its switch',async()=>{
     vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false}],taskLists:[{chosen:true},{chosen:false}]},{enabled:false,calendars:[{chosen:true}],taskLists:[{chosen:true}]}]} as never)
     vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
@@ -429,7 +443,7 @@ describe('Settings window integration',()=>{
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
     expect(choices.sort()).toEqual(['__no_ai__','codex','ollama/small'])
     const legacy=(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).selectedOptions[0]
-    expect(legacy.textContent).toBe('No model');expect(legacy.disabled).toBe(true)
+    expect(legacy.textContent).toBe('Choose a model');expect(legacy.disabled).toBe(true)
     expect(screen.queryByRole('option',{name:'Solum Local'})).toBeNull()
     select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
     fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
@@ -518,7 +532,8 @@ describe('Settings window integration',()=>{
   it('asks a command about its sign-in only when told to',async()=>{
     const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
     modal('models')
-    expect(screen.getByText('Command unavailable on PATH.')).toBeTruthy()
+    const installed = screen.getByRole('heading',{name:'Detected CLI providers'}).closest('section')!
+    expect(within(installed).queryByText('Command unavailable on PATH.')).toBeNull()
     expect(signIn).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button',{name:'Check sign-in'}))
     expect(await screen.findByText('Not signed in')).toBeTruthy()

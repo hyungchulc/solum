@@ -3,7 +3,7 @@ import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from '
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
-import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
 import { VIEW_MODES } from '../../../../packages/core/src/db/recordViews'
 import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
@@ -62,7 +62,7 @@ import { DevicePermissions } from './DevicePermissions'
 import { useComputer } from '../computer'
 import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
-import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, pickable } from '../modelChoice'
+import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, hasModelSelection, isLanguageModel, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
 import { MeetingSettings } from './MeetingSettings'
@@ -147,19 +147,20 @@ function CheckAgain({ look }: { look: () => Promise<void> }) {
   return <button type="button" className="btn" disabled={busy} onClick={() => { setBusy(true); void look().finally(() => setBusy(false)) }}>{t(busy ? 'Checking…' : 'Check again')}</button>
 }
 /** Asks the command itself, and only when the user wants to know. */
-function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void> }) {
+function SignIn({ model,signedIn,onChecked }: { model: string;signedIn?:boolean;onChecked?:()=>Promise<void> }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<SignInCheck>()
   const [error, setError] = useState('')
+  const status = result ? result.signedIn : signedIn
   return <>
-    {result && <StatusPill tone={result.signedIn ? 'success' : 'warning'}>{t(result.signedIn ? 'Signed in' : result.signedIn === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
+    {status!==undefined && <StatusPill tone={status ? 'success' : 'warning'}>{t(status ? 'Signed in' : status === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
     {result?.compatibilityNote&&<span className="muted">{said(result.compatibilityNote,NOTE_TEXTS,locale)}</span>}
     {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
     <button type="button" className="btn" disabled={busy} onClick={async () => {
       setBusy(true); setError('')
-      try { setResult(await api.signIn(model));if(model==="grok"||model==="cursor-agent")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
+      try { setResult(await api.signIn(model));await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
     }}>{t(busy ? 'Checking…' : model==='grok'||model==='cursor-agent'?'Check compatibility and sign-in':'Check sign-in')}</button>
   </>
 }
@@ -227,8 +228,8 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
-
+export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, tryModel, help = () => {} }: {
+  currentChatModel?: string
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
@@ -388,12 +389,16 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </select>
     </Row>
   }
-  // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...pickable(data.models).filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):modelLabel(id, data.models, t))+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
-  // The same controls as in Home. The default itself stays in the list when it is gone, so that nothing else looks chosen.
-  const forDefault = everyModel(data).filter(({ id, available }) => !isChoosing(id) && (available || id === settings.models.defaultProvider)).map(model => ({ ...model, name: modelLabel(model.id, everyModel(data), t) }))
-  const defaultGone = settings.models.defaultProvider !== 'solum-local' && !availabilityOfChoice(everyModel(data), settings.models.defaultProvider)
+  const isAnswerModel = (model: Bootstrap['models'][number]) => isLanguageModel(model, settings.memory.embeddingModel)
+  const providerOptions = pickable(data.models).filter(model => model.available && isAnswerModel(model))
+    .map(({ id }) => ({ value: id, label: modelLabel(id, data.models, t) }))
+  // Keep a previously selected version visible if its program or model has disappeared.
+  const allModels = everyModel(data)
+  const forDefault = allModels.filter(model => !model.account && isAnswerModel(model) && (model.available || model.id === settings.models.defaultProvider))
+    .map(model => ({ ...model, name: modelLabel(model.id, allModels, t) }))
+  const defaultGone = hasModelSelection(settings.models.defaultProvider) && !availabilityOfChoice(forDefault, settings.models.defaultProvider)
+  const currentChatName = currentChatModel && hasModelSelection(currentChatModel) && modelLabel(currentChatModel, allModels, t)
+  const modelGroup = settings.models.routingMode === 'manual' ? settings.models.defaultProvider : settings.models.routingMode
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
   const limited = [...new Set([...counted(data.models).filter(model => model.available && (model.kind === 'cli' && !model.id.includes('/') || !!apiChoice(model.id) || model.kind === 'cli' && forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
@@ -529,7 +534,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
-          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli')).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&model.id!=="cursor-agent"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||((model.id==='grok'||model.id==='cursor-agent')&&model.installed&&(model.id!=='cursor-agent'||model.name==='Grok Build')) ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {programRowsByBrand(pickable(data.models).filter(model => model.kind === 'cli' && (model.installed ?? model.available))).map(({brand:brandId,row:model}) => <Row key={brandId+':'+model.id} label={<span className="program-name"><ProgramMark id={brandId} size={18}/>{brand(brandId).name}</span>} hint={model.available&&model.id!=="grok"&&model.id!=="cursor-agent"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{!model.id.includes('/')&&(model.available||model.signedIn!==undefined||model.id==='grok'||model.id==='cursor-agent'&&model.name==='Grok Build')
+              ? <SignIn model={model.id} signedIn={model.signedIn} onChecked={onData}/>
+              : !model.available&&<StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         {data.models.filter(({id}) => id === APPLE_MODEL).map(model => <Group key={model.id} title={t('The model of this Mac')}>
           <Row label={<span className="program-name"><MarkOfModel id={model.id} name={model.name} size={18}/>{brandNameOf(model.id,model.name)}</span>} hint={said(model.note, NOTE_TEXTS, locale)}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Available' : 'Unavailable')}</StatusPill>
@@ -551,10 +558,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           </Row>)}
         </Group>}
         <Group title={t('Models and budget')}>
+          {currentChatName&&currentChatModel!==modelGroup&&<Row label={t('Chat model')}>{currentChatName}</Row>}
           <Row label={t('Default provider')} id="settings-models-defaultProvider" hint={t('For every message without a choice of its own. A version and Fast mode are here only where the program really offers them.')}>
             <HomeModelControls models={forDefault} picked={settings.models.defaultProvider} defaultModel="solum-local" disabled={false} setting={{ id: 'settings-models-defaultProvider', label: t('Default provider') }}
               change={({ modelId: id }) => { if (id) pickModel(id, () => void change('models', 'defaultProvider', id)) }}/>
           </Row>
+          {!hasModelSelection(settings.models.defaultProvider) && !forDefault.length && !currentChatName && <div className="settings-list"><p role="status">{t('No AI is connected yet.')}</p></div>}
           {defaultGone && <div className="settings-list"><p role="status">{t('The default model is not available now. No other model answers in its place. Choose another one here.')}</p></div>}
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           <Row label={t('Set a monthly limit')} id="settings-models-monthlyLimit" hint={t('Only the cost that a provider reports counts.')}>
@@ -619,7 +628,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
         {numberWithSwitch({ id:'settings-scheduler-evalAlertPct', switchLabel:'Tell me when an evaluation scores below', fieldLabel:'Score below (%)', hint:'By top 1 for retrieval and grounded answers for answers.', value:settings.scheduler.evalAlertPct, onValue:50, range:SETTING_RANGES['scheduler.evalAlertPct'], onChange:value=>change('scheduler','evalAlertPct',value) })}
-        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions.filter(({value})=>value!=='solum-local'),...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
+        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions,...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
