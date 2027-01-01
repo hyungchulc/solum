@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
+  "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "即使規則欄位是空的，Solum 的內建說明仍會一律套用。內建說明內含於 Solum，無法在此編輯；你在下方寫的規則會加在它們之上。",
   "What Solum may use on this Mac": "Solum 在這台 Mac 上可使用的功能",
   "Allow all": "全部允許",
   "Later": "稍後",

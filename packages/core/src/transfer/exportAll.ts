@@ -133,7 +133,7 @@ const MEETING = "type = 'event' AND json_extract(properties, '$.kind') = 'meetin
 
 function countsOf(sqlite: DatabaseSync): ExportPlan["counts"] {
   return {
-    records: number(sqlite, `SELECT COUNT(*) FROM records WHERE ${NO_CAPTURE}`), captures: number(sqlite, "SELECT COUNT(*) FROM records WHERE type = 'capture'"),
+    records: number(sqlite, `SELECT COUNT(*) FROM records WHERE ${NO_CAPTURE}`), captures: number(sqlite, "SELECT COUNT(*) FROM moments"),
     trash: number(sqlite, "SELECT COUNT(*) FROM trash"), chats: has(sqlite, "conversations") ? number(sqlite, "SELECT COUNT(*) FROM conversations") : 0,
     meetings: number(sqlite, `SELECT COUNT(*) FROM records WHERE ${MEETING}`), files: attachmentPaths(sqlite).length,
   };
@@ -391,9 +391,11 @@ class Export {
     };
     // Read as a list, because each file takes its time.
     for (const row of this.sqlite.prepare("SELECT * FROM attachments ORDER BY rowid").all()) {
-      const recordId = row.record_id as string | null, note = recordId === null ? undefined : names.get(recordId);
+      const recordId = row.record_id as string | null, momentId = row.moment_id as string | null, note = recordId === null ? undefined : names.get(recordId);
       if (note !== undefined) await take(row, `notes/attachments/${note}`, recordId!);
-      else await take(row, recordId !== null ? `files/captures/${dayOf(String(row.uploaded_at))}` : `files/chats/${chats.files.get(row.id as string) ?? "Not sent"}`);
+      // A picture of a moment (or of an old capture record) goes with the captures; a chat file is not one of those.
+      else if (momentId !== null || recordId !== null) await take(row, `files/captures/${dayOf(String(row.uploaded_at))}`);
+      else await take(row, `files/chats/${chats.files.get(row.id as string) ?? "Not sent"}`);
     }
     for (const row of this.sqlite.prepare("SELECT json_extract(record, '$.title') AS title, attachments FROM trash ORDER BY id").all()) {
       const files = JSON.parse(row.attachments as string) as Row[];

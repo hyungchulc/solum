@@ -18,7 +18,10 @@ it('shows the scores of the last runs, and leaves runs without one out of the ch
     run('3',{cases:12,top1Pct:75,top3Pct:91.67,hit5Pct:100,fromCases:4,leftOut:1}),run('2',{},{summary:'Skipped.'}),run('1',{cases:8,top1Pct:50,top3Pct:50,hit5Pct:50}),
   ]})
   const {container}=render(<EvalHistory jobs={jobs} latest="5"/>)
-  expect(await screen.findByText('75%',{selector:'strong'})).toBeTruthy()
+  expect(await screen.findByRole('group',{name:'Top 1 over the last runs'})).toBeTruthy()
+  // The latest score belongs to the summary cards above; the details add only history, never a second headline.
+  expect(screen.queryByText('Latest score:')).toBeNull()
+  expect(container.querySelector('strong')).toBeNull()
   expect(get).toHaveBeenCalledExactlyOnceWith('retrieval_eval',20)
   expect(screen.getByRole('group',{name:'Top 1 over the last runs'})).toBeTruthy()
   // The score trend chart is not hidden from assistive tech: its own All scores table sits beside it as before.
@@ -44,7 +47,7 @@ it('changes to the other eval without mixing the two, and reads again after a ru
   await act(async()=>waiting.retrieval_eval())
   expect(screen.queryByText('10%')).toBeNull()
   await act(async()=>waiting.answer_eval())
-  expect(screen.getByText('66.67%',{selector:'strong'})).toBeTruthy()
+  expect(screen.getAllByRole('row').some(row=>row.textContent?.includes('66.67%'))).toBe(true)
   expect(screen.queryByText(/The latest run has no score/)).toBeNull()
   expect(screen.getByText(/not how a model or your rules did/)).toBeTruthy()
   expect(screen.getAllByRole('row').slice(1).map(row=>within(row).getAllByRole('cell').slice(1,6).map(cell=>cell.textContent))).toEqual([['Scored','66.67%','3','7','7'],['Nothing to test','—','0','7','7']])
@@ -52,7 +55,7 @@ it('changes to the other eval without mixing the two, and reads again after a ru
   expect(screen.queryByRole('group',{name:/over the last runs/})).toBeNull()
   rerender(<EvalHistory jobs={jobs} latest="2"/>)
   expect(get).toHaveBeenCalledTimes(3)
-  expect(screen.getByText('66.67%',{selector:'strong'})).toBeTruthy()
+  expect(screen.getAllByRole('row').some(row=>row.textContent?.includes('66.67%'))).toBe(true)
 })
 
 it('says when there is nothing to show',async()=>{

@@ -1350,10 +1350,10 @@ async function readAttachedImage(ctx: SolumContext, file: AttachmentMeta) {
 /** Only a picture shown by the timeline's frame query, never a chat or note attachment. */
 async function timelineImage({ ctx, params }: RouteCall) {
   const id=params[0]!;
-  const owner=ctx.db.sqlite.prepare(`SELECT r.id FROM records r JOIN attachments a ON a.record_id=r.id
-    WHERE a.id=? AND r.type='capture'
-    AND NOT (COALESCE(json_extract(r.properties,'$.kind')='transcript',0) OR COALESCE(json_extract(r.properties,'$.sourceId') LIKE 'transcripts:%',0))
-    AND a.id=(SELECT candidate.id FROM attachments candidate WHERE candidate.record_id=r.id AND (candidate.kind='image' OR candidate.mime_type LIKE 'image/%') ORDER BY candidate.rowid LIMIT 1)`).get(id);
+  // Frames of the Timeline are moments, kept in their own store (#957): only their first picture is shown here.
+  const owner=ctx.db.sqlite.prepare(`SELECT m.id FROM moments m JOIN attachments a ON a.moment_id=m.id
+    WHERE a.id=? AND m.kind<>'transcript'
+    AND a.id=(SELECT candidate.id FROM attachments candidate WHERE candidate.moment_id=m.id AND (candidate.kind='image' OR candidate.mime_type LIKE 'image/%') ORDER BY candidate.rowid LIMIT 1)`).get(id);
   if(!owner) throw refuse(404,"It is no longer in your list.");
   const file=found(ctx.db.listAttachments(owner.id as string).find(item=>item.id===id),"Attachment");
   return readAttachedImage(ctx,file);
