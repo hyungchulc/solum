@@ -1,3 +1,5 @@
+import { bootstrapResume } from "./bootstrapResume.js";
+import { displayModels } from "./displayModels.js";
 import { bootstrapRecords } from "./bootstrapRecords.js";
 import { isSpokenSound, NativeSpeechService, SPOKEN_REQUEST_BYTES } from "./nativeSpeechOwner.js";
 import { tidySpeechCopies } from "./speechCopies.js";
@@ -820,18 +822,22 @@ const securityStatus = ({ db }: SolumContext) => ({
 const HOME_MODEL_CACHE_MS=30_000;
 const modelInventory=new WeakMap<SolumContext,{models:ModelProviderInfo[];checkedAt:number;setup:boolean}>();
 const observingModels=new WeakMap<SolumContext,{setup:boolean;promise:Promise<ModelProviderInfo[]>}>();
-function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
+const observingDisplay = new WeakMap<SolumContext,{setup:boolean;promise:Promise<ModelProviderInfo[]>}>();
+function observeModels(ctx:SolumContext,display=false):Promise<ModelProviderInfo[]>{
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
-  const pending=observingModels.get(ctx);if(pending?.setup===setup)return pending.promise;
+  const active=display?observingDisplay:observingModels;
+  const pending=active.get(ctx);if(pending?.setup===setup)return pending.promise;
   const next=(async()=>{
-    const detected=await detectAvailableModels();
-    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
-    const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup})];
-    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
-    modelInventory.set(ctx,{models,checkedAt:performance.now(),setup});return models;
+    const raw=await detectAvailableModels();
+    const detected=display?await displayModels(ctx,raw):raw;
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
+    const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup,displayScope:display?ctx:undefined})];
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
+    if(display)modelInventory.set(ctx,{models,checkedAt:performance.now(),setup});
+    return models;
   })();
-  observingModels.set(ctx,{setup,promise:next});
-  void next.finally(()=>{if(observingModels.get(ctx)?.promise===next)observingModels.delete(ctx);}).catch(()=>{});
+  active.set(ctx,{setup,promise:next});
+  void next.finally(()=>{if(active.get(ctx)?.promise===next)active.delete(ctx);}).catch(()=>{});
   return next;
 }
 /** The names of those that are there and that Auto may ask. */
@@ -860,7 +866,7 @@ async function listModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
 async function recentModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
-  return observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:observeModels(ctx);
+  return observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:observeModels(ctx,true);
 }
 async function homeModelChoices(call:RouteCall){
   const {ctx}=call;
@@ -1124,14 +1130,15 @@ async function bootstrap({ ctx, query }: RouteCall) {
     };
   }
   const { dashboards, evaluated } = listDashboards(ctx);
-  const [homeModels, memory, schedule] = await Promise.all([
-    listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
+  const [inventory, memory, schedule] = await Promise.all([
+    query.resumeRevision ? recentModels(ctx) : observeModels(ctx,true), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
+  const homeModels=modelChoices(ctx.db,inventory);
   const models=homeModels.filter(model=>!model.provider);
   const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
   // What an older workspace took over from today's defaults, said once (#939).
   const defaultsNotice = firstDayDefaultsNotice(ctx.db);
-  return {
+  return bootstrapResume(ctx.db,query.resumeRevision,{
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
     workspaceFilesystem: ctx.workspaceFilesystem,
@@ -1166,7 +1173,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     limits: providerLimitSnapshot(ctx.db),
     providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     ...securityStatus(ctx),
-  };
+  });
 }
 
 function recordFields(body: Input) {

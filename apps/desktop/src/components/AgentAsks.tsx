@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plug } from 'lucide-react'
 import type { AgentAsk, AgentAskList, ExpiredAsk, RecordField, UnclearAsk } from '../api'
@@ -94,8 +95,8 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
   useEffect(() => {
     void look()
     const again = () => { if (!document.hidden) void look() }, timer = setInterval(again, LOOK_MS)
-    window.addEventListener('focus', again)
-    return () => { newest.current++; clearInterval(timer); window.removeEventListener('focus', again) }
+    const stopFocus = onWindowFocus(again)
+    return () => { newest.current++; clearInterval(timer); stopFocus() }
   }, [look, data])
   const answer = (ask: AgentAsk, choice: 'once' | 'refuse') => run(ask.id, async () => {
     setDone('')

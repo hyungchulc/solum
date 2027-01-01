@@ -1,3 +1,4 @@
+import { onWindowFocus } from '../windowFocus'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import { Mic } from 'lucide-react'
 import type { Bootstrap } from '../api'
@@ -191,8 +192,8 @@ export function WhereVoiceRuns({ data, language }: { data: Bootstrap; language: 
     const look = () => void whereNow(language, here ? { api, incognito } : undefined, voiceSpeech).then(place => { if (live) setFound({ ...place, key }) })
     look()
     // Whoever comes back from the settings of the computer may have changed it there.
-    window.addEventListener('focus', look)
-    return () => { live = false; window.removeEventListener('focus', look) }
+    const stopFocus = onWindowFocus(look)
+    return () => { live = false; stopFocus() }
   }, [api, language, here, incognito, key])
   const where = !here && !voiceSpeech.supported() ? [t('This app cannot recognize speech here.')] : !found || found.key !== key ? [t('Checking…')] : found.by === 'mac' ? [t('The speech is recognized on this Mac once you let go. The sound is sent nowhere, and is removed right after.')]
     : [found.why && t(WHY_NOT[found.why]), found.by === 'here' ? t('The speech is recognized on this computer.') : found.by === 'away' ? t('The speech recognition of this app cannot promise that the sound stays on this computer in this language. It may send it to its maker, such as Apple or Google.')
