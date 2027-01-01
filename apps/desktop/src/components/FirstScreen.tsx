@@ -21,7 +21,7 @@ import { StoppedCalendars } from './StoppedCalendars'
 import { dateOf, errorMessage, memoryNames, shortDate, StatusDot } from './ui'
 import { WidgetCard } from './WidgetCard'
 import { AddWidget, WidgetForm } from './WidgetForms'
-import { useContextMenu, type ContextMenuItems } from '../contextMenu'
+import { keepsNativeMenu, useContextMenu, type ContextMenuItems } from '../contextMenu'
 import { ExampleBadge, isExample } from './Examples'
 
 const names = {
@@ -142,7 +142,7 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
     {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<span className="min-w-0" dir="auto">{words(notice).title}</span></button></li>)}</ul>
 }
 
-/** One card on the first screen: its heading moves it, its menu offers every change, and its corner changes how many columns it spans. */
+/** One card on the first screen: dragging its surface moves it, its menu offers every change, and its corner changes how many columns it spans. */
 function FirstScreenCard({ card, name, place, count, span, narrow, rows, editable, dragging, onDragStart, onMenu, menuOpen, onMenuClose, onMove, onShrink, onGrow, onResizeStart, onHide, widget, onEditWidget, onRemoveWidget, widgetForm, running, icon, contextItems, children }: {
   card: DashboardCard; name: string; place: number; count: number; span: number; narrow: boolean; rows?: number; editable: boolean; dragging: boolean
   onDragStart: (event: ReactPointerEvent<HTMLElement>) => void
@@ -169,9 +169,9 @@ function FirstScreenCard({ card, name, place, count, span, narrow, rows, editabl
     return () => document.removeEventListener('pointerdown', outside)
   }, [menuOpen, onMenuClose])
   return <section ref={context.ref} onContextMenu={context.onContextMenu} data-card-id={card.id} className="card first-card" data-kind={card.kind} data-dragging={dragging || undefined} data-running={running || undefined}
-    style={{ gridColumn: `span ${span}`, ...(rows ? { gridRowEnd: `span ${rows}` } : {}) }} aria-label={name} aria-describedby={describedBy}>
+    onPointerDown={editable ? onDragStart : undefined} style={{ gridColumn: `span ${span}`, ...(rows ? { gridRowEnd: `span ${rows}` } : {}) }} aria-label={name} aria-describedby={describedBy}>
     <span id={describedBy} className="sr-only">{t('Card {name}, {place} of {count}', { name, place, count })}</span>
-    <h3 onPointerDown={editable ? onDragStart : undefined}>
+    <h3>
       {icon}<span className="first-card-name" dir="auto">{name}</span>
       {editable && <button ref={button} type="button" className="icon first-card-menu-button" aria-label={t('Card options for {name}', { name })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => menuOpen ? closeWithFocus() : onMenu()}><MoreHorizontal/></button>}
     </h3>
@@ -204,11 +204,15 @@ export function droppedOrder(ids: readonly string[], id: string, x: number, y: n
   if (ids.length < 2 || !ids.includes(id)) return undefined
   let nearest: { id: string; distance: number; after: boolean } | undefined
   for (const box of boxes) {
-    if (box.id === id) continue
+    if (box.id === id) {
+      if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return undefined
+      continue
+    }
     const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2
     const distance = Math.hypot(x - cx, y - cy)
     const inside = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
     const after = inside ? y >= cy || (box.bottom - box.top < 40 && x >= cx) : y > cy || (y === cy && x > cx)
+    if (inside) { nearest = { id: box.id, distance, after }; break }
     if (!nearest || distance < nearest.distance) nearest = { id: box.id, distance, after }
   }
   if (!nearest) return undefined
@@ -221,9 +225,9 @@ export function droppedOrder(ids: readonly string[], id: string, x: number, y: n
 /**
  * The first screen: what goes on now, what today has, and what waits. It only shows and leads on. Everything on it comes from what the
  * app has already, and it goes on by itself: the time each second, what runs with each look at it, and the rest within a minute.
- * Cards are moved where they are, by their heading or their menu, resized at their corner, hidden and brought back from "Add a card".
+ * Cards are moved where they are, by dragging their surface or using their menu, resized at their corner, hidden and brought back from "Add a card".
  */
-export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, chooseMemory, writeNote, newRecord, askInChat, chat, chatModel }: {
+export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, chooseMemory, writeNote, newRecord, askInChat, chatModel }: {
   chatModel?: string
   data: Bootstrap; activity: LiveActivityData; quotas?: QuotaStatus[]; refresh: () => Promise<unknown>
   open: (recordId: string) => void; go: (place: Place, recordId?: string) => void; openModelSettings: () => void
@@ -233,9 +237,8 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   writeNote?: () => void
   /** Opens a new record, such as the first task. */
   newRecord?: () => void
-  /** Opens the chat beside this screen: with a question in its field, or for a change of this widget. */
+  /** Opens the chat over this screen: with a question in its field, or for a change of this widget. */
   askInChat?: (what: { question: string } | { change: { id: string; title: string } }) => void
-  /** The button for the chat. */ chat: ReactNode
 }) {
   const { t } = useI18n(), stored = useFirstScreenLayout(), api = useApi()
   // Whether a widget is there is known here, and where it stands and whether it is hidden in the layout.
@@ -267,6 +270,8 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     finally { setStarting(false) }
   }
   const grid = useRef<HTMLDivElement>(null), addCard = useRef<HTMLButtonElement>(null), undoes = useRef<HTMLButtonElement>(null), focusUndo = useRef(false)
+  const drag = useRef<AbortController | null>(null)
+  useEffect(() => () => drag.current?.abort(), [])
   const [rows, setRows] = useState<Record<string, number>>({})
   const base = layout ? orderedDashboardCards(layout, width) : []
   const shown = useMemo(() => {
@@ -376,50 +381,78 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       if (saved) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card-id="${id.replace(/["\\]/g, '\\$&')}"] .first-card-menu-button`)?.focus())
     })
   }
-  /** Drags a card by its heading: the others make room as it moves, Esc puts it back, and nothing is saved until it is let go. */
   function dragStart(event: ReactPointerEvent<HTMLElement>, id: string) {
-    if (!layout || busy || event.button) return
-    const from = event.target as HTMLElement
-    if (from.closest('button, a, input, select, textarea, [role="menu"]')) return
-    // A finger scrolls the page; only a mouse or trackpad moves a card.
-    if (event.pointerType === 'touch' || event.pointerType === 'pen') return
-    const startX = event.clientX, startY = event.clientY, original = shown.map(card => card.id)
-    const stop = new AbortController(), { signal } = stop
-    let moved = false, current: string[] | undefined
-    const boxes = () => [...grid.current?.querySelectorAll<HTMLElement>('[data-card-id]') ?? []].map(element => {
+    const surface = grid.current
+    if (!surface || !layout || busy || drag.current || event.defaultPrevented || event.button !== 0) return
+    // Touch and pen scroll. Modified drags let the user select or extend text on a card.
+    if (event.pointerType !== 'mouse' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    const target = event.target
+    if (!(target instanceof Element) || keepsNativeMenu(event.nativeEvent)) return
+    const control = target.closest('button, a, input, select, textarea, label, summary, dialog, pre, code, [contenteditable], [tabindex], [draggable="true"], [role="menu"], [role="button"], [role="link"]')
+    if (control && event.currentTarget.contains(control)) return
+    const { pointerId, buttons: startButtons, clientX: startX, clientY: startY } = event
+    // WebKit can start a text selection before the first pointermove.
+    event.preventDefault()
+    const original = shown.map(card => card.id)
+    // Hit-test the original slots. Measuring the rearranged cards would move the drop target under a stationary pointer.
+    const origin = surface.getBoundingClientRect()
+    const boxes = Array.from(surface.querySelectorAll<HTMLElement>('[data-card-id]'), element => {
       const box = element.getBoundingClientRect()
       return { id: element.dataset.cardId!, left: box.left, top: box.top, right: box.right, bottom: box.bottom }
-    }).filter(box => box.right > box.left || box.bottom > box.top)
-    const release = () => { stop.abort(); setDragOrder(undefined); setDraggingId(undefined) }
+    }).filter(box => box.right > box.left && box.bottom > box.top)
+    const stop = new AbortController(), { signal } = stop
+    drag.current = stop
+    let moved = false
+    let preview = original
+    const release = () => { stop.abort(); drag.current = null; setDragOrder(undefined); setDraggingId(undefined) }
+    const orderAt = (x: number, y: number) => {
+      const current = surface.getBoundingClientRect()
+      return droppedOrder(original, id, x + origin.left - current.left, y + origin.top - current.top, boxes) ?? original
+    }
+    // The grid stays mounted when a preview moves its child cards.
+    if (surface.setPointerCapture && surface.isConnected) surface.setPointerCapture(pointerId)
+    signal.addEventListener('abort', () => {
+      if (surface.hasPointerCapture?.(pointerId)) surface.releasePointerCapture(pointerId)
+    }, { once: true })
+    surface.addEventListener('lostpointercapture', gone => { if (gone.pointerId === pointerId) release() }, { signal })
+    document.addEventListener('selectstart', select => select.preventDefault(), { signal })
     window.addEventListener('pointermove', move => {
-      if (move.pointerId !== event.pointerId) return
-      if (!move.buttons) { release(); return }
-      if (!moved && Math.hypot(move.clientX - startX, move.clientY - startY) < 5) return
-      if (!moved) { moved = true; setDraggingId(id); setMenu(undefined) }
+      if (move.pointerId !== pointerId) return
+      // WebKit can report a primary press and its drag with an empty buttons mask.
+      if ((startButtons & 1) && !(move.buttons & 1)) { release(); return }
+      const distance = Math.hypot(move.clientX - startX, move.clientY - startY)
+      if (!moved && distance < 5) return
+      if (!moved) {
+        moved = true
+        const selection = window.getSelection()
+        if (selection?.anchorNode && surface.contains(selection.anchorNode)) selection.removeAllRanges()
+        setDraggingId(id); setMenu(undefined)
+      }
       move.preventDefault()
-      const next = droppedOrder(current ?? original, id, move.clientX, move.clientY, boxes())
-      if (next) { current = next; setDragOrder(next) }
+      const next = orderAt(move.clientX, move.clientY)
+      if (!next.every((one, index) => one === preview[index])) { preview = next; setDragOrder(next) }
     }, { signal })
     window.addEventListener('pointerup', up => {
-      if (up.pointerId !== event.pointerId) return
-      const order = current
+      if (up.pointerId !== pointerId) return
       release()
-      if (!moved || !order) return
-      const visible = order.filter(one => one !== id)
+      if (!moved) return
+      const order = orderAt(up.clientX, up.clientY)
       const pos = order.indexOf(id)
+      if (pos === original.indexOf(id)) return
       const all = orderedDashboardCards(layout, width)
-      const nextId = visible[pos], prevId = visible[pos - 1]
-      const at = nextId ? all.findIndex(card => card.id === nextId) : all.findIndex(card => card.id === prevId) + 1
-      const card = all.find(one => one.id === id)
-      if (!card || at < 0) return
+      const card = all.find(one => one.id === id)!
+      // moveDashboardCard inserts after removal, including when hidden cards lie between visible neighbors.
+      const remaining = all.filter(one => one.id !== id)
+      const nextId = order[pos + 1]
+      const at = nextId ? remaining.findIndex(one => one.id === nextId) : remaining.findIndex(one => one.id === order[pos - 1]) + 1
       void apply(moveDashboardCard(layout, id, at, width), t('{item} is now at place {place} of {count}.', { item: nameOf(card), place: pos + 1, count: order.length }))
     }, { signal })
-    window.addEventListener('pointercancel', gone => { if (gone.pointerId === event.pointerId) release() }, { signal })
+    window.addEventListener('pointercancel', gone => { if (gone.pointerId === pointerId) release() }, { signal })
     window.addEventListener('blur', release, { signal })
-    // First of all, because Escape would also close something around it.
     window.addEventListener('keydown', key => {
-      if (key.key !== 'Escape' || !moved) return
-      key.preventDefault(); key.stopImmediatePropagation(); release()
+      if (key.key !== 'Escape') return
+      if (moved) { key.preventDefault(); key.stopImmediatePropagation() }
+      release()
     }, { signal, capture: true })
   }
   /** The corner of a card: drag it sideways to change how many of the four columns the card spans. */
@@ -537,7 +570,6 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       <button type="button" className="btn" onClick={() => void stored.reload()}>{t('Refresh')}</button></div>}
     {(last || said) && <div className="first-status"><span role="status" className="muted">{said || last?.said}</span>
       {last?.undo && <button ref={undoes} type="button" className="btn" disabled={working || busy} onClick={() => void takeBack()}><Undo2 aria-hidden="true"/>{t('Undo')}</button>}</div>}
-    {chat}
   </div>
 }
 

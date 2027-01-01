@@ -16,7 +16,6 @@ export function diskText({kind,reason,warning}:NonNullable<Bootstrap['workspaceF
   return risk?risk+' '+t(usesManagedDaemon()?'The app always keeps it in your home folder, so keep backups on another disk.':'Move it to a folder of this computer that is not synced. Backups may go anywhere.'):warning??''
 }
 
-/** The inspector beside every view but Home. */
 export function WorkspaceFacts({data,modelId}:{data:Bootstrap;modelId:string}) {
   const {t} = useI18n()
   return <>
