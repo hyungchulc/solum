@@ -1,4 +1,4 @@
-import { awaitingCaptureScope, captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb } from "@solum/core";
+import { captureDelay, noteInterruption, awaitingCaptureScope, captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb } from "@solum/core";
 import type { NativeCapturePort } from "./nativeCaptureOwner.js";
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -7,8 +7,11 @@ const realClock: Clock = {
   after(delay, callback) { const timer = setTimeout(callback, delay); timer.unref(); return timer; },
   cancel: clearTimeout,
 };
-/** Until the permission is asked for again, and the first and the longest wait after a helper that failed. */
-export const PERMISSION_MS = 15_000;
+/** At most 15 automatic launches in an hour without permission. */
+export const PERMISSION_MS = 30_000;
+export function trayCapture({ state, why }: CaptureStatus) {
+  return { capture: state, ...(state === "waiting" && why && { captureWait: why }) };
+}
 const FAILED_MS = 15_000, FAILED_MOST_MS = 5 * 60_000;
 
 /**
@@ -27,6 +30,15 @@ export class NativeCaptureRuntime {
   private why?: CaptureWait = "starting";
   private permission: CaptureStatus["permission"] = "unknown";
   private failures = 0;
+  private denials = 0;
+  private waitingSince = 0;
+  private deniedSince?: number;
+  private revoked = false;
+  private check = 0;
+  private checking?: Promise<CaptureStatus>;
+  private asking = false;
+  private blockedBy?: CaptureWait;
+  private gap?: "permission" | "incognito" | "paused" | null;
   private last?: string;
   private pending?: Promise<void>;
   private readonly looks = new Set<NativeCapturePort>();
@@ -55,11 +67,36 @@ export class NativeCaptureRuntime {
   /** Begins or ends, as the choice is now. Called at the start and after every change. */
   follow(): void {
     if (!this.launch || this.closed) return;
-    if (!mayCapture(this.db)) { if (this.active) this.stop(); return; }
-    if (!this.active) { this.active = true; this.why = "starting"; this.failures = 0; this.wait(0); return; }
+    const { on, paused } = captureChoice(this.db);
+    if (!on || paused) {
+      if (this.active) this.stop();
+      if (!on) this.last = undefined;
+      this.interruption(paused ? "paused" : null);
+      return;
+    }
+    const blocked = this.blocked();
+    if (this.active && this.blockedBy !== blocked) this.stop();
+    if (!this.active) {
+      this.active = true; this.why = "starting"; this.failures = this.denials = 0;
+      this.waitingSince = Date.now();
+      this.blockedBy = blocked;
+      if (blocked) this.interruption(blocked === "incognito" ? "incognito" : null);
+      else captureDelay(this.db, { since: this.waitingSince, permission: false, revoked: false });
+      this.wait(0); return;
+    }
     if (this.timer !== undefined && this.between !== undefined && this.between !== this.interval()) this.waitBetween();
   }
+  private interruption(reason: "permission" | "incognito" | "paused" | null): void {
+    if (this.gap === reason) return;
+    try {
+      const open = noteInterruption(this.db, reason ?? undefined);
+      this.gap = reason;
+      this.deniedSince = reason === "permission" ? open?.from : undefined;
+    } catch { /* A disk that cannot keep a gap must not prevent a stop or a retry. */ }
+  }
   private stop(): void {
+    captureDelay(this.db);
+    this.revoked = false;
     ++this.epoch;
     this.active = false;
     this.cancel();
@@ -90,28 +127,48 @@ export class NativeCaptureRuntime {
   }
   private missing(): void {
     this.endPort();
+    this.revoked ||= this.permission === "allowed";
     this.permission = "missing"; this.why = "permission"; this.failures = 0;
-    this.wait(PERMISSION_MS);
+    this.interruption("permission");
+    captureDelay(this.db, { since: this.deniedSince ?? this.waitingSince, permission: true, revoked: this.revoked });
+    this.wait(Math.min(FAILED_MOST_MS, PERMISSION_MS * 2 ** Math.min(this.denials++, 10)));
   }
 
   private async step(epoch: number): Promise<void> {
     if (epoch !== this.epoch) return;
-    if (!mayCapture(this.db)) { this.stop(); return; }
+    if (!mayCapture(this.db)) { this.follow(); return; }
     // The helper does not even look which windows are open then.
-    if (this.blocked()) { this.endPort(); this.waitBetween(); return; }
+    const blocked = this.blocked();
+    this.blockedBy = blocked;
+    if (blocked) {
+      this.endPort(); captureDelay(this.db);
+      this.interruption(blocked === "incognito" ? "incognito" : null);
+      this.waitBetween(); return;
+    }
     if (!this.port?.alive) {
-      const port = this.port = this.launch!(() => epoch === this.epoch && mayCapture(this.db));
+      const port = this.port = this.launch!(() => epoch === this.epoch && mayCapture(this.db) && !this.blocked());
       const allowed = await port.open();
       if (epoch !== this.epoch) return;
       if (allowed === false) { this.missing(); return; }
       if (allowed === undefined) { this.failed(); return; }
       this.permission = "allowed";
+      this.denials = 0; this.revoked = false;
+      this.waitingSince = this.deniedSince ?? this.waitingSince;
+      this.interruption(null);
+      this.why = "preparing";
+      if (!this.last) captureDelay(this.db, { since: this.waitingSince, permission: false, revoked: false });
+      else captureDelay(this.db);
+      const ready = await port.warm();
+      if (epoch !== this.epoch) return;
+      if (ready === false) { this.missing(); return; }
+      if (!ready) { this.failed(); return; }
+      if (!mayCapture(this.db) || this.blocked()) { this.follow(); return; }
     }
     const { port } = this;
     this.why = undefined;
     const outcome = await port!.capture();
     if (epoch !== this.epoch) return;
-    if (outcome === "stored") this.last = new Date().toISOString();
+    if (outcome === "stored") { this.last = new Date().toISOString(); captureDelay(this.db); }
     if (!port!.alive) { if (port!.permitted === false) this.missing(); else this.failed(); return; }
     this.failures = 0;
     this.waitBetween();
@@ -122,14 +179,35 @@ export class NativeCaptureRuntime {
    * have an old answer. It takes no picture and needs no yes.
    */
   async look(ask = false): Promise<CaptureStatus> {
-    if (!this.launch || this.closed) return this.status();
-    const port = this.launch(() => false);
+    if (!this.launch || this.closed || this.blocked()) return this.status();
+    if (this.checking && (!ask || this.asking)) return this.checking;
+    const check = ++this.check;
+    this.asking = ask;
+    const work = this.probe(ask, check);
+    this.checking = work;
+    try { return await work; }
+    finally { if (this.checking === work) this.checking = undefined; }
+  }
+
+  private async probe(ask: boolean, check: number): Promise<CaptureStatus> {
+    const port = this.launch!(() => false);
     this.looks.add(port);
     try {
       let allowed = await port.open();
       if (ask && allowed === false) allowed = await port.ask();
-      this.permission = allowed === undefined ? "unknown" : allowed ? "allowed" : "missing";
-      if (allowed && this.active && this.why === "permission" && this.timer !== undefined) { this.why = "starting"; this.wait(0); }
+      if (check !== this.check || this.closed) return this.status();
+      if (allowed === false && this.active && this.why !== "permission") {
+        // A fresh denial invalidates even an in-flight grant from an older helper.
+        ++this.epoch;
+        this.missing();
+      } else if (allowed === undefined) {
+        if (!this.active) this.permission = "unknown";
+      } else {
+        this.permission = allowed ? "allowed" : "missing";
+        if (allowed && this.active && this.why === "permission") {
+          ++this.epoch; this.endPort(); this.why = "starting"; this.wait(0);
+        }
+      }
     } finally {
       this.looks.delete(port);
       port.close();

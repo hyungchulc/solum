@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { beginIncognito, CAPTURE_CONSENT_KEY, captureChoice, chooseCapture, endIncognito, mayCapture, OneDb, updateSettings } from "@solum/core";
+import { captureInterruptions, delayedCapture, pauseCapture, beginIncognito, CAPTURE_CONSENT_KEY, captureChoice, chooseCapture, endIncognito, mayCapture, OneDb, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { captureHelper, type Screen } from "./nativeCapture.testPrograms.js";
 import { NativeCaptureOwner } from "./nativeCaptureOwner.js";
-import { NativeCaptureRuntime, PERMISSION_MS } from "./nativeCaptureRuntime.js";
+import { NativeCaptureRuntime, PERMISSION_MS, trayCapture } from "./nativeCaptureRuntime.js";
 
 let root: string, workspaceDir: string, helper: ReturnType<typeof captureHelper>;
 beforeEach(() => {
@@ -94,6 +94,67 @@ describe("when it records", () => {
     expect([stored(), runtime.status()]).toMatchObject([1, { state: "waiting", why: "permission", permission: "missing" }]);
     helper.put({ allowed: true }); expect(await next()).toBe(PERMISSION_MS);
     expect([stored(), runtime.status().state]).toEqual([2, "recording"]);
+  });
+
+  it("backs off to five minutes, keeps one notice and recovers immediately on a fresh grant", async () => {
+    begin({ allowed: false }); chooseCapture(db, true); runtime.follow(); await next();
+    expect(trayCapture(runtime.status())).toEqual({ capture: "waiting", captureWait: "permission" });
+    const [{ from }] = captureInterruptions(db);
+    expect(delayedCapture(db, new Date(from + 119_999))).toEqual([]);
+    const notice = delayedCapture(db, new Date(from + 120_000));
+    expect(notice).toMatchObject([{ kind: "capture_delayed", permission: true }]);
+    let elapsed = 0;
+    while (elapsed + now!.ms < 3600_000) elapsed += await next();
+    expect([helper.count("start"), now!.ms]).toEqual([15, 300_000]);
+    expect(delayedCapture(db, new Date(from + elapsed))).toEqual(notice);
+    helper.put({ allowed: true });
+    await Promise.all([runtime.look(), runtime.look()]);
+    expect([helper.count("start"), await next(), stored()]).toEqual([16, 0, 1]);
+    expect(delayedCapture(db, new Date(from + elapsed))).toEqual([]);
+    helper.put({ allowed: false });
+    await runtime.look();
+    expect(trayCapture(runtime.status())).toEqual({ capture: "waiting", captureWait: "permission" });
+    expect(delayedCapture(db, new Date())).toMatchObject([{ permission: true }]);
+    expect(now!.ms).toBe(PERMISSION_MS);
+  });
+
+  it("names interruptions even after a restart and clears the live notice on unsupported platforms", async () => {
+    begin({ allowed: false }); chooseCapture(db, true); runtime.follow(); await next();
+    pauseCapture(db, true); runtime.follow();
+    beginIncognito(db, true); pauseCapture(db, false); runtime.follow();
+    expect(runtime.status().why).toBe("incognito");
+    endIncognito(db); helper.put({ allowed: true }); runtime.follow(); await next();
+    await runtime.close(); db.close(); db = new OneDb({ workspaceDir });
+    expect(captureInterruptions(db)).toMatchObject(["permission", "paused", "incognito"].map(reason => ({ reason, until: expect.any(Number) })));
+    runtime = new NativeCaptureRuntime(db, clock);
+    runtime.follow();
+    expect(await runtime.look(true)).toEqual({ supported: false, state: "off", permission: "unknown" });
+    expect([now, delayedCapture(db, new Date(Date.now() + 180_000))]).toEqual([undefined, []]);
+  });
+
+  it("waits five minutes for first OCR without a private frame or a capture timeout", async () => {
+    begin({ holdWarm: true }); chooseCapture(db, true); runtime.follow();
+    const start = now!.run; now = undefined;
+    vi.useFakeTimers();
+    try {
+      start();
+      await vi.waitFor(() => expect(helper.count("warm")).toBe(1), { timeout: 5000 });
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect([runtime.status().why, helper.log(), stored()]).toEqual(["preparing", ["start", "warm"], 0]);
+      expect(delayedCapture(db, new Date())).toMatchObject([{ permission: false }]);
+    } finally { vi.useRealTimers(); helper.releaseWarm(); }
+    await vi.waitFor(() => expect(stored()).toBe(1), { timeout: 5000 });
+    expect([helper.count("start"), runtime.status().state]).toEqual([1, "recording"]);
+  });
+
+  it("discards an in-flight picture as soon as a fresh check sees a revocation", async () => {
+    begin({ ms: 2000 }); chooseCapture(db, true); runtime.follow();
+    now!.run();
+    await vi.waitFor(() => expect(helper.count("pixels")).toBe(1), { timeout: 5000 });
+    helper.put({ allowed: false });
+    expect(await runtime.look()).toMatchObject({ state: "waiting", why: "permission" });
+    expect([stored(), now!.ms]).toEqual([0, PERMISSION_MS]);
+    expect(delayedCapture(db, new Date())).toMatchObject([{ permission: true }]);
   });
 
   it("looks at nothing while Solum is incognito, and says so", async () => {

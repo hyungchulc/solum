@@ -87,6 +87,10 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
     }
     public func permitted() -> Bool { currentAuthority() && source.screenAllowed() }
     public func ask() { if currentAuthority() && !source.screenAllowed() { request() } }
+    public func warm() async throws {
+        guard permitted() else { return }
+        try await reader.warm()
+    }
     private func ready() -> Bool { currentAuthority() && source.hasPermission() }
 
     /// The display in use now, if the rules allow it with the titles that it has now.

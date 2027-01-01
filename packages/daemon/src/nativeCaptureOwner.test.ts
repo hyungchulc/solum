@@ -116,7 +116,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
   it.skipIf(!process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE)("takes what the real Swift encoder sends over the same pipes", async () => {
     const binary = process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE!;
     owner = new NativeCaptureOwner(db, () => spawn(binary, ["--synthetic-owned-capture-test"], { stdio: ["pipe", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" } }), () => mayCapture(db));
-    expect([await owner.open(), await owner.capture()]).toEqual([true, "stored"]);
+    expect([await owner.open(), await owner.warm(), await owner.capture()]).toEqual([true, true, "stored"]);
     expect(await new RecordSearch(db).search("nightjar")).toMatchObject([{ recordId: db.listRecords({ captures: true })[0]!.id }]);
   }, 30_000);
 });

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
 import { apiOf, showWorkspace } from './api'
-import { RecordingOffer, ScreenRecording } from './components/ScreenRecording'
+import { CaptureNotice, RecordingOffer, ScreenRecording } from './components/ScreenRecording'
 import { Timeline } from './components/Timeline'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
@@ -54,7 +54,8 @@ it('asks macOS when it is switched on, says how to allow it, and goes on by itse
   await panel(); send.mockClear(); await flip()
   expect(asked()).toEqual(['PATCH capture {"on":true}', 'POST capture/permission {"ask":true}'])
   expect(refresh).toHaveBeenCalledOnce()
-  expect(pills()).toEqual(['Waiting', 'Not allowed'])
+  expect(pills()).toEqual(['Recording needs your permission', 'Not allowed'])
+  expect(screen.queryByRole('button', { name: 'Pause capture' })).toBeNull()
   screen.getByText('macOS does not allow it yet.'); screen.getByText(/Switch Solum on in System Settings, under Screen Recording/)
   expect(screen.getByRole('link', { name: 'Open System Settings' }).getAttribute('href')).toMatch(/Privacy_ScreenCapture$/)
   // The user was there, and comes back.
@@ -90,7 +91,7 @@ it('offers the same switch in the empty Timeline, with what is kept, and goes to
   await show(<Timeline shortcut="Mod+Shift+T" close={() => {}}/>)
   screen.getByText(/keeps a picture of the whole screen that you are using and the text in it.*An AI that you ask later can get what fits/)
   await press('Record the screen')
-  screen.getByText('Solum records the screen. The first capture is here in a moment.')
+  screen.getByText('Solum does not record itself. Switch to another app for the first capture.')
   const before = send.mock.calls.filter(([url]) => url.startsWith('/api/timeline')).length
   now = { ...now, last: '2026-12-31T03:00:10Z' }; await later(3000)
   expect(send.mock.calls.filter(([url]) => url.startsWith('/api/timeline')).length).toBe(before + 1)
@@ -118,4 +119,34 @@ it('shows the one-line question in the empty Timeline and lets the person answer
   screen.getByText(/So far Solum kept a picture of one window/)
   await press('Record the whole screen')
   expect(asked()).toEqual(['PATCH capture {"on":true}'])
+})
+
+it('keeps the permission action visible outside Settings until granted, and restores it on revocation', async () => {
+  now = { supported: true, state: 'waiting', why: 'permission', permission: 'missing' }
+  const open = vi.fn()
+  await show(<CaptureNotice first={now} openSettings={open}/>)
+  expect(screen.getByRole('status').textContent).toContain('Recording needs your permission')
+  await press('Open the settings for it')
+  expect(open).toHaveBeenCalledOnce()
+  await later(30_000)
+  expect(asked()).toEqual([])
+  now = { ...now, permission: 'allowed' }
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(asked()).toEqual(['POST capture/permission {"ask":false}'])
+  expect(screen.queryByRole('status')).toBeNull()
+  now = { supported: true, state: 'waiting', why: 'preparing', permission: 'allowed' }
+  await later(10_000)
+  screen.getByText(/Getting text recognition ready/)
+  expect(screen.queryByRole('button')).toBeNull()
+  now = { supported: true, state: 'waiting', why: 'permission', permission: 'missing' }
+  await later(10_000)
+  screen.getByText('Recording needs your permission')
+})
+
+it('does not probe or show recording actions on an unsupported computer', async () => {
+  now = { supported: false, state: 'off', permission: 'unknown' }
+  await show(<CaptureNotice first={now} openSettings={vi.fn()}/>)
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await later(60_000)
+  expect([screen.queryByRole('status'), asked(), send.mock.calls.length]).toEqual([null, [], 1])
 })

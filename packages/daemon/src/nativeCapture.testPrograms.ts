@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import type { CaptureChild } from "./nativeCaptureOwner.js";
@@ -24,13 +24,14 @@ export interface Screen {
   fault: "" | "ungranted" | "lost" | "other-window" | "dead" | "noise" | "silent" | "secure-later";
   /** How long it works on a picture after the grant. */
   ms: number;
+  holdWarm?: boolean;
 }
 
 /** A program that speaks the wire of `solum-native-capture` over real pipes and never looks at a screen. */
 export function captureHelper(dir: string, first: Partial<Screen> = {}) {
   const state = join(dir, "screen.json"), log = join(dir, "helper.log"), file = join(dir, "helper.cjs"), picture = join(dir, "screen.jpg");
   let screen: Screen = { allowed: true, answer: false, window: WINDOW, text: "synthetic nightjar 예산안", still: false, picture: true, fault: "", ms: 0, ...first };
-  const put = (next: Partial<Screen>) => { screen = { ...screen, ...next }; writeFileSync(state, JSON.stringify(screen)); };
+  const put = (next: Partial<Screen>) => { if (next.holdWarm) writeFileSync(state + ".hold", ""); screen = { ...screen, ...next }; writeFileSync(state, JSON.stringify(screen)); };
   put({});
   writeFileSync(log, ""); writeFileSync(picture, PICTURE);
   writeFileSync(file, `
@@ -44,6 +45,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (p.type !== "grant") { if (id <= last) process.exit(9); last = id; }
   if (s.fault === "silent" && p.type !== "status") return;
   if (p.type === "status") return send({ type: "status", id, permitted });
+  if (p.type === "warm") {
+    if (s.holdWarm) note("warm");
+    const ready = () => fs.existsSync(state + ".hold") ? setTimeout(ready, 10) : send({ type: "ready", id, permitted });
+    return ready();
+  }
   if (p.type === "ask") { note("ask"); fs.writeFileSync(state, JSON.stringify({ ...s, allowed: s.answer })); return send({ type: "asked", id, permitted: s.answer }); }
   if (p.type === "prepare") { now = s.window; if (!permitted) return send({ type: "prepared", id, permitted }); note("prepare"); return send({ type: "prepared", id, permitted, ...(now && { context: now }) }); }
   const sample = (more) => ({ type: "sample", id, permitted: true, sample: { context: now, text: s.text, capturedAt: new Date().toISOString(), ...(s.picture && { picture: fs.readFileSync(picture).toString("base64") }), ...more } });
@@ -67,6 +73,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 `);
   return {
     put,
+    releaseWarm: () => unlinkSync(state + ".hold"),
     launch: (): CaptureChild => spawn(process.execPath, [file], { stdio: ["pipe", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin" } }),
     /** What it was asked to do, in order. */
     log: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
