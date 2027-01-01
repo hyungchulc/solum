@@ -118,7 +118,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const modelAvailable=availabilityOfChoice(models,model)
   const picks=model===requestedModel
   const widget=useForChat(canonical.ready&&!canonical.conflict,question=>canonical.editDraft(now=>({value:[now.value.trimEnd(),question].filter(Boolean).join('\n\n')})))
-  const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,uploading:!!uploads.pending,
+  const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,localCards:!widget.changing,uploading:!!uploads.pending,
     more:accepted=>({...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),...(widget.changing&&{widget:widget.changing.id})}),
     before:()=>{widget.goes();onSend?.();canonical.newest()},
     failed:()=>{widget.failed();if(tools)mine.look()},
