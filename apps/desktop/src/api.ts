@@ -38,7 +38,8 @@ import type {
   Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseFramesSize, RepriseImportState, RepriseMigrationReport, RepriseSize,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
-import type { WidgetSpec } from '../../../packages/core/src/types'
+import type { WidgetSpec, PictureOutsideChoice } from '../../../packages/core/src/types'
+import type { PictureConsentAnswer } from '../../../packages/core/src/capture/annotationCropDelivery'
 import type { WidgetValues } from '../../../packages/core/src/widgets/values'
 import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
 import type { MadeWidget } from '../../../packages/core/src/widgets/store'
@@ -64,6 +65,8 @@ import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { ProgramView } from '../../../packages/core/src/models/programs'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
+import type { TelemetryPreview } from '../../../packages/core/src/telemetry/payload'
+import type { TelemetryChoice } from '../../../packages/core/src/telemetry/consent'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, SpaceUse, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
@@ -372,6 +375,8 @@ export interface Bootstrap {
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
   recordsRevision?:string
+  /** The examples of a new workspace that nobody has changed yet. Missing from older daemons. */
+  examples?: {count:number;ask:boolean}
   captures: {total:number;listed:number}
   savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
@@ -719,6 +724,12 @@ export const api = {
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport;programs?:ProgramView[]}>('doctor','GET',undefined,signal,ASKED),
   /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
   privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
+  /** The exact allowlisted telemetry preview and gate. Local only: this build sends nothing. */
+  telemetry: (signal?:AbortSignal) => request<TelemetryPreview>('telemetry','GET',undefined,signal),
+  /** Gives or revokes the explicit local consent to the field list; a yes needs its version. */
+  saveTelemetryConsent: (choice:TelemetryChoice,signal?:AbortSignal) => request<TelemetryPreview>('telemetry/consent','PUT',choice,signal,ASKED),
+  /** Replaces the random install ID while sharing is on. */
+  resetTelemetryInstallId: (signal?:AbortSignal) => request<TelemetryPreview>('telemetry/install-id/reset','POST',{},signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   /** That something in the window failed: the class of the error and its place in the code. Never the message, and of no workspace. */
   noteFault: (kind:string,place:string) => request<unknown>('recovery/errors','POST',{kind,place},undefined,ASKED),
@@ -894,7 +905,7 @@ export const api = {
     if(!validSlice(found))throw new Error('Unexpected workspace record response')
     return found
   },
-  timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string}>('timeline/context','GET',undefined,signal),
+  timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string;pictureOutside:PictureOutsideChoice}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
@@ -920,8 +931,8 @@ export const api = {
   reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
-  /** `where` belongs to a question about where the user is. */
-  decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
+  /** `where` belongs to a question about where the user is, or about a picture of the screen going to a model elsewhere (#520). */
+  decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}|{pictureChoice:PictureConsentAnswer}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
   /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
   homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
@@ -1132,6 +1143,13 @@ export const api = {
   /** With a workspace, only there: solumd refuses when it has another one open by now. */
   recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
+  /** Puts the examples of a new workspace in, only when it has no record at all. */
+  seedExamples: () => post<{seeded:boolean;count:number;ask:boolean}>('examples',{}),
+  /** Removes every untouched example together, for good, and answers the token that undoes it. */
+  removeExamples: () => post<{removed:number;undo:string|null;count:number;ask:boolean}>('examples/remove',{}),
+  undoExamples: (token:string) => post<{restored:number;count:number;ask:boolean}>('examples/undo',{token}),
+  /** Keeps the examples; the question about them is not asked again. */
+  keepExamples: () => post<{count:number;ask:boolean}>('examples/keep',{}),
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput,scope?:RepeatScope) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen}),...(scope&&{scope})}),
   /** Leaves this one time of a task out. `next` is the one after it, when there is one. */
@@ -1188,6 +1206,10 @@ export const api = {
     return request<TimelineLines>('timeline/lines?'+new URLSearchParams(line ? {['until' in place?'until':'from']:time,id:line.id} : {at:time}))
   },
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>(isNativeTimelineWindow()?'timeline/picture/'+id(attachment):'attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  /** The picture of an attachment of the draft, in every window (the one above reads capture pictures in the timeline window). */
+  attachedPicture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  /** The picture of the open question about sending a picture of the screen to a model outside this computer (#520): only while that question waits. */
+  pictureQuestion: (call:string,signal?:AbortSignal) => request<{dataUrl:string}>('home/calls/'+id(call)+'/picture','GET',undefined,signal,ASKED),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
   updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
   deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),

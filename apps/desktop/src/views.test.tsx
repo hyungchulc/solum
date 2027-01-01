@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
@@ -8,6 +8,7 @@ import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/sett
 import { OneDbView } from './components/OneDbView'
 import { formatMoment } from './i18n'
 import { createThumbnails } from './thumbnails'
+import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
 const record=(id:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title:'Title '+id,type:'task',body:'',status:'todo',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...more})
 const image={id:'pic',name:'a.png',mimeType:'image/png',sizeBytes:4,relativePath:'uploads/a.png',kind:'image' as const,uploadedAt:''}
@@ -360,3 +361,33 @@ it('draws a part of a large One DB at a time, and more with a press',()=>{
   expect(more()!.getAttribute('aria-label')).toBe('Show more: To Do')
   fireEvent.click(more()!); expect(drawn()).toBe(250)
 },20_000)
+
+it('gives a record on a right click Open, Copy link, Rename and Move to trash', async () => {
+  const stop = installContextMenu({ development: false, onRefresh: vi.fn() })
+  try {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const update = vi.spyOn(api, 'update').mockResolvedValue({ record: record('b', { title: 'Renamed' }) }), remove = vi.spyOn(api, 'remove').mockResolvedValue({ deleted: true })
+    render(<><ContextMenuLayer/><View/></>)
+    const row = () => button('Title b').closest('tr')!
+    const openMenu = () => { fireEvent(row(), createEvent.contextMenu(row(), { clientX: 1, clientY: 2 })); expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Open', 'Copy link', 'Rename', 'Move to trash']) }
+    openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }))
+    expect(writeText).toHaveBeenCalledWith('[Title b](solum://record/b)')
+    // Open opens the record in its form.
+    openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
+    expect(await screen.findByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Title b')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit record' })).toBeNull())
+    // Rename asks for the new title and sends it with the title that was there.
+    openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = await screen.findByLabelText<HTMLInputElement>('Title')
+    fireEvent.change(input, { target: { value: 'Renamed' } }); fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(update).toHaveBeenCalledWith('b', { title: 'Renamed' }, { title: 'Title b' }))
+    await waitFor(() => expect(screen.queryByLabelText('Title')).toBeNull())
+    // Move to trash moves it to the trash of One DB and reads the workspace again.
+    openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Move to trash' }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('b'))
+    expect(refresh).toHaveBeenCalled()
+  } finally { stop() }
+})

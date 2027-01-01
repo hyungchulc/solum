@@ -1,4 +1,5 @@
 import { toMillis, type OneDb } from "../db/oneDb.js";
+import { EXAMPLE_SQL } from "../db/exampleRecord.js";
 import type { RecordStatus, RecordType, WidgetButton, WidgetPart, WidgetQuery, WidgetSpec, WidgetWhen } from "../types.js";
 import { isList } from "./description.js";
 
@@ -10,6 +11,8 @@ export interface WidgetRecord {
   at?: string;
   /** Whether it can be checked off now. */
   check: boolean;
+  /** An example of a new workspace that nobody has made their own yet. */
+  example?: true;
 }
 type Shown = Pick<WidgetPart, "title" | "tone">;
 export type WidgetPartValues = Shown & (
@@ -31,7 +34,7 @@ export interface WidgetValues extends Pick<WidgetSpec, "version" | "title" | "si
   parts: WidgetPartValues[];
 }
 
-interface Row { id: string; type: RecordType; title: string; status: RecordStatus; priority: "low" | "medium" | "high"; due: string | null; start: string | null; end: string | null; created: string; changed: string; done: string | null }
+interface Row { id: string; type: RecordType; title: string; status: RecordStatus; priority: "low" | "medium" | "high"; due: string | null; start: string | null; end: string | null; created: string; changed: string; done: string | null; example: number }
 type Field = WidgetWhen["by"];
 const isOpen = ({ status }: Row) => status !== "done" && status !== "archived";
 const RANK = { high: 0, medium: 1, low: 2 } as const;
@@ -76,7 +79,7 @@ function look(db: OneDb, part: WidgetPart, now: Date): Row[] {
   if (tags) { where.push("EXISTS (SELECT 1 FROM json_each(records.tags) tag, json_each(?) wanted WHERE lower(nfc(tag.value)) = lower(nfc(wanted.value)))"); params.push(JSON.stringify(tags)); }
   // When something was done is in its history. What has none, such as a task that came with an import, was done when it was changed last.
   const done = `CASE WHEN status = 'done' THEN COALESCE((SELECT at FROM record_changes WHERE record_id = records.id AND json_type(before, '$.status') IS NOT NULL ORDER BY id DESC LIMIT 1), updated_at) END`;
-  const rows = db.sqlite.prepare(`SELECT id, type, title, status, priority, due_at AS due, start_at AS start, end_at AS "end", created_at AS created, updated_at AS changed, ${when?.by === "done" || part.query!.sort === "done" ? done : "NULL"} AS done
+  const rows = db.sqlite.prepare(`SELECT id, type, title, status, priority, due_at AS due, start_at AS start, end_at AS "end", created_at AS created, updated_at AS changed, CASE WHEN ${EXAMPLE_SQL} THEN 1 ELSE 0 END AS example, ${when?.by === "done" || part.query!.sort === "done" ? done : "NULL"} AS done
     FROM records WHERE ${where.join(" AND ")}`).all(...params) as unknown as Row[];
   const plain = (text: string) => text.normalize("NFC").toLowerCase(), wanted = plain(words ?? "").split(/\s+/).filter(Boolean);
   return rows.filter((row) => wanted.every((word) => plain(row.title).includes(word)) && (!when || isWithin(row, when, now)));
@@ -100,25 +103,27 @@ function compareTimes(a: Row, b: Row, by: Field): number {
 
 function recordOf(row: Row, { when, sort }: WidgetQuery): WidgetRecord {
   const at = timeOf(row, when?.by ?? (sort && sort !== "title" && sort !== "priority" ? sort : "due"));
-  return { id: row.id, title: row.title, ...(at && { at }), check: row.type === "task" && isOpen(row) };
+  return { id: row.id, title: row.title, ...(at && { at }), check: row.type === "task" && isOpen(row), ...(row.example && { example: true as const }) };
 }
+/** The records that are the person's own; the examples of a new workspace do not count in a number. */
+const owned = (rows: Row[]) => rows.filter((row) => !row.example);
 
 function valuesOf(db: OneDb, part: WidgetPart, now: Date): WidgetPartValues {
   const { kind, title, tone, query = {} } = part, shown: Shown = { ...(title && { title }), ...(tone && { tone }) };
   switch (kind) {
-    case "kpi": return { ...shown, kind, value: look(db, part, now).length };
+    case "kpi": return { ...shown, kind, value: owned(look(db, part, now)).length };
     case "record_list": case "check_list": {
       const rows = sorted(look(db, part, now), query);
       return { ...shown, kind, total: rows.length, records: rows.slice(0, query.limit).map((row) => recordOf(row, query)) };
     }
     case "progress": {
-      const rows = look(db, part, now);
+      const rows = owned(look(db, part, now));
       return { ...shown, kind, done: rows.filter(({ status }) => status === "done").length, total: rows.length };
     }
     case "chart": {
       const when = query.when!, [from, to] = daysOf(when, now), counts = new Map<string, number>();
       for (let day = from; day < to; day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) counts.set(dayKey(day), 0);
-      for (const row of look(db, part, now)) {
+      for (const row of owned(look(db, part, now))) {
         const day = dayKey(new Date(toMillis(timeOf(row, when.by)!)));
         // An event that began before the first day has no day of its own here.
         if (counts.has(day)) counts.set(day, counts.get(day)! + 1);
@@ -128,7 +133,7 @@ function valuesOf(db: OneDb, part: WidgetPart, now: Date): WidgetPartValues {
     case "clock": return { ...shown, kind, ...(part.zone && { zone: part.zone }) };
     case "countdown": {
       if (part.to) return { ...shown, kind, to: part.to };
-      const by = query.when?.by ?? "due", next = sorted(look(db, part, now).filter((row) => { const at = timeOf(row, by); return !!at && toMillis(at, true) > now.getTime(); }), { ...query, sort: by })[0];
+      const by = query.when?.by ?? "due", next = sorted(owned(look(db, part, now)).filter((row) => { const at = timeOf(row, by); return !!at && toMillis(at, true) > now.getTime(); }), { ...query, sort: by })[0];
       return { ...shown, kind, ...(next && { to: timeOf(next, by)!, record: recordOf(next, { ...query, sort: by }) }) };
     }
     case "text": return { ...shown, kind, text: part.text! };

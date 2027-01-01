@@ -23,3 +23,4 @@ export { taskOutcome, taskResultsText, type TaskOutcome } from "./taskResults.js
 export { HomeTaskClosures, homeTaskMissingText, installHomeTaskClosures, TASK_MISSING_PROPERTY, type HomeTaskClosure, type HomeTaskClosureOutcome, type HomeTaskMissing } from "./homeTaskClose.js";
 export type { OwnWork, RecordWork, StartAgent, StartModel, StartPlan } from "./recordStart.js";
 export { RetrievalQuestions, type RetrievalQuestion } from "./retrievalEval.js";
+export { nightlyMemoryOf, type NightlyMemory } from "./memorySource.js";

@@ -1051,6 +1051,12 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .path
         .strip_prefix("/api/home/calls/")
         .filter(|id| transport::valid_request_id(id));
+    // The picture of the open question about a picture of the screen going outside this computer (#520): a read only.
+    let call_picture = request
+        .path
+        .strip_prefix("/api/home/calls/")
+        .and_then(|rest| rest.strip_suffix("/picture"))
+        .filter(|id| transport::valid_request_id(id));
     // A message that waits for its turn.
     let next = request
         .path
@@ -1071,6 +1077,9 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         return request.method == "GET" && request.body.is_none() && live_query(query);
     }
     if (call.is_some() || next.is_some()) && request.method == "DELETE" {
+        return request.body.is_none();
+    }
+    if call_picture.is_some() && request.method == "GET" {
         return request.body.is_none();
     }
     // Only a moment can bring a picture of the part that was marked. solumd takes 1.5 MB of it, which is 2 MB in Base64.
@@ -1114,6 +1123,13 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .is_some_and(|value| matches!(value, "low" | "medium" | "high" | "xhigh" | "max"));
     let boolean = |key: &str| fields.get(key).is_some_and(|v| v.is_boolean());
     let optional = |key: &str, checked: bool| !fields.contains_key(key) || checked;
+    // The five answers to the question about a picture of the screen going to a model outside this computer (#520).
+    let picture_choice = |key: &str| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|value| matches!(value, "always" | "this_time" | "text_only" | "local_only" | "never"))
+    };
     // The box around what was drawn, from 0 to 1 of the picture.
     let region = || {
         fields
@@ -1201,9 +1217,10 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                         .and_then(|v| v.as_str())
                         .is_some_and(|v| matches!(v, "any" | "recipients")),
                 )
+                && optional("pictureChoice", picture_choice("pictureChoice"))
                 && fields
                     .keys()
-                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned" | "covers"))
+                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned" | "covers" | "pictureChoice"))
         }
         _ => false,
     }
@@ -2566,6 +2583,67 @@ mod timeline_scope_tests {
         assert!(timeline_request(&request));
         request.path.push_str("/other");
         assert!(!timeline_request(&request));
+    }
+    #[test]
+    fn timeline_answers_the_picture_question_and_reads_only_the_picture_of_that_question() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        let mut request = NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: format!("/api/home/calls/{ID}"),
+            body: Some(r#"{"approved":true}"#.into()),
+            workspace: Some("fixture".into()),
+            confirmed: Some(true),
+        };
+        // The five answers of the picture question, and only those.
+        for choice in ["always", "this_time", "text_only", "local_only", "never"] {
+            request.body = Some(format!(r#"{{"approved":true,"pictureChoice":"{choice}"}}"#));
+            assert!(timeline_request(&request), "{choice}");
+        }
+        for bad in [
+            r#"{"approved":true,"pictureChoice":""}"#,
+            r#"{"approved":true,"pictureChoice":"yes"}"#,
+            r#"{"approved":true,"pictureChoice":"ask"}"#,
+            r#"{"approved":true,"pictureChoice":"always "}"#,
+            r#"{"approved":true,"pictureChoice":1}"#,
+            r#"{"approved":true,"pictureChoice":null}"#,
+            r#"{"approved":true,"pictureChoice":"always","other":true}"#,
+            r#"{"pictureChoice":"always"}"#,
+        ] {
+            request.body = Some(bad.into());
+            assert!(!timeline_request(&request), "{bad}");
+        }
+        // The picture of the open question: a read only, with no body, no query, and the question's own id.
+        request.method = "GET".into();
+        request.path = format!("/api/home/calls/{ID}/picture");
+        request.body = None;
+        assert!(timeline_request(&request));
+        request.body = Some("{}".into());
+        assert!(!timeline_request(&request));
+        request.body = None;
+        request.confirmed = None;
+        assert!(!timeline_request(&request));
+        request.confirmed = Some(true);
+        request.workspace = None;
+        assert!(!timeline_request(&request));
+        request.workspace = Some("fixture".into());
+        for path in [
+            format!("/api/home/calls/{ID}/picture?x=1"),
+            "/api/home/calls/../picture".to_owned(),
+            "/api/home/calls/abc/picture".to_owned(),
+            format!("/api/home/calls/{ID}/picture/other"),
+            format!("/api/home/calls/{ID}"),
+            "/api/attachments/12345678-1234-4234-8234-123456789abc/image".to_owned(),
+        ] {
+            request.path = path.clone();
+            assert!(!timeline_request(&request), "{path}");
+        }
+        request.path = format!("/api/home/calls/{ID}/picture");
+        for method in ["POST", "DELETE", "PATCH", "PUT"] {
+            request.method = method.into();
+            request.body = if method == "DELETE" { None } else { Some("{}".into()) };
+            assert!(!timeline_request(&request), "{method}");
+        }
     }
     #[test]
     fn timeline_reaches_one_waiting_message_and_the_text_of_one_turn() {

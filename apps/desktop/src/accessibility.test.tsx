@@ -170,11 +170,11 @@ describe('automated accessibility check', () => {
     await expectNoViolations('Help', help)
   }, AGGREGATE_AXE_TIMEOUT_MS)
 
-  it('finds no violations in the quick capture and timeline dialogs', async () => {
+  it('finds no violations in the quick note and timeline dialogs', async () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
-    fireEvent.click(screen.getByRole('button', { name: 'Quick capture' }))
-    await expectNoViolations('Quick capture', await screen.findByRole('dialog', { name: 'Quick capture' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quick note' }))
+    await expectNoViolations('Quick note', await screen.findByRole('dialog', { name: 'Quick note' }))
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
     const timeline = await screen.findByRole('dialog', { name: 'Timeline' })

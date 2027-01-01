@@ -3,7 +3,7 @@ import {
   CHAT_PANEL_MODES, CHAT_PANEL_OPEN_MODES, CHAT_PANEL_WIDTH, DASHBOARD_ANCHOR_KIND, DASHBOARD_CARD_DEFAULT_SPANS, DASHBOARD_CARD_KINDS,
   DASHBOARD_LIMITS, DASHBOARD_LAYOUT_VERSION,
   addDashboardCard, clampChatPanelWidth, collapseChatPanel, completeDashboardLayout, createDefaultDashboardLayout, dashboardCardKey, expandChatPanel, isDashboardAnchorCard,
-  moveDashboardCard, openChatPanel, parseDashboardLayout, readChatPanelState, readDashboardCard, readDashboardLayout, removeDashboardCard,
+  moveDashboardCard, openChatPanel, orderedDashboardCards, parseDashboardLayout, readChatPanelState, readDashboardCard, readDashboardLayout, removeDashboardCard,
   renameDashboardCard, restoreDashboardLayout, serializeDashboardLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden,
   setDashboardCardSpan, toggleChatPanel, visibleDashboardCards, withWidgetCards,
   type DashboardCard, type DashboardLayout,
@@ -631,10 +631,10 @@ describe("completeDashboardLayout", () => {
     expect(completeDashboardLayout(own)).toEqual(own);
   });
 
-  it("puts a kind that the layout does not know yet at its usual place, shown", () => {
+  it("puts a kind that the layout does not know yet at the end, shown, and changes nothing else", () => {
     const older = removeDashboardCard(removeDashboardCard(moveDashboardCard(createDefaultDashboardLayout(), "notifications", 0), "notes"), "usage");
     const layout = completeDashboardLayout(older);
-    expect(idsOf(layout)).toEqual(["notifications", "live-activity", "today-calendar", "onedb-board", "notes", "connections", "usage"]);
+    expect(idsOf(layout)).toEqual(["notifications", "live-activity", "today-calendar", "onedb-board", "connections", "notes", "usage"]);
     expect(layout.cards.some((card) => card.hidden)).toBe(false);
     expect(older.cards).toHaveLength(5);
   });
@@ -677,5 +677,39 @@ describe("cards of widgets", () => {
     expect(layout.cards).toEqual([{ ...card(2), hidden: true }, { id: "live-activity", kind: "live-activity" }, { id: "widget:w-1", kind: "widget", widgetId: "w-1" }]);
     expect(withWidgetCards(layout, ["w-1", "w-2"])).toEqual(layout);
     expect(withWidgetCards(layout, []).cards).toEqual([{ id: "live-activity", kind: "live-activity" }]);
+  });
+});
+
+describe("the order of each width", () => {
+  it("keeps the narrow order apart from the wide one, and leaves it out when both are the same", () => {
+    const base = createDefaultDashboardLayout();
+    const narrow = moveDashboardCard(base, "usage", 0, "narrow");
+    expect(idsOf(narrow)).toEqual(idsOf(base));
+    expect(narrow.narrowOrder).toEqual(["usage", ...idsOf(base).slice(0, 6)]);
+    expect(orderedDashboardCards(narrow, "narrow").map((card) => card.id)).toEqual(narrow.narrowOrder);
+    expect(orderedDashboardCards(narrow, "wide").map((card) => card.id)).toEqual(idsOf(base));
+    expect(idsOf(moveDashboardCard(narrow, "today-calendar", 0))).toEqual(["today-calendar", "live-activity", "onedb-board", "notifications", "notes", "connections", "usage"]);
+    expect(moveDashboardCard(narrow, "today-calendar", 0).narrowOrder).toEqual(narrow.narrowOrder);
+    // Moving it back to where the wide order has it leaves no narrow order behind.
+    expect(moveDashboardCard(narrow, "usage", 6, "narrow").narrowOrder).toBeUndefined();
+  });
+
+  it("is read and written strictly, restored safely, and kept in step with added and removed cards", () => {
+    const base = createDefaultDashboardLayout();
+    const narrow = moveDashboardCard(base, "usage", 0, "narrow");
+    expect(readDashboardLayout(JSON.parse(serializeDashboardLayout(narrow)))).toEqual(narrow);
+    expect(() => readDashboardLayout({ ...narrow, narrowOrder: ["missing", ...idsOf(base).slice(0, 6)] })).toThrow(/narrowOrder must name the cards/);
+    expect(() => readDashboardLayout({ ...narrow, narrowOrder: [...narrow.narrowOrder!.slice(0, 6), "usage"] })).toThrow(/more than once/);
+    expect(() => readDashboardLayout({ ...narrow, narrowOrder: narrow.narrowOrder!.slice(0, 6) })).toThrow(/every card/);
+    expect(() => readDashboardLayout({ ...narrow, narrowOrder: "usage" })).toThrow(/narrowOrder must be a list/);
+    const restored = restoreDashboardLayout({ ...narrow, narrowOrder: ["usage", "gone", ...idsOf(base).slice(0, 3)] });
+    expect(restored.repaired).toBe(true);
+    expect(orderedDashboardCards(restored.layout, "narrow").map((card) => card.id)).toEqual(["usage", ...idsOf(base).slice(0, 3), ...idsOf(base).slice(3).filter((id) => !["usage", ...idsOf(base).slice(0, 3)].includes(id))]);
+    const added = addDashboardCard(narrow, { kind: "widget", widgetId: "w-1" });
+    expect(added.narrowOrder).toEqual([...narrow.narrowOrder!, added.cards.at(-1)!.id]);
+    const removed = removeDashboardCard(narrow, "notes");
+    expect(removed.narrowOrder).not.toContain("notes");
+    const completed = completeDashboardLayout(removeDashboardCard(narrow, "notes"));
+    expect(completed.narrowOrder!.at(-1)).toBe("notes");
   });
 });
