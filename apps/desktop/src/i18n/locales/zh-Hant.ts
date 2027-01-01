@@ -28,6 +28,7 @@ export const zhHant: LoadedTexts = {
   "Choose a memory in Connections.": "請在「連線」中選擇記憶系統。",
   "Ready to connect when you finish setup.": "完成設定後即可連線。",
   "Only the connected memory receives new notes and searches.": "只有已連線的記憶系統會接收新筆記和搜尋要求。",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum 無法註冊{name}快速鍵。其他應用程式可能已在使用這個快速鍵。",
   "System & App Protection Override": "覆蓋系統與App防護",
   "Device Control and Data Access": "裝置控制與資料取用",
   "All apps": "所有App",

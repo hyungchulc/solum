@@ -6799,6 +6799,7 @@ export const ja = {
   "This task repeats. The new date counts only for this one.": "このタスクは繰り返します。新しい日付は今回だけに適用されます。",
   "This task repeats. The new date counts for this one and all that follow.": "このタスクは繰り返します。新しい日付は今回以降すべてに適用されます。",
   "This task repeats. The next one is due on {date}.": "このタスクは繰り返します。次の期限は{date}です。",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum は{name}のショートカットを登録できませんでした。ほかのアプリがすでに使っている可能性があります。",
   "This task repeats. The next one is taken away again, unless somebody has changed it.": "このタスクは繰り返します。次のタスクは、変更されていなければ取り消されます。",
   "Every repeat": "すべての繰り返し",
   "Change it and let them know": "変更して知らせる",

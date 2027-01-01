@@ -6799,6 +6799,7 @@ export const ko = {
   "This task repeats. The new date counts only for this one.": "반복되는 할 일입니다. 새 날짜는 이번에만 적용됩니다.",
   "This task repeats. The new date counts for this one and all that follow.": "반복되는 할 일입니다. 새 날짜는 이번부터 모두에 적용됩니다.",
   "This task repeats. The next one is due on {date}.": "반복되는 할 일입니다. 다음 기한은 {date}입니다.",
+  "Solum couldn’t register the {name} shortcut. Another app may already use it.": "Solum이 {name} 단축키를 등록하지 못했습니다. 다른 앱에서 이미 사용 중일 수 있습니다.",
   "This task repeats. The next one is taken away again, unless somebody has changed it.": "반복되는 할 일입니다. 다음 할 일은 바꾼 적이 없으면 다시 없어집니다.",
   "Every repeat": "전체 반복",
   "Change it and let them know": "바꾸고 알림이 가도록 하기",
