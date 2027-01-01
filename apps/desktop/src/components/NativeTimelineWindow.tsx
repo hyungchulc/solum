@@ -7,6 +7,7 @@ import { initializeTheme } from '../theme'
 import { nativeTimelineWindow,timelineInsets } from '../nativeTimelineWindow'
 import { beginTimelineClose, timelineClosing, timelineGeneration, timelineQuery } from '../timelinePresentation'
 import { Timeline } from './Timeline'
+import { ScreenFreeze } from './ScreenFreeze'
 import {QuickAskOverlay} from './QuickAskOverlay'
 import {isNativeQuickAskWindow} from '../nativeQuickAsk'
 import { Part } from './Part'
@@ -26,6 +27,8 @@ export function NativeTimelineWindow(){
   const readySent=useRef(false)
   const [failed, setFailed] = useState(false)
   const [firstFrame, setFirstFrame] = useState(false)
+  /** The screen frozen over the Timeline window for a mark, with the same close handshake. */
+  const [freezing, setFreezing] = useState(false)
   const close=()=>{if(closingNow.current || opening !== timelineGeneration())return;closingNow.current=true;setClosing(true);showWorkspace(undefined);void nativeTimelineWindow.close().catch(()=>{closingNow.current=false;setClosing(false);setError(t(quickAsk?'Quick Ask could not be opened.':'The timeline could not be loaded.'))})}
   useEffect(()=>{
     if(closing)return
@@ -84,7 +87,7 @@ export function NativeTimelineWindow(){
   const inset=timelineInsets()
   const style={'--timeline-top':inset.top+'px','--timeline-right':inset.right+'px','--timeline-bottom':inset.bottom+'px','--timeline-left':inset.left+'px'} as CSSProperties
   return <main className={quickAsk?"native-quick-ask-window":"native-timeline-window"} style={quickAsk?undefined:style}>
-    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Part key={context.workspaceKey} kind="window" close={close} onFailureVisible={setFailed}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} pictureChoice={context.pictureOutside} close={close}/>:<Timeline key={context.workspaceKey} onFirstFrame={setFirstFrame} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} pictureChoice={context.pictureOutside} modelDefault={context.defaultModel} onExpandHome={()=>opening === timelineGeneration() ? nativeTimelineWindow.expandHome(context.workspaceKey) : undefined} nativeOverlay localShortcut={timelineQuery().get('global')!=='1'}/>}</Part></WorkspaceApi>:
+    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Part key={context.workspaceKey} kind="window" close={close} onFailureVisible={setFailed}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} pictureChoice={context.pictureOutside} close={close}/>:freezing?<ScreenFreeze key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} pictureChoice={context.pictureOutside} onExpandHome={()=>opening === timelineGeneration() ? nativeTimelineWindow.expandHome(context.workspaceKey) : undefined} close={close}/>:<Timeline key={context.workspaceKey} onFirstFrame={setFirstFrame} onFreeze={()=>setFreezing(true)} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} pictureChoice={context.pictureOutside} modelDefault={context.defaultModel} onExpandHome={()=>opening === timelineGeneration() ? nativeTimelineWindow.expandHome(context.workspaceKey) : undefined} nativeOverlay localShortcut={timelineQuery().get('global')!=='1'}/>}</Part></WorkspaceApi>:
       !closing && error && <div className="card space-y-3"><p role="alert">{error}</p><button className="btn" onClick={()=>retry(n=>n+1)}>{t('Retry')}</button><button className="btn" onClick={close}>{t('Close')}</button></div>}
   </main>
 }

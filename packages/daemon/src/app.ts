@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
@@ -133,6 +133,7 @@ import { addsToWhich, choicesOf, NEXT_HELD, NextMessages, policyNow, shownNext, 
 import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 import { kickMeaning, meaningStatus, withMeaningRecords } from "./meaning.js";
+import { PendingFreezes } from "./pendingFreeze.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -148,6 +149,8 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   /** Records the screen. Only the Mac app gives it the part that can look at it. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
+  /** Screens frozen for a mark a moment ago, kept in memory only until the question about them is made (#954). */
+  pendingFreezes?: PendingFreezes;
   nativeMeetingRuntime?: NativeMeetingRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
@@ -472,7 +475,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, meaning, disk, scheduler, nativeCaptureRuntime, nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, meaning, disk, scheduler, nativeCaptureRuntime, pendingFreezes: new PendingFreezes(), nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -2047,26 +2050,65 @@ const MAX_MARK_BYTES = 1_500_000;
  * before the user sends the draft, and then only the text does, save for a model on this computer that lists vision, see
  * `attachmentSnippets`. So the text says where the marked part is.
  */
+/**
+ * Freezes the screen now for a mark to draw on it (#954). The user's own ask is the consent for this one picture, so
+ * recording may be off; the helper still leaves out excluded apps and titles, a password field, and refuses while
+ * Solum is incognito, the disk is almost full or macOS does not allow recording. Nothing is stored: the picture stays
+ * in memory for a few minutes under an id that `home/moment` reads when the person asks about a part of it.
+ */
+async function freezeScreen(call: RouteCall) {
+  const { ctx, body } = call;
+  // While Solum is incognito not even the screen is looked at, and nothing stays from before it.
+  if (isIncognito(ctx.db)) {
+    ctx.pendingFreezes?.clear();
+    return { freeze: { state: "refused" as const, reason: "incognito" as const } };
+  }
+  const ask = optBoolean(body, "ask") === true;
+  const answer = await (ctx.nativeCaptureRuntime?.freeze(ask) ?? Promise.resolve({ state: "refused" as const, reason: "unsupported" as const }));
+  if (answer.state !== "frozen") return { freeze: answer };
+  const picture = decodeBase64(answer.picture);
+  if (!picture.length || picture.length > MAX_CAPTURE_PICTURE_BYTES || picture[0] !== 0xff || picture[1] !== 0xd8 || picture[2] !== 0xff) {
+    return { freeze: { state: "refused" as const, reason: "helper" as const } };
+  }
+  const frame = ctx.pendingFreezes?.keep({ at: answer.at, app: answer.app, title: answer.title, text: answer.text, picture });
+  if (!frame) return { freeze: { state: "refused" as const, reason: "helper" as const } };
+  return { freeze: { ...answer, id: frame.id } };
+}
+/** Forgets a frozen screen at once when the overlay closed without a question. */
+function releaseFreeze(call: RouteCall) {
+  return { released: call.ctx.pendingFreezes?.release(call.params[0]!) === true };
+}
+/** Without a frozen screen of this id, the id is a capture record. */
+function momentFiles(ctx: SolumContext, source: { at: Date; app: string; title: string; text: string; anchor: { kind: "screen"; at: number } | { kind: "frame"; recordId: string; at: number } }, body: Input) {
+  const at = source.at, two = (value: number) => String(value).padStart(2, "0");
+  const region = body.region === undefined ? undefined : readAnnotation({ version: ANNOTATION_VERSION, anchor: source.anchor, region: body.region, marks: [] }).region;
+  const picture = optString(body, "picture"), part = picture === undefined ? undefined : decodeBase64(picture);
+  if (part && !region) throw new InputError("picture needs the region that it shows.");
+  if (part && (part.length > MAX_MARK_BYTES || mediaType("picture", part) !== "image/jpeg")) throw refuse(415, "The picture of the marked part cannot be used.");
+  const time = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`, app = source.app.trim();
+  const name = `${time.replace(":", ".")}${app && " " + app.slice(0, 60)}`;
+  const attachment = ctx.db.addAttachment({
+    name: `${name}.txt`, mimeType: "text/plain",
+    bytes: Buffer.from([`On the screen at ${time}${app && ` in ${app}`}`, `Window: ${source.title}`,
+      ...(region ? [`${ANNOTATION_CROP_MARKER} ${annotationPlaceInWords(region)}.`] : []),
+      "", source.text].join("\n")),
+  });
+  return { attachment, ...(part && { picture: ctx.db.addAttachment({ name: `${name}.jpg`, mimeType: "image/jpeg", bytes: part }) }) };
+}
 function homeMoment(call:RouteCall) {
   const {ctx,body}=call;
   assertNotIncognito(ctx.db);
   canonicalOwner(call);
-  const record=found(ctx.db.getRecord(reqString(body,"id")),"Capture"),{properties}=record;
+  const id=reqString(body,"id"),frozen=ctx.pendingFreezes?.get(id);
+  if(frozen){
+    const at=new Date(frozen.at);
+    if(!Number.isFinite(at.getTime()))throw refuse(409,"This question is no longer open, so nothing was done. Ask again.");
+    return momentFiles(ctx,{at,app:frozen.app,title:frozen.title,text:frozen.text,anchor:{kind:"screen",at:at.getTime()}},body);
+  }
+  const record=found(ctx.db.getRecord(id),"Capture"),{properties}=record;
   if(record.type!=="capture"||properties.kind==="transcript"||!record.body.trim())throw refuse(409,"This moment has no text to ask about.");
-  const at=new Date(record.startAt||record.createdAt),two=(value:number)=>String(value).padStart(2,"0");
-  const region=body.region===undefined?undefined:readAnnotation({version:ANNOTATION_VERSION,anchor:{kind:"frame",recordId:record.id,at:at.getTime()},region:body.region,marks:[]}).region;
-  const picture=optString(body,"picture"),part=picture===undefined?undefined:decodeBase64(picture);
-  if(part&&!region)throw new InputError("picture needs the region that it shows.");
-  if(part&&(part.length>MAX_MARK_BYTES||mediaType("picture",part)!=="image/jpeg"))throw refuse(415,"The picture of the marked part cannot be used.");
-  const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.appName==="string"?properties.appName.trim():"";
-  const name=`${time.replace(":",".")}${app&&" "+app.slice(0,60)}`;
-  const attachment=ctx.db.addAttachment({
-    name:`${name}.txt`,mimeType:"text/plain",
-    bytes:Buffer.from([`On the screen at ${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
-      ...(region?[`${ANNOTATION_CROP_MARKER} ${annotationPlaceInWords(region)}.`]:[]),
-      "",record.body].join("\n")),
-  });
-  return {attachment,...(part&&{picture:ctx.db.addAttachment({name:`${name}.jpg`,mimeType:"image/jpeg",bytes:part})})};
+  const at=new Date(record.startAt||record.createdAt), app=typeof properties.appName==="string"?properties.appName.trim():"";
+  return momentFiles(ctx,{at,app,title:record.title,text:record.body,anchor:{kind:"frame",recordId:record.id,at:at.getTime()}},body);
 }
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   if(isIncognito(ctx.db))throw told(IncognitoError,"Solum is incognito, so this waits until you leave that. Nothing was saved.");
@@ -4563,6 +4605,9 @@ const ROUTES: Route[] = [
     return { meetings: ctx.nativeMeetingRuntime.decide(reqString(body, "id"), what) };
   })),
   route("POST", "/api/capture/permission", startsPrograms(async ({ ctx, body }) => ({ capture: await ctx.nativeCaptureRuntime?.look(optBoolean(body, "ask") === true) ?? captureStatus(ctx) }))),
+  // One picture of the screen for a mark, also while recording is off. Nothing is stored; the id names it in memory only.
+  route("POST", "/api/capture/freeze", startsPrograms(freezeScreen)),
+  route("DELETE", "/api/capture/freeze/:id", startsPrograms(releaseFreeze)),
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),

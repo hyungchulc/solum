@@ -51,6 +51,17 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     expect(await new RecordSearch(db).search("예산안")).toMatchObject([{ recordId: record!.id }]);
   });
 
+  it("freezes the picture that came as a frame with the text from the sample, and writes nothing", async () => {
+    chooseCapture(db, false);
+    owner = new NativeCaptureOwner(db, helper.launch, () => true);
+    expect(await owner.open()).toBe(true);
+    const frozen = await owner.freeze(false);
+    expect(frozen).toMatchObject({ state: "frozen", app: "Fixture editor", title: "Invented window", text: "synthetic nightjar 예산안" });
+    expect(Buffer.from(frozen.state === "frozen" ? frozen.picture : "", "base64")).toEqual(PICTURE);
+    expect([db.countRecords({ type: "capture" }), db.listAttachments(), uploads()]).toEqual([0, [], []]);
+    expect(helper.count("pixels")).toBe(1);
+  });
+
   it("asks nothing about the screen without the permission of macOS, and ends when it is taken away", async () => {
     helper.put({ allowed: false });
     expect([await start(), owner!.permitted, helper.log()]).toEqual([false, false, ["start"]]);

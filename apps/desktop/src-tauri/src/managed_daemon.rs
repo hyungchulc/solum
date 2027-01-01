@@ -1274,6 +1274,16 @@ fn capture_switch(request: &NativeRequest) -> bool {
         ("POST", "/api/capture/permission", Some(r#"{"ask":true}"# | r#"{"ask":false}"#)) => {
             confirmed
         }
+        // One picture of the screen for a mark, and letting go of one that was not asked about (#954).
+        ("POST", "/api/capture/freeze", Some(r#"{"ask":true}"# | r#"{"ask":false}"#)) => {
+            confirmed
+        }
+        ("DELETE", path, None) => {
+            confirmed
+                && path
+                    .strip_prefix("/api/capture/freeze/")
+                    .is_some_and(transport::valid_request_id)
+        }
         _ => false,
     }
 }
