@@ -16,7 +16,7 @@ const connections = (signInChecked: boolean): { connections: OnboardingConnectio
 } })
 const data = () => ({
   models: [{ id: 'solum-local', name: 'Solum Local', kind: 'local', available: true, note: '' }, ...(['claude', 'codex'] as const).map(id => ({ id, name: id === 'claude' ? 'Claude' : 'Codex', kind: 'cli', available: has[id].installed, note: '' }))],
-  memoryStatuses: [], activeMemorySystem: 'memory-forest', workspaceKey: 'key', settings: structuredClone(DEFAULT_SOLUM_SETTINGS), exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } },
+  memoryStatuses: [{ kind: 'memory-forest', rootDir: '/memory', fileCount: 0, pendingProposals: 0, currentRevision: '1', instance: 'existing', connected: true }], activeMemorySystem: 'memory-forest', workspaceKey: 'key', settings: structuredClone(DEFAULT_SOLUM_SETTINGS), exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } },
 }) as unknown as Bootstrap
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const claude = () => screen.getByRole('radio', { name: /^Claude/ }) as HTMLInputElement

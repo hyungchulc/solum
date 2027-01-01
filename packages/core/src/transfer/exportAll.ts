@@ -524,10 +524,16 @@ class Export {
   private async memories(chosen: readonly ElsewhereMemory[], connected: readonly ElsewhereMemory[]): Promise<{ pages: number; copied: Set<ElsewhereMemory> }> {
     const names = new Set<string>(), before = this.output.files.length, copied = new Set<ElsewhereMemory>();
     const leave = (name: string, reason: LeftOut["reason"]) => this.leftOut.push({ what: `memory/${name}`, reason });
+    const active = setting<boolean>(this.sqlite, "memory.disconnected") ? undefined : setting<string>(this.sqlite, "memory.activeSystem");
     for (const system of OWN_MEMORIES) {
+      // Only the selected local memory is expected to exist. Previously used folders still belong in the export.
+      const expected = system === active && !connected.some((item) => item.system === system);
+      if (!expected) {
+        const missing = await lstat(join(this.root, system)).then(() => false, (error: unknown) => problemOf(error) === "missing");
+        if (missing) continue;
+      }
       const name = freeName(system, "", names), problem = await this.memoryFolder(this.root, system, name);
-      // Solum makes no folder in the workspace for one that is elsewhere.
-      if (problem && !(problem === "no_folder" && connected.some((item) => item.system === system))) leave(name, problem);
+      if (problem) leave(name, problem);
     }
     for (const item of chosen) {
       const name = freeName(safeName(`${item.system}, ${basename(item.dir)}`), "", names), before = [this.output.files.length, this.leftOut.length];

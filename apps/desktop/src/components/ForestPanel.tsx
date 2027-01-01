@@ -1,3 +1,4 @@
+import {Impact,type Status} from './MemoryChoice'
 import { useEffect, useId, useState } from 'react'
 import { type ForestAnswers, type ForestPreview, type ForestReport, type ForestStatus, type KeeperPreview } from '../api'
 import { useApi } from '../workspace'
@@ -20,12 +21,13 @@ function Question<T>({question,why,value,options,disabled,change}:{question:Mess
 }
 
 /** The questions of `forest setup`. None has an answer before the user gives it, and what would be written is shown first. */
-function Setup({from,done,cancel}:{from?:ForestStatus['agent']; done:(status:ForestStatus)=>void; cancel?:()=>void}) {
+function Setup({current,from,done,cancel}:{current?:Status;from?:ForestStatus['agent']; done:(status:ForestStatus)=>void; cancel?:()=>void}) {
   const api = useApi(), {t} = useI18n()
   const [open,setOpen] = useState<Open>(()=>({root:from?.dir??'',name:from?.name??'Solum',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}))
+  const [approved,setApproved]=useState(false)
   const [shown,setShown] = useState<{answers:ForestAnswers; preview:ForestPreview}>()
   const {busy,error,run} = useAction()
-  const change = (next:Partial<Open>) => { setOpen(before=>({...before,...next})); setShown(undefined) }
+  const change = (next:Partial<Open>) => { setOpen(before=>({...before,...next})); setApproved(false); setShown(undefined) }
   const {root,name,timezone,main,conversations,earlier,keeper} = open
   const answers:ForestAnswers|undefined = root.trim()&&name.trim()&&main!==undefined&&conversations&&(conversations==='none'||earlier!==undefined)&&keeper
     ? {root:root.trim(),name:name.trim(),main,conversations,...(conversations!=='none'&&{earlier}),keeper,...(timezone.trim()&&{timezone:timezone.trim()})} : undefined
@@ -47,10 +49,11 @@ function Setup({from,done,cancel}:{from?:ForestStatus['agent']; done:(status:For
       <h3>{t(shown.preview.isNew?'A new forest is made, with this in it:':'This is written into the forest that is there:')}</h3>
       {shown.preview.changes.length ? <ul className="list-disc pl-5">{shown.preview.changes.map(change=><li key={change} className="break-words">{change}</li>)}</ul> : <p>{t('Nothing. Solum is set up there just so.')}</p>}
       <p className="muted">{t('After that, Solum uses this folder as its memory.')}</p>
-      <button type="button" className="btn primary" disabled={!!busy} onClick={()=>void run('set',async()=>{
+      {current&&shown.answers.root!==current.rootDir&&<Impact current={current} to={shown.answers.root} place={shown.answers.root} checked={approved} change={setApproved}/>}
+      <button type="button" className="btn primary" disabled={!!busy||!!current&&shown.answers.root!==current.rootDir&&!approved} onClick={()=>void run('set',async()=>{
         // Whatever comes of it, what was shown is over.
         setShown(undefined)
-        done(await api.setUpForest(shown.answers,shown.preview.digest))
+        done(await api.setUpForest(shown.answers,shown.preview.digest,current?.instance))
       })}>{t(busy==='set'?'Setting up…':'Set it up')}</button>
     </div>}
     {error && <p role="alert">{error}</p>}
@@ -123,7 +126,7 @@ function Agent({status,change,edit}:{status:ForestStatus; change:(status:ForestS
   </div>
 }
 
-function Forest({refresh}:{refresh:()=>Promise<void>|void}) {
+function Forest({refresh,current}:{current?:Status;refresh:()=>Promise<void>|void}) {
   const api = useApi(), {t} = useI18n()
   const [status,setStatus] = useState<ForestStatus>(), [error,setError] = useState(''), [editing,setEditing] = useState(false)
   const {busy:looking,error:lookError,run:look} = useAction(), windows = /^Win/.test(navigator.platform)
@@ -143,12 +146,12 @@ function Forest({refresh}:{refresh:()=>Promise<void>|void}) {
         {!windows&&<button type="button" className="btn" disabled={!!looking} onClick={()=>void look('look',async()=>change(await api.forest()))}>{t(looking?'Looking…':'Look again')}</button>}
         {lookError && <p role="alert">{lookError}</p>}</>
       : status.agent && !editing ? <Agent key={status.agent.dir} status={status} change={change} edit={()=>setEditing(true)}/>
-      : <Setup from={status.agent} done={change} cancel={editing?()=>setEditing(false):undefined}/>}
+      : <Setup current={current} from={status.agent} done={change} cancel={editing?()=>setEditing(false):undefined}/>}
   </div>
 }
 
 /** Asks solumd only when it is opened. */
-export function ForestPanel({refresh}:{refresh:()=>Promise<void>|void}) {
+export function ForestPanel({refresh,current}:{current?:Status;refresh:()=>Promise<void>|void}) {
   const {t} = useI18n(), [open,setOpen] = useState(false)
-  return <Disclosure title={t('Agent Memory Forest')} onOpen={setOpen}>{open && <Forest refresh={refresh}/>}</Disclosure>
+  return <Disclosure title={t('Agent Memory Forest')} onOpen={setOpen}>{open && <Forest refresh={refresh} current={current}/>}</Disclosure>
 }

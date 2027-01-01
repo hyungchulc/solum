@@ -1,3 +1,5 @@
+import {Impact,memoryLocation,type Status} from './MemoryChoice'
+import {useAction} from './ui'
 import { onWindowFocus } from '../windowFocus'
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
@@ -98,20 +100,28 @@ export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general'
 
 /** Changing the active memory affects the workspace; a native select's arrow
  * keys must only choose a candidate, never persist the switch by themselves. */
-function ActiveMemoryChoice({value,statuses,disabled,save}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;save:(kind:MemorySystemKind)=>Promise<boolean>}) {
+function ActiveMemoryChoice({value,statuses,disabled,refresh}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;refresh:()=>void|Promise<void>}) {
+  const api=useApi(),{busy,run,error}=useAction(async()=>refresh())
+  const [agreed,setAgreed]=useState(false)
+  const current=statuses.find(status=>status.kind===value&&status.connected!==false)
+  const nameOf=(status:Status)=>status.name??memoryNames[status.kind]
   const {t}=useI18n()
   const identity=JSON.stringify(statuses.map(status=>[status.kind,status.instance,status.rootDir,status.pluginDir,status.problem,status.unavailableDir]))
   const [choice,setChoice]=useState({value,identity,picked:value})
   const picked=choice.value===value&&choice.identity===identity?choice.picked:value
-  const setPicked=(picked:MemorySystemKind)=>setChoice({value,identity,picked})
-  useEffect(()=>setChoice({value,identity,picked:value}),[value,identity])
+  const setPicked=(picked:MemorySystemKind)=>{setAgreed(false);setChoice({value,identity,picked})}
+  useEffect(()=>{setChoice({value,identity,picked:value});setAgreed(false)},[value,identity])
   const options=[...new Set([...statuses.map(status=>status.kind),value])]
   const selected=statuses.find(status=>status.kind===picked)
   return <Row label={t('Active memory system')} id="settings-memory-activeSystem">
-    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
+    <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled||!!busy} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
       {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
     </select>
-    <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
+    {current&&selected&&picked!==value&&<Impact current={current} to={nameOf(selected)} place={memoryLocation(selected)} checked={agreed} change={setAgreed}/>}
+    <button type="button" className="btn" disabled={disabled||!!busy||!!current&&(picked===value||!agreed)||!selected} onClick={()=>{
+      if(selected)void run('connect',()=>api.switchMemory(picked,selected.instance,current?.instance)).then(ok=>{if(!ok)setPicked(value)})
+    }}>{t(current?'Switch memory system':'Connect')}</button>
+    {error&&<p role="alert">{error}</p>}
   </Row>
 }
 function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
@@ -584,7 +594,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
       </>
       case 'memory': return <>
         <Group title={t('Memory')}>
-          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
+          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} refresh={onData}/>
           {plugin&&<Row label={t('Let Home search this memory')} id="settings-memory-homePlugin" hint={t('{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.',{name:data.memoryStatuses.find(({kind})=>kind===plugin)?.name??plugin})}>
             <button id="settings-memory-homePlugin" type="button" role="switch" className="mac-switch" aria-label={t('Let Home search this memory')} aria-checked={settings.memory.homePlugin===plugin} disabled={busy} onClick={()=>void change('memory','homePlugin',settings.memory.homePlugin===plugin?'':plugin)}><span/></button>
           </Row>}

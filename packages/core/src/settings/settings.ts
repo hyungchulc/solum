@@ -484,8 +484,11 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
   db.transaction(() => {
     const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }));
     for (const path of paths) {
-      // Setup and the one-time memory line are about this computer, not a choice of the General tab.
-      if (!section || (path !== "general.onboardingCompleted" && path !== "general.memoryChoiceOffered")) remove.run(path);
+      // A reset never changes the connected storage or asks for it again.
+      if (path === "memory.activeSystem") continue;
+      if (path === "general.memoryChoiceOffered" && (section || db.getSetting("memory.activeSystem") !== null)) continue;
+      if (path === "general.onboardingCompleted" && section) continue;
+      remove.run(path);
     }
     if (!section && db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(FIRST_DAY_DEFAULTS_KEY)) {
       // A full reset returns to Setup. Keep the migration marker so the legacy backup cannot trigger it again.

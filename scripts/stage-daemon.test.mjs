@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -76,6 +76,10 @@ test('staged daemon relocates, runs without pnpm or developer dependencies, and 
     assert.ok(tree.includes(join('node_modules','@solum','core','dist','index.js')));
     assert.ok(tree.includes('LICENSE'));
     assert.ok(tree.includes(join('node_modules','@solum','core','plugins','memory-plugin-markdown','index.mjs')));
+    for (const plugin of ['memory-plugin','memory-plugin-mem0']) {
+      const dir=join('node_modules','@solum','core','plugins',plugin);
+      assert.deepEqual(tree.filter(file=>file.startsWith(dir+sep)).sort(),['index.mjs','solum-memory.json'].map(file=>join(dir,file)));
+    }
     assert.ok(tree.every(name => !/\.test\w*\.js$|\.fixtures\.js$|testVault|benchmarks|\.map$|\.ts$/.test(name)), tree.filter(name => /test|fixture|bench/i.test(name)).join(', '));
     assert.equal(await readFile(join(root,'new resource','LICENSE'),'utf8'), await readFile(join(repo,'LICENSE'),'utf8'));
     const relocated = join(root,'relocated resource');
@@ -185,9 +189,13 @@ test('the plugins that come with Solum work in a staged app that has moved, and 
       const { preview }=await call('POST','app-plugins/preview',{dir:included[1].dir});
       assert.equal((await call('POST','app-plugins',preview)).plugin.included,true);
       imported=(await call('POST','app-plugins/csv-tasks/importers/tasks',{name:'a.csv',contentBase64:Buffer.from('title\nTea\n').toString('base64')})).preview.counts;
+      const current=async ()=>(await call('GET','bootstrap')).memoryStatuses.find(status=>status.connected).instance;
       const look=(await call('POST','memory/plugins/look',{dirPath:source})).plugin;
       assert.equal((await call('POST','memory/plugins',{dirPath:source,digest:look.digest})).kind,'custom:markdown-folder');
-      await call('POST','memory/switch',{kind:'custom:markdown-folder'});
+      const sqlite='solum:memory-plugin', store=(await call('POST','memory/plugins/look',{dirPath:sqlite})).plugin;
+      assert.equal((await call('POST','memory/plugins',{dirPath:sqlite,digest:store.digest,replace:await current()})).kind,'custom:one-file');
+      await call('POST','memory/switch',{replace:await current(),kind:'custom:one-file'});
+      await call('POST','memory/switch',{replace:await current(),kind:'custom:markdown-folder'});
     });
     assert.equal(imported.new,1);
     await rename(first,second);
@@ -195,6 +203,9 @@ test('the plugins that come with Solum work in a staged app that has moved, and 
       const { plugins }=await (await fetch(url+'/api/app-plugins')).json(), { memoryStatuses, activeMemorySystem }=await (await fetch(url+'/api/bootstrap')).json();
       assert.deepEqual(plugins.map(({id,enabled,included})=>[id,enabled,included]),[['csv-tasks',true,true]]);
       assert.equal(activeMemorySystem,'custom:markdown-folder');
+      const installed=memoryStatuses.find(({kind})=>kind==='custom:one-file');
+      assert.equal(installed.pluginDir,'solum:memory-plugin');
+      assert.equal(installed.connected,false);
       assert.equal(memoryStatuses.find(({kind})=>kind===activeMemorySystem).fileCount,1);
     });
     assert.deepEqual(await Promise.all((await files(join(second,beside))).map(async name=>[name,await readFile(join(second,beside,name),'utf8')])),before);

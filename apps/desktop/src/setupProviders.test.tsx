@@ -60,7 +60,7 @@ function fixture(state: Partial<Record<ProgramKey, State>> = {}) {
   settings.general.onboardingCompleted = false
   const data = {
     settings, workspaceDir: '/w', workspaceKey: 'key', models,
-    memoryStatuses: [], memoryProposals: [], activeMemorySystem: 'memory-forest',
+    memoryStatuses: [{ kind: 'memory-forest', rootDir: '/memory', fileCount: 0, pendingProposals: 0, currentRevision: '1', instance: 'existing', connected: true }], memoryProposals: [], activeMemorySystem: 'memory-forest',
     exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } },
     budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
     databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC', savedViews: [], captures: { total: 0, listed: 0 }, records: [], dashboards: [], evaluatedDashboards: [],

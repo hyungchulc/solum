@@ -3,6 +3,16 @@ import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
   "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "即使规则框为空，Solum 的内置说明也始终生效。内置说明属于 Solum，无法在此编辑；你在下方写的规则会添加到它们之上。",
+  "Choose one memory for this workspace.": "请为此工作区选择一个记忆系统。",
+  "Replace {from} with {to}?": "将 {from} 替换为 {to}？",
+  "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "新笔记和搜索将使用 {to}。已有笔记和待处理的更改会保留在 {from} 中。不会复制或删除任何内容。",
+  "Replace memory": "更换记忆系统",
+  "Keep this memory": "保留此记忆系统",
+  "Forget {name}": "忘记 {name}",
+  "Forget registration": "取消注册",
+  "Choose a memory in Connections.": "请在“连接”中选择记忆系统。",
+  "Ready to connect when you finish setup.": "完成设置后即可连接。",
+  "Only the connected memory receives new notes and searches.": "只有已连接的记忆系统会接收新笔记和搜索请求。",
   "What Solum may use on this Mac": "Solum 在这台 Mac 上可以使用的功能",
   "Allow all": "全部允许",
   "Later": "稍后",

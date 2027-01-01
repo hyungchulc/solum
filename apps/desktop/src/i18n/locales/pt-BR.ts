@@ -3,6 +3,16 @@ import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
   "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "As instruções integradas do Solum sempre se aplicam, mesmo quando a caixa de regras está vazia. Elas fazem parte do Solum e não podem ser editadas aqui; as regras que você escrever abaixo são adicionadas a elas.",
+  "Choose one memory for this workspace.": "Escolha uma memória para este espaço de trabalho.",
+  "Replace {from} with {to}?": "Substituir {from} por {to}?",
+  "New notes and searches will use {to}. Existing notes and pending changes stay in {from}. Nothing is copied or deleted.": "As novas notas e buscas usarão {to}. As notas existentes e as alterações pendentes ficarão em {from}. Nada será copiado ou apagado.",
+  "Replace memory": "Substituir memória",
+  "Keep this memory": "Manter esta memória",
+  "Forget {name}": "Esquecer {name}",
+  "Forget registration": "Remover registro",
+  "Choose a memory in Connections.": "Escolha uma memória em Conexões.",
+  "Ready to connect when you finish setup.": "A conexão será feita ao concluir a configuração.",
+  "Only the connected memory receives new notes and searches.": "Somente a memória conectada recebe novas notas e buscas.",
   "What Solum may use on this Mac": "O que o Solum pode usar neste Mac",
   "Allow all": "Permitir tudo",
   "Later": "Mais tarde",
