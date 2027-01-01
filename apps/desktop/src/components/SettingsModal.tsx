@@ -1,5 +1,6 @@
 import {Impact,memoryLocation,type Status} from './MemoryChoice'
 import {useAction} from './ui'
+import { onWindowFocus } from '../windowFocus'
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
@@ -201,8 +202,8 @@ function LoginItemSetting() {
     if(!login) return
     // It can also be changed in System Settings, so it is read again when the user comes back. What the last press said stays until the state is another one.
     const read=()=>void login.refresh().then(next=>{if(next.outcome!=='busy') setFound(old=>old?.status===next.status?old:next)})
-    read();window.addEventListener('focus',read)
-    return ()=>window.removeEventListener('focus',read)
+    read()
+    return onWindowFocus(read)
   },[login])
   if(!login) return null
   const label=t('Launch at login'), on=found?.status==='enabled'

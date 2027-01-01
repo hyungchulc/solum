@@ -67,6 +67,7 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
     <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
     {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status }) => <span className="compact-quota-provider" key={model.id}>
       <span className="compact-quota-name">{countedName(data.models,model.id,t)}</span>
+      {status?.failed && windows.length>0 && <small className="compact-quota-reset">{t('The check failed')} · {t('Reported {ago}.',{ago:ago(locale,status.at,now)})}</small>}
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
       {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
