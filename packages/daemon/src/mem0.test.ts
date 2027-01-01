@@ -140,16 +140,20 @@ it("never contacts a dormant server from bootstrap, stale commands, or a restart
   expect(calls).toContain("GET /memories");
 });
 
-it("remembers even an explicit default choice without treating setup alone as consent", async () => {
+it("remembers even an explicit default choice and repairs old profiles without treating setup alone as consent", async () => {
   ctx.db.setSetting("general.onboardingCompleted", true);
+  ctx.db.setSetting("general.memoryChoiceOffered", false);
   await stop();
   await start();
   const choices = async () => (await call("bootstrap", undefined, "GET")).data.memoryStatuses.filter((row: {connected:boolean}) => row.connected);
   expect(await choices()).toEqual([]);
   expect((await call("memory/switch", { kind: "memory-forest", instance: ctx.memoryHub.instance() })).status).toBe(200);
   expect(ctx.db.getSetting("memory.activeSystem")).toBe("memory-forest");
+  expect(ctx.db.getSetting("general.memoryChoiceOffered")).toBe(true);
   expect(await choices()).toEqual([expect.objectContaining({ kind: "memory-forest" })]);
+  ctx.db.setSetting("general.memoryChoiceOffered", false);
   await stop();
   await start();
+  expect(ctx.db.getSetting("general.memoryChoiceOffered")).toBe(true);
   expect(await choices()).toEqual([expect.objectContaining({ kind: "memory-forest" })]);
 });

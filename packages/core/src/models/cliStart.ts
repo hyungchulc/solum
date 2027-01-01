@@ -13,12 +13,12 @@ import { CliPermissionStore, listCliPresets, raisedRun } from "./cliPermissionSt
 import { NO_TOOLS_RULE } from "./harness.js";
 
 /** The names of the programs, for the list of what is allowed and its log. */
-export const CLI_NAMES: Record<CliPermissionCli, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", agy: "Antigravity", opencode: "OpenCode" };
+export const CLI_NAMES: Record<CliPermissionCli, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok CLI", agy: "Antigravity CLI", opencode: "OpenCode" };
 export const cliPermission = (cli: CliPermissionCli) => `cli:${cli}`;
 
 /** Programs whose documented flags would change nothing in Solum, whatever the installed version can do. */
 const NOT_HERE: Partial<Record<CliPermissionCli, SolumText>> = {
-  grok: { key: "Solum does not start this program yet, so there is nothing to choose." },
+  grok: { key: "Solum starts this program with a setup that refuses it every tool, so it can only run in Manual." },
   opencode: { key: "Solum starts this program with a setup that refuses it every tool, so it can only run in Manual." },
 };
 

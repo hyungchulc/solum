@@ -45,7 +45,7 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
  expect(Object.keys(snapshot.data).sort()).toEqual(["defaultModel","models","workspaceKey"]);
  const entries=snapshot.data.models as Array<Record<string,unknown>>;
  expect(entries.find(m=>m.id==="claude")).toMatchObject({name:"Claude",available:true,efforts:expect.arrayContaining(["low"])});
- expect(entries.find(m=>m.id==="agy")).toMatchObject({name:"Gemini",available:true});
+ expect(entries.find(m=>m.id==="agy")).toMatchObject({name:"Antigravity CLI",available:true});
  expect(entries.find(m=>m.id==="grok")).toMatchObject({available:false});
  expect(entries.find(m=>m.id==="ollama/fixture-local")).toMatchObject({kind:"local",available:true});
  expect(entries.find(m=>m.id==="ollama/fixture-cloud")).toMatchObject({kind:"api",available:true});

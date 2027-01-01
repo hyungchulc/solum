@@ -62,6 +62,7 @@ public protocol NativeCaptureProtocolOwner:AnyObject {
     func permitted()->Bool
     /// Lets macOS ask the person.
     func ask()
+    func warm() async throws
     func prepare(policy:NativeWirePolicy) async -> NativeWireContext?
     func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool) async -> NativeCaptureOutcome
 }
@@ -81,6 +82,9 @@ public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) asyn
             // Not gone before macOS has put its question on the screen.
             try? await Task.sleep(for:.seconds(1))
             guard channel.send(Reply(type:"asked",id:request.id,permitted:owner.permitted())) else{return}
+        case "warm":
+            do { try await owner.warm() } catch { return }
+            guard channel.send(Reply(type:"ready",id:request.id,permitted:owner.permitted())) else{return}
         case "prepare":
             guard let policy=request.privacy else{return}
             let context=await owner.prepare(policy:policy)

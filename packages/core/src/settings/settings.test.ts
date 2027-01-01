@@ -102,9 +102,9 @@ describe("settings", () => {
     expect(storedKeys()).toEqual(["memory.activeSystem", "memory.connectedDirs"]);
   });
 
-  it("does not ask for Setup again after the General tab is reset", () => {
-    updateSettings(db, { general: { onboardingCompleted: true, language: "ko" } });
-    expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true });
+  it("does not ask for Setup again, or bring back the memory line, after the General tab is reset", () => {
+    updateSettings(db, { general: { onboardingCompleted: true, memoryChoiceOffered: true, language: "ko" } });
+    expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true, memoryChoiceOffered: true });
   });
 
   it.each([
@@ -117,6 +117,14 @@ describe("settings", () => {
     expect(() => validateSettingsPatch(raw)).toThrow(TypeError);
     expect(() => updateSettings(db, raw)).toThrow(TypeError);
     expect(storedKeys()).toEqual([]);
+  });
+
+  it("keeps a saved memory choice across a full preferences reset", () => {
+    updateSettings(db, { general: { onboardingCompleted: true, memoryChoiceOffered: true }, memory: { activeSystem: "llm-wiki" } });
+    const reset = resetSettings(db);
+    expect(reset.memory.activeSystem).toBe("llm-wiki");
+    expect(reset.general.memoryChoiceOffered).toBe(true);
+    expect(reset.general.onboardingCompleted).toBe(false);
   });
 
   it("keeps how One DB opens, as a table until the user says otherwise, and takes no view that is not there", () => {

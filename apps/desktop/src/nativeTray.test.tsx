@@ -41,6 +41,9 @@ describe('tray labels', () => {
   it('takes every menu string from the catalogs', () => {
     expect(trayLabels(key => translate('ko', key))).toEqual({
       statusIdle: '대기 중',
+      statusWaiting: '대기 중',
+      statusPermission: translate('ko', 'Recording needs your permission'),
+      captureSettings: '관련 설정 열기',
       statusRecording: '녹음 중',
       statusCapturing: '화면 기록 중',
       statusAgents: '에이전트 실행 중',

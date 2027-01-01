@@ -46,6 +46,13 @@ import XCTest
     private func taken(_ outcome:NativeCaptureOutcome)->NativeWireSample? { if case .taken(let sample)=outcome {return sample};return nil }
     private func isUnchanged(_ outcome:NativeCaptureOutcome)->Bool { if case .unchanged=outcome {return true};return false }
 
+    func testWarmupUsesNoScreenOrGrant() async throws {
+        let source = Source(image: try image())
+        let owner = NativeOwnedCapture(source: source, secureState: { XCTFail("no real screen"); return .clear })
+        try await owner.warm()
+        XCTAssertEqual(source.contextReads, 0)
+        XCTAssertEqual(source.calls, 0)
+    }
     func testWithoutPermissionNothingAboutTheScreenIsRead() async throws {
         let source=Source(image:try image());source.permitted=false
         var asked=0
@@ -79,7 +86,7 @@ import XCTest
         for (input,focus,state) in [
             (true,nil,.secure),(false,nil,.clear),(true,.nothing,.secure),(false,.nothing,.clear),(false,.noAnswer,.unknown),
             (false,.control(role:"AXTextField",subrole:secure),.secure),(false,.control(role:secure,subrole:nil),.secure),
-            (false,.control(role:"AXTextArea",subrole:nil),.clear),(false,.control(role:nil,subrole:nil),.clear),
+            (false,.control(role:"AXTextArea",subrole:nil),.clear),(false,.control(role:nil,subrole:nil),.unknown),
         ] as [(Bool,NativeSecureFieldProbe.Focus?,NativeSecureFieldState)] {
             XCTAssertEqual(NativeSecureFieldProbe.classify(secureInput:input,focus:focus),state)
         }
