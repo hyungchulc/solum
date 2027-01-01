@@ -188,6 +188,16 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const withoutAi=alone||!modelAvailable&&(isChoosing(model)||!others)
   const last=messages.at(-1)
   const withheld=!onDevice&&(messages.some(m=>m.onDevice)||!!canonical.snapshot?.earlier?.here)
+  // What is different from an ordinary message, in words. When nothing is, no line is shown.
+  const localModel=onDevice||alone||models.some(item=>item.id===model&&item.kind==='local')
+  const pictures=files.filter(file=>file.kind==='image'), otherFiles=files.filter(file=>file.kind!=='image')
+  const contextNotes=[
+    ...(localModel?[t('Only on this computer')]:[]),
+    ...(!localModel&&withheld?[t('Without earlier messages')]:[]),
+    ...(pictures.length?[t('With a picture of your screen')]:[]),
+    ...(otherFiles.length?[otherFiles.length===1?t('1 file goes to {model}',{model:modelName(model)}):t('{count} files go to {model}',{count:otherFiles.length,model:modelName(model)})]:[]),
+    ...(tools&&!localModel?[t('Tools can be used')]:[]),
+  ]
   /** Reply puts the message in the field as a quote, and sends nothing before the user sends it. */
   const replyTo=(text:string)=>{
     canonical.editDraft(current=>({value:current.value.trimEnd()?current.value.trimEnd()+'\n\n'+quoted(text)+'\n\n':quoted(text)+'\n\n'}))
@@ -273,9 +283,8 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
           {!modelAvailable&&!withoutAi&&<span role="status">{t(!sharedPick&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {!modelAvailable&&isOllama(model)&&openLocalModels&&<button type="button" className="btn" onClick={openLocalModels}>{t('Local models in Ollama')}</button>}
-          {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
-            {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
-            {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
+          {!!contextNotes.length&&<details className="home-context-details"><summary>{contextNotes.join(' · ')}</summary>
+            {withheld&&!localModel&&<p>{t('Earlier messages of this chat go along with yours, except the ones that you kept on this computer.')}</p>}
             {web&&<p>{t('{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
             {tools&&<p>{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
           </details>}
