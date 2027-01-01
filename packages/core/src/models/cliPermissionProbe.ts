@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { askInstalled } from "../startProgram.js";
-import { findExecutable } from "./catalogProcess.js";
+import { rememberCodexSearch } from "./codexSearch.js";
+import { catalogIdentity, findExecutable } from "./catalogProcess.js";
 import { buildProbeArgs, parseCliCapabilities } from "./cliCapabilityProbe.js";
 import {
   CLI_PERMISSION_CLIS, isCliPermissionCli, type CliPermissionCapabilities, type CliPermissionCli,
@@ -158,6 +159,7 @@ export async function probeCliCapabilities(cli: string, options: CliProbeOptions
   }
   if (!file) return { cli, status: "missing", capabilities: emptyProbeCapabilities() };
 
+  const codex = cli === "codex" && !options.run ? await catalogIdentity(file) : undefined;
   const failed: CliProbeOutcome = { cli, status: "probe_failed", capabilities: emptyProbeCapabilities() };
   let versionOutput: string | null, helpOutput: string | null;
   try {
@@ -171,5 +173,6 @@ export async function probeCliCapabilities(cli: string, options: CliProbeOptions
   const capabilities = normalizeProbeCapabilities(parseCliCapabilities(cli, { versionOutput, helpOutput }));
   // A version Solum cannot read cannot bind or compare any permission: fail closed with no capabilities.
   if (capabilities.version === null) return failed;
+  if (codex && (await catalogIdentity(file))?.key === codex.key) rememberCodexSearch(codex, helpOutput);
   return { cli, status: "ok", capabilities };
 }

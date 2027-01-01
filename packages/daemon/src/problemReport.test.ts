@@ -45,7 +45,7 @@ const failed = (type: string, status = "error") => ctx.db.sqlite.prepare("INSERT
 async function fill() {
   const { db } = ctx, say = (what: string) => `${what} ${MARK}`;
   const { id } = db.createRecord({ type: "note", title: say("Title"), body: `me@${MARK}.example sk-ant-${MARK}000000000000`, tags: [MARK], properties: { [MARK]: MARK }, provenance: "user_direct" });
-  db.sqlite.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, 5, ?, 'file', '2026-12-01T00:00:00Z')").run(`${MARK}-file`, id, `${MARK}.pdf`, `text/${MARK}`, `attachments/${MARK}`);
+  db.sqlite.prepare("INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at) VALUES (?, ?, ?, ?, 5, ?, 'file', '2026-12-01T00:00:00Z')").run(`${MARK}-file`, id, `${MARK}.pdf`, `text/${MARK}`, `attachments/${MARK}`);
   db.sqlite.prepare("INSERT INTO channel_connections VALUES ('telegram', ?, ?, 1, 0, '', ?, ?, ?)").run(MARK, MARK, `https://${MARK}.example`, MARK, MARK);
   new RecordTrash(db).put(db.createRecord({ type: "task", title: say("Deleted"), provenance: "user_direct" }).id, MARK);
   new Conversations(db).add(undefined, { message: say("Asked"), reply: say("Answered"), modelUsed: `ollama/${MARK}`, onDevice: true, context: [], files: [] });

@@ -3,6 +3,10 @@ import { ArrowRight, ArrowLeft, Check, Cloud, X } from 'lucide-react'
 import { brand, brandOfModel, ProgramMark, type BrandId } from './ProgramBrand'
 import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { useApi } from '../workspace'
+import { appleConnectionClient } from '../appleConnections'
+import { reopenForPermissions } from '../macPermissions'
+import { nativeNotices } from '../nativeNotices'
+import { SetupPermissions, type SetupFeatures } from './SetupPermissions'
 import { useI18n, type MessageKey } from '../i18n'
 import { DEFAULT_SOLUM_SETTINGS, isChoosing } from '../../../../packages/core/src/settings/settings'
 import { startAuto } from '../../../../packages/core/src/settings/presets'
@@ -25,7 +29,7 @@ import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './Learn
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { isImeEvent } from '../commandPalette'
 
-const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
+const basicSteps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
 /** A press that comes right after the last step appears is the second half of the press that brought it there (issue 935), not a wish to finish. */
 const FOOTER_SETTLE_MS = 350
 
@@ -90,11 +94,14 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
 }) {
   const api = useApi()
   const {t,locale} = useI18n()
-  const [step,setStep] = useState(startAt==='memory'?steps.length-1:0)
-  /** False for a moment after the last page appears, so that a double press on Next cannot finish Setup (issue 935). */
+  const [steps] = useState<readonly MessageKey[]>(()=>appleConnectionClient.here() ? [...basicSteps,'What Solum may use on this Mac'] : basicSteps)
+  const [features,setFeatures] = useState<SetupFeatures>({})
+  const permissionExit = useRef<'later'|'restart'|undefined>(undefined)
+  const [step,setStep] = useState(startAt==='memory'?1:0)
+  /** False for a moment after changing pages, so that a double press on Next cannot finish Setup (issue 935). */
   const [settled,setSettled] = useState(startAt!=='memory')
   useEffect(()=>{
-    if(step!==steps.length-1||settled)return
+    if(settled)return
     const timer=setTimeout(()=>setSettled(true),FOOTER_SETTLE_MS)
     return ()=>clearTimeout(timer)
   },[step,settled])
@@ -160,14 +167,23 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   }, [])
 
   const finish = async (rules: ExclusionRules) => {
-    if (identityName===undefined) return false
+    const exit=permissionExit.current
+    permissionExit.current=undefined
+    const enable=step===2&&exit!=='later'?features:{}
+    if (!settled||step!==steps.length-1||identityName===undefined) return false
     let verified:ViewProps['data']|undefined
     const verify=async()=>{
       verified=await api.bootstrap()
       if(!alive.current||verified.workspaceKey!==opened.current.workspace||!verified.settings.general.onboardingCompleted)throw new Error(t('Setup completion could not be verified. Try again.'))
     }
+    const finishFeatures=async()=>{
+      if(enable.notifications&&!nativeNotices.enabled()&&await nativeNotices.setEnabled(true)!=='enabled')
+        throw new Error(t('System notifications could not be enabled or saved. They are off for this session.'))
+      if(enable.screen)await api.changeCapture({on:true})
+      if(exit==='restart')await reopenForPermissions(data.workspaceKey)
+    }
     const ok = await run('finish', async () => {
-      if(firstRun&&completionSaved.current){await verify();return}
+      if(firstRun&&completionSaved.current){await verify();await finishFeatures();return}
       // Finish uses one fresh inventory, also when it was pressed before the sign-in check finished.
       await checked.current
       const fresh = await api.bootstrap()
@@ -195,7 +211,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         ...(beginRouting && { providerPriority: afterCheck }),
       }
       const saved=await api.updateSettings({
-        general: { onboardingCompleted: true, memoryChoiceOffered: true, ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
+        general: { onboardingCompleted: true, memoryChoiceOffered: true, ...(enable.accessibility?{quickWrite:true}:{}), ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
         ...(answered ? { models: answered } : {}),
       })
       if(firstRun){
@@ -203,6 +219,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         completionSaved.current=true
         await verify()
       }
+      await finishFeatures()
     })
     if(ok&&alive.current){if(firstRun&&verified)complete?.(verified,histories);else if(!firstRun)close()}
     return ok
@@ -337,13 +354,17 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         <ExclusionEditor rules={opened.current.rules} busy={!!busy} formId={formId} save={rules=>{ void finish(rules) }} children={null}/>
       </Disclosure>
     </div>
+    {step===2&&<SetupPermissions data={data} formId={formId} busy={!!busy} invalid={!settled||identityName===undefined||!!busy||installing||!memory.valid||memory.busy}
+      features={features} change={setFeatures} restart={()=>{permissionExit.current='restart'}}/>}
     </div>
     <footer className="setup-footer">
       {error&&<p role="alert" className="setup-save-error">{error}</p>}
-      <div className="setup-footer-actions">
-        <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
+      <div className="setup-footer-actions flex-wrap">
+        {step===2&&<button key="later" type="submit" form={formId} className="btn" disabled={!settled||identityName===undefined||!!busy||installing||!memory.valid||memory.busy}
+          onClick={()=>{permissionExit.current='later'}}>{t('Later')}</button>}
+        <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setSettled(true);setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
         {step<steps.length-1
-          ?<button key="next" type="button" className="btn primary" disabled={!!busy||!!keyWaits} onClick={()=>{setSettled(false);setStep(step+1)}}>{t('Next')}<ArrowRight/></button>
+          ?<button key={step+" next"} type="button" className="btn primary" disabled={!settled||!!busy||!!keyWaits||(step===1&&(!memory.valid||memory.busy))} onClick={()=>{setSettled(false);setStep(step+1)}}>{t('Next')}<ArrowRight/></button>
           :<button key="finish" type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||!settled||!memory.valid||memory.busy} onClick={event=>{if(event.detail>1||!settled)event.preventDefault()}}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
       </div>
     </footer>

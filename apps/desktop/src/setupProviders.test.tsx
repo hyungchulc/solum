@@ -272,20 +272,29 @@ describe('the first page of Setup in three groups', () => {
 
 describe('same logo, name and order in Settings and the pickers', () => {
   it('shows the same program names, logos and order in Settings → Models', async () => {
-    const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', grok: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    const { data, connections } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', grok: 'signed-out', 'cursor-agent': 'ready', opencode: 'ready' })
+    for (const model of data.models) {
+      const status = connections.clis.find(cli => cli.id === model.id)?.signedIn
+      if (typeof status === 'boolean') model.signedIn = status
+    }
+    vi.spyOn(api, 'onboarding').mockResolvedValue({connections:{...connections,signInChecked:false,clis:connections.clis.map(cli=>({...cli,signedIn:null}))}})
     data.settings.general.onboardingCompleted = true
     vi.spyOn(api, 'bootstrap').mockResolvedValue(data)
     vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data.settings })
     vi.spyOn(api, 'modelSuggestionsSummary').mockResolvedValue({ count: 0, byProvider: {}, requiresConsent: 0, baseline: false, checkedAt: '2026-12-30T03:00:00Z', enabled: true, mutedProviders: [] })
     vi.spyOn(api, 'resetSettings').mockResolvedValue({ settings: data.settings })
     render(<SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={vi.fn()} />)
-    const section = screen.getByRole('heading', { name: 'Detected CLI providers' }).closest('section')!
+    const section = screen.getByRole('heading', { name: 'Your AI programs' }).closest('section')!
     const group = within(section)
-    const names = [...section.querySelectorAll('.settings-row label .program-name')].map(node => node.textContent)
+    const names = [...section.querySelectorAll('.ai-program-summary .program-name')].map(node => node.textContent)
     expect(names).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'OpenCode'])
     const marks = section.querySelectorAll('.program-name .program-mark')
     expect([...marks].map(mark => mark.getAttribute('data-logo'))).toEqual(['codex', 'antigravity', 'grok-cli', 'grok-build', 'opencode'])
     expect(group.getByText('Codex')).toBeTruthy()
+    await waitFor(() => {
+      expect(within(group.getByRole('listitem', { name: 'Grok Build' })).getByText('Signed in')).toBeTruthy()
+      expect(within(group.getByRole('listitem', { name: 'Grok CLI' })).getByText('Not signed in')).toBeTruthy()
+    })
   })
 
   it('uses the same names and order, with the mark of the chosen program, in the model pickers', async () => {
@@ -319,6 +328,45 @@ describe('a note is never cut with an ellipsis', () => {
       expect(entry.messages?.['More'], locale).toBeTruthy()
       expect(entry.messages?.['These need no account. Solum Local cannot answer questions.'], locale).toBeTruthy()
       expect(entry.messages?.['With Auto and Quota off, the one you choose above answers every message.'], locale).toBeTruthy()
+    }
+  })
+})
+
+describe('Mac setup permission step', () => {
+  it.each(['Later', 'Finish setup', 'Finish setup and open again'])('keeps Setup unsaved until %s and requires no grant', async exit => {
+    const { appleConnectionClient } = await import('./appleConnections')
+    const permissions = await import('./macPermissions')
+    vi.spyOn(appleConnectionClient, 'here').mockReturnValue(true)
+    vi.spyOn(permissions, 'readMacPermissions').mockResolvedValue([
+      { id: 'screen', name: 'Screen & System Audio Recording', purpose: 'Record the screen', state: 'missing' },
+    ])
+    const ask = vi.spyOn(permissions, 'askPermission').mockResolvedValue(undefined)
+    const reopen = vi.spyOn(permissions, 'reopenForPermissions').mockResolvedValue(undefined)
+    vi.spyOn(api, 'capturePermission').mockResolvedValue({ state: 'off', supported: true, permission: 'missing' })
+    const change = vi.spyOn(api, 'changeCapture').mockRejectedValue(Error('unexpected recording'))
+    const { complete, updateSettings } = open({})
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', false))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    expect(screen.getByRole('heading', { name: 'What Solum may use on this Mac' })).toBeTruthy()
+    expect(updateSettings).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+    if (exit === 'Finish setup and open again') {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Allow' })) })
+      expect(ask).toHaveBeenCalledOnce()
+    }
+    await waitFor(() => expect(screen.getByRole('button', { name: exit })).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('button', { name: exit }))
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(updateSettings).toHaveBeenCalledOnce()
+    expect(change).not.toHaveBeenCalled()
+    if (exit === 'Finish setup and open again') {
+      expect(reopen).toHaveBeenCalledExactlyOnceWith('key')
+      expect(updateSettings.mock.invocationCallOrder[0]).toBeLessThan(reopen.mock.invocationCallOrder[0])
+    } else {
+      expect(ask).not.toHaveBeenCalled()
+      expect(reopen).not.toHaveBeenCalled()
     }
   })
 })

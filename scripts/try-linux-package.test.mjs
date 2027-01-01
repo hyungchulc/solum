@@ -74,8 +74,14 @@ for (const [fault, says] of [
 ]) test(`says so when the app is wrong: ${fault}`, linux, async t => {
   const { root, go } = fixture(t, fault);
   await assert.rejects(go({ limits: { ready: fault === 'no service' ? 2_000 : 30_000, end: 7_000 } }), says);
-  // Whatever happened, nothing of this try goes on running.
-  const still = readdirSync('/proc').filter(name => /^\d+$/.test(name)).filter(pid => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(root); } catch { return false; } });
+  // Whatever happened, nothing of this try goes on running. What was sent SIGKILL is still in /proc for a moment
+  // until its parent reaps it, so look for a bounded while, and fail if any of it is still there after that.
+  let still = [];
+  for (const end = Date.now() + 2_000; ;) {
+    still = readdirSync('/proc').filter(name => /^\d+$/.test(name)).filter(pid => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(root); } catch { return false; } });
+    if (!still.length || Date.now() >= end) break;
+    await new Promise(done => setTimeout(done, 25));
+  }
   assert.deepEqual(still, []);
 });
 test('does not take one kind of package for another', linux, async t => {

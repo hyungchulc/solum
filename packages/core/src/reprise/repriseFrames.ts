@@ -31,7 +31,8 @@ interface Request {
 const LOOKS = 4, OF_EACH = 3;
 /** Screens differ, so a few of them can only say about how large all are. */
 const SPARE = 1.25;
-const RECORDS = "FROM records WHERE id >= 'reprise-' AND id < 'reprise.' AND json_extract(properties, '$.repriseMovie.path') IS NOT NULL AND json_extract(properties, '$.repriseFrame') IS NULL";
+// Old screens that Reprise moved into a movie are moments, in their own store (#957).
+const RECORDS = "FROM moments WHERE id >= 'reprise-' AND id < 'reprise.' AND json_extract(properties, '$.repriseMovie.path') IS NOT NULL AND json_extract(properties, '$.repriseFrame') IS NULL";
 
 /** Whether an old screen may still have only its small picture. It does not look at each, which can take a while. */
 export const hasFramesLeft = (db: OneDb) => !!db.sqlite.prepare(`SELECT 1 ${RECORDS} LIMIT 1`).get();
@@ -60,7 +61,7 @@ function isExcluded({ title, body, properties: { appName, bundleId, url } }: One
 async function framesLeft(db: OneDb, signal?: AbortSignal): Promise<Map<string, Frame[]>> {
   const movies = new Map<string, Frame[]>();
   let rested = Date.now();
-  const rows = db.sqlite.prepare(`SELECT id, json_extract(properties, '$.repriseMovie.path') AS path, json_extract(properties, '$.repriseMovie.offset') AS offset ${RECORDS} ORDER BY start_at DESC`);
+  const rows = db.sqlite.prepare(`SELECT id, json_extract(properties, '$.repriseMovie.path') AS path, json_extract(properties, '$.repriseMovie.offset') AS offset ${RECORDS} ORDER BY at DESC`);
   for (const { id, path, offset } of rows.all()) {
     // Years of screens take a while, and the user goes on working.
     if (Date.now() - rested > 30) { await setImmediate(); signal?.throwIfAborted(); rested = Date.now(); }

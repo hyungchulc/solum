@@ -131,6 +131,7 @@ describe('the timeline and Quick Ask', () => {
     const daemon = mockHome('key')
     vi.mocked(api.mcpServers).mockResolvedValue(tool as never)
     mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }))
     await screen.findByText(/^As on Home/)
     await send('One'); await waitFor(() => expect(daemon.ask).toHaveBeenCalledTimes(1))
     expect(daemon.ask).toHaveBeenLastCalledWith(expect.objectContaining({ web: 'claude', tools: 'claude', toolsGrant: 'grant' }))
@@ -141,6 +142,8 @@ describe('the timeline and Quick Ask', () => {
     await send('Three'); await waitFor(() => expect(daemon.ask).toHaveBeenCalledTimes(3))
     expect(daemon.ask.mock.lastCall![0]).toMatchObject({ onDevice: true })
     expect(Object.keys(daemon.ask.mock.lastCall![0])).not.toEqual(expect.arrayContaining(['web']))
+    const options = screen.getByRole('button', { name: 'Options' })
+    if (options.getAttribute('aria-expanded') === 'false') fireEvent.click(options)
     expect(screen.queryByText(/^As on Home/)).toBeNull()
   })
 

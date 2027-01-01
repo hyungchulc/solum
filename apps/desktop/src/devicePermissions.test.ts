@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { appleConnectionClient } from './appleConnections'
 import { readDevicePermissions } from './devicePermissions'
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -14,12 +15,13 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); invoke.mockReset() })
 
 it('shows the microphone state that macOS gives, not the state of the web engine', async () => {
+  vi.spyOn(appleConnectionClient, 'here').mockReturnValue(true)
   for (const [answer, state] of [['granted', 'granted'], ['prompt', 'prompt'], ['denied', 'denied'], ['restricted', 'denied']] as const) {
-    invoke.mockResolvedValueOnce(answer)
-    expect([await microphone(), invoke]).toEqual([state, invoke])
-    expect(invoke).toHaveBeenLastCalledWith('microphone_permission')
+    invoke.mockImplementation(async command => command === 'device_permission_status' ? { microphone: answer } : undefined)
+    expect(await microphone()).toBe(state)
+    expect(invoke).toHaveBeenCalledWith('device_permission_status')
   }
-  invoke.mockRejectedValueOnce(new Error('unavailable'))
+  invoke.mockRejectedValue(new Error('unavailable'))
   expect(await microphone()).toBe('unknown')
 })
 

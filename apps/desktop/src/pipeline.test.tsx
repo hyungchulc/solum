@@ -66,6 +66,8 @@ it('keeps the nightly editor out of the first schedule and loads it from the job
   expect(pipeline).not.toHaveBeenCalled()
   expect(history).not.toHaveBeenCalled()
   expect(screen.queryByText('Offline retrieval benchmark')).toBeNull()
+  // The three summary cards are the one place for the latest numbers, shown before any detail is opened.
+  for (const name of ['Nightly Maintenance', 'Retrieval Eval', 'Answer Eval']) expect(screen.getByRole('heading', { name })).toBeTruthy()
   expect(screen.queryByRole('region', { name: 'Steps of Nightly Memory Maintenance' })).toBeNull()
   const row = within(button.closest('tr')!)
   row.getByText('Solum')
@@ -85,6 +87,11 @@ it('keeps the nightly editor out of the first schedule and loads it from the job
   fireEvent.click(screen.getByText('Evaluation & maintenance details'))
   await screen.findByText('Offline retrieval benchmark')
   expect(history).toHaveBeenCalled()
+  // The opened details add history and reports only; the latest score is not repeated under the summary cards.
+  expect(screen.getByRole('heading', { name: 'Score history' })).toBeTruthy()
+  expect(screen.queryByText('Latest score:')).toBeNull()
+  expect(screen.getAllByRole('heading', { name: 'Retrieval Eval' })).toHaveLength(1)
+  expect(screen.getAllByRole('heading', { name: 'Answer Eval' })).toHaveLength(1)
 })
 
 async function show() {

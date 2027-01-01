@@ -1,6 +1,9 @@
 // Test-only virtual daemon for the widgets. It has the real checks of a description, and values that the test sets.
 import { vi } from 'vitest'
 import { widgetAdds } from '../../../packages/core/src/widgets/adds'
+import { matchWidget } from '../../../packages/core/src/widgets/match'
+import { groupUsage } from '../../../packages/core/src/widgets/usage'
+import { readDashboardLayout, setDashboardCardHidden } from '../../../packages/core/src/settings/dashboardLayout'
 import { checkedWidget } from '../../../packages/core/src/widgets/description'
 import { api, type SavedWidget, type WidgetSpec, type WidgetValues } from './api'
 
@@ -16,6 +19,7 @@ export function mockWidgets(first: SavedWidget[] = [], tasks: Task[] = []) {
         case 'record_list': case 'check_list': return { ...shown, kind, total: open.length, records }
         case 'progress': return { ...shown, kind, done: state.tasks.length - open.length, total: state.tasks.length }
         case 'chart': return { ...shown, kind, style: part.style!, total: 3, days: [{ day: '2030-05-14', count: 1 }, { day: '2030-05-15', count: 2 }] }
+        case 'usage': return { ...shown, ...groupUsage([], part.period!, part.groupBy!) }
         case 'clock': return { ...shown, kind, zone: part.zone }
         case 'countdown': return { ...shown, kind, to: part.to }
         case 'text': return { ...shown, kind, text: part.text! }
@@ -28,7 +32,12 @@ export function mockWidgets(first: SavedWidget[] = [], tasks: Task[] = []) {
   const now = () => new Date(Date.UTC(2030, 4, 15, 12, 0, ++clock)).toISOString()
   return Object.assign(state, {
     widgets: vi.spyOn(api, 'widgets').mockImplementation(async (hidden = []) => structuredClone(state.made).map(made => hidden.includes(made.id) ? made : { ...made, values: values(made.widget) })),
-    look: vi.spyOn(api, 'lookAtWidget').mockImplementation(async (widget, before) => ({ values: values(checkedWidget(widget)), ...(before && { adds: widgetAdds(before, widget) }) })),
+    look: vi.spyOn(api, 'lookAtWidget').mockImplementation(async (widget, before, about) => {
+      const match = about ? matchWidget(widget, state.made, readDashboardLayout((await api.dashboardLayout()).layout), about) : undefined
+      const from = before ?? match?.saved?.widget
+      return { values: values(checkedWidget(widget)), match, ...(from && { adds: widgetAdds(from, widget) }) }
+    }),
+    show: vi.spyOn(api, 'showWidgetCard').mockImplementation(async card => api.saveDashboardLayout(setDashboardCardHidden(readDashboardLayout((await api.dashboardLayout()).layout), card, false))),
     add: vi.spyOn(api, 'addWidget').mockImplementation(async ({ id = 'w' + state.made.length, widget, wish, createdAt }) => { const at = now(), made = { id, widget: checkedWidget(widget), ...(wish && { wish }), createdAt: createdAt ?? at, updatedAt: at }; state.made = [...state.made, made].sort((a, b) => a.createdAt.localeCompare(b.createdAt)); return made }),
     change: vi.spyOn(api, 'changeWidget').mockImplementation(async (id, { widget, wish, seen, agreed }) => {
       const made = find(id, seen)

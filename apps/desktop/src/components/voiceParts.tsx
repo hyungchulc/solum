@@ -1,3 +1,5 @@
+import { appleConnectionClient } from '../appleConnections'
+import { DevicePermissionLink } from './DevicePermissions'
 import { useEffect, useState } from 'react'
 import type { ConversationTurn } from '../../../../packages/core/src/db/conversations'
 import { SPOKEN } from '../../../../packages/core/src/captions/captions'
@@ -52,6 +54,7 @@ export function useAlive(on: boolean, gone: () => void) {
 export function SpeechHelp({ note, tell }: { note?: TalkNote | VoiceNote; tell: (note: VoiceNote) => void }) {
   const { t } = useI18n(), [failure, setFailure] = useState('')
   useEffect(() => setFailure(''), [note])
+  if (appleConnectionClient.here() && (note === WHY_NOT.permission || note === WHY_NOT.denied || note === WHY_NOT.restricted)) return <DevicePermissionLink/>
   const permit = async () => {
     setFailure('')
     try {

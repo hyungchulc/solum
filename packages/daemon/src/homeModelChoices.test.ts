@@ -1,4 +1,4 @@
-import {existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import http,{type Server} from "node:http";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -19,7 +19,18 @@ it("returns only workspace-scoped passive model choices and avoids discovery on 
  const invoked=join(dir,"invoked"),metadata=join(dir,"metadata");
  for(const name of ["claude","codex","agy","grok","ollama"]){
    const file=join(dir,name);writeFileSync(file,`#!${process.execPath}
-const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);runnable(file);
+const fs=require("node:fs"),args=process.argv.slice(2).join(" ");
+if(${JSON.stringify(name)}==="grok"&&["--version","--help","models"].includes(args)){
+  fs.appendFileSync(${JSON.stringify(metadata)},"grok "+args+"\\n");
+  const help="Commands:\\n  models    List models\\nOptions:\\n  --model\\n  --no-auto-update\\n  --prompt-file\\n  --output-format\\n  --verbatim\\n  --tools\\n  --disallowed-tools\\n  --deny\\n  --no-plan\\n  --max-turns\\n  --permission-mode";
+  const models=fs.existsSync(${JSON.stringify(join(dir,"signed-out"))})?"You are not authenticated.":"You are logged in with private-account\\nAvailable models:\\n  * grok-test (default)";
+  console.log(args==="--version"?"grok 1.0.122 (abc)":args==="--help"?help:models);process.exit(0);
+}
+if(${JSON.stringify(name)}==="codex"&&["--version","exec --help"].includes(args)){
+  fs.appendFileSync(${JSON.stringify(metadata)},"codex "+args+"\\n");
+  console.log(args==="--version"?"codex-cli 0.180.0":"Options:\\n  --web-search <MODE>");process.exit(0);
+}
+if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);runnable(file);
  }
  let discoveries=0;
  ollama=http.createServer((req,res)=>{
@@ -60,6 +71,8 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
  updateSettings(ctx.db,{general:{onboardingCompleted:true},models:{routingMode:"manual",defaultProvider:"codex"}});
  const ready=await call("GET","/api/home/models");
  expect(ready.data.models.find((m:{id:string})=>m.id==="claude/sonnet")).toMatchObject({provider:"claude",model:"sonnet",available:true});
+ expect(ready.data.models.find((m:{id:string})=>m.id==="grok/grok-test")).toMatchObject({provider:"grok",model:"grok-test",available:true});
+ expect(JSON.stringify(ready.data)).not.toContain("private-account");
  expect(existsSync(metadata)).toBe(true);expect(existsSync(invoked)).toBe(false);
  expect((await call("GET","/api/home/models")).data.defaultModel).toBe("codex");
  expect((await call("GET","/api/timeline/context")).data.defaultModel).toBe("codex");
@@ -69,12 +82,19 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
  expect(picked.status).toBe(200);expect(discoveries).toBe(initial+3);
  const edited=await call("PATCH","/api/home/draft",{value:"draft text only",onDevice:false,modelId:"claude",effort:"low",attachmentIds:[],expectedRevision:picked.data.draft.revision});
  expect(edited.status).toBe(200);expect(discoveries).toBe(initial+3);
+ expect(readFileSync(metadata,"utf8").split("\n").filter(text=>text.startsWith("codex"))).toEqual(["codex --version","codex exec --help"]);
  // A cache entry expires. No app/provider call is sent; a new passive check observes removal.
  removeProgram(join(dir,"claude"+ending));
  const realNow=performance.now.bind(performance);vi.spyOn(performance,"now").mockImplementation(()=>realNow()+31_000);
  const refreshed=await call("GET","/api/home/models");
  expect(refreshed.data.models.find((m:{id:string})=>m.id==="claude")).toMatchObject({available:false});
  expect(discoveries).toBe(initial+4);
+ expect(readFileSync(metadata,"utf8").split("\n").filter(line=>line.startsWith("grok"))).toEqual(["grok --version","grok --help","grok models"]);
+ writeFileSync(join(dir,"signed-out"),"");
+ expect((await call("GET","/api/models/grok/sign-in")).data.signedIn).toBe(false);
+ const afterCheck=(await call("GET","/api/home/models")).data;
+ expect(afterCheck.models.find((m:{id:string})=>m.id==="grok")).toMatchObject({available:false});
+ expect(afterCheck.models.find((m:{id:string})=>m.id==="grok/grok-test")).toBeUndefined();
  expect(existsSync(invoked)).toBe(false);
  expect((await call("GET","/api/home/conversation")).data).toMatchObject({conversation:null,draft:{value:"draft text only",modelId:"claude",effort:"low"}});
 },20_000);

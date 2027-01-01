@@ -62,6 +62,7 @@ export const shortcuts = {
   newer: { place: 'timeline', does: 'One capture on', keys: ['Right'] },
   jumpBack: { place: 'timeline', does: '30 seconds back', keys: ['Shift+Left'] },
   jumpOn: { place: 'timeline', does: '30 seconds on', keys: ['Shift+Right'] },
+  timelineSearch: { place: 'timeline', does: 'Find a moment', keys: ['CommandOrControl+F'] },
   timelineHome: { place: 'timeline', does: 'Continue in Home chat', keys: ['CommandOrControl+Enter'], either: true },
   oldest: { place: 'timeline', does: 'The oldest capture', keys: ['Home'] },
   newest: { place: 'timeline', does: 'The newest capture', keys: ['End'] },

@@ -1,11 +1,13 @@
-import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Effort, GrokCompatibility } from "../types.js";
 import { endTree, inGroup } from "../processTree.js";
 import { startProgram } from "../startProgram.js";
-import { metadataCommand } from "./catalogProcess.js";
-import { grokFlavor, type ProgramSaid } from "./programs.js";
+import { grokIdentity, type GrokIdentity } from "./grokLaunch.js";
+import { cleanProbeText } from "./cliCapabilityProbe.js";
+import { grokFlavor, recognizeProgram } from "./programs.js";
+export { grokIdentity } from "./grokLaunch.js";
 
 /** Everything Solum switches off for a Grok program, by its documented environment variables (#941). */
 export const GROK_CONTROL_ENV = {
@@ -90,11 +92,11 @@ export function grokLoginPath(base: NodeJS.ProcessEnv = process.env, accountHome
 /** The environment of a Grok program of Solum: no other home, login or key of the user, all controls set. */
 export function grokEnvironment(base: NodeJS.ProcessEnv, home: string, authPath?: string): NodeJS.ProcessEnv {
   const kept = Object.fromEntries(Object.entries(base).filter(([name]) => !/^(GROK_|XAI_|SOLUM_)/i.test(name)));
-  return { ...kept, ...GROK_CONTROL_ENV, GROK_HOME: home, ...(authPath ? { GROK_AUTH_PATH: authPath } : {}) };
+  return { ...kept, NO_COLOR: "1", ...GROK_CONTROL_ENV, GROK_HOME: home, ...(authPath ? { GROK_AUTH_PATH: authPath } : {}) };
 }
 
-async function probeCommand(path: string, args: readonly string[], env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ code: number | null; stdout: string } | null> {
-  const timeout = AbortSignal.timeout(3_000);
+async function probeCommand(path: string, args: readonly string[], env: NodeJS.ProcessEnv, signal?: AbortSignal, timeoutMs = 3_000): Promise<{ code: number | null; stdout: string } | null> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (combined.aborted) return null;
   const cwd = await mkdtemp(join(tmpdir(), "solum-grok-probe-"));
@@ -105,7 +107,7 @@ async function probeCommand(path: string, args: readonly string[], env: NodeJS.P
       });
       let stdout = "", oversized = false;
       const end = () => { endTree(child); child.stdout.destroy(); };
-      combined.addEventListener("abort", end, { once: true });
+      if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true });
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
         if (oversized) return;
         if (stdout.length + chunk.length > 64 * 1024) { oversized = true; end(); return; }
@@ -157,7 +159,6 @@ export function grokMissingProperties(help: string): { id: string; lacks: string
 /** Passive inventory does not execute Grok or claim an account is signed in. A current bounded explicit probe is the only
  * compatibility evidence; a changed executable or old observation must be checked again. */
 export const GROK_COMPATIBILITY_TTL_MS = 5 * 60_000;
-export interface GrokIdentity { key: string; executable: string }
 export interface GrokEvidence {
   identity: GrokIdentity;
   /** What `--version` says the program is. */
@@ -183,46 +184,24 @@ export interface GrokEvidence {
 }
 const grokEvidence = new Map<string, GrokEvidence>();
 
-export async function grokIdentity(lexical: string): Promise<GrokIdentity | undefined> {
-  try {
-    const executable = await realpath(lexical);
-    const info = await stat(executable, { bigint: true }), current = await stat(lexical, { bigint: true });
-    const keyOf = (value: typeof info) => [value.dev, value.ino, value.size, value.mode, value.mtimeNs, value.ctimeNs].map(String);
-    const fingerprint = JSON.stringify(keyOf(info));
-    if (!info.isFile() || fingerprint !== JSON.stringify(keyOf(current)) || await realpath(lexical) !== executable) return;
-    return { key: JSON.stringify([lexical, executable, fingerprint]), executable };
-  } catch { return; }
-}
 export async function cachedGrok(path: string): Promise<GrokEvidence | undefined> {
   const observed = await grokIdentity(path), cached = observed ? grokEvidence.get(observed.key) : undefined, age = cached ? performance.now() - cached.checkedAt : Infinity;
   return observed && cached?.identity.key === observed.key && age >= 0 && age < GROK_COMPATIBILITY_TTL_MS ? cached : undefined;
 }
 
-function versionSaid(output: string | undefined): ProgramSaid | undefined {
-  if (!output) return undefined;
-  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (lines.length !== 1) return undefined;
-  const line = lines[0]!;
-  const grok = /^grok(?:\s+build)?\s+v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?:\s+[\[(].*)?$/i.exec(line);
-  if (grok) return { is: "grok", version: grok[1]!.slice(0, 80) };
-  const cursor = /^(?:cursor-agent\s+)?(20\d\d\.\d\d\.\d\d(?:-[0-9A-Za-z.-]+)?)$/.exec(line);
-  if (cursor) return { is: "cursor", version: cursor[1]!.slice(0, 80) };
-  return { is: "unknown", version: null };
-}
-
-export async function probeGrok(path: string, signal?: AbortSignal): Promise<GrokEvidence | undefined> {
-  const identity = await grokIdentity(path);
+export async function probeGrok(path: string, signal?: AbortSignal, base = process.env): Promise<GrokEvidence | undefined> {
+  const identity = await grokIdentity(path, base);
   if (!identity) return;
   const home = await mkdtemp(join(tmpdir(), "solum-grok-home-"));
   try {
-    const env = grokEnvironment(process.env, home);
+    const env = grokEnvironment(base, home);
     const version = await probeCommand(identity.executable, ["--version"], env, signal);
-    const said = versionSaid(version?.code === 0 ? version.stdout : undefined);
+    const said = recognizeProgram("grok", version?.code === 0 ? version.stdout : undefined);
     const family = said?.is === "grok" ? "grok" : said?.is === "cursor" ? "cursor" : "unknown";
     const flavor = family === "grok" ? grokFlavor(said?.version) : undefined;
-    const helpRun = await probeCommand(identity.executable, ["--help"], env, signal);
-    const help = helpRun?.code === 0 && helpRun.stdout.trim() ? helpRun.stdout : null;
-    const after = await grokIdentity(path);
+    const helpRun = family === "grok" ? await probeCommand(identity.executable, ["--help"], env, signal) : null;
+    const help = helpRun?.code === 0 && helpRun.stdout.trim() ? cleanProbeText(helpRun.stdout, 64 * 1024) : null;
+    const after = await grokIdentity(path, base);
     if (after?.key !== identity.key) {
       // The path changed during the local help probe; no evidence applies to the replacement.
       return;
@@ -233,7 +212,7 @@ export async function probeGrok(path: string, signal?: AbortSignal): Promise<Gro
     if (family === "grok" && help && !noAutoUpdateAccepted && !signal?.aborted) {
       const again = await probeCommand(identity.executable, ["--no-auto-update", "--version"], env, signal);
       noAutoUpdateAccepted = again?.code === 0 && again.stdout.trim() === version?.stdout.trim();
-      if ((await grokIdentity(path))?.key !== identity.key) return;
+      if ((await grokIdentity(path, base))?.key !== identity.key) return;
     }
     const missingProperties = family === "grok" && help ? grokMissingProperties(help) : [];
     const missing = missingProperties.map(({ id }) => id);
@@ -249,6 +228,8 @@ export async function probeGrok(path: string, signal?: AbortSignal): Promise<Gro
       modelCatalog: help !== null && flags.includes("--model") && commands.includes("models"),
       namedEfforts: help && flags.includes("--effort") ? grokNamedEfforts(help) : [], checkedAt,
     };
+    if (signal?.aborted) return;
+    if (grokEvidence.size >= 64 && !grokEvidence.has(identity.key)) grokEvidence.clear();
     grokEvidence.set(identity.key, evidence);
     return evidence;
   } finally { await rm(home, { recursive: true, force: true }).catch(() => {}); }
@@ -269,8 +250,11 @@ function grokNamedEfforts(help: string): readonly Effort[] {
 /** Only data tokens from actual catalogue rows, no raw metadata or account details. */
 export function parseGrokModels(output: string): string[] {
   const ids = new Set<string>(), duplicates = new Set<string>();
-  for (const line of output.split(/\r?\n/)) {
-    const match = line.match(/^\s*[-*]\s+(grok-[A-Za-z0-9][A-Za-z0-9._-]{0,94})(?:\s|$)/);
+  const rows = output.split(/(?:^|\r?\n)Available models:[ \t]*\r?\n/)[1];
+  if (!rows) return [];
+  for (const line of rows.split(/\r?\n/)) {
+    if (!/^\s*[-*]\s+/.test(line)) break;
+    const match = line.match(/^\s*[-*]\s+(grok-[A-Za-z0-9][A-Za-z0-9._-]{0,94})(?:\s+\(default\))?\s*$/);
     if (!match) continue;
     const id = match[1]!;
     if (ids.has(id)) duplicates.add(id); else ids.add(id);
@@ -310,27 +294,35 @@ export function grokArgsFor(evidence: GrokEvidence, args: readonly string[]): st
   return out;
 }
 
-type Listing = { key: string; models: string[]; efforts: readonly Effort[]; at: number };
-let listed: Listing | undefined;
-const listingInFlight = new Map<string, Promise<Listing | undefined>>();
-/** Never probe compatibility here. A still-current explicit help observation is
- * a prerequisite, and only the exact declared read-only models command is run.
- * Revalidate the same binary and positive evidence once it returns. */
-export async function listedGrokModels(path: string, refresh = false): Promise<Listing | undefined> {
+type Listing = { models: string[]; efforts: readonly Effort[] };
+// A fresh status probe replaces the evidence. It also invalidates every
+// catalogue from that probe, even if the program itself has not changed.
+const listings = new WeakMap<GrokEvidence, Map<string, Promise<Listing | undefined>>>();
+
+/** Each login has a different catalogue. Only a compatible, already identified
+ * command may receive the declared read-only models subcommand. */
+export async function listedGrokModels(path: string, command: "grok" | "cursor-agent", accountHome?: string, changedAt = ""): Promise<Listing | undefined> {
   const evidence = await cachedGrok(path);
-  if (evidence?.status !== "compatible" || !evidence.modelCatalog) return;
-  const key = evidence.identity.key, age = listed ? performance.now() - listed.at : Infinity;
-  if (!refresh && listed?.key === key && age >= 0 && age < GROK_COMPATIBILITY_TTL_MS) return listed;
-  let operation = refresh ? undefined : listingInFlight.get(key);
-  if (!operation) {
-    operation = (async () => {
-      const output = await metadataCommand(evidence.identity.executable, "grok-models");
-      const current = await cachedGrok(path);
-      if (!output || current?.status !== "compatible" || !current.modelCatalog || current.identity.key !== key) { if (listed?.key === key) listed = undefined; return; }
-      const result = { key, models: parseGrokModels(output.stdout), efforts: current.namedEfforts, at: performance.now() };
-      listed = result; return result;
-    })();
-    if (!refresh) listingInFlight.set(key, operation);
-  }
-  try { return await operation; } finally { if (listingInFlight.get(key) === operation) listingInFlight.delete(key); }
+  if (evidence?.status !== "compatible" || !evidence.modelCatalog || command === "cursor-agent" && evidence.flavor !== "build") return;
+  const auth = grokLoginPath(process.env, accountHome ?? evidence.identity.profile);
+  const key = JSON.stringify([auth, changedAt]);
+  let byAccount = listings.get(evidence);
+  if (!byAccount) listings.set(evidence, byAccount = new Map());
+  const existing = byAccount.get(key);
+  if (existing) return existing;
+  const operation = (async () => {
+    const home = await mkdtemp(join(tmpdir(), "solum-grok-home-"));
+    try {
+      if (await cachedGrok(path) !== evidence) return;
+      const output = await probeCommand(evidence.identity.executable, ["models"], grokEnvironment(process.env, home, auth), undefined, 12_000);
+      if (output?.code !== 0 || await cachedGrok(path) !== evidence) return;
+      const models = signedInFromGrok("cli", output.stdout) === false ? [] : parseGrokModels(output.stdout);
+      return { models, efforts: evidence.namedEfforts };
+    } finally { await rm(home, { recursive: true, force: true }).catch(() => {}); }
+  })();
+  const pending = operation.catch(() => undefined);
+  byAccount.set(key, pending);
+  const result = await pending;
+  if (!result) byAccount.delete(key);
+  return result;
 }

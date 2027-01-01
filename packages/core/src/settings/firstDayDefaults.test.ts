@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import {
-  answerFirstDayDefaults, DEFAULT_SOLUM_SETTINGS, FIRST_DAY_DEFAULTS_KEY, firstDayDefaultsNotice, getSettings, moveFirstDayDefaults, moveOldSettings, updateSettings,
+  answerFirstDayDefaults, DEFAULT_SOLUM_SETTINGS, FIRST_DAY_DEFAULTS_KEY, firstDayDefaultsNotice, getSettings, moveFirstDayDefaults, moveOldSettings, resetSettings, updateSettings,
 } from "./settings.js";
 
 /** What the settings of the whole-section table of 28 December held: every field, with the defaults of that build. */
@@ -46,6 +46,7 @@ describe("the defaults of the first day (#939)", () => {
       expect(settings.general.defaultLandingView).toBe("Dashboard");
       expect(settings.models.reasoningEffort).toBe("auto");
       // Nothing about privacy, permissions or what is deleted gets less strict by itself.
+      expect(settings.models).toMatchObject({ routingMode: "auto", defaultProvider: "codex", taskOverrides: { local_private: "ollama" } });
       expect(settings.privacy.gateStrictness).toBe("strict");
       expect(settings.advanced.dataRetentionDays).toBe(365);
       expect(firstDayDefaultsNotice(db)).toEqual({
@@ -53,9 +54,6 @@ describe("the defaults of the first day (#939)", () => {
         offers: [
           { path: "advanced.dataRetentionDays", from: 365, to: 0 },
           { path: "privacy.gateStrictness", from: "strict", to: "standard" },
-          { path: "models.routingMode", from: "auto", to: "manual" },
-          { path: "models.defaultProvider", from: "codex", to: "solum-local" },
-          { path: "models.taskOverrides", from: FIRST_DAY.models.taskOverrides, to: DEFAULT_SOLUM_SETTINGS.models.taskOverrides },
         ],
       });
       // No row is left for what nobody chose; the ones that keep the old value stay.
@@ -104,17 +102,58 @@ describe("the defaults of the first day (#939)", () => {
       expect(answered.changed).toBe(true);
       expect(answered.settings.privacy.gateStrictness).toBe("standard");
       expect(rows(db).map(({ key }) => key)).not.toContain("privacy.gateStrictness");
-      expect(answered.notice?.offers.map(({ path }) => path)).toEqual(["advanced.dataRetentionDays", "models.routingMode", "models.defaultProvider", "models.taskOverrides"]);
-      // Taking over where messages go changes it and leaves no row; keeping the rest leaves the old values.
-      const routed = answerFirstDayDefaults(db, { accept: "models.routingMode" });
-      expect(routed.settings.models.routingMode).toBe("manual");
-      expect(rows(db).map(({ key }) => key)).not.toContain("models.routingMode");
-      for (const path of ["advanced.dataRetentionDays", "models.defaultProvider", "models.taskOverrides"]) answerFirstDayDefaults(db, { keep: path });
+      expect(answered.notice?.offers.map(({ path }) => path)).toEqual(["advanced.dataRetentionDays"]);
+      answerFirstDayDefaults(db, { keep: "advanced.dataRetentionDays" });
       const settings = getSettings(db);
       expect([settings.advanced.dataRetentionDays, settings.models.defaultProvider, settings.models.taskOverrides.local_private]).toEqual([365, "codex", "ollama"]);
       expect(firstDayDefaultsNotice(db)).toBeUndefined();
-      expect(firstDayDefaultsNotice(db)).toBeUndefined();
       expect(db.getSetting(FIRST_DAY_DEFAULTS_KEY)).toMatchObject({ seen: true, offers: [] });
+    } finally { db.close(); }
+  });
+
+  it("discards obsolete stored model offers on read and answer without changing working routes (#1009)", () => {
+    const db = oldWorkspace();
+    try {
+      moveFirstDayDefaults(db); moveOldSettings(db);
+      const obsolete = [
+        { path: "models.defaultProvider", from: "codex", to: "solum-local" },
+        { path: "models.routingMode", from: "auto", to: "manual" },
+        { path: "models.taskOverrides", from: FIRST_DAY.models.taskOverrides, to: DEFAULT_SOLUM_SETTINGS.models.taskOverrides },
+      ];
+      const notice = firstDayDefaultsNotice(db)!;
+      const stored = { ...notice, at: new Date().toISOString(), seen: false };
+      db.setSetting(FIRST_DAY_DEFAULTS_KEY, { ...stored, offers: [...obsolete, ...notice.offers] });
+      moveFirstDayDefaults(db);
+      expect(firstDayDefaultsNotice(db)).toEqual(notice);
+      for (const { path } of obsolete) expect(() => answerFirstDayDefaults(db, { accept: path })).toThrow("No new default");
+      db.setSetting(FIRST_DAY_DEFAULTS_KEY, { ...stored, adopted: [], offers: obsolete });
+      expect(firstDayDefaultsNotice(db)).toBeUndefined();
+      expect(getSettings(db).models).toMatchObject({ routingMode: "auto", defaultProvider: "codex", taskOverrides: { local_private: "ollama" } });
+    } finally { db.close(); }
+  });
+
+  it("rejects outdated targets and changes made since the offer, including a return to the old value (#1009)", () => {
+    const db = oldWorkspace();
+    try {
+      moveFirstDayDefaults(db); moveOldSettings(db);
+      const retention = "advanced.dataRetentionDays", gate = "privacy.gateStrictness";
+      const notice = firstDayDefaultsNotice(db)!;
+      db.setSetting(FIRST_DAY_DEFAULTS_KEY, {
+        ...notice, at: new Date().toISOString(), seen: false,
+        offers: notice.offers.map(offer => offer.path === gate ? { ...offer, to: "strict" } : offer),
+      });
+      expect(firstDayDefaultsNotice(db)?.offers.map(({ path }) => path)).toEqual([retention]);
+      updateSettings(db, { advanced: { dataRetentionDays: 90 }, general: { defaultLandingView: "Home" } });
+      expect(firstDayDefaultsNotice(db)).toEqual({ adopted: ["models.reasoningEffort"], offers: [] });
+      for (const path of [retention, gate]) expect(() => answerFirstDayDefaults(db, { accept: path })).toThrow("No new default");
+      expect(getSettings(db).advanced.dataRetentionDays).toBe(90);
+      updateSettings(db, { advanced: { dataRetentionDays: 365 } });
+      db.sqlite.prepare("UPDATE settings SET updated_at = ? WHERE key = ?").run(new Date(Date.now() + 1000).toISOString(), retention);
+      expect(() => answerFirstDayDefaults(db, { accept: retention })).toThrow("No new default");
+      expect(getSettings(db).advanced.dataRetentionDays).toBe(365);
+      resetSettings(db);
+      moveFirstDayDefaults(db);
+      expect(firstDayDefaultsNotice(db)).toBeUndefined();
     } finally { db.close(); }
   });
 
@@ -127,6 +166,7 @@ describe("the defaults of the first day (#939)", () => {
       expect(firstDayDefaultsNotice(db)).toBeDefined();
       answerFirstDayDefaults(db, { close: true });
       expect(firstDayDefaultsNotice(db)).toBeUndefined();
+      expect(answerFirstDayDefaults(db, { accept: "privacy.gateStrictness" }).changed).toBe(false);
       expect(getSettings(db).privacy.gateStrictness).toBe("strict");
     } finally { db.close(); }
   });

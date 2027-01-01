@@ -484,7 +484,7 @@ describe("secure delete and scrub", () => {
     // table is gone, the version setting still says the index is built, and a scrub is pending.
     db.sqlite.exec("DROP TABLE search_index");
     expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'search_index'").get()).toBeUndefined();
-    expect(db.getSetting("search.indexVersion")).toBe(2);
+    expect(db.getSetting("search.indexVersion")).toBe(3);
 
     // The next scrub repairs the index instead of clearing the pending mark over a missing table.
     expect(db.flushScrub()).toMatchObject({ scrubbed: true });
@@ -517,7 +517,7 @@ describe("secure delete and scrub", () => {
     // The rollback put back what the failed rebuild had already dropped: the index table and its triggers.
     expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'search_index'").get()).toBeDefined();
     expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'search_record_added'").get()).toBeDefined();
-    expect(db.getSetting("search.indexVersion")).toBe(2);
+    expect(db.getSetting("search.indexVersion")).toBe(3);
 
     // Once the obstacle is gone the same mark scrubs and rebuilds.
     db.sqlite.exec("DROP VIEW search_docs");
