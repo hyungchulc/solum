@@ -134,8 +134,9 @@ export function CaptureNotice({ first, openSettings }: { first: CaptureStatus; o
   const { t } = useI18n(), { status = first } = useRecording(first, undefined, true)
   const { state, why } = status
   if (!status.supported || state !== 'waiting' || !why || why === 'starting' || why === 'incognito' || why === 'disk') return null
-  return <div className="refresh-notice" role="status">
-    <span>{t(why === 'permission' ? NEEDS_PERMISSION : WHY[why])}</span>
-    {why !== 'preparing' && <button type="button" className="btn" onClick={openSettings}>{t('Open the settings for it')}</button>}
+  const message = why === 'scope' ? 'Whole-screen recording needs your permission.' : why === 'permission' ? NEEDS_PERMISSION : WHY[why]
+  return <div className="refresh-notice capture-notice" role="status">
+    <span>{t(message)}</span>
+    {why !== 'preparing' && <button type="button" className="btn" onClick={openSettings}>{t(why === 'scope' ? 'Review access…' : 'Open the settings for it')}</button>}
   </div>
 }
