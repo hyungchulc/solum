@@ -273,8 +273,16 @@ pnpm release:mac:local --capture-identity YOUR_40_HEX_CERT_FINGERPRINT \
 For a Developer ID, use `SOLUM_CAPTURE_SIGNING_TEAM_ID` instead. Only one of the two can be set, and neither falls back to the
 other. The builder signs Node, the two helpers and then the app, only in the private copy for the DMG, and checks each
 signature with a small verifier of its own. It takes no `--skip-build` and no ad-hoc identity, picks no identity by itself, and
-adds no timestamp and no notarization. The signed app is in the DMG; `appPathIsUnsignedBuild: true` labels the one before. No such
-package has been made with a real certificate yet, so do not use it as a public release.
+adds no timestamp and no notarization. The signed app is in the DMG. `appPathIsUnsignedBuild: true` labels the intermediate app.
+
+**Check the local build.** The Apple Development path has been exercised on an Apple silicon Mac through DMG
+creation and verification. Use a new output path for each build. Verify the image with `hdiutil verify`, mount it
+read-only and copy Solum.app from that volume with `ditto` into an empty directory. Run
+`codesign --verify --deep --strict` on the copy. Before replacing an installed app, compare the
+`designated =>` lines from `codesign -d -r-` for the copy and the installed app. A change can cause macOS
+to request permissions again. Keep those lines and signing identifiers private. Quit the old app and copy the
+verified bundle to Applications. A local development build is for testing on that Mac. Public distribution still
+requires a Developer ID release and notarization.
 
 `SOLUM_TAURI_CLI_VERSION` and `SOLUM_NODE_ARCHIVE` are equivalent inputs.
 The initial build runs only the core, daemon and desktop projects, not

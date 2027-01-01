@@ -63,7 +63,8 @@ export async function signCaptureCopy({app,stage,plan,run}) {
     '--options','runtime,library','--timestamp=none',...(entitlements?['--entitlements',entitlements]:[]),path],{env,stdio:'inherit'});
   const check=(path,id,node=false)=>{
     const req=captureSigningRequirement(id,plan.team,plan.profile)+' and certificate leaf = H"'+plan.identity+'"';
-    run('/usr/bin/codesign',['--verify','--strict','-R',req,path],{env,stdio:'inherit'});
+    // codesign interprets a bare requirement as a filename. SecRequirement takes the expression itself.
+    run('/usr/bin/codesign',['--verify','--strict','-R','='+req,path],{env,stdio:'inherit'});
     run(stage.verifier,[path,req,node?'node':'ordinary'],{env,stdio:'inherit'});
   };
   const entitlements=join(stage.scratch,'node-jit.plist');
