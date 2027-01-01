@@ -41,6 +41,15 @@ const cursor = (usage: string) => install("cursor-agent", `
   if (all === "--help") { console.log("Usage: cursor-agent [options] [command] [prompt...]\\n\\nOptions:\\n  --json\\n\\nCommands:\\n  usage [options]   Show usage\\n  login"); process.exit(0); }
   if (all !== "usage --json") process.exit(9);
   ${usage}`);
+function unified(plan: object, help = "Print your plan's usage limit.\n  --json   Print the plan as JSON.", error = { code: -32601, message: "Method not found" }) {
+  install("cursor-agent", `
+    if (all === "--version") console.log("grok 2.0.31 (abc) [unified]");
+    else if (all === "--help") console.log("Commands:\\n  agent   Run\\n  usage   Usage");
+    else if (all === "agent --no-leader stdio") each(({ id }) => say({ jsonrpc: "2.0", id, ...(id === 1 ? { result: {} } : { error: ${JSON.stringify(error)} }) }));
+    else if (all === "usage --help") console.log(${JSON.stringify(help)});
+    else if (all === "usage --json" && process.env.GROK_MEMORY === "0" && process.env.GROK_DISABLE_AUTOUPDATER === "1") say(${JSON.stringify(plan)});
+    else process.exit(9);`);
+}
 const one = async (model: "claude" | "grok" | "cursor-agent" | "codex" | "agy", signal?: AbortSignal) => (await refreshQuotaStatus(signal, { only: [model] }))[0]!;
 
 describe("the usage of Claude Code, Grok and Cursor", () => {
@@ -96,6 +105,41 @@ describe("the usage of Claude Code, Grok and Cursor", () => {
     expect((await one("claude")).failed).toBeUndefined();
   });
 
+  it("requires an object for ACP billing and reads a unified Build plan when the extension is missing", async () => {
+    const end = later(70);
+    grok("grok", JSON.stringify({ result: { config: { creditUsagePercent: 21, currentPeriod: { end } } } }));
+    unified({ status: "ok", period: "monthly", usedPercent: 57.25, resetsAt: end, partialFailure: null, plan: "PRIVATE" });
+    const classic = await one("grok"), build = await one("cursor-agent");
+    for (const name of ["grok", "cursor-agent"]) {
+      const calls = log(name).filter(line => line.startsWith("> ")).map(line => JSON.parse(line.slice(2)));
+      expect(calls[1]).toEqual({ jsonrpc: "2.0", id: 2, method: "_x.ai/billing", params: {} });
+    }
+    expect(classic).toMatchObject({ model: "grok", whole: true, readings: [{ model: "grok", usedPct: 21 }] });
+    expect(build).toMatchObject({ model: "cursor-agent", grokBuild: true, signedIn: true, whole: true,
+      readings: [{ model: "cursor-agent", window: "billing_period", usedPct: 57.25, resetsAt: new Date(end).toISOString() }] });
+    expect(JSON.stringify(build)).not.toContain("PRIVATE");
+    expect(log("cursor-agent").slice(-2)).toEqual(["usage --help", "usage --json"]);
+  });
+
+  it("does not run usage on a session-only version or retry a signed-out account", async () => {
+    unified({}, "Print session tokens only.\n  --json");
+    expect(await one("cursor-agent")).toMatchObject({ grokBuild: true, readings: [], signedIn: null });
+    expect(log("cursor-agent")).not.toContain("usage --json");
+    unified({}, undefined, { code: -32000, message: "Authentication required to fetch billing data." });
+    expect(await one("cursor-agent")).toMatchObject({ grokBuild: true, signedIn: false, readings: [] });
+    expect(log("cursor-agent").at(-1)).toContain("_x.ai/billing");
+  });
+
+  it("never reports a partial or malformed plan as remaining credit", async () => {
+    const plan = { status: "ok", usedPercent: 0, resetsAt: later(70) };
+    for (const data of [{ ...plan, partialFailure: "PRIVATE" }, { ...plan, usedPercent: -4 }, { ...plan, status: "unknown" }]) {
+      unified(data);
+      const report = await one("cursor-agent");
+      expect(report).toMatchObject({ grokBuild: true, signedIn: null, readings: [] });
+      expect(report.whole).toBeUndefined();
+      expect(JSON.stringify(report)).not.toContain("PRIVATE");
+    }
+  }, 15000);
   it("gives no word to a program that could take it for a prompt", async () => {
     // An older Cursor without the command, and something else under each of the names.
     install("cursor-agent", 'if (all === "--version") console.log("2025.01.01-abc"); else if (all === "--help") console.log("Commands:\\n  login\\n"); else note("PROMPT");');
