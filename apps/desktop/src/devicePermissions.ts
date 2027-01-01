@@ -1,6 +1,7 @@
 import { appleConnectionClient } from './appleConnections'
 import { quickWriteAccessibility } from './nativeQuickWrite'
 import { quickWritePermission, type QuickWriteAccess } from './quickWritePermission'
+import { microphonePermission, MICROPHONE_SETTINGS } from './microphonePermission'
 
 export type PermissionState = 'granted' | 'denied' | 'prompt' | 'unknown' | 'not-here'
 
@@ -15,7 +16,7 @@ export interface DevicePermission {
 export const SCREEN_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
 const MAC_SETTINGS: Record<DevicePermission['id'], string> = {
   screen: SCREEN_SETTINGS,
-  microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  microphone: MICROPHONE_SETTINGS,
   speech: 'x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition',
   accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
 }
@@ -23,6 +24,9 @@ const MAC_SETTINGS: Record<DevicePermission['id'], string> = {
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform) || /Mac OS X/.test(navigator.userAgent)
 
 async function microphoneState(): Promise<PermissionState> {
+  // On the Mac app macOS is the one that decides, not the web engine of the window.
+  const native = await microphonePermission()
+  if (native) return native === 'restricted' ? 'denied' : native
   try {
     const status = await navigator.permissions?.query({ name: 'microphone' as PermissionName })
     if (status?.state === 'granted' || status?.state === 'denied' || status?.state === 'prompt') return status.state

@@ -5,6 +5,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/apple_location.m");
         println!("cargo:rerun-if-changed=src/speech_permission.m");
         println!("cargo:rerun-if-changed=src/device_permissions.m");
+        println!("cargo:rerun-if-changed=src/microphone_permission.m");
         println!("cargo:rerun-if-changed=src/desktop_actions.m");
         println!("cargo:rerun-if-changed=src/quick_write.m");
         let ax_trust = "../../../native/macos-capture/Sources/SolumAXTrust";
@@ -19,6 +20,7 @@ fn main() {
             .file("src/apple_location.m")
             .file("src/speech_permission.m")
             .file("src/device_permissions.m")
+            .file("src/microphone_permission.m")
             .file("src/desktop_actions.m")
             .include(format!("{ax_trust}/include"))
             .file(format!("{ax_trust}/SolumAXTrust.m"))

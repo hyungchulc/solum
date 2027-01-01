@@ -5,7 +5,8 @@ import { appleConnectionClient, appleServices } from './appleConnections'
 import { DevicePermissionLink, DevicePermissions } from './components/DevicePermissions'
 import { readDevicePermissions, readNativePermissions, type NativePermissions } from './devicePermissions'
 import { consumePermissionResume, permissionEvent, reopenForPermissions } from './macPermissions'
-import { newlyMissing } from './usePermissionNavigation'
+import { apiOf, type Bootstrap } from './api'
+import { newlyMissing, usePermissionNavigation } from './usePermissionNavigation'
 
 const { invoke, api } = vi.hoisted(() => ({ invoke: vi.fn(), api: { capturePermission: vi.fn() } }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
@@ -138,4 +139,27 @@ describe('Mac authorization', () => {
     expect(screen.queryByText('Allow all')).toBeNull()
     expect(invoke).not.toHaveBeenCalled()
   })
+})
+
+it('leaves the dashboard visible after Setup and visits Settings if access is later lost', async () => {
+  const visit = vi.fn(), meetingWatch = vi.fn().mockResolvedValue({ others: false, own: [] })
+  vi.spyOn(await import('./api'), 'apiOf').mockReturnValue({ meetingWatch } as unknown as ReturnType<typeof apiOf>)
+  function Page({ done }: { done: boolean }) {
+    const data = { workspaceKey: 'fresh', settings: { general: { onboardingCompleted: done } },
+      capture: { supported: true, state: 'on' } } as Bootstrap
+    usePermissionNavigation(data, !done, visit)
+    return null
+  }
+  const key = 'solum.permissions.shown.fresh'
+  native.screen = 'missing'
+  const view = render(<Page done={false}/>)
+  view.rerender(<Page done={true}/>)
+  await waitFor(() => expect(localStorage.getItem(key)).toBe('screen'))
+  expect(visit).not.toHaveBeenCalled()
+  native.screen = 'granted'
+  fireEvent.focus(window)
+  await waitFor(() => expect(localStorage.getItem(key)).toBe(''))
+  native.screen = 'missing'
+  fireEvent.focus(window)
+  await waitFor(() => expect(visit).toHaveBeenCalledOnce())
 })

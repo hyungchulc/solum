@@ -7,6 +7,8 @@ import type { Api, Bootstrap } from '../api'
 import { packagedDaemonUnavailable, watchManagedDaemon } from '../daemonConnection'
 import { useI18n } from '../i18n'
 import { WHY_NOT, type Mac } from '../macSpeech'
+import { MICROPHONE_SETTINGS } from '../microphonePermission'
+import { MICROPHONE_DENIED } from '../recorder'
 import { requestSpeechPermission, SPEECH_SETTINGS } from '../speechPermission'
 import type { TalkNote } from '../talk'
 import type { Elsewhere, VoiceNote } from '../voice'
@@ -64,6 +66,7 @@ export function SpeechHelp({ note, tell }: { note?: TalkNote | VoiceNote; tell: 
   return <>
     {note === WHY_NOT.permission && <> <button type="button" className="btn" onClick={() => void permit()}>{t('Allow speech recognition')}</button></>}
     {note === WHY_NOT.denied && <> <a className="btn" href={SPEECH_SETTINGS}>{t('Open System Settings')}</a></>}
+    {note === MICROPHONE_DENIED && <> <a className="btn" href={MICROPHONE_SETTINGS}>{t('Open System Settings')}</a></>}
     {failure && <span role="alert" className="block">{failure}</span>}
   </>
 }

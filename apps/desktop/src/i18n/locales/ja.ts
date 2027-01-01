@@ -2677,7 +2677,6 @@ export const ja = {
   "This is the shortcut of the captions. Choose another one.": "これはライブ字幕のショートカットです。別のものを選んでください。",
   "Solum Local cannot translate. Choose another model.": "Solum Localは翻訳できません。別のモデルを選んでください。",
   "This app cannot recognize speech here.": "ここではこのアプリで音声を認識できません。",
-  "Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.": "Solumはマイクまたは音声認識を使用できません。コンピュータの設定で許可してから、もう一度お試しください。",
   "This language cannot be recognized here.": "ここではこの言語を認識できません。",
   "The speech recognition stopped working. Try again later.": "音声認識が停止しました。後でもう一度お試しください。",
   "Solum may not use the microphone any more. What was recorded until then is kept.": "Solumのマイクの使用許可が取り消されました。それまでの録音は保存されています。",

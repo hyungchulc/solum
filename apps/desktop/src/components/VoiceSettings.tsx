@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { languageFor, type Language } from '../../../../packages/core/src/languages'
 import { useI18n, type MessageKey } from '../i18n'
 import { useComputer } from '../computer'
-import { openMicrophone, problemOn, RecorderProblem } from '../recorder'
+import { MICROPHONE_SETTINGS } from '../microphonePermission'
+import { MICROPHONE_DENIED, openMicrophone, problemOn, RecorderProblem } from '../recorder'
 import { pickVoice, speaker, SPEEDS } from '../speaker'
 import { levelOf } from '../voiceEar'
 
@@ -37,6 +38,7 @@ export function MicrophoneTest() {
       {appleConnectionClient.here()&&<DevicePermissionLink/>}
       {on && <progress className="flex-1" max={100} value={level} aria-label={t('How loud the microphone is')}/>}</div>
     <p className="settings-hint" role="status">{on ? t(heard ? 'Sound arrives.' : 'No sound has arrived yet. Say something.') : problem ? t(problem) : ''}</p>
+    {!on && system === 'mac' && problem === MICROPHONE_DENIED && <a className="btn" href={MICROPHONE_SETTINGS}>{t('Open System Settings')}</a>}
   </div>
 }
 

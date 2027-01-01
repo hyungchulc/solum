@@ -21,10 +21,16 @@ export function usePermissionNavigation(data: Bootstrap | undefined, blocked: bo
   const show = useRef(open)
   show.current = open
   const workspace = data?.workspaceKey
+  const inSetup = data && !data.settings.general.onboardingCompleted
+  const setupWorkspace = useRef<string | undefined>(undefined)
   const incognito = !!data?.incognito?.session
   const screen = data?.capture?.supported && data.capture.state !== 'off'
   const quick = data?.settings.general.quickWrite
   useEffect(() => {
+    if (inSetup) {
+      setupWorkspace.current = workspace
+      return
+    }
     if (!workspace || blocked || !appleConnectionClient.here()) return
     let live = true, generation = 0
     const visit = () => show.current()
@@ -45,7 +51,10 @@ export function usePermissionNavigation(data: Bootstrap | undefined, blocked: bo
         accessibility: !quick ? false : !access || access.scope === 'unknown' ? undefined : access.scope === 'none',
         notifications: lacks(nativeNotices.enabled(), native.notifications),
       })
-      if (consumePermissionResume(workspace) || missing) visit()
+      // Setup just showed these permissions. Record that baseline without covering the landing page.
+      const justFinished = setupWorkspace.current === workspace
+      setupWorkspace.current = undefined
+      if (consumePermissionResume(workspace) || (missing && !justFinished)) visit()
     }
     void check()
     window.addEventListener('focus', check)
@@ -55,5 +64,5 @@ export function usePermissionNavigation(data: Bootstrap | undefined, blocked: bo
       window.removeEventListener('focus', check)
       window.removeEventListener(permissionEvent, visit)
     }
-  }, [workspace, blocked, screen, quick, incognito])
+  }, [workspace, inSetup, blocked, screen, quick, incognito])
 }
