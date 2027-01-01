@@ -7,7 +7,7 @@ import { isFirstArrangement, useFirstScreenLayout } from '../firstScreenLayout'
 import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { timeLeft } from '../schedule'
-import { useWidgets } from '../widgets'
+import { useWidgets, widgetsForChat } from '../widgets'
 import { useApi } from '../workspace'
 import { DashboardPicker } from './Dashboard'
 import { FirstScreenUsage } from './FirstScreenUsage'
@@ -243,6 +243,11 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const [confirm, setConfirm] = useState(false), [said, setSaid] = useState('')
   const [last, setLast] = useState<{ said: string; undo?: () => Promise<unknown> }>()
   const [working, setWorking] = useState(false), [problem, setProblem] = useState('')
+  useEffect(() => widgetsForChat.onRestore(owner => {
+    if (owner !== api) return
+    setLast(undefined)
+    void stored.reload()
+  }), [api, stored.reload])
   const [starting, setStarting] = useState(false)
   async function showExamples() {
     if (starting) return
@@ -316,13 +321,14 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     if (!layout) return false
     setSaid(''); setProblem('')
     const saved = await stored.save(next)
+    if (saved && next.cards.some((card, index) => card.hidden !== before.cards[index]?.hidden)) widgetsForChat.editedOnDashboard()
     if (saved) { setLast({ said: word, undo: () => stored.save(before) }); setSaid(word); return true }
     return false
   }
   const takeBack = async () => {
     if (!last?.undo || working) return
     setWorking(true); setProblem('')
-    try { if (await last.undo()) { await look(); setLast(undefined); setSaid(t('That is taken back.')) } }
+    try { if (await last.undo()) { await look(); widgetsForChat.editedOnDashboard(); setLast(undefined); setSaid(t('That is taken back.')) } }
     catch (failure) { setProblem(errorMessage(failure)) }
     finally { setWorking(false) }
   }
@@ -433,7 +439,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const reset = () => {
     if (!layout || busy) return
     setConfirm(false); setSaid(''); setProblem('')
-    void stored.reset().then(saved => { if (saved) { setLast(undefined); setSaid(t('The first screen is as it was at first.')) } })
+    void stored.reset().then(saved => { if (saved) { widgetsForChat.editedOnDashboard(); setLast(undefined); setSaid(t('The first screen is as it was at first.')) } })
   }
   /** Changes one of the person's own widgets, and keeps the way back. */
   const changeWidget = async (key: string, what: () => Promise<{ said: string; undo?: () => Promise<unknown> }>) => {
@@ -442,6 +448,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     try {
       const done = await what()
       await look()
+      widgetsForChat.editedOnDashboard()
       if (key === 'remove') focusUndo.current = true
       setLast(done); setSaid(done.said); setChanging(undefined)
       return true
@@ -503,7 +510,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
           <button type="button" className="btn" aria-label={t('Show {item} on the first screen', { item: name })} onClick={() => showCard(card.id)}>{t('Show')}</button>
         </li>
       })}</ul> : <p className="muted">{t('Every card is on the screen.')}</p>}
-      <AddWidget busy={working} ask={inChat && (() => inChat({ question: t('Make me a widget that shows') + ' ' }))}
+      <AddWidget busy={working} ask={inChat && ((question = t('Make me a widget that shows') + ' ') => inChat({ question }))}
         add={widget => changeWidget('add', async () => { const { id, updatedAt } = await api.addWidget({ widget }); return { said: t('“{name}” is on the first screen.', { name: widget.title }), undo: () => api.removeWidget(id, updatedAt) } })}/>
     </section>}
     {stored.status === 'unverified' && <div className="space-y-2"><p role="alert" className="muted">{t('The arrangement could not be read or saved. Refresh before changing it.')}</p>

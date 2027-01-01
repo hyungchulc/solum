@@ -36,6 +36,14 @@ it('says of an answer that was stopped, and has its place in the conversation, t
   expect(log().textContent).toContain('Herons are gr');expect(log().textContent).not.toContain('**')
 })
 
+it('allows a local card request in Home when no model is available and leaves ordinary chat blocked',async()=>{
+  const daemon=mockHomeNext();render(view('Home',true,[]));await ready()
+  fireEvent.change(field(),{target:{value:'Explain what a usage card does'}})
+  expect(sendOf('Home').disabled).toBe(true)
+  await ask('Home','이번 주 모델별 사용량 카드 만들어 줘')
+  await waitFor(()=>expect(daemon.ask.mock.calls.map(([{message}])=>message)).toEqual(['이번 주 모델별 사용량 카드 만들어 줘']))
+})
+
 describe('Home after months',()=>{
   const turns=Array.from({length:230},(_,i)=>homeTurnFixture('Question '+(i+1),{id:i+1,reply:'Answer '+(i+1),onDevice:i===0}))
   it('draws only the end of the conversation, brings earlier messages when asked, keeps the place, and goes back to the end with a question of the user',async()=>{

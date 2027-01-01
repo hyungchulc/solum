@@ -1,12 +1,28 @@
 import {
-  Conversations, HOME_WIDGET_TEXTS, MadeWidgets, readWidget, textsOf, WIDGET_BUTTONS, WIDGET_LIMITS, WIDGET_SIZES, WIDGET_TONES, WIDGET_TYPES,
+  Conversations, HOME_WIDGET_TEXTS, LOCAL_MODEL, localWidgetPlan, MadeWidgets, USAGE_GROUPS, USAGE_PERIODS, readWidget, textsOf, WIDGET_BUTTONS, WIDGET_LIMITS, WIDGET_SIZES, WIDGET_TONES, WIDGET_TYPES,
   type OneDb, type ToolStep, type WidgetSpec,
 } from "@solum/core";
 import { randomUUID } from "node:crypto";
 import { wordsFrom } from "./homeChanges.js";
 
+export { localWidgetPlan };
+
+/** A local command uses the same receipt and explicit save as a model proposal. Only the renderer asks for the values. */
+export function localWidgetAnswer(message: string, offerForTurn: () => HomeWidgetOffer | undefined) {
+  const plan = localWidgetPlan(message);
+  if (!plan) return;
+  const offer = offerForTurn();
+  if (!offer) return;
+  const reply = "refused" in plan ? HOME_WIDGET_TEXTS[plan.refused] : HOME_WIDGET_TEXTS.proposed;
+  const step: ToolStep = "refused" in plan
+    ? { server: "Solum", tool: "plan_widget", input: {}, outcome: "unused", text: reply }
+    : { server: "Solum", tool: "plan_widget", input: { title: plan.widget.title }, outcome: "answered", text: "",
+        widgetProposal: offer.proposal({ widget: plan.widget, changes: false }) };
+  return { reply, modelUsed: LOCAL_MODEL, contextSnippets: [], readSteps: [step] };
+}
+
 /** For the planner that knows the conversation. It can only say that the message should be looked at alone. */
-export const CONSIDER_WIDGET_RULE = `Only emit {"tool":"consider_widget"} with no other fields if capabilities.makeWidget is true and the CURRENT direct user message itself asks for a widget, a card or a small view that stays on the first screen and shows something ("make me a widget that shows …"), or asks to change the widget that Solum has just shown in this chat ("smaller", "the overdue ones too"). Another call describes it from that message alone, Solum shows it with the real data, and nothing is saved before the yes of the user. Never claim that a widget was made, added or changed.`;
+export const CONSIDER_WIDGET_RULE = `Only emit {"tool":"consider_widget"} with no other fields if capabilities.makeWidget is true and the CURRENT direct user message itself asks for a widget, a card or a small view that stays on the first screen and shows something ("make me a widget that shows …"), including a request to see something on the dashboard, such as usage by model, or asks to change the widget that Solum has just shown in this chat ("smaller", "the overdue ones too"). Another call describes it from that message alone, Solum shows it with the real data, and nothing is saved before the yes of the user. Never claim that a widget was made, added or changed.`;
 
 /**
  * The model that writes the description gets the message of the user, today's date and, for a change, the description that is there. No
@@ -21,6 +37,7 @@ Reply with one JSON object and no prose, exactly one of:
 The description:
 {"version":1,"title":"…","size":"medium","parts":[{"kind":"check_list","query":{"types":["task"],"when":{"by":"due","in":"this_month"},"sort":"due","limit":10}}]}
 - title: a few words in the language of the user. size: ${WIDGET_SIZES.join(", ")}. parts: 1 to ${WIDGET_LIMITS.parts}, only what the user asked for. Each can have a "title" and a "tone" (${WIDGET_TONES.join(", ")}).
+- "usage" is Solum's own model requests and tokens, including failures, with "period" (${USAGE_PERIODS.join(", ")}) and "groupBy" (${USAGE_GROUPS.join(", ")}). Default to last_7_days and total. Example: {"kind":"usage","period":"this_week","groupBy":"model"}. No query, content, spend, account limits, usage outside Solum, or filters on individual providers. Use no_data for unsupported metrics or periods. Never write counts into the description.
 - Parts with a query: "kpi" is one number, "record_list" a list, "check_list" a list of tasks that can be checked off, "progress" what is done of all, "chart" a count for each day with "style" "bar" or "line".
 - "countdown" has "to" as YYYY-MM-DD or YYYY-MM-DDTHH:MM, or a query for what comes next. "clock" can have "zone", such as "Asia/Tokyo". "text" has "text", only with words of the user that stand in the message.
 - "buttons" has "buttons", 1 to ${WIDGET_LIMITS.buttons}, each {"do":…} with an optional "label": ${WIDGET_BUTTONS.join(", ")}. "check_off" is for the first task of a list in the same widget, "ask_home" needs a "question", which goes to the chat when it is pressed.

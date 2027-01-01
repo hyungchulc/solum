@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HOME_WIDGET_TEXTS, SentLog, type ToolStep, type WidgetSpec } from "@solum/core";
+import { createDefaultDashboardLayout, HOME_WIDGET_TEXTS, SentLog, setDashboardCardHidden, setDashboardCardSpan, UsageLog, withWidgetCards, type ToolStep, type WidgetSpec } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -25,6 +25,7 @@ function model(...replies: unknown[]) {
   const asked = join(dir, "asked.json"); writeFileSync(asked, "[]");
   runnable(join(dir, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), asked = JSON.parse(fs.readFileSync(${JSON.stringify(asked)}, "utf8"));
+fs.writeFileSync(${JSON.stringify(join(dir, "system"))} + asked.length, fs.readFileSync(process.argv[process.argv.indexOf("--system-prompt-file") + 1], "utf8"));
 asked.push(fs.readFileSync(0, "utf8")); fs.writeFileSync(${JSON.stringify(asked)}, JSON.stringify(asked));
 console.log(JSON.stringify({ type: "result", result: ${JSON.stringify(replies.map((reply) => JSON.stringify(reply)))}[asked.length - 1] ?? "too many" }));`);
   return () => JSON.parse(readFileSync(asked, "utf8")) as string[];
@@ -40,6 +41,82 @@ const plan = (widget: object, tool = "plan_widget") => ({ tool, widget }), chang
 const proposalIn = (data: { tools?: ToolStep[] }) => data.tools?.find(({ widgetProposal }) => widgetProposal)?.widgetProposal;
 const add = (title: string, more: object = {}) => ctx.db.createRecord({ type: "task", title, status: "todo", provenance: "user_direct", ...more }).id;
 const widgets = async () => (await call("GET", "/api/widgets")).data.widgets;
+
+describe("asking for a card", () => {
+  const local = { modelId: "solum-local", onDevice: true };
+  const request = "이번 주 모델별 사용량 카드 만들어 줘";
+  const look = (widget: WidgetSpec, about: string) => call("POST", "/api/widgets/look", { widget, about });
+  const save = (layout: unknown) => call("PUT", "/api/layouts/dashboard", layout);
+  const restore = (card: string, body: object) => call("PUT", "/api/layouts/dashboard?show=" + encodeURIComponent(card), body);
+  function log() {
+    new UsageLog(ctx.db).record({ at: new Date().toISOString(), model: "SECRET_MODEL", task: "SECRET_TASK", reason: "SECRET_REASON",
+      status: "ok", usageSource: "measured", inputTokens: 20, cachedInputTokens: 8, outputTokens: 4, durationMs: 100 });
+  }
+  it("plans locally, reads only on preview and reuses a renamed card after an intervening layout edit", async () => {
+    log();
+    const { status, data } = await say(request, local);
+    expect([status, data.modelUsed, data.reply]).toEqual([200, "solum-local", HOME_WIDGET_TEXTS.proposed]);
+    const proposal = proposalIn(data)!;
+    expect(proposal.widget.parts).toEqual([{ kind: "usage", period: "this_week", groupBy: "model" }]);
+    expect(JSON.stringify(data)).not.toContain("SECRET");
+    const preview = (await look(proposal.widget, proposal.id)).data;
+    expect(preview.values.parts[0].rows).toMatchObject([{ label: "SECRET_MODEL", calls: 1, tokens: 24 }]);
+    expect(JSON.stringify(preview)).not.toMatch(/SECRET_TASK|SECRET_REASON/);
+    expect(await widgets()).toEqual([]);
+    const made = (await call("POST", "/api/widgets", { ...proposal, chat: true, widget: { ...proposal.widget, title: "Mine", size: "small" } })).data;
+    const layout = withWidgetCards(createDefaultDashboardLayout(), [made.id]);
+    const card = layout.cards.find(item => item.widgetId === made.id)!;
+    const hidden = setDashboardCardHidden(layout, card.id, true);
+    expect((await save(hidden)).status).toBe(200);
+    const second = proposalIn((await say("Show this week’s usage by model on my dashboard", local)).data)!;
+    const match = (await look(second.widget, second.id)).data.match;
+    expect(match).toMatchObject({ saved: { id: made.id, widget: { title: "Mine" } }, card: { id: card.id, hidden: true } });
+    expect((await call("POST", "/api/widgets", { ...second, chat: true })).status).toBe(409);
+    const changed = setDashboardCardSpan(hidden, hidden.cards[0]!.id, 3);
+    changed.narrowOrder = changed.cards.map(item => item.id).reverse();
+    await save(changed);
+    const body = { widget: second.widget, widgetId: made.id, seen: made.updatedAt };
+    expect((await restore(card.id, { ...body, seen: "old" })).status).toBe(409);
+    expect((await restore(card.id, { ...body, widget: bills() })).status).toBe(409);
+    expect((await restore(card.id, body)).data.layout).toEqual(setDashboardCardHidden(changed, card.id, false));
+    expect(await widgets()).toHaveLength(1);
+    expect(new SentLog(ctx.db).list({}).entries).toEqual([]);
+  });
+
+  it("finds built-in Usage, distinguishes an empty week and unsupported data, and never calls the selected provider", async () => {
+    const asked = model({ answer: "not expected" });
+    const proposal = proposalIn((await say("I want to see Usage on my dashboard")).data)!;
+    const { match, values } = (await look(proposal.widget, proposal.id)).data;
+    expect(match).toMatchObject({ card: { kind: "usage" } });
+    expect(values.parts[0]).toMatchObject({ total: { calls: 0 }, rows: [] });
+    expect((await call("POST", "/api/widgets", { ...proposal, chat: true })).status).toBe(409);
+    await save(setDashboardCardHidden(createDefaultDashboardLayout(), match.card.id, true));
+    expect((await look(proposal.widget, proposal.id)).data.match.card.hidden).toBe(true);
+    const shown = await restore(match.card.id, { widget: proposal.widget });
+    expect(shown.data.layout).toEqual(createDefaultDashboardLayout());
+    expect((await say("Make me a weather card")).data.reply).toBe(HOME_WIDGET_TEXTS.noData);
+    expect(proposalIn((await say("기한이 지난 할 일 카드 만들어 줘")).data)?.widget.parts[0]?.kind).toBe("check_list");
+    expect(asked()).toEqual([]);
+    expect(await widgets()).toEqual([]);
+    await save(setDashboardCardHidden(createDefaultDashboardLayout(), match.card.id, true));
+    await call("PUT", "/api/incognito", {});
+    expect((await restore(match.card.id, { widget: proposal.widget })).status).toBe(409);
+    expect((await call("GET", "/api/layouts/dashboard")).data.layout.cards.find((card: { id: string }) => card.id === match.card.id)?.hidden).toBe(true);
+  });
+
+  it("lets a model describe a mixed card but never gives it usage rows or values", async () => {
+    log();
+    const mixed = { ...bills(), parts: [...bills().parts, { kind: "usage", period: "this_month", groupBy: "day" }] };
+    const asked = model(CONSIDER, plan(mixed));
+    const proposal = proposalIn((await say("A widget with my bills and daily usage this month")).data)!;
+    expect(proposal.widget).toEqual(mixed);
+    const instructions = readFileSync(join(dir, "system1"), "utf8");
+    expect(instructions).toContain("last_7_days");
+    expect(instructions + asked().join()).not.toContain("SECRET");
+    expect((await look(proposal.widget, proposal.id)).data.values.parts[1].total.calls).toBeGreaterThan(0);
+    expect(JSON.stringify((await call("GET", "/api/home/conversation")).data)).not.toContain("SECRET");
+  });
+});
 
 describe("a widget from the chat", () => {
   it("is proposed from the message alone, and saved only by the yes", async () => {

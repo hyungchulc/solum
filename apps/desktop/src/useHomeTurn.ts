@@ -1,3 +1,4 @@
+import {localWidgetPlan} from '../../../packages/core/src/widgets/local'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {useApi} from './workspace'
 import type {Api,Effort,HomeLive,HomeNext} from './api'
@@ -26,10 +27,10 @@ export function useTries(why:Why|undefined) {
 type Ask=Parameters<Api['askHome']>[0]
 /** Hands the shared draft to solumd. It is asked for until the daemon has taken it, which is long before the answer is there, and
  * while another answer is made, too. */
-export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,available,needsYes=false,uploading=false,more,before,after,failed}:{
+export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,available,localCards=false,needsYes=false,uploading=false,more,before,after,failed}:{
   onDevice:boolean;modelId?:string;effort?:Effort
   /** Undefined while the models are not known yet. */
-  available:boolean|undefined;needsYes?:boolean;uploading?:boolean
+  available:boolean|undefined;localCards?:boolean;needsYes?:boolean;uploading?:boolean
   /** What this window allows on top. */
   more?:(accepted:SharedHomeDraft)=>Partial<Ask>
   before?:()=>void;after?:(result:Awaited<ReturnType<Api['askHome']>>)=>unknown;failed?:()=>void
@@ -39,11 +40,12 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
   const alive=useRef(false),going=useRef<{revision?:number}|undefined>(undefined),field=useRef<HTMLElement|undefined>(undefined),refused=useRef<string|undefined>(undefined)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const latest=useRef(snapshot);latest.current=snapshot
+  const canAnswer=(message:string)=>available||(localCards&&!draft.attachmentIds.length&&!!localWidgetPlan(message))
   const why:Why|undefined=!ready||available===undefined?{key:'Loading…',quiet:true}
     :conflict?{key:'Choose which version of the draft to keep first.',quiet:true}
     :snapshot?.queue.length?{key:'A previous message is kept. New requests wait until it is resolved.'}
     :uploading?{key:'A file is still being uploaded. You can send when it is there.'}
-    :!available?{key:'No model is available for this message. Choose another one.',quiet:true}
+    :!canAnswer(draft.value)?{key:'No model is available for this message. Choose another one.',quiet:true}
     :needsYes?{key:'Agree to this model in Home first.',quiet:true}
     :!draft.value.trim()&&draft.attachmentIds.length?{key:'Write something to go with the file.',quiet:true}:undefined
   const {tried,tell}=useTries(why)
@@ -64,7 +66,7 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
   async function send(text=draft.value) {
     const message=text.trim()
     if(going.current)return
-    if(why){if(message||draft.attachmentIds.length)tell();return}
+    if(why||!canAnswer(message)){if(message||draft.attachmentIds.length)tell();return}
     if(!message)return
     const mine:{revision?:number}={},files=JSON.stringify(draft.attachmentIds)
     going.current=mine;refused.current=undefined

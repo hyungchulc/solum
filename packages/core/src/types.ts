@@ -173,7 +173,10 @@ export type WidgetButton = { do: "check_off" | "write_note"; label?: string } | 
  * is in widgets/description.ts, and docs/widgets.md describes it. It never has code, HTML or an address of the web.
  */
 export interface WidgetPart extends Partial<Pick<DashboardWidgetSpec, "title">> {
-  kind: "kpi" | "record_list" | "check_list" | "progress" | "chart" | "clock" | "countdown" | "text" | "buttons";
+  kind: "kpi" | "record_list" | "check_list" | "progress" | "chart" | "clock" | "countdown" | "text" | "buttons" | "usage";
+  /** Requests made by Solum. The time period follows the calendar of this computer. */
+  period?: "today" | "this_week" | "this_month" | "last_7_days" | "last_30_days";
+  groupBy?: "total" | "model" | "day";
   query?: WidgetQuery;
   tone?: "neutral" | "info" | "success" | "warning" | "destructive";
   /** Of a chart. */

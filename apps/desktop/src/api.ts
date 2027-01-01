@@ -48,6 +48,7 @@ import type {
 } from '../../../packages/core/src/types'
 import type { WidgetSpec, PictureOutsideChoice } from '../../../packages/core/src/types'
 import type { PictureConsentAnswer } from '../../../packages/core/src/capture/annotationCropDelivery'
+import type { WidgetMatch } from '../../../packages/core/src/widgets/match'
 import type { WidgetValues } from '../../../packages/core/src/widgets/values'
 import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
 import type { MadeWidget } from '../../../packages/core/src/widgets/store'
@@ -657,7 +658,8 @@ export const api = {
   /** Those that are hidden come without what they show. */
   widgets: async(hidden:string[]=[]) => (await request<{widgets:SavedWidget[]}>('widgets'+(hidden.length?'?hidden='+hidden.map(id).join(','):''))).widgets,
   /** Saves nothing. With `before`, it also says in what the first goes beyond that. */
-  lookAtWidget: (widget:WidgetSpec,before?:WidgetSpec) => post<{values:WidgetValues;adds?:WidgetAddition[]}>('widgets/look',{widget,...(before&&{before})}),
+  lookAtWidget: (widget:WidgetSpec,before?:WidgetSpec,about?:string) => post<{values:WidgetValues;adds?:WidgetAddition[];match?:WidgetMatch}>('widgets/look',{widget,...(before&&{before}),...(about&&{about})}),
+  showWidgetCard: (card:string,widget:WidgetSpec,saved?:MadeWidget) => request<{layout:unknown}>('layouts/dashboard?show='+id(card),'PUT',{widget,...(saved&&{widgetId:saved.id,seen:saved.updatedAt})},undefined,ASKED),
   addWidget: (made:{widget:WidgetSpec;id?:string;wish?:string;createdAt?:string;chat?:boolean}) => post<SavedWidget>('widgets',made),
   /** `seen` is when it was changed last. `agreed`: the user has seen what it shows or does more. */
   changeWidget: (made:string,change:{widget:WidgetSpec;wish?:string;seen:string;agreed?:boolean;chat?:boolean}) => request<SavedWidget>('widgets/'+id(made),'PUT',change),
