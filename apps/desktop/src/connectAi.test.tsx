@@ -98,7 +98,7 @@ describe('Setup without an AI', () => {
     await goes({ id: 'claude', run: 'r', step: 'done', installed: true }, 'Claude Code is ready.')
     await waitFor(() => expect(claude().checked).toBe(true))
     expect(screen.queryByRole('button', { name: 'Install Claude Code' })).toBeNull()
-    fireEvent.click(button('Next')); expect(button('Finish setup').disabled).toBe(false)
+    fireEvent.click(button('Next')); await waitFor(() => expect(button('Finish setup').disabled).toBe(false))
   })
 
   it('says why it did not work, and tries again', async () => {

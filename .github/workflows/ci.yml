@@ -100,6 +100,30 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
 
+  setup:
+    name: Setup Next in real browsers (Chromium and WebKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @solum/core build
+      - run: pnpm --filter @solum/daemon build
+      # Chromium and WebKit, with the system libraries that WebKit takes on an Ubuntu runner (#935).
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Check Setup's Next in Chromium and WebKit
+        run: node scripts/check-setup-next.mjs
+
   website:
     name: Website build and tests
     runs-on: ubuntu-latest
