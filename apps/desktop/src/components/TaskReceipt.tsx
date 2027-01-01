@@ -4,7 +4,7 @@ import {formatMoment,useI18n,type MessageKey} from '../i18n'
 import {useApi} from '../workspace'
 import {errorMessage} from './ui'
 import {TaskReconciliation} from './TaskReconciliation'
-import {WHY} from './TaskAnswerReceipt'
+import {TaskThinking,WHY} from './TaskAnswerReceipt'
 import {HiddenKinds} from './PrivateModeTry'
 
 type Proposal=NonNullable<ToolStep['taskProposal']>
@@ -17,26 +17,45 @@ const positive=(value:number)=>Number.isSafeInteger(value)&&value>0
 /** Only a model on this computer costs nothing. */
 const costs=(value:number,{place}:{place:{at:string}})=>positive(value)||value===0&&place.at==='here'
 
+function hasPreview(state:Inspection) {
+  const last=state.answer?.payload,privateMode=state.limits?.privateMode||state.run.privateMode
+  return [...state.payloads,...(last?[last]:[])].every(({system,prompt,sent})=>
+    typeof system==='string'&&typeof prompt==='string'&&(!privateMode||!!sent)&&
+    (!sent||typeof sent.system==='string'&&typeof sent.prompt==='string'&&!!sent.hidden))
+}
+
 /** Approval is bound to the precise preview shown, not a mutable live response.
  * Reject malformed/mismatched snapshots instead of offering an execution control. */
 function approvalKey(state:Inspection|undefined,proposal:Proposal):string|undefined {
-  if(!state||state.run.id!==proposal.runId||state.run.recordId!==proposal.recordId||state.run.state!=='admitted'||state.start!=='not_started'||state.run.uncertain||state.startBlocker||!state.run.plan)return
+  if(proposal.authorization||!state||state.run.id!==proposal.runId||state.run.recordId!==proposal.recordId||state.run.state!=='admitted'||state.start!=='not_started'||state.run.uncertain||state.startBlocker||!state.run.plan)return
   const plan=state.run.plan,payloads=state.payloads
-  if(!payloads.length||payloads.length!==plan.workers.length||!positive(plan.budget.maxTokens)||!plan.workers.every(({destination})=>costs(plan.budget.maxCostMicros,destination)))return
+  if(!payloads.length||!hasPreview(state)||payloads.length!==plan.workers.length||!positive(plan.budget?.maxTokens)||!plan.workers.every(({destination})=>costs(plan.budget.maxCostMicros,destination)))return
   const seenWorkers=new Set<string>(),seenDigests=new Set<string>()
   for(const payload of payloads){
     const worker=plan.workers.find(item=>item.id===payload.workerId)
     if(!worker||payload.runId!==proposal.runId||seenWorkers.has(payload.workerId)||seenDigests.has(payload.digest)||!digestValid(payload.digest)||
-      typeof payload.system!=='string'||typeof payload.prompt!=='string'||JSON.stringify(worker.destination)!==JSON.stringify(payload.destination)||
-      !positive(worker.budget.maxTokens)||!costs(worker.budget.maxCostMicros,worker.destination))return
+      JSON.stringify(worker.destination)!==JSON.stringify(payload.destination)||
+      !positive(worker.budget?.maxTokens)||!costs(worker.budget.maxCostMicros,worker.destination))return
     seenWorkers.add(payload.workerId);seenDigests.add(payload.digest)
   }
   // The last step is approved with the workers or the whole plan is not.
   const last=state.answer?.payload
   if(!!plan.answer!==!!last)return
-  if(last&&(last.runId!==proposal.runId||seenDigests.has(last.digest)||!digestValid(last.digest)||typeof last.system!=='string'||typeof last.prompt!=='string'||
-    JSON.stringify(plan.main.destination)!==JSON.stringify(last.destination)||!positive(last.budget.maxTokens)||!positive(last.budget.maxCostMicros)))return
-  return JSON.stringify({id:state.run.id,last,record:state.run.recordId,plan:plan.budget,payloads:payloads.map(payload=>({payload,budget:plan.workers.find(worker=>worker.id===payload.workerId)!.budget}))})
+  if(last&&(last.runId!==proposal.runId||seenDigests.has(last.digest)||!digestValid(last.digest)||
+    JSON.stringify(plan.main?.destination)!==JSON.stringify(last.destination)||last.deadlineMs!==plan.answer?.deadlineMs||
+    last.budget?.maxTokens!==plan.main.budget?.maxTokens||last.budget?.maxCostMicros!==plan.main.budget?.maxCostMicros||!positive(last.budget?.maxTokens)||!positive(last.budget.maxCostMicros)))return
+  return JSON.stringify({id:state.run.id,last,record:state.run.recordId,limits:state.limits,plan,payloads})
+}
+
+/** Use only the text the worker will receive, including any private-mode substitutions. */
+function requestSummary(payload:Inspection['payloads'][number]|undefined) {
+  if(!payload)return
+  try{
+    const {inputs}=JSON.parse(payload.sent?.prompt??payload.prompt)
+    if(!Array.isArray(inputs)||inputs.length!==1||inputs[0]?.kind!=='direct_request'||typeof inputs[0].text!=='string')return
+    const text=inputs[0].text.trim().replace(/\s+/g,' ')
+    return text.length>180?text.slice(0,180).replace(/[\uD800-\uDBFF]$/,'')+'…':text
+  }catch{return}
 }
 
 const PROGRAMS:Record<string,string>={claude:'Claude',codex:'Codex'}
@@ -56,7 +75,7 @@ export function TaskReceiptList({steps,visible=true,onOpenRecord,onReviewHome,on
   return <>{proposals.map(proposal=><TaskReceipt key={proposal.runId} proposal={proposal} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>)}</>
 }
 
-export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,detailed=false,reviewing=false,onOpenModelSettings}:{proposal:Proposal;visible?:boolean;onOpenRecord?:(id:string)=>Promise<unknown>|void;onReviewHome?:()=>Promise<void>|void;detailed?:boolean;/** Shows the exact texts at once, because the user has just asked for the plan. */reviewing?:boolean;onOpenModelSettings?:()=>void}) {
+export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,detailed=false,reviewing=false,blocked=false,onOpenModelSettings}:{proposal:Proposal;visible?:boolean;onOpenRecord?:(id:string)=>Promise<unknown>|void;onReviewHome?:()=>Promise<void>|void;detailed?:boolean;/** Shows the exact texts at once, because the user has just asked for the plan. */reviewing?:boolean;blocked?:boolean;onOpenModelSettings?:()=>void}) {
   const {t,locale}=useI18n(),api=useApi()
   const destination=(value:{model:string;place:{at:string;name?:string}})=>`${value.place.name??(value.place.at==='here'?t('This computer'):value.place.at)} (${value.model})`
   const [state,setState]=useState<Inspection>(),[failure,setFailure]=useState(''),[readOk,setReadOk]=useState(false)
@@ -65,7 +84,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   const translateNow=useRef(t);translateNow.current=t
   const timeline=!!onReviewHome
   const telling=state?.answer?.state==='due'||state?.answer?.state==='sending'
-  const approvable=approvalKey(state,proposal),key=readOk?approvable:undefined
+  const approvable=approvalKey(state,proposal),key=readOk&&!blocked&&visible?approvable:undefined
   const refresh=useCallback(async(force=false)=>{
     if(timeline||!visible||(!force&&readLock.current!==undefined))return
     const seq=++readSeq.current;readLock.current=seq
@@ -87,10 +106,12 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
     return()=>clearInterval(timer)
   },[refresh,!!approvable,starting,state?.start,telling,visible,timeline,detailed])
   useEffect(()=>{if(review&&review!==key){setReview(undefined);setAccepted(false)}},[key,review])
+  const reviewPanel=useRef<HTMLDivElement>(null)
+  useEffect(()=>{if(review&&!reviewing)reviewPanel.current?.focus()},[review,reviewing])
   const offered=useRef(false)
   useEffect(()=>{if(reviewing&&key&&!offered.current){offered.current=true;setReview(key)}},[reviewing,key])
   const start=async()=>{
-    if(startLock.current||!state||!accepted||!review||review!==key)return
+    if(startLock.current||cancelLock.current||!state||!accepted||!review||review!==key)return
     const digests=[...state.payloads.map(payload=>payload.digest),...(state.answer?.payload?[state.answer.payload.digest]:[])]
     startLock.current=true;setStarting(true);setReadOk(false);readSeq.current++;readLock.current=undefined;setFailure('');setAccepted(false);setReview(undefined)
     try{await api.startTaskRun(proposal.runId,digests,true)}catch(error){if(alive.current)setFailure(errorMessage(error))}
@@ -111,8 +132,9 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   }
   const refreshReconciliation=useCallback(()=>refresh(true),[refresh])
   const openRecord=async()=>{try{await onOpenRecord?.(proposal.recordId)}catch(error){if(alive.current)setFailure(errorMessage(error))}}
+  const label=t(proposal.authorization?'Full access · {count} workers':'Task proposed ({count} workers)',{count:proposal.workers})
   if(onReviewHome)return <section className="task-receipt" aria-label={t('Task proposal')}>
-    <strong>{proposal.title}</strong><p className="muted">{t('Task proposed ({count} workers)',{count:proposal.workers})} · {t('Status not checked in Timeline.')}</p>
+    <strong>{proposal.title}</strong><p className="muted">{label} · {t('Status not checked in Timeline.')}</p>
     <button type="button" className="btn" onClick={()=>void onReviewHome()}>{t('Review task in Home')}</button>
   </section>
   const summary=state?.workerSummary,partly=!!summary&&summary.succeeded>0&&summary.succeeded<summary.planned
@@ -128,21 +150,25 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
     <p className="muted">{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{last.sent?.prompt??last.prompt}</pre>
     {last.sent&&<TakenOut hidden={last.sent.hidden}/>}
   </div>
+  const reviewingNow=!!review&&review===key
+  const request=key&&requestSummary(state?.payloads[0])
+  const showReview=()=>{setFailure('');setReview(key);setAccepted(false)}
   const canCancel=readOk&&state&&state.start!=='finished'&&state.start!=='uncertain'&&state.run.state!=='cancelled'
   return <section className="task-receipt" aria-label={t('Task proposal')}>
     <header className="flex gap-2 items-center justify-between"><strong className="break-words">{proposal.title}</strong><span role="status" className="muted text-xs">{t(status)}</span></header>
-    {proposal.workers>0&&<p className="muted">{t('Task proposed ({count} workers)',{count:proposal.workers})} · {t('Stored in One DB')}</p>}
+    {proposal.workers>0&&<p className="muted">{label} · {t('Stored in One DB')}</p>}
+    {request&&<p className="break-words"><strong>{t('Request')}</strong> {request}</p>}
     {readOk&&state?.limits&&<TaskLimits limits={state.limits}/>}
     {blocker&&<div className="warning rounded-lg p-2"><p>{t(blockers[blocker])}</p>
       {(blocker==='budget_configuration_invalid'||blocker==='monthly_budget_insufficient'||blocker==='token_budget_insufficient')&&<><p>{t('After changing the budget, ask again for a fresh Task proposal. No budget is changed automatically.')}</p>{onOpenModelSettings&&<button className="btn" type="button" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>}</>}
     </div>}
-    {detailed&&state?.run.plan?.main&&<p className="muted">{t('Model')}: {destination(state.run.plan.main.destination)} · {t('Planned total: {tokens} tokens, {cost}',{tokens:state.run.plan.budget.maxTokens,cost:money(state.run.plan.budget.maxCostMicros)})}</p>}
-    {state?.workerSummary&&detailed&&<p className="muted">{t('Not started')}: {state.workerSummary.notStarted} · {t('{count} running',{count:state.workerSummary.sending})} · {t('{count} waiting',{count:state.workerSummary.queued+state.workerSummary.claimed})} · {t('Done')}: {state.workerSummary.succeeded} · {t('Failed')}: {state.workerSummary.failed} · {t('Task held')}: {state.workerSummary.held} · {t('Cancelled')}: {state.workerSummary.cancelled} · {t('Outcome uncertain')}: {state.workerSummary.uncertain}</p>}
+    {readOk&&state?.run.plan?.budget&&(detailed||state.start==='not_started')&&<p className="muted">{t('Planned total: {tokens} tokens, {cost}',{tokens:state.run.plan.budget.maxTokens,cost:money(state.run.plan.budget.maxCostMicros)})}</p>}
+    {state?.workerSummary&&detailed&&state.start!=='not_started'&&<p className="muted">{t('Not started')}: {state.workerSummary.notStarted} · {t('{count} running',{count:state.workerSummary.sending})} · {t('{count} waiting',{count:state.workerSummary.queued+state.workerSummary.claimed})} · {t('Done')}: {state.workerSummary.succeeded} · {t('Failed')}: {state.workerSummary.failed} · {t('Task held')}: {state.workerSummary.held} · {t('Cancelled')}: {state.workerSummary.cancelled} · {t('Outcome uncertain')}: {state.workerSummary.uncertain}</p>}
     {state&&!readOk&&<p className="muted">{t('Last known worker receipts')}</p>}
     {!!state?.run.plan&&<ul className="task-receipt-workers">{state.run.plan.workers.map(worker=>{
       const actual=state.dispatch.workers.find(item=>item.workerId===worker.id)
-      return <li key={worker.id}><strong>{worker.role}</strong> <span className="muted">{destination(worker.destination)} · {t(actual?workerLabels[actual.state]:'Not started')}</span>
-        {detailed&&<details className="task-worker-detail"><summary>{t('Instructions')}</summary><pre className="whitespace-pre-wrap break-words">{worker.instruction}</pre>
+      return <li key={worker.id}><strong>{worker.role}</strong> <span className="muted">{destination(worker.destination)} · {t(actual?workerLabels[actual.state]:'Not started')}</span> <TaskThinking value={worker.thinking}/>
+        {detailed&&state.start!=='not_started'&&<details className="task-worker-detail"><summary>{t('Instructions')}</summary><pre className="whitespace-pre-wrap break-words">{worker.instruction}</pre>
           {actual?.sentAt!==undefined&&<p>{t('Dispatched at')}: {new Date(actual.sentAt).toLocaleString()}</p>}
           {actual?.finishedAt!==undefined&&<p>{t('Finished')}: {new Date(actual.finishedAt).toLocaleString()}</p>}
           {actual?.receiptAt!==undefined&&<p>{t('Receipt received')}: {new Date(actual.receiptAt).toLocaleString()}</p>}
@@ -154,16 +180,16 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
         {actual?.result&&<>{detailed&&<h4>{t('Results')}</h4>}<pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{actual.result}</pre></>}
       </li>
     })}</ul>}
+    {state?.run.plan?.answer&&state.run.plan.main&&<p className="task-receipt-final"><strong>{t('Last step: put the results together')}</strong> <span className="muted">{destination(state.run.plan.main.destination)}</span> <TaskThinking value={state.run.plan.main.thinking}/></p>}
     {state?.start==='uncertain'&&<TaskReconciliation runId={proposal.runId} recordId={proposal.recordId} preview={state.reconciliation} readOk={readOk} visible={visible} refresh={refreshReconciliation}/>}
-    {(detailed||blocker)&&!!state?.payloads.length&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.sent?.system??payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.sent?.prompt??payload.prompt}</pre>{payload.sent&&<TakenOut hidden={payload.sent.hidden}/>}</div>)}{lastStep}</details>}
+    {readOk&&!approvable&&(detailed||blocker)&&!!state?.payloads.length&&hasPreview(state)&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.sent?.system??payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.sent?.prompt??payload.prompt}</pre>{payload.sent&&<TakenOut hidden={payload.sent.hidden}/>}</div>)}{lastStep}</details>}
     {!!told?.state&&state?.start!=='running'&&told.state!=='none'&&(telling||detailed)&&<div className="muted">
       <p role="status">{told.state==='sending'?t('Putting the results together…'):told.state==='model'?t('The results were put together in Home.'):told.state==='plain'?t(told.why?WHY[told.why]:'The results were listed in Home.'):t('The results come to Home next.')}</p>
       {told.tokens!==undefined&&<p>{t('Tokens: {count}',{count:told.tokens})}{told.costMicros!==undefined&&' · '+money(told.costMicros)}</p>}
       {told.overBudget&&<p>{t('Reported usage exceeded the planned budget.')}</p>}
     </div>}
-    {review&&review===key&&state?.run.plan&&<div className="task-receipt-approval" role="group" aria-label={t('Review exact task payloads')}>
+    {reviewingNow&&state?.run.plan&&<div ref={reviewPanel} tabIndex={-1} className="task-receipt-approval" role="group" aria-label={t('Review exact task payloads')}>
       <p>{t('The listed worker destinations receive exactly these system and prompt texts after approval. No worker starts from a proposal alone.')}</p>
-      <p>{t('Planned total: {tokens} tokens, {cost}',{tokens:state.run.plan.budget.maxTokens,cost:money(state.run.plan.budget.maxCostMicros)})}</p>
       {state.payloads.map(payload=>{const worker=state.run.plan!.workers.find(item=>item.id===payload.workerId)!
         return <div key={payload.digest} className="task-receipt-payload"><strong>{worker.role} · {destination(payload.destination)}</strong>
           <p>{t('Planned total: {tokens} tokens, {cost}',{tokens:worker.budget.maxTokens,cost:money(worker.budget.maxCostMicros)})}</p>
@@ -173,11 +199,11 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       {lastStep}
       <p className="muted">{t('These are soft token and cost budgets, not hard provider limits. Calls may cost more. The workspace budget is checked before workers start.')}</p>
       <label className="flex gap-2 items-start"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/><span>{t('I reviewed every exact destination and payload and accept the soft budgets.')}</span></label>
-      <div className="actions"><button type="button" className="btn" onClick={()=>{setReview(undefined);setAccepted(false)}}>{t('Back')}</button><button type="button" className="btn primary" disabled={!accepted||starting||cancelling||!readOk} onClick={()=>void start()}>{t('Approve and start task')}</button></div>
     </div>}
     <div className="actions">
-      {onOpenRecord&&<button type="button" className="btn" onClick={()=>void openRecord()}>{t('Open task in One DB')}</button>}
-      {!review&&!starting&&key&&<button type="button" className="btn" onClick={()=>{setFailure('');setReview(key);setAccepted(false)}}>{t('Review exact task payloads')}</button>}
+      {key&&!starting&&<><button type="button" className="btn primary" disabled={cancelling||reviewingNow&&!accepted} onClick={()=>reviewingNow?void start():showReview()}>{t(reviewingNow?'Approve and start task':'Confirm')}</button>
+        <button type="button" className="btn" aria-expanded={reviewingNow} onClick={()=>{if(reviewingNow){setReview(undefined);setAccepted(false)}else showReview()}}>{t(reviewingNow?'Back':'Review exact task payloads')}</button></>}
+      {onOpenRecord&&readOk&&state&&state.start!=='not_started'&&<button type="button" className="btn" onClick={()=>void openRecord()}>{t('Open task in One DB')}</button>}
       {!readOk&&!starting&&<button type="button" className="btn" onClick={()=>{setFailure('');void refresh()}}>{t('Check task status')}</button>}
       {canCancel&&!(reviewing&&state.start==='not_started')&&<button type="button" className="btn" disabled={cancelling} onClick={()=>void cancel()}>{t('Cancel task')}</button>}
     </div>
