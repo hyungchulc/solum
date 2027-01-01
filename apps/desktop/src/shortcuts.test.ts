@@ -19,7 +19,7 @@ describe('the list of shortcuts and the handlers', () => {
   it('misses none, because no other code looks at Command or Control itself', () => {
     const own = sources.filter(({ text }) => /\b(metaKey|ctrlKey|matchesShortcut|matchesKeys)\b/.test(text)).map(({ name }) => name.replaceAll('\\', '/')).sort()
     // The recorder records arbitrary chords. Editor/Timeline/Quick Ask only ignore modified keys when handling plain local navigation or Enter. desktopFiles rejects modified clicks for trusted native link actions; it is not a shortcut. The microphone button leaves a click with Control to the menu that macOS opens for it.
-    expect(own).toEqual(['components/NotesEditor.tsx', 'components/QuickAskOverlay.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'components/TimelineConversation.tsx', 'components/VoiceInput.tsx', 'desktopFiles.ts', 'shortcuts.ts'])
+    expect(own).toEqual(['components/NotesEditor.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'components/TimelineConversation.tsx', 'components/TimelineSearch.tsx', 'components/VoiceInput.tsx', 'desktopFiles.ts', 'shortcuts.ts'])
   })
   it('asks in one way whether a key belongs to the input method', () => {
     // In the web view of the Mac app, `isComposing` is false already for the Enter that ends a Korean syllable. `isImeEvent` knows that one, too.
@@ -58,6 +58,11 @@ describe('a shortcut', () => {
       expect(pressed(press({ key: 'k', [held]: true }), 'palette', undefined, mac)).toBe(mac === (held === 'metaKey'))
     }
     expect(pressed(press({ key: 'b', metaKey: true, shiftKey: true }), 'bold')).toBe(false)
+  })
+  it('opens Timeline search on the platform find shortcut',()=>{
+    expect(pressed(press({key:'f',metaKey:true}),'timelineSearch',undefined,true)).toBe(true)
+    expect(pressed(press({key:'f',ctrlKey:true}),'timelineSearch',undefined,false)).toBe(true)
+    expect(pressed(press({key:'f',ctrlKey:true,shiftKey:true}),'timelineSearch',undefined,false)).toBe(false)
   })
   it('inventories the Timeline-to-Home shortcut and matches only its exact modifiers',()=>{
     for(const mac of [true,false])for(const held of ['metaKey','ctrlKey']){

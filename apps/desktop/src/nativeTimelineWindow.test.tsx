@@ -45,7 +45,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})
 
 /** The conversation lies over the picture only when it is wanted (#956). */
-const openChat=async()=>{const button=await screen.findByRole('button',{name:'Conversation'});if(button.getAttribute('aria-pressed')!=='true')fireEvent.click(button)}
+const openChat=async()=>{const button=await screen.findByRole('button',{name:'Find a moment'});if(button.getAttribute('aria-pressed')!=='true')fireEvent.click(button)}
 
 describe('protected native timeline window',()=>{
   it('reads minimal context, not full bootstrap or record writes, and focuses a real control when empty',async()=>{
@@ -244,6 +244,7 @@ describe('protected native timeline window',()=>{
     ],draft:{...home.draft,modelId:'claude',effort:'medium',value:'Shared unsent'}}
     render(<NativeTimelineWindow/>)
     await openChat()
+    fireEvent.click(screen.getByRole('button',{name:'Options'}))
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect(screen.getByRole('log').textContent).not.toContain('prior one')
     expect(screen.getByRole('log').textContent).not.toContain('prior two')
@@ -303,6 +304,7 @@ describe('protected native timeline window',()=>{
     home={...home,draft:{...home.draft,modelId:'claude',effort:'medium',value:'Privacy fixture'}}
     render(<NativeTimelineWindow/>)
     await openChat()
+    fireEvent.click(screen.getByRole('button',{name:'Options'}))
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect((model as HTMLSelectElement).value).toBe('auto')
     await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
@@ -316,6 +318,7 @@ describe('protected native timeline window',()=>{
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     expect(screen.queryByRole('checkbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Options'}))
     expect(screen.getByText('Only on this computer')).toBeTruthy()
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect(model.textContent).not.toContain('Cloud (Ollama)')

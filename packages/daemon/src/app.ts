@@ -4117,6 +4117,9 @@ const ROUTES: Route[] = [
   route("GET", "/api/storage/use", ({ ctx }) => spaceUse(ctx.db, ctx.disk.read)),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
+  // Live suggestions must never wake or query a model, even with semantic search enabled.
+  route("POST", "/api/search/words", ({ ctx, body }) =>
+    new RecordSearch(ctx.db).searchSoon(reqString(body, "query"), { ...searchFilters(body), limit: 50, patienceMs: 50 })),
   route("POST", "/api/search/session", startsPrograms(({ctx,body,signal})=>{
     requireSearchWorkspace(ctx,body.workspaceKey);
     const expected=optString(body,"memoryInstance");
