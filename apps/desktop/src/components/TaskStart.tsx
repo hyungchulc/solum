@@ -6,28 +6,29 @@ import {useApi} from '../workspace'
 import {LiveActivityDetail} from './LiveActivityDetail'
 import {TaskReceipt} from './TaskReceipt'
 import {reasons} from './TaskRoutingControl'
-import {errorMessage} from './ui'
+import {Disclosure,errorMessage} from './ui'
 
 const open=['waiting','claimed','silent']
 interface Props {record:OneDbRecord; /** The choice as it is stored. Another one makes a plan worth nothing. */ target:unknown; /** The form has changes that are not saved. */ blocked:boolean; busy:boolean; done:()=>void}
 /**
- * "Start" shows who would do the task, what goes there and what it may do and cost. Only the yes to that starts it. What comes of it is
+ * Preparing the task shows who would do the task, what goes there and what it may do and cost. Only the yes to that starts it. What comes of it is
  * shown here, and whether the task is done stays for the user to say.
  */
 export function TaskStart({record,target,blocked,busy,done}:Props) {
   const api=useApi(),{t,locale}=useI18n()
   const [work,setWork]=useState<RecordWork>(),[plan,setPlan]=useState<StartPlan>(),[agent,setAgent]=useState(''),[going,setGoing]=useState(false),[problem,setProblem]=useState('')
+  const [history,setHistory]=useState(false),[readError,setReadError]=useState('')
   // Only the newest answer counts, and none that was asked for before the plan of now.
   const asked=useRef(0),alive=useRef(false),lock=useRef(false)
   const say=useRef(t);say.current=t
   const look=async()=>{
     const mine=++asked.current
-    try{const next=await api.recordWork(record.id);if(alive.current&&mine===asked.current)setWork(next)}
-    catch{/* What is not known is not claimed. Start says what is wrong. */}
+    try{const next=await api.recordWork(record.id);if(alive.current&&mine===asked.current){setWork(next);setReadError('')}}
+    catch(error){if(alive.current&&mine===asked.current)setReadError(errorMessage(error))}
   }
   const latest=useRef(look);latest.current=look
   useEffect(()=>{alive.current=true;void latest.current();return()=>{alive.current=false}},[api,record.id])
-  const running=work?.run?.state==='running'||!!work?.agent&&open.includes(work.agent.task.state), waits=!!plan?.proposal
+  const chat=work?.chat,running=chat?.pending||work?.run?.state==='running'||!!work?.agent&&open.includes(work.agent.task.state), waits=!!plan?.proposal
   useEffect(()=>{
     if(!running&&!waits)return
     const timer=setInterval(()=>void latest.current(),2000)
@@ -48,6 +49,7 @@ export function TaskStart({record,target,blocked,busy,done}:Props) {
     finally{lock.current=false;if(alive.current)setGoing(false)}
   }
   const prepare=(model?:string)=>act(async()=>{
+    if(!work||chat?.pending||readError||blocked||busy||running)return
     const next=await api.planRecordStart(record.id,model)
     if(!alive.current)return
     asked.current++
@@ -66,8 +68,10 @@ export function TaskStart({record,target,blocked,busy,done}:Props) {
   const shown=runId??(work?.last==='run'?work.run?.runId:undefined), given=!runId&&work?.last==='agent'?work.agent:undefined
   const result=!plan&&(work?.last==='run'?work.run?.state==='done':given?.task.state==='done')&&record.status!=='done'&&record.status!=='archived'
   const model=plan?.models?.find(({id})=>id===plan.proposal?.model), to=plan?.agents?.find(({id})=>id===agent)
+  const fromChat=chat&&<TaskReceipt key={chat.runId} proposal={{runId:chat.runId,recordId:record.id,title:record.title,workers:0,state:'admitted',start:'not_started'}} detailed blocked={!chat.pending||blocked||busy||!!readError}/>
   return <section className="card !p-3 space-y-3" aria-label={t('Start this task')}>
-    {plan&&<div className="space-y-2">
+    {chat&&(chat.pending?fromChat:<Disclosure title={t('Workers, results and review')} onOpen={setHistory}>{history&&fromChat}</Disclosure>)}
+    {plan&&!chat?.pending&&<div className="space-y-2">
       <p className="muted">{t(reasons[plan.reason])}</p>
       {plan.target==='delegate'&&<p>{t('{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.',{name:plan.assignee??''})}</p>}
       {plan.target==='manual_required'&&<p>{t('So nothing can start now. Choose somebody else for it, or change what is missing.')}</p>}
@@ -87,14 +91,15 @@ export function TaskStart({record,target,blocked,busy,done}:Props) {
     {given&&<><LiveActivityDetail key={given.task.id} item={{id:'inbox-'+given.task.id,kind:'inbox',agent:given.name,task:record.title,inboxTaskId:given.task.id,status:'running',startedAt:given.task.createdAt,...(given.task.finishedAt&&{finishedAt:given.task.finishedAt})}} modelName={id=>id}/>
       {given.changed&&<p className="muted">{t('You have changed this task since then. The agent has the text from before.')}</p>}</>}
     {/* One and the same from the plan to the result, so that it goes on while it starts. */}
-    {shown&&<TaskReceipt key={shown} proposal={{runId:shown,recordId:record.id,title:record.title,workers:0,state:'admitted',start:'not_started'}} detailed reviewing={!!runId}/>}
+    {shown&&!chat?.pending&&<TaskReceipt key={shown} proposal={{runId:shown,recordId:record.id,title:record.title,workers:0,state:'admitted',start:'not_started'}} detailed reviewing={!!runId} blocked={blocked||busy||going||!!readError}/>}
     {result&&<div className="space-y-2"><p>{t('The result is here. The task stays open until you say that it is done.')}</p><button type="button" className="btn" disabled={blocked||busy} onClick={done}>{t('Mark as done')}</button></div>}
     {blocked&&<p className="muted">{t('Save the other changes before you start it.')}</p>}
-    <div className="actions">
+    {readError&&<div role="alert">{readError} <button type="button" className="btn" onClick={()=>void look()}>{t('Retry')}</button></div>}
+    {work&&!readError&&!chat?.pending&&<div className="actions">
       {plan?<><button type="button" className="btn" disabled={going} onClick={()=>void leave()}>{t('Not now')}</button>
         {to&&<button type="button" className="btn primary" disabled={going||blocked||busy} onClick={()=>void give()}>{t('Give it to {name}',{name:to.name})}</button>}</>
-        :<button type="button" className="btn" disabled={going||blocked||busy||running} onClick={()=>void prepare()}>{t(work?.last?'Start it again':'Start')}</button>}
-    </div>
+        :<button type="button" className="btn" disabled={going||blocked||busy||running} onClick={()=>void prepare()}>{t(work.last||chat?'Prepare another run':'Prepare task')}</button>}
+    </div>}
     {going&&<p role="status">{t('Loading…')}</p>}
     {problem&&<p role="alert">{problem}</p>}
   </section>

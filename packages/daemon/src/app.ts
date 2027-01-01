@@ -22,7 +22,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, TASK_AUTHORIZED, TASK_PROPOSED, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -45,7 +45,7 @@ import { attachedFiles, type AttachedFiles } from "./attachedText.js";
 import { noteAsked } from "./noteAsked.js";
 import { momentFacts, sourceRules, type SourceFilter } from "./homeSources.js";
 import { appleHomeLooks, changeAppleHomeLook, changePluginHomeLook, HomeConnected } from "./homeConnected.js";
-import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { homeTaskOffer,previewHomeTaskAccess,type HomeTaskAccess,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { ownJobReach } from "./ownJobReach.js";
@@ -697,6 +697,7 @@ interface RouteCall {
   asked: boolean;
   /** Authenticated managed request, with explicit current workspace header. */
   taskAuthorized?: boolean;
+  taskAccess?:HomeTaskAccess;
   memberSession?: string;
   /** The daemon runs as the packaged managed app, and this request came through its verified transport. */
   managed?: boolean;
@@ -1722,6 +1723,7 @@ export interface Question {
   canonicalToken?:string;
   /** Only the authenticated managed canonical direct user turn may offer inert Task creation. */
   taskAuthorized?:boolean;
+  taskAccess?:HomeTaskAccess;
   /** The request came from the app (X-Solum-Request), not an outside caller. */
   asked?:boolean;
   /** It came from a paired phone, so no program may do more than Manual for it. */
@@ -1776,7 +1778,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, quick, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, taskAccess, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, quick, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1791,7 +1793,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
   const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!needsNoAccount(chosen)&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
-    ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
+    ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice,access:direct&&!fromDevice&&!quick&&!widgetId&&!check?taskAccess:undefined},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
   // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.
@@ -1974,7 +1976,7 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized, resend, byItself }: RouteCall) {
+async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized, taskAccess, resend, byItself }: RouteCall) {
   const conversationId = optString(body, "conversationId");
   // Solum is incognito for all of it: a chat is held in memory only, and the shared conversation stays as it is until you leave.
   if (isIncognito(ctx.db)) return inPrivatePlace(() => homeIsPrivate(ctx.db), () => incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null));
@@ -1992,7 +1994,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const fromDevice = optBoolean(body, "device"), chosen = chosenNow(ctx.db, modelId);
   const base = {
-    message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, quick: optBoolean(body, "quick"), modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice, timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
+    message, localSearchSession, canonicalToken,taskAuthorized, taskAccess, widgetId: optString(body, "widget"), asked, quick: optBoolean(body, "quick"), modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice, timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
   };
   /** What is sent once the files of the message, and the picture of a marked part when it goes along (#520), are known. */
@@ -2132,6 +2134,15 @@ async function mayAskHome(ctx:SolumContext,home:HomePolicy,{modelId,effort,onDev
   requireHomePolicy(ctx.db,home);
   return attachmentsOf(ctx,files); // Validate references before claiming a turn.
 }
+/** Full access belongs to this verified local send. It never enters the shared draft or the queue. */
+function homeTaskAccess(call:RouteCall,attempt:HomeAttempt,message:string):HomeTaskAccess|undefined {
+  const {body}=call,access=body.taskAccess;
+  if(!call.managedAuthenticated||!call.taskAuthorized||!call.asked||call.resend||call.byItself||attempt.again||message!==body.message||
+    body.device||body.privateMode||body.quick||body.widget||!access||typeof access!=="object"||Array.isArray(access))return;
+  const {scopeDigest,acceptsSoftBudget}=access as Record<string,unknown>;
+  if(Object.keys(access).length===2&&typeof scopeDigest==="string"&&/^[a-f0-9]{64}$/.test(scopeDigest)&&acceptsSoftBudget===true)
+    return {scopeDigest,acceptsSoftBudget};
+}
 /** Answers the running turn. When something is added to it, its request is stopped and the same turn asks once more with all of it. */
 async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:string) {
   const {ctx}=call,owner=homeConversation(ctx),covered=owner.store.answersPrivately();
@@ -2140,7 +2151,7 @@ async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:str
       const round=attempt.round=new AbortController(),{message,files}=owner.store.running(attempt.id)??{message:reqString(call.body,"message"),files:[]};
       try {
         // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
-        const result=await inPrivatePlace(covered,()=>chat({...call,body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id}));
+        const result=await inPrivatePlace(covered,()=>chat({...call,taskAccess:homeTaskAccess(call,attempt,message),body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id}));
         return finishHomeAttempt(ctx,attempt.id,result);
       }catch(error){
         if(!round.signal.aborted||attempt.controller.signal.aborted||owner.attempt!==attempt||isIncognito(ctx.db))throw error;
@@ -2531,19 +2542,6 @@ function noteStep(ctx: SolumContext, text: string): ToolStep {
   return { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title, receiptId: crypto.randomUUID() } };
 }
 const changeStep = (change: NonNullable<ToolStep["change"]>): ToolStep => ({ server: "Solum", tool: "change_record", input: { title: change.title }, outcome: "answered", text: "", change });
-const TASK_PROPOSED: Record<Language, string> = {
-  en: "Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.",
-  ko: "작업 제안을 Tasks에 만들었어. 아직 어떤 작업자도 시작하지 않았어. 실행하려면 정확한 작업 내용과 수신 대상을 검토하고 승인해야 해.",
-  ja: "Tasks にタスクの提案を作成しました。ワーカーはまだ開始していません。実行するには、送信内容と送信先を確認して承認してください。",
-  "zh-Hans": "已在 Tasks 中创建任务提议。还没有任何执行者开始工作。运行之前，请先查看并批准发送给每个执行者的确切内容和接收方。",
-  "zh-Hant": "已在 Tasks 建立任務提案。目前還沒有任何執行者開始工作。執行之前，請先檢查並核准要送給每個執行者的確切內容和接收對象。",
-  es: "Se creó una propuesta de tarea en Tasks. Todavía no ha empezado ningún agente auxiliar. Antes de ejecutarla, revisa y aprueba el contenido exacto y los destinatarios.",
-  "pt-BR": "Criei uma proposta de tarefa em Tasks. Nenhum executor começou ainda. Antes de executar, revise e aprove o conteúdo exato e os destinatários.",
-  fr: "Une proposition de tâche a été créée dans Tasks. Aucun exécutant n’a encore commencé. Avant de l’exécuter, vérifiez et approuvez le contenu exact et les destinataires.",
-  de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
-  sv: "Nu finns ett uppgiftsförslag i Tasks. Ingen utförare har börjat än. Granska och godkänn exakt vad varje utförare får och vart det skickas innan du kör det.",
-};
-
 /** A model has put the message into a private project, so from now on it is private like the others in there. */
 const inPrivateProject = ({ db }: SolumContext, step?: ToolStep) => step?.project?.id && projectRules(db, step.project.id).privateMode ? { privateMode: true as const } : {};
 
@@ -2552,21 +2550,23 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
   if(answer.taskProposal){
     if(!ctx.taskLifecycle||!canonicalToken||!conversationId||take||steps.length||onDevice)throw new HttpError(409,"Task proposal is no longer a direct current turn.");
-    const {raw,scope,current}=answer.taskProposal,conversations=new Conversations(ctx.db);
-    const result=ctx.taskLifecycle.commitPlanned(raw,scope,current,run=>{
+    const {raw,scope,current,access}=answer.taskProposal,conversations=new Conversations(ctx.db);
+    const result=ctx.taskLifecycle.commitPlanned(raw,scope,current,(run,authorize)=>{
       if(run.state!=="admitted"||!run.plan)throw new HttpError(409,"Task proposal is no longer current.");
       const title=ctx.db.getRecord(run.recordId)?.title;
       if(!title)throw new HttpError(409,"Task proposal record is unavailable.");
-      const reply=TASK_PROPOSED[appLanguage(ctx.db)];
-      const receipt={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted" as const,start:"not_started" as const};
-      const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       const kept=answer.project&&mayKeepProjects(ctx.db)?new Projects(ctx.db).keep(answer.project,run.recordId):undefined;
+      const authorization=!answer.project||kept?.project?.id?authorize():undefined;
+      const reply=(authorization?TASK_AUTHORIZED:TASK_PROPOSED)[languageOfMessage(message, appLanguage(ctx.db))];
+      const receipt:NonNullable<ToolStep["taskProposal"]>={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted",
+        ...(authorization?{start:"running",authorization}:{start:"not_started"})};
+      const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       if(kept)tools.push(kept);
       const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[],...inPrivateProject(ctx,kept)},undefined,
         ()=>homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&current(scope));
       if(!conversation)throw new HttpError(409,"Task receipt turn changed. Nothing was created.");
       return {reply,modelUsed:answer.modelUsed,routing:answer.routing,tools,contextSnippets:[],conversation,taskProposal:receipt};
-    });
+    },access);
     bringToForest(ctx);
     return result;
   }
@@ -4552,6 +4552,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/frames", startsPrograms(startRepriseFrames)),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
+  route("GET", "/api/task-runs/access", managedTask((_,{ctx})=>previewHomeTaskAccess(ctx.db))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
   route("GET", "/api/task-runs/for/:id", managedTask(recordWork)),
   route("POST", "/api/task-runs/for/:id/plan", managedTask(planRecordStart)),

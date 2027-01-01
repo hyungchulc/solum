@@ -1,0 +1,23 @@
+.composer:has(.home-task-access) { container-type: inline-size; }
+.home-composer-actions:has(.home-task-access) .home-model-controls { flex: 1 1 0; }
+.home-composer-actions .compact-model-picker { display: none; }
+.home-composer-actions .home-task-access { padding: 4px 8px; gap: 4px; white-space: nowrap; }
+.home-composer-actions .home-task-access[aria-pressed="true"] { background: var(--fill-active); border-color: var(--accent); color: var(--accent); }
+@container (max-width: 535px) {
+  .home-composer-actions:has(.home-task-access) { gap: 5px; }
+  .home-composer-actions .home-task-access span { display: none; }
+}
+@container (max-width: 440px) {
+  .home-composer-actions:has(.home-task-access) > .home-model-controls { display: none; }
+  .home-composer-actions .compact-model-picker { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 36%; margin-inline-end: auto; }
+  .home-composer-actions .compact-model-picker svg { flex: none; }
+}
+@container (max-width: 350px) {
+  .home-composer-actions .compact-model-picker span { display: none; }
+  .home-composer-actions:has(.home-task-access) > .btn { padding-inline: 6px !important; min-inline-size: 28px; }
+}
+.home-composer-actions:has(.home-task-access) > .home-model-controls:not(:has(.home-fast-confirm)) { flex-wrap: nowrap; }
+@container (max-width: 615px) {
+  .home-composer-actions:has(.home-task-access) > .home-model-controls:has(.home-model-version) { display: none; }
+  .home-composer-actions:has(.home-model-version) .compact-model-picker { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 36%; margin-inline-end: auto; }
+}
