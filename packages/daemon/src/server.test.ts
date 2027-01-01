@@ -245,6 +245,15 @@ describe("server basics", () => {
   });
 
   it("finds a moment with exactly what the timeline asks for, tells what was said from what was seen, and keeps no words", async()=>{
+    // The daemon queues its own initial indexing pass on a zero-delay timer.
+    const drainKicks = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+    await drainKicks();
+    const wake=vi.spyOn(ctx.meaning,"wake"), similar=vi.spyOn(ctx.meaning,"similarRecords");
+    await ok("POST","/api/search/words",{query:"synthetic unsaved suggestion",save:true});
+    await drainKicks();
+    expect(wake).not.toHaveBeenCalled();
+    expect(similar).not.toHaveBeenCalled();
+    wake.mockRestore();similar.mockRestore();
     const requests=JSON.parse(await readFile(new URL("../../../apps/desktop/src-tauri/tests/timeline-search-requests.json",import.meta.url),"utf8")) as {method:string;path:string;body:string}[];
     const add=(title:string,type:"capture"|"note",properties={})=>ctx.db.createRecord({type,title,body:"팀 회의는 세 시",properties,startAt:"2026-12-01T09:00:00Z",provenance:type==="note"?"user_direct":"ocr"}).id;
     const seen=add("Calendar","capture",{appName:"Calendar"}),said=add("Call","capture",{kind:"transcript"});add("A note","note");

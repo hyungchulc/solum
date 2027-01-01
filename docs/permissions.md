@@ -388,7 +388,7 @@ each start for `providers.ts`. What that means for the user, and what it does no
   for in between, and `providers.ts` puts the flags of the choice in place of those that lock the program down (`raise`). Without a
   `CliStart`, or with any doubt, the arguments are those of Manual.
 - **What Solum can make true.** `cliPresetOffers` says for a measured program what can be chosen and why not. The mapping has Auto and
-  Bypass for Grok and Auto for OpenCode, but Solum does not start the first and gives the second no tools, so neither is offered.
+  Bypass for Grok and Auto for OpenCode, but Solum starts the first with a setup that refuses it every tool and gives the second no tools, so neither is offered.
 - **Raising needs the app.** Auto and Bypass need the managed owner request (403 without it) and a fresh probe in the same request:
   400 when the help does not list what the choice needs, 409 when the version is not the one of the yes or the choice has
   changed meanwhile. Manual and revoking need neither.

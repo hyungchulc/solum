@@ -4,6 +4,7 @@ import type { Effort, ModelProviderInfo } from "../types.js";
 import { openPlain, READ_NOW } from "../openPlain.js";
 import {accountChangedAt,accountIn,withoutAccount} from "./accountIds.js";
 import {accountHome,atAccount} from "./aiAccounts.js";
+import { chosenProgram } from "./programChoice.js";
 import {catalogIdentity,findExecutable,metadataCommand,type CatalogIdentity} from "./catalogProcess.js";
 import { listedGrokModels } from "./grokCompatibility.js";
 import { discoverCodexSearch } from "./codexSearch.js";
@@ -108,16 +109,25 @@ export function parseAgyModels(output:string):NamedChoice[]{
   return parsed.filter(row=>!duplicates.has(row.model));
 }
 type MetadataProvider="claude"|"agy";
-type CatalogObservation={identity:CatalogIdentity;rows:NamedChoice[];at:number};
+type CatalogObservation={identity:CatalogIdentity;rows:NamedChoice[];at:number;scope:string};
+const scopeOf = (provider: MetadataProvider) => JSON.stringify([chosenProgram(provider), process.env.PATH, accountChangedAt(provider)]);
 const observations=new Map<MetadataProvider,CatalogObservation>();
 const inFlight=new Map<string,Promise<CatalogObservation|undefined>>();
 const CATALOG_TTL=5*60_000;
+/** Synchronous previews can use a recent observation, never the stale picker
+ * fallback. Execution still verifies the selected program and listed ID. */
+export function recentAgyCatalog(): readonly NamedChoice[] {
+  const cached = observations.get("agy");
+  if (!cached || cached.scope !== scopeOf("agy")) return [];
+  const age = performance.now() - cached.at;
+  return age >= 0 && age < CATALOG_TTL ? cached.rows : [];
+}
 async function observedCatalog(provider:MetadataProvider,path:string):Promise<CatalogObservation|undefined>{
-  const identity=await catalogIdentity(path);
+  const scope=scopeOf(provider),identity=await catalogIdentity(path);
   if(!identity)return;
   const cached=observations.get(provider),age=cached?performance.now()-cached.at:Infinity;
-  if(cached?.identity.key===identity.key&&age>=0&&age<CATALOG_TTL)return cached;
-  const key=provider+":"+identity.key,existing=inFlight.get(key);
+  if(cached?.scope===scope&&cached.identity.key===identity.key&&age>=0&&age<CATALOG_TTL)return cached;
+  const key=provider+":"+scope+":"+identity.key,existing=inFlight.get(key);
   if(existing)return existing;
   const promise=(async()=>{
     const help=await metadataCommand(path,provider==="claude"?"claude-help":"agy-help");
@@ -131,7 +141,8 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
       rows=parseAgyModels(listing.stdout);
     }else rows=[];
     if((await catalogIdentity(path))?.key!==identity.key)return;
-    const observed={identity,rows,at:performance.now()};
+    if (scope !== scopeOf(provider)) return;
+    const observed={identity,rows,at:performance.now(),scope};
     observations.set(provider,observed);return observed;
   })();
   inFlight.set(key,promise);

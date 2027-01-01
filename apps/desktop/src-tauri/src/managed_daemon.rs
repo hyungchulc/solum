@@ -1343,7 +1343,7 @@ fn rules_of_answer(query: &str) -> bool {
             .all(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 fn timeline_request(request: &NativeRequest) -> bool {
-    if request.path == "/api/search" {
+    if request.path == "/api/search/words" {
         return moment_search(request);
     }
     if request.path == "/api/recovery/errors" {
@@ -2397,7 +2397,7 @@ mod timeline_scope_tests {
         let request = |body: Option<String>| NativeRequest {
             request_id: "fixture".into(),
             method: "POST".into(),
-            path: "/api/search".into(),
+            path: "/api/search/words".into(),
             body,
             workspace: Some("fixture".into()),
             confirmed: None,
@@ -2431,7 +2431,13 @@ mod timeline_scope_tests {
         assert!(!timeline_request(&request(None)));
         let long = format!(r#"{{"type":"capture","query":"{}","save":false}}"#, "x".repeat(8 * 1024));
         assert!(!timeline_request(&request(Some(long))));
-        for path in ["/api/search/session", "/api/search/ask", "/api/searches", "/api/search?all=1"] {
+        for path in [
+            "/api/search",
+            "/api/search/session",
+            "/api/search/ask",
+            "/api/searches",
+            "/api/search?all=1",
+        ] {
             let mut ask = request(Some(r#"{"type":"capture","query":"x","save":false}"#.into()));
             ask.path = path.into();
             assert!(!timeline_request(&ask), "{path}");
