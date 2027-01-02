@@ -91,6 +91,8 @@ export type PermissionLevel = "off" | "ask" | "on" | "free";
 /** `model` is one that uses tools in a chat or a meeting. `solum` stands for what Solum changed by itself, such as after a restore. */
 export type PermissionActor = "user" | "model" | "mcp_http" | "mcp_stdio" | "inbox" | "device" | "solum";
 const HEIGHT: Record<PermissionLevel, number> = { off: 0, ask: 1, on: 2, free: 2 };
+/** On unless somebody switches it off. A log that is older than its place in the list finds it so later, and nobody has allowed it on that day. */
+const FROM_THE_START: ReadonlySet<string> = new Set(["web"]);
 
 /** A switch of a feature. What comes before the first colon of `id` is its area, and the rest names it there. */
 export interface FeaturePermission {
@@ -675,7 +677,7 @@ export class PermissionStore {
     const changes = () => {
       const noted = this.noted(), now = new Set(current.map(({ id }) => id)), was = (id: string) => noted.get(id)?.level ?? "off";
       return [
-        ...current.filter(({ id, level }) => level !== was(id)).map((item) => ({ ...item, event: HEIGHT[item.level] > HEIGHT[was(item.id)] ? "granted" as const : "revoked" as const })),
+        ...current.filter(({ id, level }) => level !== was(id)).map((item) => ({ ...item, event: by === "solum" && FROM_THE_START.has(item.id) && !noted.has(item.id) ? "found" as const : HEIGHT[item.level] > HEIGHT[was(item.id)] ? "granted" as const : "revoked" as const })),
         ...[...noted.values()].filter(({ id, level }) => level !== "off" && !now.has(id)).map(({ id, name }) => ({ id, name, level: "off" as const, event: "revoked" as const })),
       ];
     };

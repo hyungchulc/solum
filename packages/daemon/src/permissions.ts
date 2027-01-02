@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseSpeechProgram, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, connectorService, devicePermission, encryptionId, getDefaultChannelAdapters, programOrder, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, speechProgramChoice, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseSpeechProgram, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, connectorService, devicePermission, encryptionId, getDefaultChannelAdapters, programOrder, getSettings, homePolicy, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, speechProgramChoice, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
   forgetMem0Server, placeOfSource,
 } from "@solum/core";
@@ -121,14 +121,15 @@ function programs({ db }: SolumContext): Found[] {
 
 const CALL_SOUND = "meetings:others";
 function rest({ db, scheduler: jobs, sync }: SolumContext): Found[] {
-  const { models, advanced, scheduler } = getSettings(db), auto = models.routingMode === "quota";
+  const { models, advanced, scheduler, privacy } = getSettings(db), auto = models.routingMode === "quota";
   // Everyone that can be asked as soon as it is connected, because what is connected can change at any time.
   const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...programOrder(models)])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
   // While the scheduler is paused, it does not run by itself. It does again after that.
   const backups = jobs.backupsByThemselves();
-  const { on, dir, since, lastAt, problem } = sync.status(), capture = captureChoice(db), speech = speechProgramChoice(db), calls = meetingChoice(db);
+  const { on, dir, since, lastAt, problem } = sync.status(), capture = captureChoice(db), speech = speechProgramChoice(db), calls = meetingChoice(db), home = homePolicy(db), web = home.web && !home.localOnly && !(privacy.privateMode && privacy.privateLocalOnly);
   return [
     ...(asked.length ? [{ id: "models", kind: "models", name: "", level: "on", auto, models: asked, tracked: false } as const] : []),
+    ...(web ? [{ id: "web", kind: "web", name: "", level: "on", tracked: true } as const] : []),
     ...(capture.on ? [{ id: "capture", kind: "capture", name: "", level: "on", tracked: false, since: capture.since } as const] : []),
     ...(speech ? [{ id: "speech-program", kind: "speech-program", name: "whisper.cpp", level: "on", place: speech.path, digest: speech.digest, since: speech.since, tracked: false } as const] : []),
     // With the names of the apps whose calls are recorded without asking.
@@ -169,15 +170,15 @@ export function listPermissions(ctx: SolumContext): PermissionList {
   const log = new PermissionStore(ctx.db), found = current(ctx);
   // Such as when another program on the workspace has changed something. This also begins the record.
   log.follow(found.filter(isFeature), "solum");
-  const known = log.noted();
+  const known = log.noted(), began = log.began()!;
   const [searched] = new SentLog(ctx.db).list({ usedFor: "web_search", left: true }, { limit: 1 }).entries;
-  const lastUse = ({ id, kind }: Found) => kind === "mcp-server" ? log.lastUse({ under: `${id}:` }) : kind === "agents-http" ? log.lastUse({ by: "mcp_http" }) : log.lastUse({ id });
+  const lastUse = ({ id, kind }: Found) => kind === "web" ? searched?.at : kind === "mcp-server" ? log.lastUse({ under: `${id}:` }) : kind === "agents-http" ? log.lastUse({ by: "mcp_http" }) : log.lastUse({ id });
   return {
-    recordedSince: log.began()!, ...(searched && { webSearchedAt: searched.at }),
+    recordedSince: began, ...(searched && { webSearchedAt: searched.at }),
     permissions: found.map((item) => {
       const lastUsed = item.lastUsed ?? (item.tracked && item.kind !== "rule" ? lastUse(item) : undefined), noted = known.get(item.id);
-      // What the feature knows itself goes further back than the log.
-      const since = noted?.level === item.level && !(noted.before && item.since) && { since: noted.at, ...(noted.before && { before: true as const }) };
+      // What the feature knows itself goes further back than the log. What the log has found later than it began was so at an unknown time.
+      const since = noted?.level === item.level && !(noted.before && (item.since || noted.at !== began)) && { since: noted.at, ...(noted.before && { before: true as const }) };
       const permission = { ...item, ...since, ...(lastUsed && { lastUsed }) };
       return { ...permission, revision: revisionOf(permission) };
     }),
@@ -263,6 +264,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   },
   cli: ({ db }, { id }) => new CliPermissionStore(db).setPreset(id.slice("cli:".length) as CliPermissionCli, "manual"),
   models: ({ db }) => updateSettings(db, { models: { routingMode: "manual", defaultProvider: LOCAL_MODEL } }),
+  web: ({ db }) => updateSettings(db, { privacy: { homeWebSearch: false } }),
   capture: async (ctx) => { chooseCapture(ctx.db, false); await ctx.followSettings(); },
   // What runs with it asks for the yes all the time, and ends.
   "speech-program": ({ db }) => chooseSpeechProgram(db),

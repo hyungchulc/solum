@@ -6,8 +6,8 @@ const PLAIN_HERE = "Neue Backups sind nicht verschlüsselt und nur durch Dateire
 const PLAIN_ELSEWHERE = "Neue Backups sind nicht verschlüsselt: Wer diesen Ordner öffnen kann, kann sie lesen; Backups, die bei eingeschalteter Verschlüsselung entstanden sind, bleiben mit der damaligen Passphrase verschlüsselt.";
 const ENCRYPTED = "Neue Backups werden mit deiner Passphrase verschlüsselt; jedes verschlüsselte Backup braucht die Passphrase, mit der es erstellt wurde, und Backups aus der Zeit vor dem Einschalten der Verschlüsselung sind nicht verschlüsselt.";
 const backups = (where: string, encryption: string) => `${where} Laut Einstellung sollen {kept} geplante Backups dieses Arbeitsbereichs bleiben; ältere geplante darüber hinaus werden erst entfernt, wenn der geplante Backup-Job läuft und erfolgreich ist. Beschädigte Backups, das neueste vollständige und die, die du selbst machst, bleiben, also können es weniger oder mehr als {kept} sein. ${encryption} Jedes Backup ist eine Kopie der Datenbank (mit der Liste dessen, was gesendet wurde, und dem genauen Wortlaut von Anfragen, falls er damals behalten wurde), der darin aufgeführten Dateien aus uploads und recordings und der Gedächtnisordner im Arbeitsbereich, so wie sie damals waren; Dateien, die auf dem Datenträger fehlen oder Links sind, und Gedächtnisordner außerhalb des Arbeitsbereichs fehlen darin, und ein Backup sagt, wenn es nicht vollständig ist. Was du später löschst, bleibt in älteren Backups, und die Aufbewahrungsdauer löscht sie nicht.`;
-const provider = (runs: string, search = "", account = " mit dem Konto, das auf diesem Computer angemeldet ist") => `${runs}${account}. Wenn du es wählst, bekommt der Anbieter deine Nachricht, frühere Nachrichten und Antworten dieses Chats, Notizen aus dem Arbeitsbereich (Auszüge aus dem Gedächtnis und aus angehängten Dateien), Auszüge aus Einträgen, wenn du nach deinen Einträgen fragst, die angebotenen Werkzeuge und ihre Antworten, wenn du Werkzeuge erlaubst, und deine festen Regeln${search}. In den letzten 30 Tagen {used}-mal benutzt.`;
-const SEARCH = "; bei einer Websuche auch die Suchergebnisse";
+const provider = (name: string) => `${name} antwortet mit dem Konto, mit dem es angemeldet ist. Anfragen in den letzten 30 Tagen: {used}.`;
+const withKey = (company: string) => `Modelle von ${company} antworten mit deinem eigenen API-Schlüssel, und die Firma rechnet mit dir ab. Der Schlüssel bleibt im sicheren Speicher dieses Computers. Anfragen in den letzten 30 Tagen: {used}.`;
 const messenger = (connected: string) => `${connected} Solum liest den Chat, den du gewählt hast, und schickt deine Antworten dorthin.`;
 const NIGHTLY = "vom Job Nightly Memory Maintenance entfernt, wenn er läuft und erfolgreich ist (der Zeitplaner und dieser Job müssen eingeschaltet sein)";
 
@@ -40,14 +40,21 @@ export const de: SummaryTexts = {
   "backups.elsewhere.not-encrypted": backups(ELSEWHERE, PLAIN_ELSEWHERE),
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "Weggelassen, bevor etwas gespeichert wird – ausgeschlossene Apps: {apps}, ausgeschlossene Apps für Mitteilungen: {notificationApps}, ausgeschlossene Stichwörter in Mitteilungen: {notificationKeywords}.",
-  "leaves.routing.manual": "Modelle laufen nur, wenn du in einem Chat oder Job eines wählst.",
-  "leaves.routing.quota": "Mit Quota wählt Solum eines deiner verbundenen Programme für dich. Aufgaben, die auf diesem Computer bleiben sollen, nutzen weiterhin Solum Local.",
-  "leaves.provider.claude": provider("Claude Code läuft als Befehl", SEARCH),
-  "leaves.provider.codex": provider("Codex läuft als Befehl", SEARCH),
-  "leaves.provider.grok": provider("Grok CLI läuft als Befehl"),
-  "leaves.provider.agy": provider("Antigravity CLI läuft als Befehl agy"),
-  "leaves.provider.cursor-agent": provider("Grok Build läuft als Befehl"),
-  "leaves.provider.opencode": provider("OpenCode läuft als Befehl", "", " und braucht kein Konto"),
+  "leaves.routing.local-only": "Chats der Startseite bleiben auf diesem Computer. Kein Modell woanders wird gefragt.",
+  "leaves.routing.here": "Eine Nachricht auf der Startseite wird auf diesem Computer beantwortet, bis du im Chat ein Modell woanders wählst.",
+  "leaves.routing.manual": "Eine Nachricht auf der Startseite geht an dein Standardmodell, bis du im Chat ein anderes wählst.",
+  "leaves.routing.quota": "Solum wählt eines deiner verbundenen Programme für eine Nachricht, wenn du im Chat keines gewählt hast.",
+  "leaves.model-gets": "Ein Modell, das woanders antwortet, bekommt deine Nachricht, was vorher in diesem Chat gesagt wurde, was aus deinem Gedächtnis, deinen Dateien und Einträgen dazu passt, deine Regeln und was deine Werkzeuge antworten.",
+  "leaves.provider.claude": provider("Claude Code"),
+  "leaves.provider.codex": provider("Codex"),
+  "leaves.provider.grok": provider("Grok CLI"),
+  "leaves.provider.agy": provider("Antigravity CLI"),
+  "leaves.provider.cursor-agent": provider("Grok Build"),
+  "leaves.provider.opencode": "OpenCode antwortet ohne Konto. Anfragen in den letzten 30 Tagen: {used}.",
+  "leaves.provider.openai-api": withKey("OpenAI"),
+  "leaves.provider.anthropic-api": withKey("Anthropic"),
+  "leaves.provider.xai-api": withKey("xAI"),
+  "leaves.provider.gemini-api": withKey("Google (Gemini)"),
   "leaves.ollama.local": "Ollama führt Modelle auf diesem Computer aus. Anfragen an sie bleiben hier.",
   "leaves.apple": "Apple Intelligence antwortet auf diesem Mac. Anfragen an sie bleiben hier.",
   "leaves.ollama.other": "Ollama ist so eingestellt, dass es auf einem anderen Computer läuft. Was du dorthin schickst, verlässt also diesen Computer.",
@@ -65,9 +72,10 @@ export const de: SummaryTexts = {
   "leaves.messenger.telegram": messenger("Telegram ist verbunden."),
   "leaves.messenger.slack": messenger("Slack ist verbunden."),
   "leaves.messenger.whatsapp": messenger("WhatsApp ist verbunden."),
-  "leaves.web-search": "Eine Websuche verlässt diesen Computer. Solum sucht nur im Web, wenn du in einem Chat mit Claude oder Codex danach fragst.",
-  "leaves.gate.strict": "Ausführungsprüfung: streng. Ein Agent darf das Gedächtnis nur lesen und Vorschläge dafür machen; alles andere braucht dich.",
-  "leaves.gate.standard": "Ausführungsprüfung: Standard. Ein Agent darf Gedächtnis und Einträge lesen, Einträge hinzufügen und Vorschläge für das Gedächtnis machen; andere Änderungen brauchen dich.",
+  "leaves.web-search.on": "Claude Code und Codex suchen von selbst im Web, wenn eine Nachricht auf der Startseite das braucht. Die Suchwörter verlassen diesen Computer. In einem Meeting nur, solange du es dort eingeschaltet hast.",
+  "leaves.web-search.off": "Die Startseite sucht nicht im Web. In einem Meeting wird nur gesucht, solange du es dort eingeschaltet hast.",
+  "leaves.gate.strict": "Ausführungsprüfung: streng. Ein Agent darf nur Einträge lesen und Vorschläge für das Gedächtnis machen. Um Änderungen kann er nicht bitten, und Gedächtnisseiten brauchen dein Ja.",
+  "leaves.gate.standard": "Ausführungsprüfung: Standard. Ein Agent darf Einträge lesen, Vorschläge für das Gedächtnis machen und um Änderungen bitten. Gedächtnisseiten und jede Änderung brauchen dein Ja.",
   "kept.captures.forever": "Aufnahmen: bleiben, bis du sie löschst.",
   "kept.captures.days": `Aufnahmen, die älter als {days} Tage sind, werden ${NIGHTLY}, oder wenn du sie selbst in den Einstellungen entfernst. Aufnahmen mit Lesezeichen oder in Benutzung bleiben, ebenso Dateien, die sich nicht entfernen lassen.`,
   "kept.sound.forever": "Aufzeichnungen von Meetings: bleiben, bis du sie löschst.",

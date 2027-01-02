@@ -79,7 +79,7 @@ describe("privacy at a glance", () => {
     expect(byId["can-leave.mcp"]!.setting).toBeUndefined();
     expect(byId["can-leave.mcp-server"]).toMatchObject({ tag: "leaves", key: "leaves.mcp-server.on", setting: "connections.mcpServerEnabled" });
     expect(byId["can-leave.messenger.telegram"]!.tag).toBe("leaves");
-    expect(byId["can-leave.web-search"]!.tag).toBe("optional");
+    expect(byId["can-leave.web-search"]).toMatchObject({ tag: "leaves", key: "leaves.web-search.on" });
     expect(byId["can-leave.gate"]).toMatchObject({ key: "leaves.gate.standard", setting: "privacy.gateStrictness" });
     expect(byId["kept.captures"]).toMatchObject({ key: "kept.captures.forever", setting: "advanced.dataRetentionDays" });
     expect(byId["kept.versions"]).toMatchObject({ key: "kept.versions.forever", setting: "advanced.versionRetentionDays", screen: "memory" });
@@ -371,27 +371,32 @@ describe("privacy at a glance", () => {
     expect(md).toContain("MCP tool servers that Solum may call: 1 switched on");
   });
 
-  it("names the parts a provider receives: message, history, notes, record excerpts, tool answers and rules", () => {
-    const byId = keyed(buildPrivacySummary(input()));
-    for (const id of ["can-leave.provider.claude"]) {
-      for (const locale of LANGUAGES) {
-        const line = privacySummaryLine(byId[id]!, locale);
-        expect(line).not.toMatch(/matching records/);
-      }
-    }
-    const en = privacySummaryLine(byId["can-leave.provider.claude"]!, "en");
-    expect(en).toContain("your message");
-    expect(en).toContain("earlier messages and answers of that chat");
-    expect(en).toContain("memory excerpts and attached file excerpts");
-    expect(en).toContain("your standing rules");
-    expect(en).toContain("search results when a web search is used");
-    // Record Q&A context and what tools answer are sent too.
-    expect(en).toContain("record excerpts when you ask about your records");
-    expect(en).toContain("the tools offered and what they answer when you let it use tools");
-    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toContain("기록에 대해 물을 때 그 기록 발췌");
-    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toContain("도구 사용을 허용했을 때 제공한 도구와 도구의 응답");
-    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ja")).toContain("レコードについて尋ねるときはそのレコードの抜粋");
-    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ja")).toContain("ツールの使用を許したときは提示したツールとその回答");
+  it("says once what a model elsewhere gets, and of each program only with what it answers and how often it was asked", () => {
+    const byId = keyed(buildPrivacySummary(input())), gets = byId["can-leave.model-gets"]!;
+    expect(privacySummaryLine(gets, "en")).toBe("A model that answers elsewhere gets your message, what was said before in that chat, what fits from your memory, files and records, your rules, and what your tools answer.");
+    expect(privacySummaryLine(gets, "ko")).toContain("메시지, 그 채팅의 이전 대화, 메모리·파일·기록 중 관련된 내용, 내 규칙, 도구의 응답");
+    expect(privacySummaryLine(gets, "ja")).toContain("メモリ・ファイル・レコードのうち関係する部分");
+    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "en")).toBe("Claude Code answers with the account that it is signed in with. Requests in the last 30 days: 12.");
+    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toBe("Claude Code는 로그인해 둔 계정으로 답합니다. 최근 30일 요청: 12회.");
+  });
+
+  it("says who gets a message in Home and whether the web is searched, as the settings are", () => {
+    const says = (patch: (settings: SolumSettings) => void, ollama: PrivacySummaryInput["models"]["ollama"] = "this-computer") => {
+      const byId = keyed(buildPrivacySummary(input({ settings: withSettings(patch), models: { providers: [{ id: "claude", available: true, usedLast30Days: 1 }], ollama } })));
+      const { key, tag, setting } = byId["can-leave.routing"]!, web = byId["can-leave.web-search"]!;
+      expect([web.setting, web.tag]).toEqual(["privacy.homeWebSearch", web.key.endsWith(".on") ? "leaves" : "optional"]);
+      return [key.replace("leaves.routing.", ""), tag, setting, web.key.replace("leaves.web-search.", "web "), ...(byId["can-leave.model-gets"] ? ["gets"] : [])];
+    };
+    expect(says(() => {})).toEqual(["here", "optional", "models.defaultProvider", "web on", "gets"]);
+    expect(says((s) => { s.models.defaultProvider = "claude"; })).toEqual(["manual", "leaves", "models.defaultProvider", "web on", "gets"]);
+    expect(says((s) => { s.models.routingMode = "quota"; })).toEqual(["quota", "leaves", "models.routingMode", "web on", "gets"]);
+    expect(says((s) => { s.privacy.homeWebSearch = false; })).toEqual(["here", "optional", "models.defaultProvider", "web off", "gets"]);
+    // A model in Ollama answers here only while that Ollama runs here.
+    for (const [ollama, key] of [["this-computer", "here"], ["another-computer", "manual"], ["ollama-cloud", "manual"]] as const) expect(says((s) => { s.models.defaultProvider = "ollama/one"; }, ollama)[0]).toBe(key);
+    // Kept to this computer, nobody else is asked and nothing is searched, whatever else is set.
+    expect(says((s) => { s.privacy.homeLocalOnly = true; s.models.defaultProvider = "claude"; })).toEqual(["local-only", "local", "privacy.homeLocalOnly", "web off"]);
+    expect(says((s) => { s.privacy.privateMode = true; s.privacy.privateLocalOnly = true; s.models.routingMode = "quota"; })).toEqual(["local-only", "local", "privacy.privateLocalOnly", "web off"]);
+    expect(says((s) => { s.privacy.privateLocalOnly = true; s.models.routingMode = "quota"; })[0]).toBe("quota");
   });
 
   it("never puts a path, title, name or keyword into the summary or its Markdown", () => {
@@ -448,9 +453,8 @@ describe("privacy at a glance", () => {
     const md = privacySummaryMarkdown(summary, "en");
     expect(md.startsWith("# Privacy at a glance\n\nSolum 0.1.0, 2026-12-29\n")).toBe(true);
     for (const heading of ["## On this computer", "## Can leave this computer when you ask a model or a tool, or to a backup folder you chose", "## Kept for", "## Never sent by Solum"]) expect(md).toContain(heading);
-    expect(md).toContain("- **Leaves** — Claude Code runs as a command");
-    expect(md).toContain("Used 12 times in the last 30 days.");
-    expect(md).toContain("- **Optional** — A web search leaves this computer.");
+    expect(md).toContain("- **Leaves** — Claude Code answers with the account that it is signed in with. Requests in the last 30 days: 12.");
+    expect(md).toContain("- **Leaves** — Claude Code and Codex search the web by themselves");
     expect(md).toContain("- **Local** — One DB database: 12 MB");
     expect(md).toContain("(setting: privacy.sentRetentionDays)");
     expect(md).toContain("The list of what was sent: entries older than 30 days are removed");
@@ -477,8 +481,7 @@ describe("privacy at a glance", () => {
     expect(one["can-leave.mcp"]!.key).toBe("leaves.mcp.none");
     expect(one["can-leave.mcp-server"]).toMatchObject({ key: "leaves.mcp-server.off", tag: "local" });
     expect(one["can-leave.messengers"]!.key).toBe("leaves.messengers.none");
-    expect(one["can-leave.provider.claude"]).toBeUndefined();
-    expect(one["can-leave.ollama"]).toBeUndefined();
+    for (const id of ["provider.claude", "ollama", "model-gets"]) expect(one[`can-leave.${id}`]).toBeUndefined();
     const md = privacySummaryMarkdown(summary, "en");
     expect(md).toContain("No MCP tool server is added and switched on.");
     expect(md).toContain("Solum's own MCP server is off");

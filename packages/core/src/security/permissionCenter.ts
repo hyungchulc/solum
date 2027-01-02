@@ -10,7 +10,7 @@ import type { PermissionCapability, PermissionLevel, PermissionMode, PermissionS
  * such as system notifications, is not here.
  */
 export type PermissionKind =
-  | "mcp-server" | "mcp-tool" | "agents" | "agents-write" | "agents-http" | "local-agent" | "inbox" | "inbox-agent" | "devices" | "devices-home" | "device" | "channel" | "folder" | "plugin" | "app-plugin" | "forest" | "cli" | "models" | "capture" | "speech-program" | "meetings" | "backup" | "sync" | "rule";
+  | "mcp-server" | "mcp-tool" | "agents" | "agents-write" | "agents-http" | "local-agent" | "inbox" | "inbox-agent" | "devices" | "devices-home" | "device" | "channel" | "folder" | "plugin" | "app-plugin" | "forest" | "cli" | "models" | "web" | "capture" | "speech-program" | "meetings" | "backup" | "sync" | "rule";
 
 /** One thing that is allowed now, read from the feature itself. */
 export interface Permission {
@@ -71,7 +71,7 @@ export interface PermissionList {
   permissions: Permission[];
   /** When Solum began to write down what is allowed and used. */
   recordedSince: string;
-  /** The last search of the web that is still in the list of what was sent. There is no standing permission for one. */
+  /** The last search of the web that is still in the list of what was sent, in Home or in a meeting. */
   webSearchedAt?: string;
 }
 

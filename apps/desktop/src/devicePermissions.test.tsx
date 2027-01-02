@@ -58,8 +58,9 @@ describe('Mac authorization', () => {
     expect(await screen.findByText('All allowed.')).toBeTruthy()
     // As in the list, the helper that has just been started knows better about the screen, and a connection counts once it was asked for.
     api.capturePermission.mockResolvedValue({ supported: true, permission: 'missing' })
+    const asked: Record<string, string> = { calendar: 'denied', reminders: 'allowed' }
     invoke.mockImplementation(async (command: string) => command === 'apple_connection_permissions'
-      ? [{ service: 'calendar', permission: 'denied', pending: false }, { service: 'reminders', permission: 'allowed', pending: false }, { service: 'contacts', permission: 'not-asked', pending: false }] : original(command))
+      ? appleServices.map(service => ({ service, permission: asked[service] ?? 'not-asked', pending: false })) : original(command))
     fireEvent.focus(window)
     expect(await screen.findByText('5 of 7 allowed. Missing: Screen & System Audio Recording, Calendar.')).toBeTruthy()
     invoke.mockRejectedValue(Error('no answer'))
