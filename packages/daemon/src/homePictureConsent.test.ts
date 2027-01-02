@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -362,4 +362,160 @@ it("looks again at the tag at the address that gets the body: a tag that was loc
     expect(stub.pictures()).toHaveLength(0);
     expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
   } finally { await stub.close(); }
+});
+
+/** The help of Claude Code and of `codex exec`, as each program prints it, around the picture input (#954). */
+const CLAUDE_HELP = `Usage: claude [options] [command] [prompt]
+
+Options:
+  -p, --print                            Print response and exit (useful for pipes)
+  --input-format <format>                Input format (only works with --print):
+                                         "text" (default), or "stream-json"
+                                         (realtime streaming input) (choices:
+                                         "text", "stream-json")
+  --output-format <format>               Output format (only works with --print)
+  -h, --help                             Display help for command`;
+const CODEX_HELP = `Run Codex non-interactively
+
+Usage: codex exec [OPTIONS] [PROMPT] [COMMAND]
+
+Options:
+  -i, --image <FILE>...
+          Optional image(s) to attach to the initial prompt
+
+  -h, --help
+          Print help`;
+
+/** A stand-in for Claude Code or Codex on this computer: answers its help, and records each run with what it got. */
+function cliProgram(command: "claude" | "codex", help = command === "claude" ? CLAUDE_HELP : CODEX_HELP) {
+  const log = join(dir, `${command}-runs.jsonl`), answer = JSON.stringify({ answer: "Invented answer" });
+  const says = command === "claude"
+    ? `console.log(${JSON.stringify(JSON.stringify({ type: "result", is_error: false, result: answer }))});`
+    : `console.log(${JSON.stringify(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: answer } }))}); console.log(${JSON.stringify(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 3 } }))});`;
+  writeFileSync(join(dir, command), `#!${process.execPath}
+    const fs = require("node:fs"), args = process.argv.slice(2);
+    if (args.includes("--help")) { console.log(${JSON.stringify(help)}); process.exit(0); }
+    const input = fs.readFileSync(0, "utf8");
+    const pictureName = args.find((arg) => arg.startsWith("--image="))?.slice("--image=".length);
+    const stat = pictureName && fs.statSync(pictureName);
+    const run = { args, input, cwd: process.cwd(), files: fs.readdirSync("."),
+      ...(stat && { picture: { mode: stat.mode & 0o777, size: stat.size, dataBase64: fs.readFileSync(pictureName).toString("base64") } }) };
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(run) + String.fromCharCode(10));
+    ${says}
+  `);
+  runnable(join(dir, command));
+  return { log, runs: (): any[] => existsSync(log) ? readFileSync(log, "utf8").trim().split(String.fromCharCode(10)).filter(Boolean).map((line) => JSON.parse(line)) : [] };
+}
+const useCliStandIns = () => {
+  vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+};
+
+it("asks first about a picture going to Claude Code, then sends it as its stream-json picture block, and remembers the answer", async () => {
+  useCliStandIns();
+  const claude = cliProgram("claude");
+  const pictureRuns = () => claude.runs().filter((run: any) => run.args.includes("--input-format"));
+  const { picture, ids } = await moment();
+  const asked = await ask("claude", ids);
+  expect(asked.status, JSON.stringify(asked.data)).toBe(200);
+  expect(asked.data.waiting).toMatchObject({
+    tool: "picture_consent",
+    picture: { model: "claude", to: { kind: "company", name: "Claude" }, attachmentId: picture.id, attachmentName: picture.name },
+  });
+  expect(claude.runs()).toEqual([]);
+  const done = await answer(asked.data.waiting.id, "this_time");
+  expect(done.status, JSON.stringify(done.data)).toBe(200);
+  expect(done.data.reply).toContain("Invented answer");
+  const sent = pictureRuns();
+  expect(sent).toHaveLength(1);
+  expect(sent[0].args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--system-prompt-file", "instructions.txt"]));
+  expect(JSON.parse(sent[0].input)).toMatchObject({ type: "user", message: { role: "user", content: [
+    expect.objectContaining({ type: "text", text: expect.stringContaining("Explain the part that I marked.") }),
+    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") } },
+  ] } });
+  expect(sent[0].files).toEqual(["instructions.txt"]);
+  expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
+  // The next message asks again; "always" is remembered and later messages go without asking.
+  const again = await ask("claude", ids);
+  expect(again.data.waiting).toMatchObject({ tool: "picture_consent" });
+  const always = await answer(again.data.waiting.id, "always");
+  expect(always.status, JSON.stringify(always.data)).toBe(200);
+  expect(always.data.reply).toContain("Invented answer");
+  expect(getSettings(ctx.db).privacy.pictureOutside).toBe("always");
+  const next = await ask("claude", ids);
+  expect(next.data.waiting, JSON.stringify(next.data)).toBeUndefined();
+  expect(next.data.reply).toContain("Invented answer");
+  expect(pictureRuns()).toHaveLength(3);
+  expect(pictureRuns().every((run: any) => JSON.parse(run.input).message.content[1].source.data === jpeg.toString("base64"))).toBe(true);
+});
+
+it("keeps the picture from Claude Code under 'only an AI on this computer', private mode, 'not allowed', and before an answer", async () => {
+  useCliStandIns();
+  const claude = cliProgram("claude");
+  const { ids } = await moment();
+  // Before an answer nothing is sent: the question waits and the program has not run.
+  const asked = await ask("claude", ids);
+  expect(asked.data.waiting).toMatchObject({ tool: "picture_consent" });
+  expect(claude.runs()).toEqual([]);
+  await call("DELETE", `home/calls/${asked.data.waiting.id}`);
+  expect(claude.runs()).toEqual([]);
+  expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
+  // "Only an AI on this computer": neither the picture nor its text goes to a program, and it is not even started.
+  updateSettings(ctx.db, { privacy: { pictureOutside: "local_only" } });
+  const blocked = await ask("claude", ids);
+  expect(blocked.status, JSON.stringify(blocked.data)).toBe(502);
+  expect(blocked.data.error).toContain("You chose that screen pictures go only to an AI on this computer, so nothing was sent to claude.");
+  expect(existsSync(claude.log)).toBe(false);
+  // Private mode is stronger than "always": only the text goes, as plain text, and says why.
+  updateSettings(ctx.db, { privacy: { pictureOutside: "always", privateMode: true } });
+  const dark = await ask("claude", ids);
+  expect(dark.status, JSON.stringify(dark.data)).toBe(200);
+  expect(dark.data.waiting, JSON.stringify(dark.data)).toBeUndefined();
+  expect(dark.data.reply).toContain("Invented answer");
+  const darkRuns = claude.runs();
+  expect(darkRuns.length).toBeGreaterThan(0);
+  expect(darkRuns.every((run: any) => !run.args.includes("--input-format") && !run.input.includes(jpeg.toString("base64")))).toBe(true);
+  expect(darkRuns.at(-1).input).toContain("Private mode is on, so only the text goes to a model outside this computer.");
+  // "Not allowed": no model gets the picture, and the model is told so.
+  updateSettings(ctx.db, { privacy: { pictureOutside: "never", privateMode: false } });
+  const never = await ask("claude", ids);
+  expect(never.data.reply).toContain("Invented answer");
+  const neverRuns = claude.runs().slice(darkRuns.length);
+  expect(neverRuns.length).toBeGreaterThan(0);
+  expect(neverRuns.every((run: any) => !run.args.includes("--input-format") && !run.input.includes(jpeg.toString("base64")))).toBe(true);
+  expect(neverRuns.at(-1).input).toContain("The user chose that no model gets a picture of the screen.");
+});
+
+it("sends the picture to Codex as a 0600 file named with --image=, and removes it after the run", async () => {
+  useCliStandIns();
+  const codex = cliProgram("codex");
+  const { ids } = await moment();
+  const asked = await ask("codex", ids);
+  expect(asked.data.waiting).toMatchObject({ tool: "picture_consent", picture: { model: "codex", to: { kind: "company", name: "Codex" } } });
+  expect(codex.runs()).toEqual([]);
+  const done = await answer(asked.data.waiting.id, "this_time");
+  expect(done.status, JSON.stringify(done.data)).toBe(200);
+  expect(done.data.waiting, JSON.stringify(done.data)).toBeUndefined();
+  expect(done.data.reply).toContain("Invented answer");
+  const sent = codex.runs().filter((run: any) => run.args.includes("--image=picture.jpg"));
+  expect(sent).toHaveLength(1);
+  expect(sent[0].args.at(-1)).toBe("-");
+  expect(sent[0].input).toContain("Explain the part that I marked.");
+  expect(sent[0].files).toEqual(["picture.jpg"]);
+  expect(sent[0].picture).toEqual({ mode: 0o600, size: jpeg.length, dataBase64: jpeg.toString("base64") });
+  expect(existsSync(sent[0].cwd)).toBe(false);
+});
+
+it("sends only the text to Claude Code when its own help does not declare the picture input", async () => {
+  useCliStandIns();
+  const claude = cliProgram("claude", "Usage: claude [options]\n\nOptions:\n  -p, --print  Print response\n");
+  const { ids } = await moment();
+  const done = await ask("claude", ids);
+  expect(done.status, JSON.stringify(done.data)).toBe(200);
+  expect(done.data.waiting, JSON.stringify(done.data)).toBeUndefined();
+  expect(done.data.reply).toContain("Invented answer");
+  const runs = claude.runs();
+  expect(runs.length).toBeGreaterThan(0);
+  expect(runs.every((run: any) => !run.args.includes("--input-format") && !run.input.includes(jpeg.toString("base64")))).toBe(true);
+  expect(runs.at(-1).input).toContain("This model cannot be given pictures here.");
+  expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
 });

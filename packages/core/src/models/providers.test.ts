@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, ollamaUrl, placeOf, saysNotReached } from "./providers.js";
+import { askModel, checkSignIn, claudePictureInput, cliPictureSupport, codexPictureInput, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, ollamaUrl, placeOf, saysNotReached } from "./providers.js";
 import { namedModelRows,providerCatalog,namedChoice } from "./namedChoices.js";
 import { parseGrokModels } from "./grokCompatibility.js";
 import { staysWithin, type Reach } from "./routing.js";
@@ -618,5 +618,145 @@ describe("verified named CLI catalogs",()=>{
     expect(call.args).toContain("--no-session-persistence");
     await expect(askModel("claude/haiku",request)).rejects.toMatchObject({unsent:true});
     expect(lastCall()).toEqual(call);
+  });
+});
+
+/** The real shape of the Claude Code help around `--input-format` (as `claude --help` prints it). */
+const claudeHelp = `Usage: claude [options] [command] [prompt]
+
+Claude Code CLI
+
+Options:
+  -p, --print                            Print response and exit (useful for pipes)
+  --input-format <format>                Input format (only works with --print):
+                                         "text" (default), or "stream-json"
+                                         (realtime streaming input) (choices:
+                                         "text", "stream-json")
+  --output-format <format>               Output format (only works with --print): "text" (default), "json" (single result), or "stream-json" (realtime streaming)
+  --verbose                              Enable verbose logging
+  -h, --help                             Display help for command`;
+/** The real shape of `codex exec --help` around `--image` (codex-cli 0.16x). */
+const codexHelp = `Run Codex non-interactively
+
+Usage: codex exec [OPTIONS] [PROMPT] [COMMAND]
+
+Arguments:
+  [PROMPT]
+          Initial instructions for the agent. If not provided as an argument (or if \`-\` is used),
+          instructions are read from stdin
+
+Options:
+  -c, --config <key=value>
+          Override a configuration value
+
+  -i, --image <FILE>...
+          Optional image(s) to attach to the initial prompt
+
+  -h, --help
+          Print help`;
+const markedJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+const markedImage = { mimeType: "image/jpeg" as const, dataBase64: markedJpeg.toString("base64") };
+
+/** A stand-in for Claude Code or Codex that answers its help, records each real run, and then answers. */
+function installWithPictures(command: "claude" | "codex", help: string) {
+  const log = join(dir, "runs.jsonl"), resultText = JSON.stringify({ answer: "Invented answer" });
+  const says = command === "claude"
+    ? `console.log(${JSON.stringify(JSON.stringify({ type: "result", is_error: false, result: resultText }))});`
+    : `console.log(${JSON.stringify(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: resultText } }))}); console.log(${JSON.stringify(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 3 } }))});`;
+  writeFileSync(join(dir, command), `#!${process.execPath}
+    const fs = require("node:fs"), args = process.argv.slice(2);
+    if (args.includes("--help")) { console.log(${JSON.stringify(help)}); process.exit(0); }
+    if (args.includes("--version")) { console.log(${JSON.stringify(command === "claude" ? "2.1.197 (Claude Code)" : "codex-cli 0.163.0")}); process.exit(0); }
+    const input = fs.readFileSync(0, "utf8");
+    const pictureName = args.find((arg) => arg.startsWith("--image="))?.slice("--image=".length);
+    const stat = pictureName && fs.statSync(pictureName);
+    const run = { args, input, cwd: process.cwd(), files: fs.readdirSync("."),
+      ...(stat && { picture: { name: pictureName, mode: stat.mode & 0o777, size: stat.size, dataBase64: fs.readFileSync(pictureName).toString("base64") } }) };
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(run) + String.fromCharCode(10));
+    ${says}
+  `);
+  runnable(join(dir, command));
+  return { log, runs: (): any[] => existsSync(log) ? readFileSync(log, "utf8").trim().split(String.fromCharCode(10)).filter(Boolean).map((line) => JSON.parse(line)) : [] };
+}
+describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
+  it("reads only the documented picture input from a program's own help", () => {
+    expect(claudePictureInput(claudeHelp)).toBe(true);
+    expect(claudePictureInput(claudeHelp.replace(/stream-json/g, "text"))).toBe(false);
+    expect(claudePictureInput("Usage: claude\n\nOptions:\n  --print  Print\n")).toBe(false);
+    expect(claudePictureInput(undefined)).toBe(false);
+    expect(codexPictureInput(codexHelp)).toBe(true);
+    expect(codexPictureInput(codexHelp.replace("--image", "--still"))).toBe(false);
+    expect(codexPictureInput("codex exec --image <FILE>")).toBe(false);
+    expect(codexPictureInput(null)).toBe(false);
+  });
+
+  it("says a program can take a picture only when its own help declares it, and never on this computer", async () => {
+    expect(await cliPictureSupport("claude")).toEqual({ seesPictures: false, onThisComputer: false });
+    expect(await cliPictureSupport("grok")).toEqual({ seesPictures: false, onThisComputer: false });
+    expect(await cliPictureSupport("ollama/seer:1b")).toEqual({ seesPictures: false, onThisComputer: false });
+    installWithPictures("claude", claudeHelp);
+    expect(await cliPictureSupport("claude")).toEqual({ seesPictures: true, onThisComputer: false });
+    expect(await cliPictureSupport("claude/opus")).toEqual({ seesPictures: true, onThisComputer: false });
+    installWithPictures("claude", claudeHelp.replace(/stream-json/g, "text"));
+    expect(await cliPictureSupport("claude")).toEqual({ seesPictures: false, onThisComputer: false });
+    installWithPictures("codex", codexHelp);
+    expect(await cliPictureSupport("codex")).toEqual({ seesPictures: true, onThisComputer: false });
+    installWithPictures("codex", codexHelp.replace("--image", "--still"));
+    expect(await cliPictureSupport("codex")).toEqual({ seesPictures: false, onThisComputer: false });
+  });
+
+  it("sends the picture to Claude Code as a stream-json picture block, only with a check that it may go", async () => {
+    const claude = installWithPictures("claude", claudeHelp), checks: unknown[] = [];
+    expect(await askModel("claude", { ...request, images: [markedImage] }, { pictureCheck: (support) => checks.push(support) }))
+      .toMatchObject({ text: JSON.stringify({ answer: "Invented answer" }) });
+    const [run] = claude.runs();
+    expect(run.args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--system-prompt-file", "instructions.txt", "--no-session-persistence"]));
+    expect(run.args.filter((arg: string) => arg === "--input-format")).toHaveLength(1);
+    expect(run.files).toEqual(["instructions.txt"]);
+    expect(run.input.endsWith("\n")).toBe(true);
+    expect(JSON.parse(run.input)).toEqual({ type: "user", message: { role: "user", content: [
+      { type: "text", text: request.prompt },
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: markedImage.dataBase64 } },
+    ] } });
+    expect(checks).toEqual([{ seesPictures: true, onThisComputer: false }]);
+  });
+
+  it("sends no picture to Claude Code when its help does not declare it, no check allows it, or the picture is not a JPEG", async () => {
+    const none = installWithPictures("claude", claudeHelp.replace(/stream-json/g, "text"));
+    await expect(askModel("claude", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    expect(none.runs()).toEqual([]);
+    const claude = installWithPictures("claude", claudeHelp);
+    // Nobody checked whether the picture may leave: a model at its company gets none.
+    await expect(askModel("claude", { ...request, images: [markedImage] })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    expect(claude.runs()).toEqual([]);
+    // The check refuses right before the call: the program is not started with the picture.
+    await expect(askModel("claude", { ...request, images: [markedImage] }, { pictureCheck: () => { throw Object.assign(new Error("refused"), { unsent: true }); } })).rejects.toMatchObject({ unsent: true });
+    expect(claude.runs()).toEqual([]);
+    // Not a JPEG, or another program: refused before anything is sent.
+    await expect(askModel("claude", { ...request, images: [{ mimeType: "image/jpeg", dataBase64: Buffer.from("not a jpeg").toString("base64") }] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    expect(claude.runs()).toEqual([]);
+    await expect(askModel("grok", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+  });
+
+  it("sends the picture to Codex as a 0600 file named with --image=, gone after the run", async () => {
+    const codex = installWithPictures("codex", codexHelp), checks: unknown[] = [];
+    expect(await askModel("codex", { ...request, images: [markedImage] }, { pictureCheck: (support) => checks.push(support) }))
+      .toMatchObject({ text: JSON.stringify({ answer: "Invented answer" }) });
+    const [run] = codex.runs();
+    expect(run.args).toContain("--image=picture.jpg");
+    expect(run.args.at(-1)).toBe("-");
+    expect(run.args).toEqual(expect.arrayContaining(["exec", "--json", "--ephemeral", "--sandbox", "read-only"]));
+    expect(run.input).toBe(`Be brief.\n\n${request.prompt}`);
+    expect(run.files).toEqual(["picture.jpg"]);
+    expect(run.picture).toEqual({ name: "picture.jpg", mode: 0o600, size: markedJpeg.length, dataBase64: markedImage.dataBase64 });
+    // The folder of the run, and the picture in it, are gone after the run.
+    expect(existsSync(run.cwd)).toBe(false);
+    expect(checks).toEqual([{ seesPictures: true, onThisComputer: false }]);
+  });
+
+  it("sends no picture to Codex when its help does not declare --image", async () => {
+    const none = installWithPictures("codex", codexHelp.replace("--image", "--still"));
+    await expect(askModel("codex", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    expect(none.runs()).toEqual([]);
   });
 });
