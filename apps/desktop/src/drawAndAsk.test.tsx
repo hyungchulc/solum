@@ -127,16 +127,22 @@ describe('the screen as it was, with a pen over it', () => {
     await waitFor(() => expect(home.ask).toHaveBeenCalledOnce())
     act(() => home.finish('A lens.'))
     expect(await told('A lens.')).toBeTruthy()
-    write('Not asked'); key('Escape')
+    // With the answer there, once is enough.
+    key('Escape')
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(api.releaseFreeze).toHaveBeenCalledExactlyOnceWith(FROZEN.id)
+    expect(home.ask).toHaveBeenCalledOnce()
+  })
+
+  it('takes back a mark that nothing was asked about before Escape closes it', async () => {
+    await open(); circle(); write('Not asked'); key('Escape')
     expect([screen.queryByRole('textbox'), lines(), document.activeElement]).toEqual([null, 0, surface()])
-    expect(close).not.toHaveBeenCalled()
     key('ArrowLeft'); key('Escape')
     expect(screen.queryByText(/^Marked:/)).toBeNull()
     expect(close).not.toHaveBeenCalled()
     key('Escape')
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
-    expect(api.releaseFreeze).toHaveBeenCalledExactlyOnceWith(FROZEN.id)
-    expect(home.ask).toHaveBeenCalledOnce()
+    expect(home.ask).not.toHaveBeenCalled()
   })
 
   it('asks for an explanation when nothing was written, and only once', async () => {
