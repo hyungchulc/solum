@@ -7125,4 +7125,5 @@ export const zhHant: LoadedTexts = {
   "The whole screen": "整個螢幕",
   "The part that you marked": "你標記的部分",
   "The picture of the whole screen cannot be used.": "無法使用整個螢幕的圖片。",
+  "Keep captures under (GB)": "擷取畫面儲存上限（GB）",
 }
