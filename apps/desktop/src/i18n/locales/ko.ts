@@ -7575,4 +7575,12 @@ export const ko = {
   "Ask about this part": "이 부분에 대해 묻기",
   "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.": "묻고 싶은 부분을 동그랗게 두르거나 그 위에 그리세요. 키보드로는 화살표 키로 상자를 옮기고, Shift와 함께 쓰면 크기를 바꾸며, Enter로 표시합니다.",
   "Undo the last mark on the frozen screen": "얼린 화면의 마지막 표시를 되돌립니다.",
+  "Freeze shortcut": "화면 얼리기 단축키",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "어느 앱에서든 화면을 얼려 그 위에 그리고, 그린 부분에 대해 질문합니다.",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "Solum이 앞에 있을 때 화면을 얼려 그 위에 그리고, 그린 부분에 대해 질문합니다.",
+  "Global freeze on this device": "이 기기에서 전역 화면 얼리기",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "기본값은 꺼짐입니다. 다른 앱의 단축키를 대신 가져가고 어느 앱에서든 화면을 얼릴 수 있습니다.",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum이 시크릿 모드라서 듣지 않습니다. 시크릿 모드를 끝낸 다음 다시 시도하세요.",
+  "The frozen screen could not be opened.": "얼린 화면을 열지 못했습니다.",
+  "This is the shortcut of freezing the screen. Choose another one.": "화면 얼리기 단축키입니다. 다른 단축키를 고르세요.",
 } satisfies Record<MessageKey, string>

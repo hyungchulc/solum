@@ -7575,4 +7575,12 @@ export const ja = {
   "Ask about this part": "この部分について質問",
   "Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter marks it.": "質問したい部分を囲むか、その上に描きます。キーボードでは、矢印キーで枠を移動し、Shift を押しながらで大きさを変え、Enter で印を付けます。",
   "Undo the last mark on the frozen screen": "固定した画面の最後の印を元に戻します。",
+  "Freeze shortcut": "画面を固定するショートカット",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "どのアプリからでも画面を固定して書き込み、囲んだ部分について質問します。",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "Solum を前面にしているとき、画面を固定して書き込み、囲んだ部分について質問します。",
+  "Global freeze on this device": "このデバイスで画面固定をグローバルに使う",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "既定ではオフです。他のアプリのショートカットを上書きし、どのアプリからでも画面を固定できるようになります。",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum はシークレットモードなので聞き取りません。シークレットモードを終了してからもう一度お試しください。",
+  "The frozen screen could not be opened.": "固定した画面を開けませんでした。",
+  "This is the shortcut of freezing the screen. Choose another one.": "画面を固定するショートカットです。別のショートカットを選んでください。",
 } satisfies Record<MessageKey, string>

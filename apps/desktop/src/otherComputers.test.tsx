@@ -16,7 +16,7 @@ import { helpTopics } from './help'
 import { homeSnapshot } from './homeTestFixture'
 import { initializeI18n, translate } from './i18n'
 import { en, type MessageKey } from './i18n/locales/en'
-import { nativeCapturePreference, nativeTimelinePreference } from './nativeQuickCapture'
+import { nativeCapturePreference, nativeFreezePreference, nativeTimelinePreference } from './nativeQuickCapture'
 import { ariaKeys, shortcuts, shownKeys, type ShortcutId } from './shortcuts'
 import { initializeTheme } from './theme'
 
@@ -129,6 +129,8 @@ const native = (invoke = vi.fn(async (_command: string, args?: Record<string, un
 }
 const settle = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setTimeout(resolve, 8)) })
 const switches = ['native-timeline', 'native-quick-capture', 'native-captions', 'native-answer']
+/** The frozen screen is only in the Mac app (#954). */
+const macSwitches = [...switches, 'native-freeze']
 const there = (...found: string[]) => found.filter(id => document.getElementById(id))
 
 describe('Solum on a computer that is no Mac', () => {
@@ -165,7 +167,7 @@ describe('Solum on a computer that is no Mac', () => {
   it('looks as before on a Mac', async () => {
     computer = mac; native(); await open(); await settle()
     fireEvent.click(document.querySelector('.settings-entry')!)
-    expect(there(...switches)).toEqual(switches)
+    expect(there(...macSwitches)).toEqual(macSwitches)
     screen.getByText('Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.')
     fireEvent.click(document.getElementById('settings-tab-advanced')!)
     expect(there('settings-advanced-shrinkCapturePicturesDays')).toHaveLength(1)
@@ -213,9 +215,9 @@ describe('Solum on a computer that is no Mac', () => {
 describe('a key for every app', () => {
   it('is promised by no switch under Wayland and asked for from no system, whatever was switched on before', async () => {
     const invoke = native()
-    for (const { setEnabled } of [nativeCapturePreference, nativeTimelinePreference, captionsDevice.preference]) setEnabled(true)
+    for (const { setEnabled } of [nativeCapturePreference, nativeTimelinePreference, captionsDevice.preference, nativeFreezePreference]) setEnabled(true)
     await open(); await settle()
-    for (const command of ['set_quick_capture_shortcut', 'set_timeline_shortcut', 'set_captions_shortcut', 'set_answer_shortcut'])
+    for (const command of ['set_quick_capture_shortcut', 'set_timeline_shortcut', 'set_captions_shortcut', 'set_answer_shortcut', 'set_freeze_shortcut'])
       expect(invoke.mock.calls.filter(([name]) => name === command).map(([, args]) => args!.shortcut).filter(Boolean), command).toEqual([])
     fireEvent.click(document.querySelector('.settings-entry')!)
     expect(there(...switches)).toEqual([])

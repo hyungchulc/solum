@@ -808,7 +808,9 @@ describe("records, uploads and dashboards", () => {
 
   it("limits native timeline context and images to capture-frame history",async()=>{
     const context=await ok("GET","/api/timeline/context");
-    expect(Object.keys(context).sort()).toEqual(["appearance","defaultModel","homeLocalOnly","identity","language","pictureOutside","shortcut","workspaceKey"]);
+    expect(Object.keys(context).sort()).toEqual(["appearance","defaultModel","homeLocalOnly","identity","language","pictureOutside","shortcut","voice","workspaceKey"]);
+    // The narrow voice fields of the frozen screen (#954): nothing else of the settings.
+    expect(context.voice).toEqual({language:"",elsewhere:false,privateMode:false,speaksHere:false,incognito:false});
     expect(context.workspaceKey).toBe(ctx.workspaceKey);
     expect(context.identity).toEqual({assistantName:"",assistantIcon:"solum"});
     expect(context.homeLocalOnly).toBe(false);
@@ -823,6 +825,16 @@ describe("records, uploads and dashboards", () => {
     expect(await ok("GET",route(first))).toEqual({dataUrl:"data:image/gif;base64,"+gif});
     for(const id of [second,line,note])expect((await call("GET",route(id))).status).toBe(404);
     expect((await call("GET",route(first),undefined,{"X-Solum-Workspace":"another"})).status).toBe(409);
+  });
+
+  it("gives the frozen screen only the narrow voice fields of the settings (#954)", async()=>{
+    await ok("PATCH","/api/settings",{general:{voiceLanguage:"ko-KR",voiceElsewhere:true},privacy:{privateMode:true}});
+    expect((await ok("GET","/api/timeline/context")).voice).toEqual({language:"ko-KR",elsewhere:true,privateMode:true,speaksHere:false,incognito:false});
+    await ok("PUT","/api/incognito",{});
+    expect((await ok("GET","/api/timeline/context")).voice.incognito).toBe(true);
+    const {mark}=(await ok("GET","/api/incognito")).incognito;
+    await ok("DELETE","/api/incognito",{mark});
+    expect((await ok("GET","/api/timeline/context")).voice.incognito).toBe(false);
   });
 
   it("gives out the timeline in parts", async () => {

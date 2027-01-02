@@ -13,7 +13,8 @@ import { SCREEN_SETTINGS } from '../devicePermissions'
 import { nudge, pointInPicture, smoothPath, cutOut, type Mark } from '../timelineDraw'
 import { useApi } from '../workspace'
 import type { Identity } from './AssistantIdentity'
-import { TimelineConversation } from './TimelineConversation'
+import { TimelineConversation, type TimelineDictation } from './TimelineConversation'
+import type { DictateControl } from './VoiceInput'
 
 /**
  * Freezing the screen for a moment and drawing on it (issue 954, Slice 3).
@@ -38,10 +39,14 @@ export interface ScreenFreezeProps {
   policyLocalOnly?: boolean
   modelDefault?: string
   pictureChoice?: PictureOutsideChoice
+  /** The narrow voice fields of the overlay context (issue 954). Without them the frozen screen has no microphone. */
+  voice?: ScreenFreezeVoice
   onExpandHome: () => void | Promise<void>
   /** Closes the overlay. Nothing of the frozen picture stays. */
   close: () => void
 }
+/** What the frozen screen knows of speaking into its question: the language, whether the sound may go to an engine that leaves this computer, private mode, the Mac helper and incognito. */
+export interface ScreenFreezeVoice { language: import('../../../../packages/core/src/types').SolumSettings['general']['voiceLanguage']; captionSpoken: import('../../../../packages/core/src/types').SolumSettings['appearance']['captionSpoken']; elsewhere: boolean; privateMode: boolean; speaksHere: boolean; incognito: boolean }
 interface Size { width: number; height: number }
 type FreezeView = { kind: 'freezing' } | { kind: 'frozen'; freeze: FrozenScreen } | { kind: 'refused'; reason: FreezeRefusal; permission?: 'missing' | 'unknown' }
 
@@ -89,8 +94,22 @@ function MarkShape({ mark, size }: { mark: AnnotationMark; size: Size }) {
   return <rect className="screen-freeze-highlight" x={x * size.width} y={y * size.height} width={width * size.width} height={height * size.height}/>
 }
 
-export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDefault, pictureChoice, onExpandHome, close }: ScreenFreezeProps) {
+export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDefault, pictureChoice, voice, onExpandHome, close }: ScreenFreezeProps) {
   const api = useApi(), { t } = useI18n(), hint = useId()
+  /** Lets Escape end the microphone of the question before it ends the question. */
+  const dictate = useRef<DictateControl | undefined>(undefined)
+  // Speaking into the question uses the same voice path as Home, and only the fields that the overlay context gave it.
+  // Letting go never sends: the words wait for the user's own press of Ask.
+  const dictation: TimelineDictation | undefined = voice && {
+    host: {
+      workspaceKey, speaksHere: voice.speaksHere, incognito: voice.incognito ? { session: true } : undefined,
+      settings: {
+        general: { voiceLanguage: voice.language, voiceElsewhere: voice.elsewhere, voiceSendOnRelease: false },
+        appearance: { captionSpoken: voice.captionSpoken }, privacy: { privateMode: voice.privateMode },
+      },
+    },
+    control: dictate, allowVoiceElsewhere: false, refuseIncognito: true, alive: false,
+  }
   const [view, setView] = useState<FreezeView>({ kind: 'freezing' })
   const [marks, setMarks] = useState<AnnotationMark[]>([])
   const [tool, setTool] = useState<FreezeTool>('pen')
@@ -207,6 +226,7 @@ export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDef
   // Undo (⌘Z) and the staged Escape work wherever the overlay has the focus, also over the picture.
   const esc = useRef<() => void>(() => undefined)
   esc.current = () => {
+    if (dictate.current?.on()) { dictate.current.cancel(); return }
     const step = freezeEscape({ drawing: !!stroke.current, stage })
     if (step === 'stroke') { changeStroke(undefined); setBox(undefined) }
     else if (step === 'question') { setStage('draw'); surface.current?.focus() }
@@ -288,7 +308,7 @@ export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDef
       </div>
       <div className="timeline-conversation-panel screen-freeze-ask" hidden={stage !== 'ask'}>
         <TimelineConversation workspaceKey={workspaceKey} identity={identity} policyLocalOnly={policyLocalOnly} modelDefault={modelDefault} pictureChoice={pictureChoice}
-          nativeOverlay beforeClose={beforeClose} onExpandHome={onExpandHome} takeMark={takeMark} visible={stage === 'ask'}
+          nativeOverlay beforeClose={beforeClose} onExpandHome={onExpandHome} takeMark={takeMark} visible={stage === 'ask'} dictation={dictation}
           moment={{ id: frozen.id, name: [frozen.app, frozen.title].filter(Boolean).join(' · '), text: !!frozen.text.trim(), picture: true }}/>
       </div>
     </>}

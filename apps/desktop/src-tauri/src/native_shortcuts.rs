@@ -16,6 +16,8 @@ thread_local! {
 pub struct NativeShortcuts {
     quick: Binding,
     timeline: Binding,
+    // The frozen screen of #954, straight from any app. Only the Mac app has it.
+    freeze: Binding,
     quick_ask: Binding,
     captions: Binding,
     answer: Binding,
@@ -229,6 +231,14 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
+                    // The same overlay as the Timeline, straight into its frozen screen (#954).
+                    // Nothing is captured here: the webview asks solumd once it is there.
+                    Action::Freeze => {
+                        #[cfg(target_os = "macos")]
+                        if !tauri::is_dev() {
+                            if crate::native_timeline::toggle_freeze(&opener, pressed).is_err() { eprintln!("Freeze overlay unavailable"); }
+                        }
+                    }
                 }
             });
             break;
@@ -241,6 +251,7 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 pub enum Action {
     Quick,
     Timeline,
+    Freeze,
     QuickAsk,
     Captions,
     Answer,
@@ -249,9 +260,10 @@ pub enum Action {
     Type,
     Cancel,
 }
-const ACTIONS: [Action; 9] = [
+const ACTIONS: [Action; 10] = [
     Action::Quick,
     Action::Timeline,
+    Action::Freeze,
     Action::QuickAsk,
     Action::Captions,
     Action::Answer,
@@ -280,6 +292,7 @@ impl NativeShortcuts {
         match action {
             Action::Quick => &self.quick,
             Action::Timeline => &self.timeline,
+            Action::Freeze => &self.freeze,
             Action::QuickAsk => &self.quick_ask,
             Action::Captions => &self.captions,
             Action::Answer => &self.answer,
@@ -419,6 +432,19 @@ pub async fn set_timeline_shortcut(
         return Err("Timeline registration belongs to the main window".into());
     }
     set_shortcut(app, shortcut, Action::Timeline).await
+}
+
+/// The freeze shortcut (#954). Only the Mac app has the window it opens.
+#[tauri::command]
+pub async fn set_freeze_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    shortcut: Option<String>,
+) -> Result<Registration, String> {
+    if window.label() != "main" {
+        return Err("Freeze registration belongs to the main window".into());
+    }
+    set_shortcut(app, shortcut, Action::Freeze).await
 }
 
 #[tauri::command]
@@ -783,5 +809,34 @@ mod tests {
             Ok(())
         );
         assert_eq!(current, Some(new));
+    }
+    #[test]
+    fn freeze_has_its_own_key_and_never_takes_spotlight() {
+        let owner = NativeShortcuts::default();
+        let key: HotKey = "CommandOrControl+Shift+F".parse().unwrap();
+        assert!(!system_reserved(key));
+        assert!(system_reserved("CommandOrControl+Space".parse().unwrap()));
+        *owner.binding(Action::Freeze).key.lock().unwrap() = Some(key);
+        for action in ACTIONS {
+            let taken = owner
+                .others(action)
+                .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap()));
+            assert_eq!(taken, action != Action::Freeze, "{action:?}");
+            assert_eq!(owner.others(action).count(), ACTIONS.len() - 1);
+        }
+        // It works on a press, not on a hold.
+        assert!(!Action::Freeze.held());
+        let freeze = owner.binding(Action::Freeze);
+        {
+            let mut state = freeze.dispatch.lock().unwrap();
+            state.id = 40;
+            state.active = true;
+        }
+        let press = GlobalHotKeyEvent {
+            id: 40,
+            state: HotKeyState::Pressed,
+        };
+        assert_eq!(freeze.change(press), Some((0, true)));
+        assert_eq!(freeze.change(press), None);
     }
 }

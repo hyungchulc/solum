@@ -931,7 +931,7 @@ export const api = {
     if(!validSlice(found))throw new Error('Unexpected workspace record response')
     return found
   },
-  timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string;pictureOutside:PictureOutsideChoice}>('timeline/context','GET',undefined,signal),
+  timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string;pictureOutside:PictureOutsideChoice;/** The narrow voice fields of the frozen screen (#954). */voice:{language:SolumSettings['general']['voiceLanguage'];elsewhere:boolean;privateMode:boolean;speaksHere:boolean;incognito:boolean}}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),

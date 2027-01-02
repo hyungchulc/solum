@@ -34,7 +34,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     assistantName: "", assistantIcon: "solum",
     defaultLandingView: "Dashboard", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
-    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, noticeBadge: true, personalTouches: true, awakeForTasks: false,
+    answerShortcut: "CommandOrControl+Shift+A", freezeShortcut: "CommandOrControl+Shift+F", answerPauseMs: 2500, language: "system", noticePopups: true, noticeBadge: true, personalTouches: true, awakeForTasks: false,
     // Nobody is asked for a newer version, and none is put in place, before the user wants it.
     updateCheck: false, updateInstall: false, updateChannel: "stable",
     dueReminders: true, dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10,
@@ -161,6 +161,7 @@ const SHORTCUTS = {
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
   "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },
+  "general.freezeShortcut": { name: "freezeShortcut", taken: "This is the shortcut of freezing the screen. Choose another one." },
   "general.quickWriteDictateShortcut": { name: "quickWriteDictateShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
   "general.quickWriteAskShortcut": { name: "quickWriteAskShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
   "general.quickWriteTypeShortcut": { name: "quickWriteTypeShortcut", taken: "This is a shortcut of Quick write. Choose another one." },

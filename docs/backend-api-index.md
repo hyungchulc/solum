@@ -220,8 +220,8 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | POST | `/api/recording` | — | write | — | — | Starts a recording (`title`, optional `lease`). `own` is the call for one that begins by itself, and is checked again. `others` in the answer: solumd puts the sound of the call app under it |
 | POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording. With `others`, `behind` says how much sound fits between the end of the piece and now, and `resumed` that a pause was before it; the answer says whose sound is in it |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
-| POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
-| POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
+| POST | `/api/speech` | yes (managed) | pure | — | #184, #954 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else. The frozen screen of the overlay asks with these two fields only |
+| POST | `/api/speech/language` | yes (managed) | pure | — | #184, #954 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito. The frozen screen of the overlay asks with this one field only |
 | GET | `/api/speech/setup` | yes (app) | pure | — | #828 | What a computer without a speech recognition of its own needs for a transcript: `{ setup }` with `ready`, the program whisper.cpp, the models, the free space and a running download. `setup` is `null` in the Mac app. Looks for the program by its files and starts nothing |
 | POST | `/api/speech/program` | yes (app) | write | — | #828 | The yes to the whisper.cpp that was found: `path` and `digest` as they were shown (409 otherwise). Starts it for its help. In the audit log and in the list of permissions |
 | DELETE | `/api/speech/program` | yes (app) | write | — | #828 | Takes that back. What runs with it ends |
@@ -252,7 +252,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | DELETE | `/api/searches/:id` | — | write | — | — | Deletes one saved search |
 | GET | `/api/timeline` | — | read | — | — | Timeline window (`query`) |
 | GET | `/api/timeline/lines` | — | read | — | — | Timeline lines (`query`) |
-| GET | `/api/timeline/context` | — | read | — | #385 | Timeline context for the assistant |
+| GET | `/api/timeline/context` | — | read | — | #385, #954 | Timeline context for the assistant, and the narrow voice fields of the frozen screen: `voice` with `language`, `elsewhere`, `privateMode`, `speaksHere` and `incognito` |
 | GET | `/api/timeline/picture/:id` | — | read | — | #385 | Timeline frame image bytes |
 | POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
 | GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |

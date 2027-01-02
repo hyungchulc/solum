@@ -40,6 +40,7 @@ export const shortcuts = {
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
   captions: { place: 'app', does: 'Show or hide the live captions', setting: 'captionsShortcut' },
   answer: { place: 'app', does: 'Look for an answer to what was said last', setting: 'answerShortcut' },
+  freeze: { place: 'app', does: 'Freeze the screen now, draw on it, and ask about a part of it.', setting: 'freezeShortcut' },
   quickWriteDictate: { place: 'anywhere', does: 'Dictate: hold it and speak', setting: 'quickWriteDictateShortcut', native: true },
   quickWriteAsk: { place: 'anywhere', does: 'Write for me: hold it and say what you want, or press it', setting: 'quickWriteAskShortcut', native: true },
   quickWriteType: { place: 'anywhere', does: 'Type what you want written', setting: 'quickWriteTypeShortcut', native: true },
