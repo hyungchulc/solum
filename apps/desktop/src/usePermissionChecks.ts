@@ -1,6 +1,6 @@
 import { onWindowFocus } from './windowFocus'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { askPermission, canRequest, opensSettings, readMacPermissions, type MacPermission, type PermissionId } from './macPermissions'
+import { askPermission, canRequest, opensSettings, readMacPermissions, readScreenPermission, type MacPermission, type PermissionId } from './macPermissions'
 import { useApi } from './workspace'
 
 /** Only the current page owns a sequence. Stop also cancels a continuation waiting for focus. */
@@ -23,17 +23,13 @@ export function usePermissionChecks(disabled: boolean) {
 
   const checkScreen = useCallback(() => {
     const mine = ++generation.current
-    // A fresh helper can see a change that this process won't see until relaunch.
-    void api.capturePermission(false).then(status => {
-      if (mine !== generation.current || !alive.current) return
-      if (!status.supported || status.why === 'incognito' || status.why === 'disk') return
-      if (status.permission !== 'allowed' && status.permission !== 'missing') return
-      const fresh = status.permission === 'allowed' ? 'granted' : 'missing'
+    void readScreenPermission(api).then(fresh => {
+      if (!fresh || mine !== generation.current || !alive.current) return
       newer.current = screen.current !== fresh ? fresh : undefined
       if (fresh === 'missing' && screen.current === 'granted') setAsked(true)
       setRestart(fresh === 'granted' && screen.current === 'missing')
       setRows(previous => previous.map(row => row.id === 'screen' ? { ...row, state: fresh } : row))
-    }).catch(() => undefined)
+    })
   }, [api])
   const look = useCallback(() => {
     if (looking.current) return looking.current

@@ -647,7 +647,11 @@
 .settings-label { min-inline-size: 0; flex: 1; }
 .settings-label label { font: var(--type-body); }
 .settings-label p, .settings-hint { font: var(--type-caption); color: var(--label-secondary); margin-block-start: 6px; }
-.settings-hint { padding-inline: 2px; line-height: 1.55; }
+/* Under a card it begins where the text in the card begins. What stands alone in the card has the room of a row. */
+.settings-hint { padding-inline: 17px; line-height: 1.55; }
+.settings-group-body .settings-hint { padding-inline: 0; }
+:is(.settings-group-body > *, .settings-row + *):is(p, .settings-hint):where(:not(:empty)) { margin: 0; padding: var(--density-pad) 16px; }
+:is(.settings-row, .settings-list) + .settings-hint { padding-block-start: 0; }
 .settings-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-inline-size: 58%; min-inline-size: 0; }
 .settings-control select, .settings-control input { max-inline-size: 100%; inline-size: 220px; min-block-size: 30px; font: var(--type-callout); }
 .settings-control input[type="number"] { inline-size: 100px; text-align: end; font-variant-numeric: tabular-nums; }
@@ -660,6 +664,8 @@
 .path-field > .field { flex: 1 1 180px; }
 .settings-disclosures { padding-inline: 16px; }
 .settings-disclosures > .disclosure:first-child { border-block-start: 0; }
+.settings-disclosures h4 { font: var(--type-callout); font-weight: 600; }
+.settings-row + .settings-disclosures { border-block-start: 1px solid var(--separator); }
 .settings-disclosures > [role] { padding-block-end: 12px; }
 .settings-control .segments { flex-wrap: wrap; }
 .settings-control .segments button { white-space: normal; }
@@ -732,6 +738,7 @@
   .settings-pane { padding: 16px; }
   .settings-footer { padding: 12px 16px; }
   .settings-row { gap: 12px; padding-inline: 12px; flex-wrap: wrap; }
+  .settings-hint { padding-inline: 13px; }
   .settings-control { max-inline-size: 100%; }
   .settings-control select, .settings-control input { inline-size: 180px; }
 }

@@ -38,7 +38,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
   return <Group title={t('What adds records by itself')} hint={t('Each has its own switch. To see its records, choose it in One DB under Filters, “Made by”.')}>
     {rows.map(({ source, on, hint, go }) => <Row key={source} label={t(sourceNames[source])} hint={t(hint)}>
       {source === 'screen' && data.capture.state !== 'off' && data.capture.state !== 'recording' ? <RecordingState status={data.capture}/> : <StatusPill tone={on ? 'success' : 'neutral'}>{on === null ? t('Unknown') : typeof on === 'number' && on ? t('On: {count}', { count: formatNumber(locale, on) }) : t(on ? 'On' : 'Off')}</StatusPill>}
-      {go && <button type="button" className="btn" aria-label={`${t('Go there')}: ${t(sourceNames[source])}`} onPointerDown={event => event.preventDefault()} onClick={go}>{t('Go there')}</button>}
+      {go && <button type="button" className="btn" aria-label={`${t('Configure')}: ${t(sourceNames[source])}`} onPointerDown={event => event.preventDefault()} onClick={go}>{t('Configure')}</button>}
     </Row>)}
   </Group>
 }

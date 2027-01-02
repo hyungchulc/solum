@@ -638,12 +638,9 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
       case 'privacy': return <>
         {appleConnectionClient.here() ? <div id="device-permissions" tabIndex={-1}>
           <Group title={t('What Solum may use on this Mac')}>
-            {permissions ? <>
-              <DevicePermissions disabled={busy} reopen={<button type="button" className="btn" onClick={()=>navigate(()=>{
-                void reopenForPermissions(data.workspaceKey).catch(()=>setError(t('Desktop action could not be completed.')))
-              })}>{t('Open again')}</button>}/>
-              <button type="button" className="btn" onClick={()=>setPermissions(false)}>{t('Done')}</button>
-            </> : <PermissionSummary/>}
+            {permissions ? <DevicePermissions disabled={busy} done={()=>setPermissions(false)} reopen={<button type="button" className="btn" onClick={()=>navigate(()=>{
+              void reopenForPermissions(data.workspaceKey).catch(()=>setError(t('Desktop action could not be completed.')))
+            })}>{t('Open again')}</button>}/> : <PermissionSummary/>}
           </Group>
         </div> : <Group title={t('Permissions of this computer')}><DevicePermissions/></Group>}
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
