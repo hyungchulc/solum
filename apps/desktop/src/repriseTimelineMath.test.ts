@@ -224,7 +224,7 @@ describe('the rail layout (Reprise MemoryTimeRail)', () => {
     expect(bars[0]!.x).toBe(295)
     expect(bars[1]!.x).toBe(302.5)
     // Recording segments never draw as app bars.
-    expect(railSegments(axis, [meeting('m', seconds(10), seconds(5))], seconds(20), 600)).toEqual([])
+    expect(railSegments(axis, buildTimelineSegments([meeting('m', seconds(10), seconds(5))], seconds(3)), seconds(20), 600)).toEqual([])
     // A run far behind the rail is left out.
     expect(railSegments(axis, segments, seconds(20) + 10_000_000, 600)).toEqual([])
   })
