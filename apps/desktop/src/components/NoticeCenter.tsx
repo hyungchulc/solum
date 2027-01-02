@@ -252,12 +252,13 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
     }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
+  const newest = popup[0]
   useEffect(()=>{
-    if (!popup.length) { setHeld(false); return }
+    if (!newest) { setHeld(false); return }
     if (held) return
     const leave = setTimeout(()=>setPopup([]),POPUP_FOR)
     return ()=>clearTimeout(leave)
-  },[popup,held])
+  },[newest,held])
   // The system notification says nothing of the notice, but this window knows which ones it was shown for. One that is still
   // there is opened at once. For several, or one that is over or of another workspace, the list is.
   const tapped = useRef<(about:readonly string[])=>void>(undefined)
@@ -338,7 +339,7 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
         {!several && action(notice)}</div>
     </li>
   })}</ul>
-  const first = popups&&!open ? notices.find(notice=>notice.id===popup[0]) : undefined
+  const first = popups&&!open ? notices.find(notice=>notice.id===newest) : undefined
   return <div className="notices" ref={root}>
     <button className="icon" aria-expanded={open} title={t('Notices')} aria-label={unseen.length?t('Notices, {count} new',{count:unseen.length}):t('Notices')} onClick={()=>{setOpen(!open);setPopup([])}}>
       <Bell/>{!!unseen.length && <span className="notice-count" aria-hidden="true">{unseen.length>99?'99+':unseen.length}</span>}</button>

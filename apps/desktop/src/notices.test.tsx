@@ -114,7 +114,9 @@ it('tells of ended work as soon as it has ended, and does not stay over the page
   expect(shown()).toContain('Compare the offers')
   // Whoever points at it can read on.
   fireEvent.mouseEnter(screen.getByRole('status').firstElementChild!); act(()=>{ vi.advanceTimersByTime(30_000) }); expect(shown()).toContain('Compare the offers')
-  fireEvent.mouseLeave(screen.getByRole('status').firstElementChild!); act(()=>{ vi.advanceTimersByTime(12_000) }); expect(shown()).toBe('')
+  // Another look in between does not begin its time anew.
+  fireEvent.mouseLeave(screen.getByRole('status').firstElementChild!); act(()=>{ vi.advanceTimersByTime(8_000) }); rerender(view('task-1 task-2')); await settle(); expect(get).toHaveBeenCalledTimes(3)
+  expect(shown()).toContain('Compare the offers'); act(()=>{ vi.advanceTimersByTime(4_000) }); expect(shown()).toBe('')
   expect(button('Notices, 1 new')).toBeTruthy()
 })
 
