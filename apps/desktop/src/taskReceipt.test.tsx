@@ -102,8 +102,8 @@ describe('the card of a Task',()=>{
     const ended=state('finished',[{state:'succeeded',result:'Line\n\n'.repeat(40)+'The end'}]);ended.run.ownTask=true;ended.run.conversationId=undefined;ended.run.plan!.workers.length=1
     const {container}=setup(apiFixture(ended))
     const more=await screen.findByRole('button',{name:'Show all of it'});expect(container.querySelector('.task-result-short')).toBeTruthy()
-    // A task of One DB has one who does it, and the result stands below it.
-    expect(rows()).toEqual(['ClaudeDone'])
+    // A task of One DB has one who does it, so this is said once, and the result stands below it.
+    expect(screen.getByRole('region',{name:'Task'}).querySelector('header')!.textContent).toBe('Compare two bikesClaude · Done');expect(container.querySelector('.task-parts')).toBeNull()
     fireEvent.click(more);expect(container.querySelector('.task-result-short')).toBeNull();expect(button('Show less')).toBeTruthy()
   })
 })

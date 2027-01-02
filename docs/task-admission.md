@@ -110,7 +110,8 @@ the title and in the instructions, and `due` becomes the due time of the record.
 ## The card
 
 Title, one line for each worker with its role, its program and how it stands, and the time. While it works: "Working · 2 of 3 done · 0:24"
-and **Cancel**. What a worker returned is behind its line, as formatted text. The card writes in the language of the message.
+and **Cancel**. What a worker returned is behind its line, as formatted text. A task that the user had before has one worker, so all of it is in the
+line below the title: "Claude · Working · 0:24". The card writes in the language of the message.
 
 | The card says | Because | What can be done |
 | --- | --- | --- |

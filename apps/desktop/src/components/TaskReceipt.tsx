@@ -97,10 +97,13 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
   }
   const openRecord=async()=>{try{await onOpenRecord?.(recordId)}catch(error){if(alive.current)setFailure(errorMessage(error))}}
   const workers=run?.run.plan?.workers??[],found=new Map(run?.dispatch.workers.map(worker=>[worker.workerId,worker])),done=run?.workerSummary.succeeded??0,joining=telling&&workers.length>1
+  /** A task of One DB has one who does it, so the line below the title says it all. */
+  const own=run?.run.ownTask?workers[0]:undefined
   const status=():string|undefined=>{
     if(!run)return
     if(cancelled)return t('Cancelled')
     if(waits)return t('Not started')
+    if(own)return t(stateOf(found.get(own.id),working)[0])
     if(working)return [t('Working'),...(workers.length>1?[t('{done} of {total} done',{done,total:workers.length})]:[])].join(' · ')
     if(joining)return t('Putting the results together…')
     return t(run.interrupted?'Interrupted':done&&done===run.workerSummary.planned?'Done':done?'Partly done':run.workerSummary.failed?'Failed':'Did not run')
@@ -113,18 +116,19 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
     if(reason==='unsent')return t(askedAgain?'This computer was asleep from {from} to {to}. After that there was no connection, also not on a second try. The worker has received nothing.':'This computer was asleep from {from} to {to}. The worker has received nothing.',times)
     return t(askedAgain?'This computer was asleep from {from} to {to}. Nothing had been sent by then, so Solum asked a second time. The sleep does not count as working time.':'This computer was asleep from {from} to {to}. That does not count as working time.',times)
   }
+  const whyOf=(worker?:Worker)=>worker&&(asleepText(worker)??(worker.state!=='succeeded'&&!cancelled&&worker.reason&&WHY[worker.reason]?t(WHY[worker.reason]!):undefined))
   const row=({id,role,destination}:typeof workers[number])=>{
-    const worker=found.get(id),[label,tone]=cancelled&&worker?.state!=='succeeded'?OUTCOMES.cancelled:stateOf(worker,working),program=programOf(destination,t)
+    const worker=found.get(id),[label,tone]=cancelled&&worker?.state!=='succeeded'?OUTCOMES.cancelled:stateOf(worker,working),why=whyOf(worker)
     const took=worker?.sentAt!==undefined&&(working&&worker.state==='sending'||worker.finishedAt!==undefined)?clockText((worker.finishedAt??now)-worker.sentAt):undefined
-    const why=worker&&(asleepText(worker)??(worker.state!=='succeeded'&&!cancelled&&worker.reason&&WHY[worker.reason]?t(WHY[worker.reason]!):undefined))
-    const line=<><StatusDot tone={tone}/><span className="task-part">{run?.run.ownTask?program:<><strong>{role}</strong> <span className="muted">{program}</span></>}</span><span className="muted">{t(label)}{took&&<> · <span className="tabular-nums">{took}</span></>}</span></>
-    return <li key={id}>{worker?.result&&!run?.run.ownTask?<details><summary>{line}</summary><Result text={worker.result} t={t}/></details>:<div className="task-line">{line}</div>}{why&&<p className="muted">{why}</p>}</li>
+    const line=<><StatusDot tone={tone}/><span className="task-part"><strong>{role}</strong> <span className="muted">{programOf(destination,t)}</span></span><span className="muted">{t(label)}{took&&<> · <span className="tabular-nums">{took}</span></>}</span></>
+    return <li key={id}>{worker?.result?<details><summary>{line}</summary><Result text={worker.result} t={t}/></details>:<div className="task-line">{line}</div>}{why&&<p className="muted">{why}</p>}</li>
   }
   // The chat and the notes of a task say themselves what came of it, except notes that somebody is writing in at the moment.
-  const came=run?.run.ownTask&&workers.map(({id})=>found.get(id)?.result).find(Boolean),result=came&&notes!==null&&!notes?.includes(came.trim())?came:undefined,blocker=waits?run.startBlocker:undefined
+  const mine=own&&found.get(own.id),why=whyOf(mine),came=mine?.result,result=came&&notes!==null&&!notes?.includes(came.trim())?came:undefined,blocker=waits?run.startBlocker:undefined
   return <section ref={card} className="task-receipt" aria-label={t('Task')}>
-    <header><strong>{title}</strong>{run&&<span className="muted"><span role="status">{status()}</span>{working&&run.startedAt&&<> · <span className="tabular-nums">{clockText(now-Date.parse(run.startedAt))}</span></>}</span>}</header>
-    {!waits&&!!workers.length&&<ul className="task-parts">{workers.map(row)}</ul>}
+    <header><strong>{title}</strong>{run&&<span className="muted">{own&&!waits&&`${programOf(own.destination,t)} · `}<span role="status">{status()}</span>{working&&run.startedAt&&<> · <span className="tabular-nums">{clockText(now-Date.parse(run.startedAt))}</span></>}</span>}</header>
+    {why&&<p className="muted">{why}</p>}
+    {!waits&&!own&&!!workers.length&&<ul className="task-parts">{workers.map(row)}</ul>}
     {result&&<Result text={result} t={t}/>}
     {blocker&&<p className="my-2">{inLocale(blocker,locale)} {blocker.key==='{name}: {reason}'&&onOpenModelSettings&&<button className="underline" type="button" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>}</p>}
     <div className="actions">
