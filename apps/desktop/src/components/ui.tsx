@@ -23,6 +23,11 @@ export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(va
 /** With the year, and the time to the second when there is one. */
 export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})
 export const stamp = (value:string,locale:SupportedLocale='en') => formatMoment(locale,value)
+/** For a list: of today only the time, and the year only when it is another one. */
+export const shortMoment = (value:string,locale:SupportedLocale='en') => {
+  const date = new Date(value), now = new Date()
+  return date.toLocaleString(intlLocale(locale),dayKey(date)===dayKey(now)?{hour:'numeric',minute:'2-digit'}:{month:'short',day:'numeric',...(date.getFullYear()!==now.getFullYear()&&{year:'numeric'})})
+}
 /** For the user. `error.message` itself stays as solumd sent it, for code that goes by it. */
 export const errorMessage = (error:unknown) => error instanceof Error ? errorText(error.message,(error as {text?:SolumText}).text) : String(error)
 

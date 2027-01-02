@@ -428,7 +428,7 @@ No flag that skips permissions or the sandbox is ever used for a pass, whatever 
 
 ### Who wrote what
 
-The Memory view shows an author for each entry, and can show one author alone. That is a help to find something, and no proof. An agent that proposes a memory gives its name, model and session itself, and Solum only makes sure that it cannot pass for the user. In an Agent Memory Forest, the author is what the page says (`noted by <agent>`, or the mark before a block of a day), as long as the forest has an agent with that name. Everything else is "Unknown author", also when it was there before Solum kept authors, came with an import, or was written with another editor.
+The Memory view says who wants to write something, and under **By date** who wrote an entry when there are several, and it can show one author alone. That is a help to find something, and no proof. An agent that proposes a memory gives its name, model and session itself, and Solum only makes sure that it cannot pass for the user. In an Agent Memory Forest, the author is what the page says (`noted by <agent>`, or the mark before a block of a day), as long as the forest has an agent with that name. Everything else is "Unknown author", also when it was there before Solum kept authors, came with an import, or was written with another editor.
 
 ## The morning brief
 

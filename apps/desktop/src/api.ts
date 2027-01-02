@@ -82,7 +82,7 @@ import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packa
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
 import type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
-import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
+import type { MemoryPageListing, MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
@@ -574,7 +574,7 @@ export interface MemoryPageList {
   instance:string; readOnly:boolean
   /** False when the memory does not give out its list. */
   listed:boolean
-  pages:(Pick<MemoryPageOutline,'path'|'title'|'layer'>&{updatedAt?:string})[]
+  pages:MemoryPageListing['pages']
   /** Directed pairs of indices into this list only, once titles are ready. */
   graph?:{edges:[number,number][]; truncated:boolean}
   /** So many pages were not read yet, and go by the name of their file. Whoever asks again gets more titles. */
@@ -1312,6 +1312,11 @@ export const api = {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,...(instance&&{instance})}),'GET',undefined,signal,ASKED)
     return hits
   },
+  /** The pages with these words in their text, without the model that compares by meaning. */
+  async pagesWith(q:string,instance:string,signal:AbortSignal) {
+    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,instance,words:'true'}),'GET',undefined,signal,ASKED)
+    return hits
+  },
   /** Settings → Memory → Search by meaning: the state, and the estimate for the model and places asked about (or the stored ones). */
   meaning: (model:string|undefined,sources?:string[]) => request<MeaningReply>('memory/meaning?'+new URLSearchParams({...(model&&{model}),...(sources?.length?{sources:sources.join(',')}:{})}),'GET'),
   channelChats:(channel:ChannelAdapterInfo['id'],login:ChannelLogin) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
@@ -1336,8 +1341,10 @@ export const api = {
   /** With `soon` it does not wait until each page of a large memory was read for its title, see `reading`. */
   memoryPages: (instance:string,soon=false) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance,...(soon&&{soon:'true'})}),'GET',undefined,undefined,ASKED),
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
-  /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
-  saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
+  /** `seen` comes from the page as it was read, or is null for a new one, and the answer has that of the new text. When another text is there by now, the error has it in `page`. */
+  saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{path:string;seen:string}>('memory/page',input),
+  /** It gets a place by its heading, or by what it says first. `layer` is where it goes in a Memory Forest. */
+  addMemoryPage: (input:{instance:string;content:string;layer?:MemorySearchHit['layer']}) => post<{path:string;seen:string}>('memory/page',input),
   pageVersions: (instance:string,path:string,limit:number) => request<PageVersionList&{instance:string}>('memory/versions?'+new URLSearchParams({instance,path,limit:String(limit)}),'GET',undefined,undefined,ASKED),
   pageVersion: (instance:string,path:string,revision:string) => request<MemoryPageVersion>('memory/versions/one?'+new URLSearchParams({instance,path,revision}),'GET',undefined,undefined,ASKED),
   /** Without `seen` only when the page is still as that change left it. Otherwise the error has the page as it is now in `page`. */

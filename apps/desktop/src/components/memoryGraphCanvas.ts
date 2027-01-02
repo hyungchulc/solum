@@ -84,7 +84,8 @@ export function linkLine({from, to}: Edge, view: Viewport) {
   return 'M' + (a.x + (x - a.x) * start) + ',' + (a.y + (y - a.y) * start) + ' Q' + x + ',' + y + ' ' + (b.x + (x - b.x) * stop) + ',' + (b.y + (y - b.y) * stop)
 }
 
-export function drawGraph(canvas: HTMLCanvasElement, graph: Graph, view: Viewport, focus?: PageNode) {
+/** `focus` stands out with what it is linked to. `open` is the page that is read beside the map. */
+export function drawGraph(canvas: HTMLCanvasElement, graph: Graph, view: Viewport, focus?: PageNode, open?: PageNode) {
   const context = canvas.getContext('2d')
   if (!context) return
   const {width, height} = view
@@ -146,13 +147,14 @@ export function drawGraph(canvas: HTMLCanvasElement, graph: Graph, view: Viewpor
     context.arc(x, y, r, 0, Math.PI * 2)
     context.fill()
   }
-  if (focus) {
-    const {x, y} = project(focus, view)
+  for (const node of new Set([open, focus])) {
+    if (!node) continue
+    const {x, y} = project(node, view)
     context.globalAlpha = 1
-    context.strokeStyle = colors[focus.color]
+    context.strokeStyle = colors[node.color]
     context.lineWidth = 2
     context.beginPath()
-    context.arc(x, y, radius(focus, view) + 4, 0, Math.PI * 2)
+    context.arc(x, y, radius(node, view) + 4, 0, Math.PI * 2)
     context.stroke()
   }
 }

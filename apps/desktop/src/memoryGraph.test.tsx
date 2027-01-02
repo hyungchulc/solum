@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryPage, MemoryPageList } from './api'
 import { MemoryGraph } from './components/MemoryGraph'
@@ -30,11 +30,12 @@ function largeForest() {
   }
   return listing(pages, links)
 }
-function mount(list: MemoryPageList) {
-  const open = vi.fn(), search = vi.fn()
-  const {container} = render(<MemoryGraph list={list} groups={[{pages: list.pages}]} kind="memory-forest"
-    filter="" choose={vi.fn()} search={search} reset={vi.fn()} open={open}/>)
-  return {open, search, container, canvas: container.querySelector('canvas')!}
+function mount(list: MemoryPageList, current?: MemoryPage) {
+  const open = vi.fn(), widen = vi.fn(), choose = vi.fn()
+  const graph = (current?: MemoryPage, scope = '') => <MemoryGraph list={list} pages={list.pages} kind="memory-forest"
+    group="" choose={choose} scope={scope} current={current} open={open} wide={false} widen={widen}/>
+  const {container, rerender} = render(graph(current))
+  return {open, widen, choose, container, canvas: container.querySelector('canvas')!, label: (title: string) => screen.queryByRole('button', {name: title}), show: (...next: Parameters<typeof graph>) => rerender(graph(...next))}
 }
 beforeEach(() => {
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), {matches: false})) as unknown as typeof window.matchMedia
@@ -45,7 +46,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 describe('memory graph', () => {
   it('packs a large hierarchy at several viewport sizes and keeps every page reachable without thousands of DOM nodes', () => {
     const list = largeForest(), graph = memoryGraph(list, list.pages, 'memory-forest')
-    expect(graph.branches.map(item => item.count)).toEqual([1, 24, 768, 10_752, 0])
+    expect(graph.branches.map(item => item.count)).toEqual([1, 24, 768, 10_752])
     expect(graph.edges).toHaveLength(11_544)
     expect(graph.hierarchy).toHaveLength(0)
     expect(new Set(graph.nodes.map(node => node.x + ',' + node.y)).size).toBe(11_545)
@@ -70,7 +71,7 @@ describe('memory graph', () => {
     expect(container.querySelectorAll('*').length).toBeLessThan(250)
     expect(open).not.toHaveBeenCalled()
     fireEvent.keyDown(canvas, {key: 'ArrowLeft'})
-    expect(screen.getByRole('group', {name: 'Item 13'})).toBeTruthy()
+    expect(container.querySelector('.graph-label[data-emphasis="true"]')!.textContent).toBe('Item 13')
     fireEvent.keyDown(canvas, {key: 'Enter', keyCode: 229})
     expect(open).not.toHaveBeenCalled()
     fireEvent.keyDown(canvas, {key: 'Enter'})
@@ -126,33 +127,35 @@ describe('memory graph', () => {
     expect(dots).toBeLessThan(500)
   })
 
-  it('keeps the two starter pages legible, selects by pointer and follows keyboard navigation without prefetching', () => {
-    const list = listing([page('01-xltm/index.md','xltm','Memory Forest'), page('05-daily/2026-10-02.md','daily','Welcome to Solum')])
-    const {canvas, open, search} = mount(list)
-    expect(screen.getByRole('button',{name:'Open page Welcome to Solum'})).toBeTruthy()
-    expect(screen.getByRole('button',{name:'Open page Memory Forest'})).toBeTruthy()
-    expect(canvas.dataset.structure).toBe('0')
-    const graph = memoryGraph(list, list.pages, 'memory-forest'), frame = viewport(graph, 760, 420, home)
-    const {x, y} = project(graph.nodes[0], frame)
+  it('opens the page that is pressed at once, and goes from the one that is read to the next with the arrow keys', () => {
+    const list = listing([page('01-xltm/index.md','xltm','Memory Forest'), page('02-ltm/tea.md','ltm','Tea'), page('05-daily/2026-10-02.md','daily','Snow')])
+    const {canvas, open, label, show} = mount(list)
+    expect(['Memory Forest', 'Tea', 'Snow'].map(title => !!label(title))).toEqual([true, true, true])
+    expect(canvas.dataset.structure).toBe('1')
+    const graph = memoryGraph(list, list.pages, 'memory-forest'), {x, y} = project(graph.nodes[0], viewport(graph, 560, 420, home))
     vi.stubGlobal('PointerEvent', MouseEvent)
     canvas.setPointerCapture = vi.fn()
     fireEvent.pointerDown(canvas, {clientX:x, clientY:y})
     fireEvent.pointerUp(canvas, {clientX:x, clientY:y})
-    const selection = screen.getByRole('group',{name:'Memory Forest'})
-    expect(open).not.toHaveBeenCalled()
-    fireEvent.click(within(selection).getByRole('button',{name:'Open'}))
-    expect(open).toHaveBeenCalledWith(list.pages[0].path)
-    fireEvent.change(screen.getByRole('searchbox',{name:'Search the graph'}), {target:{value:'Welcome'}})
-    expect(search).toHaveBeenCalledWith('Welcome')
-    const input = screen.getByRole('searchbox', {name: 'Search the graph'})
-    input.focus()
-    fireEvent.keyDown(input, {key:'Enter', keyCode:229})
-    expect(document.activeElement).toBe(input)
-    fireEvent.keyDown(input, {key:'Enter'})
-    expect(document.activeElement).toBe(canvas)
+    expect(open).toHaveBeenCalledExactlyOnceWith(list.pages[0].path)
+    show({instance: 'test', path: list.pages[1].path, links: [], backlinks: []} as unknown as MemoryPage)
+    expect(label('Tea')!.getAttribute('aria-current')).toBe('page')
     fireEvent.keyDown(canvas, {key:'ArrowRight'})
     fireEvent.keyDown(canvas, {key:'Enter'})
-    expect(open).toHaveBeenLastCalledWith(list.pages[1].path)
+    expect(open).toHaveBeenLastCalledWith(list.pages[2].path)
+  })
+
+  it('stays small and quiet with a handful of pages, and names the layers by plain words with more', () => {
+    const few = mount(listing([page('02-ltm/tea.md','ltm','Tea'), page('05-daily/2026-10-02.md','daily','Snow')]))
+    expect(few.container.querySelector('.memory-graph[data-few]')).toBeTruthy()
+    expect(few.container.querySelectorAll('.graph-foot, .graph-note')).toHaveLength(0)
+    cleanup()
+    const {choose, widen, container} = mount(listing(['a', 'b', 'c', 'd', 'e'].map((name, i) => page((i ? '02-ltm/' : '01-xltm/') + name + '.md', i ? 'ltm' : 'xltm'))))
+    expect([...container.querySelectorAll('.graph-legend > button')].map(button => [button.textContent, button.getAttribute('aria-label')])).toEqual([['Lasting', 'Lasting: 1 pages'], ['Long term', 'Long term: 4 pages']])
+    fireEvent.click(screen.getByRole('button', {name: 'Long term: 4 pages'}))
+    expect(choose).toHaveBeenCalledExactlyOnceWith('ltm')
+    fireEvent.click(screen.getByRole('button', {name: 'Only the map'}))
+    expect(widen).toHaveBeenCalledExactlyOnceWith(true)
   })
 
   it('groups imported Mem0 records by the reported month while leaving undated pages and links untouched', () => {
@@ -172,42 +175,35 @@ describe('memory graph', () => {
     expect(model.hierarchy).toHaveLength(0)
   })
 
-  it('pans without opening a page, reserves wheel zoom for the focused canvas, and fits again', () => {
-    const {canvas, open} = mount(listing([page('01-xltm/index.md','xltm','Forest')]))
+  it('moves and zooms without opening a page, and shows all again', () => {
+    const {canvas, open, label, show} = mount(listing(['Forest', 'b', 'c', 'd', 'e'].map(name => page('02-ltm/' + name + '.md', 'ltm'))))
     vi.stubGlobal('PointerEvent', MouseEvent)
     canvas.setPointerCapture = vi.fn()
-    const label = screen.getByRole('button', {name:'Open page Forest'})
-    const initial = label.style.left
-    expect(fireEvent.wheel(canvas, {deltaY: -100})).toBe(true)
-    expect(screen.getByText('100%')).toBeTruthy()
+    const left = () => parseFloat(label('Forest')!.style.left), first = left()
     fireEvent.pointerDown(canvas, {clientX: 380, clientY: 210})
     fireEvent.pointerMove(canvas, {clientX: 430, clientY: 230})
     fireEvent.pointerUp(canvas, {clientX: 430, clientY: 230})
-    expect(parseFloat(label.style.left) - parseFloat(initial)).toBeCloseTo(50)
-    expect(screen.queryByRole('group', {name:'Forest'})).toBeNull()
+    expect(left() - first).toBeCloseTo(50)
+    fireEvent.click(screen.getByRole('button', {name:'Show all'}))
+    expect(left()).toBe(first)
+    // Nothing scrolls below the map, so the wheel is always its own.
+    expect(fireEvent.wheel(canvas, {deltaY: -100, clientX: 430, clientY: 230})).toBe(false)
+    expect(left()).not.toBe(first)
+    // What is looked for anew is seen as a whole.
+    show(undefined, 'For')
+    expect(left()).toBe(first)
     expect(open).not.toHaveBeenCalled()
-    expect(fireEvent.wheel(canvas, {deltaY: -100, clientX:430, clientY:230})).toBe(false)
-    expect(screen.queryByText('100%')).toBeNull()
-    fireEvent.click(screen.getByRole('button',{name:'Reset zoom'}))
-    expect(label.style.left).toBe(initial)
-    expect(screen.getByText('100%')).toBeTruthy()
   })
 
-  it('keeps a single graph while expanded and closes it before sending a title to the guarded reader', () => {
-    const prototype = HTMLDialogElement.prototype
-    const previous = [prototype.showModal, prototype.close]
-    prototype.showModal = function() { this.open = true }
-    prototype.close = function() { this.open = false }
-    try {
-      const {open} = mount(listing([page('01-xltm/index.md','xltm','Forest')]))
-      fireEvent.click(screen.getByRole('button',{name:'Expand graph'}))
-      expect(document.querySelectorAll('canvas')).toHaveLength(1)
-      const dialog = screen.getByRole('dialog',{name:'Memory graph'})
-      fireEvent.click(within(dialog).getByRole('button',{name:'Open page Forest'}))
-      expect(screen.queryByRole('dialog')).toBeNull()
-      expect(open).toHaveBeenCalledWith('01-xltm/index.md')
-    } finally {
-      ;[prototype.showModal, prototype.close] = previous
-    }
+  it('keeps dense networks and the real neighbors of the page that is read', () => {
+    const pages = Array.from({length: 10_000}, (_, i) => page('04-stm/' + i + '.md', 'stm', 'A'.repeat(500))), links: [number, number][] = []
+    for (let i = 0; i < 64; i++) for (let j = 0; j < 64; j++) links.push([i, j])
+    const current = {instance: 'test', path: pages.at(-1)!.path, links: [{path: pages.at(-2)!.path}], backlinks: [{path: pages.at(-3)!.path}]} as MemoryPage
+    const graph = memoryGraph(listing(pages, links), pages, 'memory-forest', current)
+    expect(graph.nodes).toHaveLength(pages.length)
+    expect(graph.edges).toHaveLength(64 * 63 + 2)
+    expect(graph.truncated).toBe(false)
+    expect(graph.edges.slice(-2).map(({from, to}) => [from.page.path, to.page.path])).toEqual([[current.path, pages.at(-2)!.path], [pages.at(-3)!.path, current.path]])
+    expect(graph.nodes.every(node => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true)
   })
 })

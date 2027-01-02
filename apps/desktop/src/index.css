@@ -632,7 +632,7 @@
 .settings-sidebar [role="tab"]:hover { background: var(--fill-subtle); }
 .settings-sidebar [role="tab"][aria-selected="true"] { background: var(--fill-active); color: var(--label-primary); font-weight: 550; }
 /* Selected navigation uses the same neutral fill as Home; a separate keyboard cue stays inside the row. */
-:is(.source-row, .settings-sidebar [role="tab"], .help-nav button, .memory-page-item, .meeting-row, .chat-open):focus-visible { outline-offset: -2px; }
+:is(.source-row, .settings-sidebar [role="tab"], .help-nav button, .memory-row, .meeting-row, .chat-open):focus-visible { outline-offset: -2px; }
 .settings-content { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
 .settings-header { display: flex; align-items: start; justify-content: space-between; gap: 16px; padding: 24px 28px 20px; border-block-end: 1px solid var(--separator); }
 .settings-header h2 { font: var(--type-title1); }
@@ -842,38 +842,9 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 @container usage (min-width: 1000px) { .usage-kpis { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 @container usage (max-width: 519px) { .usage-panel { padding: 14px; } }
 
-.memory-reader { display: flex; flex-direction: column; gap: 14px; container: memory-reader / inline-size; }
-.memory-reader-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
-.memory-browser { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: 240px; overflow-y: auto; overscroll-behavior: none; padding-inline-end: 4px; padding-block-end: 12px; border-block-end: 1px solid var(--separator); }
-.memory-layer-name { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--label-secondary); font: var(--type-subheadline); }
-.memory-layer-name svg, .memory-page-item svg, .memory-crumbs svg { width: 13px; height: 13px; flex-shrink: 0; }
-.memory-layer-name .chip { margin-inline-start: auto; }
-.memory-page-item { display: flex; align-items: center; gap: 7px; width: 100%; text-align: start; padding: 5px 8px; border-radius: 6px; }
-.memory-page-item span, .memory-crumbs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.memory-page-item:hover, .memory-backlink:hover { background: var(--fill-subtle); }
-.memory-page-item[aria-current] { background: var(--fill-active); color: var(--label-primary); font-weight: 550; }
-.memory-page { min-width: 0; overflow-wrap: break-word; }
-.memory-backlinks { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--separator); padding-top: 12px; }
-.memory-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; flex: 1 1 220px; min-width: 0; color: var(--label-secondary); }
-.memory-crumbs li { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
-.memory-crumbs li:last-child { color: var(--label-primary); font-weight: 500; }
-.memory-editor { min-height: 380px; resize: vertical; line-height: 1.65; }
-.memory-backlink { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: start; padding: 9px 10px; margin-bottom: 6px; border: 1px solid var(--separator); border-radius: 8px; }
 .memory-hit { text-align: start; }
 .memory-hit:hover { text-decoration: underline; text-underline-offset: 2px; }
 .markdown-record.missing { color: var(--label-secondary); text-decoration-style: dashed; }
-/* By the room that the reader itself has, because the panels beside it take theirs from the window. Without a rule here everything
-   is in one column: the list, the page, and what links to it. */
-@container memory-reader (min-width: 680px) {
-  .memory-reader-grid { grid-template-columns: minmax(160px, 210px) minmax(0, 1fr); gap: 18px; }
-  .memory-browser { max-height: 70vh; padding-block-end: 0; border-block-end: 0; }
-  .memory-page { min-height: 320px; padding-inline-start: 18px; border-inline-start: 1px solid var(--separator); }
-}
-@container memory-reader (min-width: 1000px) {
-  .memory-reader-grid { grid-template-columns: minmax(180px, 230px) minmax(0, 1fr) minmax(190px, 250px); }
-  .memory-page { padding-inline-end: 18px; border-inline-end: 1px solid var(--separator); }
-  .memory-backlinks { grid-column: auto; padding-top: 0; border-top: 0; }
-}
 
 /* Command palette (Cmd/Ctrl+K, Cmd/Ctrl+P): a quiet sheet near the top of the window. */
 .command-palette-trigger { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 9px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--fill-subtle); color: var(--label-secondary); font: var(--type-caption); cursor: default; transition: background var(--motion-duration) var(--motion-ease); }
@@ -1470,38 +1441,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .compact-quota-group { display:grid; gap:3px; min-inline-size:0; }
 .compact-quota-group-name { font:var(--type-caption); font-weight:550; color:var(--label-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-inline-size:0; }
 .compact-quota-line strong { white-space:nowrap; font-variant-numeric:tabular-nums; }
-/* One active memory lane: the header, metrics and tools share the exact content width. */
-.memory-view .memory-main { inline-size:100%; min-inline-size:0; max-inline-size:1120px; margin-inline:auto; display:grid; gap:16px; }
-@media (max-width:640px) {
-  .memory-view .metric-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
-  .memory-view .metric-widget { padding:8px; overflow-wrap:anywhere; }
-  .memory-view .metric-value { font:var(--type-headline); }
-}
-.memory-active-header,.memory-active-name,.memory-active-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; min-inline-size:0; }
-.memory-active-header { justify-content:space-between; }
-.memory-active-name h2 { font:var(--type-title2); overflow-wrap:anywhere; }
-.memory-engine-icon { display:grid; place-items:center; inline-size:44px; block-size:44px; flex-shrink:0; color:var(--accent); background:var(--accent-soft); border-radius:12px; }
-.memory-engine-icon svg { inline-size:24px; block-size:24px; }
-.memory-active-actions { gap:6px; }
 .memory-management-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px; align-items:start; }
-.memory-link-map h3 svg { inline-size:16px; block-size:16px; color:var(--accent); }
-.memory-folder-branches { list-style:none; margin:0; padding:0; min-inline-size:0; }
-.memory-folder-branch > summary { display:flex; align-items:center; gap:5px; cursor:pointer; padding:5px 2px; color:var(--label-secondary); font:var(--type-caption); min-inline-size:0; }
-.memory-folder-branch > summary::marker { content:""; }
-.memory-folder-branch > summary::-webkit-details-marker { display:none; }
-.memory-folder-branch > summary::before { content:"›"; font-size:calc(15px * var(--text-scale)); }
-.memory-folder-branch[open] > summary::before { transform:rotate(90deg); }
-.memory-folder-branch > summary svg { inline-size:14px; block-size:14px; flex-shrink:0; }
-.memory-folder-label { flex:1; min-inline-size:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.memory-folder-branch > .memory-folder-branches { margin-inline-start:8px; padding-inline-start:6px; border-inline-start:1px solid var(--separator); }
-.memory-link-map { min-inline-size:0; display:grid; gap:8px; border-block-start:1px solid var(--separator); padding-block-start:10px; }
-.memory-link-node { display:flex; align-items:center; gap:5px; min-inline-size:0; padding:6px 9px; border:1px solid var(--separator); border-radius:8px; background:var(--bg-canvas); text-align:start; overflow-wrap:anywhere; }
-.memory-link-node-current { border-color:var(--accent); background:var(--accent-soft); flex-wrap:wrap; }
-.memory-link-node svg { inline-size:13px; block-size:13px; flex-shrink:0; color:var(--accent); }
-.memory-link-branches { display:grid; gap:8px; padding-inline-start:10px; border-inline-start:1px solid var(--separator); }
-.memory-link-branch { display:grid; gap:5px; min-inline-size:0; }
-.memory-link-branch ul { display:grid; gap:4px; list-style:none; padding:0; margin:0; }
-.memory-timeline-page { text-align:start; color:var(--accent); font-weight:600; overflow-wrap:anywhere; }
 
 
 /* Chat answers: ordinary conversation first, optional provenance below it. */

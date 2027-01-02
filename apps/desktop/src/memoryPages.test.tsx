@@ -3,19 +3,19 @@ import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within }
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import axe from 'axe-core'
 import { api, type Bootstrap, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from './api'
-import { MemoryPages, memoryDrafts } from './components/MemoryPages'
+import { memoryDrafts } from './components/memoryDrafts'
+import { MemoryPages } from './components/MemoryPages'
 import { MemoryView } from './components/MemoryView'
-import { memoryGraph } from './components/memoryGraphLayout'
 import { dayKey } from './components/ui'
 import { initializeI18n } from './i18n'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
 const today = dayKey(new Date())
-const trip = '03-mtm/여행 계획.md', notes = '04-stm/today.md'
+const trip = '03-mtm/여행 계획.md', notes = '04-stm/today.md', christmas = '05-daily/2026-12-20.md'
 const link = (raw: string, label: string, path: string | null, suggestedPath = '') => ({ kind: 'wiki' as const, raw, target: label, label, line: 0, path, suggestedPath })
 const page = (path: string, title: string, content: string, more: Partial<MemoryPage> = {}): MemoryPage => ({
-  instance: 'one', path, title, layer: 'mtm', content, seen: 'hash of ' + content, readOnly: false, listed: true, links: [], backlinks: [], backlinkCount: 0, ...more,
+  instance: 'one', path, title, layer: 'mtm', content, seen: 'hash of ' + content, readOnly: false, listed: true, mayDelete: true, links: [], backlinks: [], backlinkCount: 0, ...more,
 })
 let stored: Record<string, MemoryPage>
 let list: MemoryPageList
@@ -31,12 +31,13 @@ beforeEach(() => {
       backlinks: [{ path: notes, title: 'Today notes', layer: 'stm', line: 3, excerpt: 'Plan: [[여행 계획]]' }], backlinkCount: 1,
     }),
     [notes]: page(notes, 'Today notes', '# Today notes\r\n\r\nPlan: [[여행 계획]]\r\n', { layer: 'stm', links: [link('[[여행 계획]]', '여행 계획', trip)] }),
-    '05-daily/2026-12-20.md': page('05-daily/2026-12-20.md', '2026-12-20', '# 2026-12-20\n', { layer: 'daily' }),
+    [christmas]: page(christmas, '2026-12-20', '# 2026-12-20\n\nA quiet day.\n', { layer: 'daily' }),
   }
+  const changed: Record<string, string> = { [trip]: '2025-12-22T09:00:00Z', [notes]: '2025-12-21T09:00:00Z', [christmas]: '2025-12-20T09:00:00Z' }
   list = {
-    instance: 'one', readOnly: false, listed: true, dailyFolder: '05-daily',
-    pages: Object.values(stored).map(({ path, title, layer }) => ({ path, title, layer, updatedAt: '' })),
-    dailyNotes: [{ date: '2026-12-20', path: '05-daily/2026-12-20.md', title: '2026-12-20' }],
+    instance: 'one', readOnly: false, listed: true, versions: 'kept', dailyFolder: '05-daily',
+    pages: Object.values(stored).map(({ path, title, layer }) => ({ path, title, layer, updatedAt: changed[path], first: 'About ' + title + '.' })),
+    dailyNotes: [{ date: '2026-12-20', path: christmas, title: '2026-12-20' }],
   }
   refresh.mockClear()
   vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ ...structuredClone(list), instance }))
@@ -44,93 +45,241 @@ beforeEach(() => {
     if (!stored[path]) throw Object.assign(new Error('Not found.'), { status: 404 })
     return { ...structuredClone(stored[path]), instance }
   })
+  vi.spyOn(api, 'pagesWith').mockResolvedValue([])
+  vi.spyOn(api, 'deletedMemoryPages').mockImplementation(async (instance) => ({ instance, pages: [] }))
 })
 afterEach(() => { cleanup(); memoryDrafts.clear(); vi.restoreAllMocks() })
 
 const saves = () => vi.spyOn(api, 'saveMemoryPage').mockImplementation(async ({ path, content }) => {
-  stored[path] = { ...(stored[path] ?? page(path, 'New', '')), content, seen: 'hash of ' + content }
-  return { saved: true, unchanged: false, path }
+  const seen = 'hash of ' + content
+  stored[path] = { ...(stored[path] ?? page(path, 'New', '')), content, seen }
+  return { path, seen }
 })
-const browser = () => screen.getByRole('group', { name: 'Pages by layer' })
-const pick = async (title: string) => fireEvent.click(await within(browser()).findByRole('button', { name: title }))
-const openTrip = async () => {
-  const view = render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
-  await pick('여행 계획')
-  await screen.findByRole('heading', { name: '여행 계획', level: 3 })
-  return view
-}
-const field = () => screen.getByRole('textbox', { name: /^Markdown source of/ }) as HTMLTextAreaElement
-const write = (text: string) => {
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-  fireEvent.change(field(), { target: { value: text } })
-}
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+type Props = Parameters<typeof MemoryPages>[0]
+const at = ({ workspace = '/a', memory: one = memory(), ...more }: Partial<Props> = {}) =>
+  <MemoryPages key={workspace + one.instance} workspace={workspace} memory={one} refresh={refresh} days={14} waiting={[]} assistant="Solum" warn {...more}/>
+const pages = () => screen.getByRole('list', { name: 'Memory pages' })
+const row = async (title: string) => within(await screen.findByRole('list', { name: 'Memory pages' })).findByRole('button', { name: title })
+const pick = async (title: string) => fireEvent.click(await row(title))
+const opened = (title: string) => screen.findByRole('heading', { name: title, level: 2 })
+const openTrip = async () => { const view = render(at()); await opened('여행 계획'); return view }
+const field = () => screen.getByRole('textbox', { name: 'Text of the page' }) as HTMLTextAreaElement
+const named = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+const write = (text: string) => { press('Edit'); fireEvent.change(field(), { target: { value: text } }) }
+const look = (view: string) => fireEvent.click(screen.getByRole('radio', { name: view }))
+const unsaved = () => screen.queryByRole('group', { name: 'Text that was not saved' })
+const discard = () => fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
 
-describe('memory pages', () => {
+describe('the pages of the memory', () => {
+  it('opens with what changed last beside the list, which says what each page is about', async () => {
+    list.pages.push({ path: '01-xltm/index.md', title: 'Memory Forest', layer: 'xltm', updatedAt: '2026-12-31T09:00:00Z', first: 'Where things are.', upkept: true })
+    list.pages.push({ path: '05-daily/2026-12-01.md', title: 'Welcome to Solum', layer: 'daily', updatedAt: '2026-12-31T09:00:00Z', starter: true })
+    await openTrip()
+    const rows = within(pages()).getAllByRole('button')
+    expect(rows.map(row => [...row.children].map(part => part.textContent))).toEqual([
+      ['여행 계획', 'Dec 22, 2025', 'About 여행 계획.', 'Medium term'], ['Today notes', 'Dec 21, 2025', 'About Today notes.', 'Short term'],
+      // Solum keeps the index by itself, so nobody has to know when. The greeting of a new memory is no page of anybody.
+      ['2026-12-20', 'Dec 20, 2025', 'About 2026-12-20.', 'Daily'], ['Memory Forest', '', 'Where things are.', 'Lasting'],
+    ])
+    expect(rows.map(row => row.getAttribute('aria-current'))).toEqual(['page', null, null, null])
+    expect(screen.queryByText(/xltm|ltm|mtm|stm/i)).toBeNull()
+    expect(api.memoryPage).toHaveBeenCalledExactlyOnceWith('one', trip)
+  })
+
   it('names what cannot be read, so that a shorter list is not taken for all', async () => {
     list.unreadable = ['04-stm/a.md', '04-stm/b', '04-stm/c.md', '04-stm/d.md', '04-stm/e.md', '04-stm/f.md']
     await openTrip()
-    expect(within(browser()).getByRole('status').textContent).toBe('These cannot be read at the moment, so they are missing here and in the search: 04-stm/a.md, 04-stm/b, 04-stm/c.md, 04-stm/d.md, 04-stm/e.md, …')
+    expect(screen.getByText(/cannot be read/).textContent).toBe('These cannot be read at the moment, so they are missing here and in the search: 04-stm/a.md, 04-stm/b, 04-stm/c.md, 04-stm/d.md, 04-stm/e.md, …')
   })
 
-  it('shows a page, keeps HTML as text, and follows links and backlinks', async () => {
+  it('shows a page, keeps HTML as text, and follows its links and those that lead to it', async () => {
     await openTrip()
     expect(document.querySelector('script')).toBeNull()
     expect(screen.getByText('<script>alert(1)<\/script>')).toBeTruthy()
     const article = () => within(screen.getByRole('article'))
     // The one in the code stays text.
     expect(article().getAllByRole('button').map(({ textContent }) => textContent)).toEqual(['Today notes', 'there'])
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
     fireEvent.click(article().getByRole('button', { name: 'Today notes' }))
-    await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    await opened('Today notes')
     fireEvent.click(article().getByRole('button', { name: '여행 계획' }))
-    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
-    const backlinks = within(screen.getByRole('complementary', { name: 'Backlinks' }))
-    expect(backlinks.getByText('Plan: [[여행 계획]]')).toBeTruthy()
-    fireEvent.click(backlinks.getByRole('button'))
-    await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    await opened('여행 계획')
+    // The page leads to this one and this one leads to it, and it is there once.
+    const linked = within(screen.getByRole('heading', { name: 'Linked pages' }).parentElement!)
+    expect(linked.getAllByRole('button').map(({ textContent }) => textContent)).toEqual(['Today notesPlan: 여행 계획'])
+    fireEvent.click(linked.getByRole('button'))
+    await opened('Today notes')
     press('Back')
-    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    await opened('여행 계획')
     expect(vi.mocked(api.memoryPage).mock.calls.every(([instance]) => instance === 'one')).toBe(true)
+    // Another page of the list starts anew.
+    await pick('2026-12-20')
+    await opened('2026-12-20')
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Linked pages' })).toBeNull()
+  })
+
+  it('shows some of many linked pages, and all of them on a press', async () => {
+    const original = stored[trip]!.backlinks[0]!
+    stored[trip]!.backlinks = [original, { ...original, line: 8 }, ...Array.from({ length: 7 }, (_, i) => ({ path: `02-ltm/fixture-${i}.md`, title: `Fixture ${i}`, layer: 'ltm' as const, line: 1, excerpt: 'Synthetic link' }))]
+    const { container } = await openTrip(), linked = within(screen.getByRole('heading', { name: 'Linked pages' }).parentElement!)
+    expect(linked.getAllByRole('listitem')).toHaveLength(6)
+    fireEvent.click(linked.getByRole('button', { name: 'Show more' }))
+    expect(linked.getAllByRole('listitem')).toHaveLength(8)
+    expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([])
   })
 
   it('follows a link in a table, where the | before its alias is escaped', async () => {
     stored[trip] = { ...stored[trip]!, content: '# 여행 계획\n\n| What |\n| --- |\n| [[Today notes\\|today]] |\n', links: [link('[[Today notes\\|today]]', 'today', notes)] }
     await openTrip()
     fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: 'today' }))
-    await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    await opened('Today notes')
   })
 
-  it('creates the page of a missing link only when asked to', async () => {
+  it('goes to the line that was asked for', async () => {
+    stored[trip]!.content = '# 여행 계획\n\nFirst we pack.\n\n- The **train** leaves at 9.\n'
+    render(at({ requested: { path: trip, line: 5 } }))
+    await opened('여행 계획')
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('The train leaves at 9.'))
+  })
+
+  it('finds pages by their names at once and by all that they say a moment later', async () => {
+    vi.mocked(api.pagesWith).mockResolvedValue([
+      { path: trip, title: '여행 계획', layer: 'mtm', line: 9, excerpt: 'not this again', score: 1 },
+      { path: christmas, title: '2026-12-20', layer: 'daily', line: 3, excerpt: 'A **quiet** day with 계획.', score: 1 },
+    ] as unknown as Awaited<ReturnType<typeof api.pagesWith>>)
+    await openTrip()
+    const search = screen.getByRole('searchbox', { name: 'Search the pages' })
+    fireEvent.change(search, { target: { value: '계획' } })
+    const found = () => within(pages()).getAllByRole('button').map(row => row.querySelector('strong')!.textContent + ': ' + row.querySelector('.memory-row-said')!.textContent)
+    expect(found()).toEqual(['여행 계획: About 여행 계획.'])
+    await waitFor(() => expect(found()).toEqual(['여행 계획: About 여행 계획.', '2026-12-20: A quiet day with 계획.']))
+    expect(api.pagesWith).toHaveBeenCalledExactlyOnceWith('계획', 'one', expect.anything())
+    await pick('2026-12-20')
+    await opened('2026-12-20')
+    vi.mocked(api.pagesWith).mockResolvedValue([])
+    fireEvent.change(search, { target: { value: 'nowhere' } })
+    await screen.findByText('No page has “nowhere”.')
+    vi.mocked(api.pagesWith).mockRejectedValue(new Error('Out of reach.'))
+    fireEvent.change(search, { target: { value: 'nowhere else' } })
+    expect((await screen.findByRole('alert')).textContent).toBe('Out of reach.')
+    fireEvent.change(search, { target: { value: '' } })
+    expect(within(pages()).getAllByRole('button')).toHaveLength(3)
+  })
+
+  it('shows one layer, or one folder of another memory, when there is something to choose', async () => {
+    const { unmount } = await openTrip()
+    // Three pages are seen at once.
+    expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull()
+    unmount()
+    list.pages.push(...['a', 'b'].map(name => ({ path: `03-mtm/${name}.md`, title: 'Plan ' + name, layer: 'mtm' as const })))
+    const view = render(at())
+    await opened('여행 계획')
+    press('Show: All pages')
+    expect(screen.getAllByRole('menuitemradio').map(({ textContent }) => textContent)).toEqual(['All pages5', 'Medium term3', 'Short term1', 'Daily1'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Medium term/ }))
+    expect(within(pages()).getAllByRole('button').map(row => row.querySelector('strong')!.textContent)).toEqual(['여행 계획', 'Plan a', 'Plan b'])
+    view.unmount()
+    list.pages = ['docs/A.md', 'docs-old/B.md', 'Index.md', 'docs/C/D.md', 'docs/E.md'].map(path => ({ path, title: path, layer: 'wiki' as const, updatedAt: '' }))
+    render(at({ memory: { ...memory(), kind: 'llm-wiki' } }))
+    await row('docs/A.md')
+    press('Show: All pages')
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'docs 3' }))
+    expect(within(pages()).getAllByRole('button').map(row => row.querySelector('strong')!.textContent)).toEqual(['docs/A.md', 'docs/C/D.md', 'docs/E.md'])
+  })
+
+  it('draws more of a long list while it is scrolled, and goes through it with the arrows', async () => {
+    list.pages = Array.from({ length: 300 }, (_, i) => ({ path: `02-ltm/${i}.md`, title: 'Page ' + i, layer: 'ltm', updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 300 - i)).toISOString() }))
+    stored['02-ltm/0.md'] = page('02-ltm/0.md', 'Page 0', '# Page 0\n')
+    render(at())
+    await opened('Page 0')
+    const shown = () => within(pages()).getAllByRole('button')
+    expect(shown()).toHaveLength(60)
+    fireEvent.scroll(pages())
+    expect(shown()).toHaveLength(120)
+    shown()[0]!.focus()
+    fireEvent.keyDown(shown()[0]!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(shown()[1])
+    fireEvent.keyDown(shown()[1]!, { key: 'End' })
+    expect(document.activeElement).toBe(shown().at(-1))
+    expect(shown().filter(({ tabIndex }) => tabIndex === 0)).toEqual([shown()[0]])
+  })
+})
+
+describe('writing in the memory', () => {
+  it('writes the page of a missing link only when somebody has written something', async () => {
     const save = saves()
     await openTrip()
-    fireEvent.click(screen.getByRole('button', { name: 'there' }))
-    await screen.findByText('03-mtm/없는 곳.md does not exist yet.')
+    press('there')
+    await screen.findByText('“없는 곳” is not written yet.')
+    press('Write this page')
+    expect(named().value).toBe('없는 곳')
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(field(), { target: { value: 'By the sea.\n' } })
     expect(save).not.toHaveBeenCalled()
-    press('Create this page')
-    await screen.findByText('Created 03-mtm/없는 곳.md.')
-    expect(save).toHaveBeenCalledWith({ instance: 'one', path: '03-mtm/없는 곳.md', content: '# 없는 곳\n\n', seen: null })
+    press('Save')
+    await screen.findByText('By the sea.')
+    expect(save).toHaveBeenCalledExactlyOnceWith({ instance: 'one', path: '03-mtm/없는 곳.md', content: '# 없는 곳\n\nBy the sea.\n', seen: null })
+  })
+
+  it('puts a new page where somebody wants it, and lets Solum find the place in the folder', async () => {
+    const add = vi.spyOn(api, 'addMemoryPage').mockImplementation(async ({ content }) => {
+      stored['02-ltm/tea.md'] = page('02-ltm/tea.md', 'Tea', content, { layer: 'ltm' })
+      list.pages.push({ path: '02-ltm/tea.md', title: 'Tea', layer: 'ltm', first: 'Green, no sugar.', updatedAt: '2026-12-31T09:00:00Z' })
+      return { path: '02-ltm/tea.md', seen: 'hash of ' + content }
+    })
+    await openTrip()
+    press('New page')
+    expect(document.activeElement).toBe(named())
+    press('Where it goes: Long term')
+    // Plain words for what belongs in each.
+    expect(screen.getAllByRole('menuitemradio').map(({ textContent }) => textContent)).toEqual(['LastingWhat always holds, such as who you are', 'Long termWhat stays useful, such as what you know and like', 'Medium termWhat these weeks are about, such as a project', 'Short termWhat matters for a few days'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Lasting/ }))
+    fireEvent.change(named(), { target: { value: 'Tea' } })
+    fireEvent.keyDown(named(), { key: 'Enter' })
+    expect(document.activeElement).toBe(field())
+    fireEvent.change(field(), { target: { value: 'Green, no sugar.' } })
+    press('Save')
+    await opened('Tea')
+    expect(add).toHaveBeenCalledExactlyOnceWith({ instance: 'one', content: '# Tea\n\nGreen, no sugar.\n', layer: 'xltm' })
+    await row('Tea')
+    expect(screen.getByRole('status').textContent).toBe('Saved')
   })
 
   it('saves what was written against what was read, and not while Korean is being composed', async () => {
     const save = saves()
     await openTrip()
     const { seen } = stored[trip]!
-    write('# 여행 계획\n\n부산\n')
+    write('부산\n')
     fireEvent.keyDown(field(), { key: 's', ctrlKey: true, isComposing: true })
     fireEvent.keyDown(field(), { key: 'Escape', keyCode: 229 })
     expect(save).not.toHaveBeenCalled()
     fireEvent.keyDown(field(), { key: 's', ctrlKey: true })
-    await screen.findByText('Saved ' + trip + '.')
+    await screen.findByText('Saved')
     expect(save).toHaveBeenCalledWith({ instance: 'one', path: trip, content: '# 여행 계획\n\n부산\n', seen })
     expect(refresh).toHaveBeenCalledOnce()
     expect(screen.getByText('부산')).toBeTruthy()
   })
 
+  it('goes on at once with what was just saved, before the page is read again', async () => {
+    const save = saves(), remove = vi.spyOn(api, 'deleteMemoryPage').mockResolvedValue({ path: trip, revision: 'r' })
+    await openTrip()
+    vi.mocked(api.memoryPage).mockReturnValue(new Promise(() => {}))
+    write('부산\n'); press('Save')
+    await opened('여행 계획')
+    write('부산\n대구\n'); press('Save')
+    await screen.findByText(/대구/)
+    expect(save.mock.calls[1]![0].seen).toBe('hash of # 여행 계획\n\n부산\n')
+    press('Delete')
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ instance: 'one', path: trip, seen: 'hash of # 여행 계획\n\n부산\n대구\n' })
+  })
+
   it('gives a page its own line ends back', async () => {
     const save = saves()
-    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
-    await pick('Today notes')
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    await openTrip()
+    await pick('Today notes'); await opened('Today notes')
+    press('Edit')
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(field(), { target: { value: field().value + 'More\n' } })
     press('Save')
@@ -138,19 +287,11 @@ describe('memory pages', () => {
     expect(save.mock.calls[0]![0].content).toBe('# Today notes\r\n\r\nPlan: [[여행 계획]]\r\nMore\r\n')
   })
 
-  it('says when a change waits for approval', async () => {
-    vi.spyOn(api, 'saveMemoryPage').mockResolvedValue({ saved: false, unchanged: false, path: trip })
-    await openTrip()
-    write('# changed')
-    press('Save')
-    await screen.findByText(`Sent to the approval queue. ${trip} changes after you approve it.`)
-  })
-
   it('shows what is stored when the page has changed, and replaces only that', async () => {
     const save = vi.spyOn(api, 'saveMemoryPage')
     save.mockRejectedValueOnce(Object.assign(new Error('Changed.'), { status: 409, page: { content: 'Elsewhere', seen: 'hash of Elsewhere' } }))
     save.mockRejectedValueOnce(Object.assign(new Error('Changed.'), { status: 409, page: { content: null, seen: null } }))
-    save.mockResolvedValueOnce({ saved: true, unchanged: false, path: trip })
+    save.mockResolvedValueOnce({ path: trip, seen: 'hash of Mine' })
     await openTrip()
     write('Mine')
     press('Save')
@@ -160,22 +301,22 @@ describe('memory pages', () => {
     await screen.findByText('This page was removed elsewhere while it was open here. Nothing was saved.')
     expect(screen.queryByLabelText('What is stored now')).toBeNull()
     press('Save mine instead')
-    await screen.findByText('Saved ' + trip + '.')
+    await screen.findByText('Saved')
     expect(save.mock.calls.map(([{ seen }]) => seen)).toEqual([stored[trip]!.seen, 'hash of Elsewhere', null])
   })
 
   it('asks before it lets go of a text that is not saved', async () => {
     await openTrip()
     write('Mine')
-    for (const go of [() => pick('Today notes'), () => press('Cancel'), () => fireEvent.keyDown(field(), { key: 'Escape' }), () => press('Today')]) {
+    for (const go of [() => pick('Today notes'), () => press('Cancel'), () => fireEvent.keyDown(field(), { key: 'Escape' }), () => press('Today'), () => press('New page')]) {
       await go()
       expect(screen.getByRole('alertdialog')).toBeTruthy()
       press('Keep writing')
       expect(field().value).toBe('Mine')
     }
     await pick('Today notes')
-    press('Discard')
-    await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    discard()
+    await opened('Today notes')
     // Nothing was written, so there is nothing to ask.
     press('Edit'); press('Cancel')
     expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -187,15 +328,15 @@ describe('memory pages', () => {
     const { seen } = stored[trip]!
     write('Mine')
     stored[trip] = page(trip, '여행 계획', 'Elsewhere')
-    view.rerender(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
+    view.rerender(at())
     await waitFor(() => expect(api.memoryPages).toHaveBeenCalledTimes(2))
     expect(field().value).toBe('Mine')
     view.unmount()
-    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
+    render(at())
     expect(field().value).toBe('Mine')
     // Still against the text it started from, not against the one that nobody has shown.
     press('Save')
-    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ content: 'Mine', seen })))
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ content: '# 여행 계획\n\nMine', seen })))
   })
 
   /** A save that is answered when the test says so. */
@@ -203,13 +344,12 @@ describe('memory pages', () => {
     let answer!: { ok(): void; fail(error: Error): void }
     const save = vi.spyOn(api, 'saveMemoryPage').mockImplementation(({ path, content }) => new Promise((resolve, reject) => {
       answer = {
-        ok: () => { stored[path] = { ...stored[path]!, content, seen: 'hash of ' + content }; resolve({ saved: true, unchanged: false, path }) },
+        ok: () => { stored[path] = { ...stored[path]!, content, seen: 'hash of ' + content }; resolve({ path, seen: 'hash of ' + content }) },
         fail: reject,
       }
     }))
     return { save, answer: async (what: 'ok' | Error) => act(async () => { if (what === 'ok') answer.ok(); else answer.fail(what) }) }
   }
-  const at = (instance: string, requested?: { path: string }, workspace = '/a') => <MemoryPages key={workspace + instance} workspace={workspace} memory={memory(instance)} requested={requested} refresh={refresh}/>
 
   it('saves once, and takes no text and goes nowhere until the answer is there', async () => {
     const { save, answer } = heldSave()
@@ -218,12 +358,12 @@ describe('memory pages', () => {
     const area = field()
     for (let i = 0; i < 2; i++) act(() => { fireEvent.keyDown(area, { key: 's', ctrlKey: true }); fireEvent.keyDown(area, { key: 's', ctrlKey: true }) })
     expect(save).toHaveBeenCalledOnce()
-    expect(field().readOnly).toBe(true)
+    expect([field().readOnly, named().readOnly]).toEqual([true, true])
     await pick('Today notes'); fireEvent.keyDown(area, { key: 'Escape' })
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(field().value).toBe('First')
     await answer('ok')
-    await screen.findByText('Saved ' + trip + '.')
+    await screen.findByText('Saved')
     // Another save that fails leaves the text to go on with.
     write('Second'); press('Save')
     await answer(new Error('No space left.'))
@@ -234,20 +374,20 @@ describe('memory pages', () => {
 
   it('opens the page that was asked for during a save after it', async () => {
     const { answer } = heldSave()
-    const view = render(at('one', { path: trip }))
-    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    const view = render(at({ requested: { path: trip } }))
+    await opened('여행 계획')
     write('Mine'); press('Save')
-    view.rerender(at('one', { path: notes }))
+    view.rerender(at({ requested: { path: notes } }))
     expect(field().value).toBe('Mine')
     await answer('ok')
-    await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    await opened('Today notes')
     expect(memoryDrafts.all().length).toBe(0)
     // When the save fails, the user decides first.
     write('More'); press('Save')
-    view.rerender(at('one', { path: trip }))
+    view.rerender(at({ requested: { path: trip } }))
     await answer(new Error('No space left.'))
     expect(field().value).toBe('More')
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
+    discard()
     await waitFor(() => expect(api.memoryPage).toHaveBeenLastCalledWith('one', trip))
   })
 
@@ -258,12 +398,12 @@ describe('memory pages', () => {
       const view = await openTrip()
       write('Mine ' + String(end)); press('Save')
       view.unmount()
-      const again = render(at('one'))
+      const again = render(at())
       expect(field().readOnly).toBe(true)
       expect(field().value).toBe('Mine ' + String(end))
       await answer(end)
       if (end === 'ok') {
-        await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Markdown source of/ })).toBeNull())
+        await opened('여행 계획')
         expect(memoryDrafts.all().length).toBe(0)
       } else {
         expect(field().readOnly).toBe(false)
@@ -272,132 +412,127 @@ describe('memory pages', () => {
       again.unmount()
     }
     // Nobody was there when this one failed.
-    const view = render(at('one'))
+    const view = render(at())
     press('Save'); view.unmount()
     await answer(new Error('Still none.'))
-    render(at('one'))
+    render(at())
     expect(field().readOnly).toBe(false)
     expect(field().value).toBe('Mine Error: No space left.')
     expect(save).toHaveBeenCalledTimes(3)
   })
 
   it('keeps the texts of two memories while the user goes from one to the other and back', async () => {
-    const save = saves()
-    const view = render(at('one'))
-    await pick('여행 계획'); await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    const save = saves(), one = at(), two = at({ memory: memory('two') })
+    const view = render(one)
+    await opened('여행 계획')
     write('In the first')
-    view.rerender(at('two'))
-    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('In the first')).toBeTruthy()
-    await pick('Today notes'); await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    view.rerender(two)
+    expect(within(unsaved()!).getByText('In the first')).toBeTruthy()
+    expect(unsaved()!.textContent).toContain('You wrote this for “여행 계획” in another memory')
+    await pick('Today notes'); await opened('Today notes')
     write('In the second')
-    view.rerender(at('one'))
+    view.rerender(one)
     expect(field().value).toBe('In the first')
-    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('In the second')).toBeTruthy()
-    view.rerender(at('two'))
+    expect(within(unsaved()!).getByText('In the second')).toBeTruthy()
+    view.rerender(two)
     expect(field().value).toBe('In the second')
     // Only the user lets go of a text.
-    press('Cancel'); fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
-    view.rerender(at('one')); view.rerender(at('two'))
+    press('Cancel'); discard()
+    view.rerender(one); view.rerender(two)
     expect(screen.queryByText('In the second')).toBeNull()
-    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('In the first')).toBeTruthy()
+    expect(within(unsaved()!).getByText('In the first')).toBeTruthy()
     expect(save).not.toHaveBeenCalled()
-    view.rerender(at('one'))
+    view.rerender(one)
     press('Save')
-    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ instance: 'one', path: trip, content: 'In the first' })))
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ instance: 'one', path: trip, content: '# 여행 계획\n\nIn the first' })))
   })
 
   it('keeps a text inside its workspace, also after solumd was started again', async () => {
     const save = saves()
-    const view = render(at('one'))
-    await pick('여행 계획'); await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    const view = render(at())
+    await opened('여행 계획')
     write('Only for A')
     // Even a connection of the same name.
     for (const instance of ['two', 'one']) {
-      view.rerender(at(instance, undefined, '/b'))
-      await within(browser()).findByRole('button', { name: '여행 계획' })
+      view.rerender(at({ memory: memory(instance), workspace: '/b' }))
+      await row('여행 계획')
       expect(document.body.textContent).not.toContain('Only for A')
-      expect(screen.queryByRole('group', { name: 'Text that was not saved' })).toBeNull()
-      expect(screen.queryByRole('textbox', { name: /^Markdown source of/ })).toBeNull()
+      expect(unsaved()).toBeNull()
+      expect(screen.queryByRole('textbox', { name: 'Text of the page' })).toBeNull()
     }
-    await pick('Today notes'); await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    await pick('Today notes'); await opened('Today notes')
     write('Only for B')
-    view.rerender(at('one'))
+    view.rerender(at())
     expect(field().value).toBe('Only for A')
     expect(document.body.textContent).not.toContain('Only for B')
-    view.rerender(at('one, started again'))
-    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('Only for A')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-    view.rerender(at('one', undefined, '/b'))
+    view.rerender(at({ memory: memory('one, started again') }))
+    expect(within(unsaved()!).getByText('Only for A')).toBeTruthy()
+    press('Discard')
+    view.rerender(at({ workspace: '/b' }))
     expect(field().value).toBe('Only for B')
     expect(save).not.toHaveBeenCalled()
   })
 
   it('takes a text off the other memory once its save is through', async () => {
-    const { answer } = heldSave()
-    const view = render(at('one', { path: trip }))
-    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
-    const other = () => screen.queryByRole('group', { name: 'Text that was not saved' })
+    const { answer } = heldSave(), one = at({ requested: { path: trip } }), two = at({ memory: memory('two') })
+    const view = render(one)
+    await opened('여행 계획')
     write('Mine'); press('Save')
-    view.rerender(at('two'))
-    expect(within(other()!).getByText('Saving…')).toBeTruthy()
-    expect(within(other()!).queryByRole('button', { name: 'Discard' })).toBeNull()
+    view.rerender(two)
+    expect(within(unsaved()!).getByText('Saving…')).toBeTruthy()
+    expect(within(unsaved()!).queryByRole('button', { name: 'Discard' })).toBeNull()
     await answer('ok')
-    expect(other()).toBeNull()
-    view.rerender(at('one', { path: trip }))
+    expect(unsaved()).toBeNull()
+    view.rerender(one)
     await screen.findByText('Mine')
     write('More'); press('Save')
-    view.rerender(at('two'))
+    view.rerender(two)
     await answer(new Error('No space left.'))
-    expect(within(other()!).getByText('More')).toBeTruthy()
-    expect(within(other()!).getByRole('button', { name: 'Discard' })).toBeTruthy()
+    expect(within(unsaved()!).getByText('More')).toBeTruthy()
+    expect(within(unsaved()!).getByRole('button', { name: 'Discard' })).toBeTruthy()
   })
 
   it('shows no answer of another connection', async () => {
     vi.mocked(api.memoryPages).mockImplementation(async () => ({ ...structuredClone(list), instance: 'two' }))
-    render(at('one'))
+    render(at())
     expect((await screen.findByRole('alert')).textContent).toBe('This answer is from another memory.')
-    expect(within(browser()).queryByRole('button', { name: '여행 계획' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '여행 계획' })).toBeNull()
   })
 
-  it('offers a text for another connection only to copy', async () => {
-    const save = saves()
-    const view = await openTrip()
-    write('Mine')
-    view.unmount()
-    render(<MemoryPages workspace="/a" memory={memory('two')} refresh={refresh}/>)
-    const kept = within(screen.getByRole('group', { name: 'Text that was not saved' }))
-    expect(kept.getByText('Mine')).toBeTruthy()
-    expect(screen.queryByRole('textbox', { name: /^Markdown source of/ })).toBeNull()
-    fireEvent.click(kept.getByRole('button', { name: 'Discard' }))
-    expect(screen.queryByText('Mine')).toBeNull()
-    expect(save).not.toHaveBeenCalled()
-  })
-
-  it('creates the note of today, and goes to other days without creating them', async () => {
-    const save = saves(), path = '05-daily/' + today + '.md'
-    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
-    await pick('2026-12-20')
-    fireEvent.click(await screen.findByRole('button', { name: 'Next day' }))
-    await screen.findByText('05-daily/2026-12-21.md does not exist yet.')
-    press('Previous day')
-    await screen.findByRole('heading', { name: '2026-12-20', level: 3 })
-    expect(save).not.toHaveBeenCalled()
+  it('goes to the days that have a note, and writes that of today only with something in it', async () => {
+    const save = saves(), christmasEve = '05-daily/2026-12-24.md', path = '05-daily/' + today + '.md'
+    stored[christmasEve] = page(christmasEve, '2026-12-24', '# 2026-12-24\n\nSnow.\n', { layer: 'daily' })
+    list.dailyNotes.unshift({ date: '2026-12-24', path: christmasEve, title: '2026-12-24' })
+    await openTrip()
+    expect(screen.queryByRole('button', { name: 'Next day' })).toBeNull()
+    await pick('2026-12-20'); await opened('2026-12-20')
+    expect((screen.getByRole('button', { name: 'Previous day' }) as HTMLButtonElement).disabled).toBe(true)
+    press('Next day')
+    await opened('2026-12-24')
     press('Today')
-    await screen.findByText('Created ' + path + '.')
-    expect(save).toHaveBeenCalledWith({ instance: 'one', path, content: '# ' + today + '\n\n', seen: null })
+    expect(named().value).toBe(today)
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.change(field(), { target: { value: 'Coffee with Ann.\n' } })
+    press('Save')
+    await screen.findByText('Coffee with Ann.')
+    expect(save).toHaveBeenCalledExactlyOnceWith({ instance: 'one', path, content: '# ' + today + '\n\nCoffee with Ann.\n', seen: null })
   })
 
-  it('opens the note of today when another program has just made it', async () => {
-    const path = '05-daily/' + today + '.md'
-    vi.spyOn(api, 'saveMemoryPage').mockImplementation(async () => {
-      stored[path] = page(path, today, 'Already here')
-      throw Object.assign(new Error('Changed.'), { status: 409, page: { content: 'Already here', seen: 'x' } })
-    })
-    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
-    await within(browser()).findByRole('button', { name: 'Today notes' })
+  it('opens the note of today when there is one, and writes over the greeting of a new memory', async () => {
+    const path = '05-daily/' + today + '.md', save = saves()
+    stored[path] = page(path, today, '# ' + today + '\n\nAlready here\n', { layer: 'daily' })
+    list.pages.push({ path, title: today, layer: 'daily', starter: true }); list.dailyNotes.unshift({ date: today, path, title: today })
+    await openTrip()
     press('Today')
-    await screen.findByText('Already here')
-    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Text of the page' }), { target: { value: 'Mine\n' } })
+    press('Save')
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ instance: 'one', path, content: '# ' + today + '\n\nMine\n', seen: 'hash of # ' + today + '\n\nAlready here\n' }))
+    await opened(today)
+    delete list.pages.at(-1)!.starter
+    cleanup()
+    await openTrip()
+    press('Today')
+    await screen.findByText('Mine')
   })
 
   it('reads the workspace again when another memory is in use by now, and tells errors from missing pages', async () => {
@@ -408,242 +543,217 @@ describe('memory pages', () => {
     expect(refresh).toHaveBeenCalledOnce()
     vi.mocked(api.memoryPage).mockRejectedValueOnce(Object.assign(new Error('No such luck, not found'), { status: 500 }))
     await pick('여행 계획')
-    expect((await screen.findByRole('alert')).textContent).toBe('No such luck, not found')
-    expect(screen.queryByRole('button', { name: 'Create this page' })).toBeNull()
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('No such luck, not found'))
+    expect(screen.queryByRole('button', { name: 'Write this page' })).toBeNull()
   })
 
-  it('offers no change in a memory that is read-only', async () => {
+  it('offers no change in a memory that is read-only, and says so once', async () => {
     list.readOnly = true
     await openTrip()
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    for (const name of ['Edit', 'New page']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.getAllByText('This memory is read-only in Solum.')).toHaveLength(1)
     press('Today')
-    await screen.findByText(`05-daily/${today}.md does not exist yet.`)
-    expect(screen.queryByRole('button', { name: 'Create this page' })).toBeNull()
+    await screen.findByText(`“${today}” is not written yet.`)
+    expect(screen.queryByRole('button', { name: 'Write this page' })).toBeNull()
   })
 
-  it('shows a long list in parts', async () => {
-    list.pages = Array.from({ length: 60 }, (_, i) => ({ path: `02-ltm/${i}.md`, title: 'Page ' + i, layer: 'ltm', updatedAt: '' }))
-    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
-    await screen.findByRole('button', { name: 'Page 49' })
-    expect(screen.queryByRole('button', { name: 'Page 50' })).toBeNull()
-    press('Show more')
-    expect(screen.getByRole('button', { name: 'Page 59' })).toBeTruthy()
-  })
-})
-
-describe('memory navigation', () => {
-  it('opens the single assistant composer and only a page from the requested memory instance', async () => {
-    const search = vi.spyOn(api, 'search').mockResolvedValue([])
-    const openSearch = vi.fn()
-    const data = { settings: structuredClone(DEFAULT_SOLUM_SETTINGS), activeMemorySystem: 'memory-forest', memoryProposals: [], memoryStatuses: [memory()] } as unknown as Bootstrap
-    const active = memory()
-    const {rerender} = render(<MemoryView data={data} refresh={refresh} openSearch={openSearch}/>)
-    expect(screen.queryByRole('searchbox', {name:'Search memory'})).toBeNull()
-    expect(screen.queryByRole('button',{name:'Search records and memory'})).toBeNull()
-    fireEvent.click(screen.getByRole('button', {name:'Ask Solum'}))
-    expect(openSearch).toHaveBeenCalledOnce();expect(search).not.toHaveBeenCalled()
-    rerender(<MemoryView data={data} refresh={refresh} page={{path:trip,instance:'stale'}}/>)
-    expect(screen.queryByRole('heading', {name:'여행 계획',level:3})).toBeNull()
-    rerender(<MemoryView data={data} refresh={refresh} page={{path:trip,instance:active.instance}}/>)
-    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
-  })
-})
-
-describe('active memory structure',()=>{
-  const wiki:MemoryAdapterStatus={kind:'llm-wiki',rootDir:'/wiki',fileCount:1,pendingProposals:0,currentRevision:'w',instance:'wiki-1'}
-  const custom:MemoryAdapterStatus={kind:'custom:fixture',name:'Custom fixture',rootDir:'/custom',fileCount:0,pendingProposals:0,currentRevision:'c',instance:'custom-1'}
-  const dataOf=(active:Bootstrap['activeMemorySystem'])=>({workspaceDir:'/synthetic',settings:structuredClone(DEFAULT_SOLUM_SETTINGS),activeMemorySystem:active,memoryProposals:[],memoryStatuses:[memory(),wiki,custom]}) as unknown as Bootstrap
-  it('drops graph selection and navigation on a workspace change, even with matching instance names', async () => {
-    const data = dataOf('memory-forest')
-    const request = {path:trip, instance:'one'}
-    const view = render(<MemoryView data={{...data,workspaceKey:'alpha'}} page={request} refresh={refresh}/>)
-    await screen.findByRole('heading', {name:'여행 계획', level:3})
-    press('Zoom in')
-    view.rerender(<MemoryView data={{...data,workspaceKey:'beta'}} page={request} refresh={refresh}/>)
-    const graph = await screen.findByRole('region', {name:'Memory graph'})
-    expect(within(graph).getByText('100%')).toBeTruthy()
-    expect(within(graph).queryByRole('button', {current:'page'})).toBeNull()
-    expect(api.memoryPage).toHaveBeenCalledTimes(1)
+  it('says what will be here while nothing is remembered, and begins the first page', async () => {
+    list.pages = [{ path: '05-daily/2026-12-20.md', title: 'Welcome to Solum', layer: 'daily', starter: true }]
+    const { container } = render(at({ assistant: 'Mole' }))
+    await screen.findByRole('heading', { name: 'Nothing is remembered yet' })
+    expect(screen.getByText('Here you will find what Mole remembers about you and your work. Pages come from what you tell it in the chat and from its nightly summary, or you write them yourself.')).toBeTruthy()
+    for (const name of ['New page', 'Today', 'Deleted pages']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([])
+    press('Write the first page')
+    expect(document.activeElement).toBe(named())
+    press('Cancel')
+    await screen.findByRole('button', { name: 'Write the first page' })
   })
 
-  it('renders only the active Forest and makes actual layer and folder branches interactive',async()=>{
-    const nested='03-mtm/Projects/Research/example.md'
-    stored[nested]=page(nested,'Synthetic branch page','# Synthetic branch page')
-    list.pages.push({path:nested,title:'Synthetic branch page',layer:'mtm',updatedAt:''})
-    const setup=vi.fn(),forestRead=vi.spyOn(api,'forest')
-    render(<MemoryView data={dataOf('memory-forest')} refresh={refresh} openSettings={setup}/>)
-    const hierarchy=await screen.findByRole('region',{name:'Forest layer hierarchy'})
-    expect(within(hierarchy).getByRole('button',{name:'XLTM: 0 pages'})).toBeTruthy()
-    expect(within(hierarchy).getByRole('button',{name:'MTM: 2 pages'})).toBeTruthy()
-    expect(screen.queryByText('LLM Wiki')).toBeNull();expect(screen.queryByText('Custom fixture')).toBeNull();expect(screen.queryByText('Agent Memory Forest')).toBeNull()
-    expect(forestRead).not.toHaveBeenCalled()
-    fireEvent.click(within(hierarchy).getByRole('button',{name:'MTM: 2 pages'}))
-    expect(within(browser()).getByText('Projects')).toBeTruthy();expect(within(browser()).getByText('Research')).toBeTruthy()
-    expect(within(browser()).queryByRole('button',{name:'Today notes'})).toBeNull()
-    expect(within(browser()).queryByText('Recent daily notes')).toBeNull()
-    await pick('Synthetic branch page');await screen.findByRole('heading',{name:'Synthetic branch page',level:3})
-    fireEvent.click(within(hierarchy).getByRole('button',{name:'All layers'}))
-    await pick('여행 계획');await screen.findByRole('heading',{name:'여행 계획',level:3})
-    const connections=screen.getByRole('region',{name:'Page connections'})
-    expect(within(connections).getByText('Unresolved links: 1')).toBeTruthy()
-    expect(within(connections).getByRole('button',{name:'Open backlink page Today notes'})).toBeTruthy()
-    fireEvent.click(within(connections).getByRole('button',{name:'Open linked page Today notes'}))
-    await screen.findByRole('heading',{name:'Today notes',level:3})
-    expect(vi.mocked(api.memoryPage).mock.calls.every(([instance])=>instance==='one')).toBe(true)
-    fireEvent.click(screen.getByRole('button',{name:'Memory settings'}));expect(setup).toHaveBeenCalledOnce()
-  })
-  it('bounds actual backlink nodes, deduplicates paths and exposes accessible named graph controls',async()=>{
-    const original=stored[trip]!.backlinks[0]!
-    const extra=Array.from({length:7},(_,i)=>({path:`02-ltm/fixture-${i}.md`,title:`Fixture source ${i}`,layer:'ltm' as const,line:1,excerpt:'Synthetic link'}))
-    stored[trip]!.backlinks=[original,{...original,line:8},...extra];stored[trip]!.backlinkCount=9
-    const view=await openTrip()
-    const graph=screen.getByRole('region',{name:'Page connections'})
-    expect(within(graph).getAllByRole('button',{name:/^Open backlink page/})).toHaveLength(6)
-    expect(within(graph).getAllByRole('button',{name:'Open backlink page Today notes'})).toHaveLength(1)
-    expect(within(graph).getByRole('button',{name:'Open linked page Today notes'})).toBeTruthy()
-    expect(within(screen.getByRole('complementary',{name:'Backlinks'})).getAllByRole('button')).toHaveLength(9)
-    const originalCanvas=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=(()=>null) as never
-    try{const result=await axe.run(view.container,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']},rules:{'color-contrast':{enabled:false}}});expect(result.violations.map(item=>item.id)).toEqual([])}
-    finally{HTMLCanvasElement.prototype.getContext=originalCanvas}
-  })
-  it('switching to Wiki or a custom system shows only its own reported folders, no Forest layer map',async()=>{
-    vi.mocked(api.memoryPages).mockImplementation(async instance=>instance===wiki.instance?{instance,readOnly:false,listed:true,pages:[{path:'topics/Research/Only wiki.md',title:'Only wiki page',layer:'wiki',updatedAt:''}],dailyNotes:[],dailyFolder:'topics'}:instance===custom.instance?{instance,readOnly:true,listed:false,pages:[],dailyNotes:[],dailyFolder:''}:{...structuredClone(list),instance})
-    const view=render(<MemoryView data={dataOf('memory-forest')} refresh={refresh}/>)
-    await screen.findByRole('region',{name:'Forest layer hierarchy'})
-    view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>)
-    const folders=await screen.findByRole('group',{name:'Pages by folder'});expect(await within(folders).findByRole('button',{name:'Only wiki page'})).toBeTruthy()
-    expect(screen.queryByRole('region',{name:'Forest layer hierarchy'})).toBeNull();expect(screen.queryByText('Memory Forest')).toBeNull()
-    const graph=within(screen.getByRole('region',{name:'Memory graph'}))
-    expect(graph.getByRole('button',{name:'Open page Only wiki page'})).toBeTruthy()
-    expect(graph.queryByRole('button',{name:'Open page 여행 계획'})).toBeNull()
-    expect(within(folders).getByText('Research')).toBeTruthy();expect(within(folders).queryByRole('button',{name:'여행 계획'})).toBeNull()
-    view.rerender(<MemoryView data={dataOf('custom:fixture')} refresh={refresh}/>)
-    await screen.findByText('This memory does not list its pages. Open a page from search.')
-    expect(screen.queryByRole('region',{name:'Memory graph'})).toBeNull()
-    expect(screen.queryByText('Only wiki page')).toBeNull();expect(screen.queryByText('LLM Wiki')).toBeNull();expect(screen.queryByRole('region',{name:'Forest layer hierarchy'})).toBeNull()
-    expect(vi.mocked(api.memoryPages).mock.calls.map(([instance])=>instance)).toEqual(['one','wiki-1','custom-1'])
-  })
-  it('does not carry a prior engine save status or late result into another active memory',async()=>{
-    const forest=dataOf('memory-forest')
-    const proposal:Bootstrap['memoryProposals'][number]={id:'p-qa',system:'memory-forest',path:'05-daily/synthetic.md',layer:'daily',content:'QA only',mode:'replace',baseRevision:'r1',authorModel:'fixture',provenance:'user_direct',evidenceRefs:[],status:'pending',createdAt:new Date().toISOString()}
-    forest.memoryProposals=[proposal]
-    const commit=vi.spyOn(api,'commit').mockImplementation(async()=>({} as Awaited<ReturnType<typeof api.commit>>))
-    const view=render(<MemoryView data={forest} refresh={refresh}/>)
-    fireEvent.click(screen.getByRole('button',{name:'Approve & Commit'}));await screen.findByText('Saved 05-daily/synthetic.md.')
-    view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>);expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
-    view.rerender(<MemoryView data={forest} refresh={refresh}/>);expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
-    let resolve!:()=>void;commit.mockImplementationOnce(()=>new Promise(r=>{resolve=()=>r({} as Awaited<ReturnType<typeof api.commit>>) }))
-    fireEvent.click(screen.getByRole('button',{name:'Approve & Commit'}));view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>)
-    await act(async()=>resolve());expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
-    view.rerender(<MemoryView data={forest} refresh={refresh}/>);expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
-  })
-  it('shows authors only from the real dated-entry receipt and opens that page',async()=>{
-    const data=dataOf('memory-forest'),now=new Date().toISOString()
-    vi.spyOn(api,'recentMemory').mockResolvedValue({system:'memory-forest',instance:'one',revision:'r1',readAt:now,changed:false,incomplete:false,truncated:false,authors:['fixture-agent'],entries:[{date:today,title:'Reported entry',path:trip,layer:'mtm',excerpt:'Synthetic dated receipt',authors:['fixture-agent']}]})
-    render(<MemoryView data={data} refresh={refresh}/>)
-    const disclosure=screen.getByText(/Timeline of the last/).closest('details')!;disclosure.open=true;fireEvent(disclosure,new Event('toggle'))
-    await screen.findByRole('button',{name:'Reported entry'});expect(screen.getAllByText('fixture-agent').length).toBeGreaterThan(0)
-    fireEvent.click(screen.getByRole('button',{name:'Reported entry'}));await screen.findByRole('heading',{name:'여행 계획',level:3})
-    expect(vi.mocked(api.memoryPage)).toHaveBeenCalledWith('one',trip)
-  })
-})
-
-describe('memory graph', () => {
-  async function mount() {
-    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
-    return screen.findByRole('region', { name:'Memory graph' })
-  }
-
-  it('starts with real directed links without prefetching any page, and respects edits while following them', async () => {
-    list.graph = { edges:[[0,1], [0,1], [1,0], [1,1], [0,88]], truncated:false }
-    const graph = await mount()
-    const buttons = within(graph)
+  it('searches a memory that does not list its pages', async () => {
+    list = { ...list, listed: false, pages: [], dailyNotes: [], readOnly: true, versions: 'elsewhere' }
+    vi.mocked(api.pagesWith).mockResolvedValue([{ path: trip, title: '여행 계획', layer: 'mtm', line: 3, excerpt: 'Busan', score: 1 }] as unknown as Awaited<ReturnType<typeof api.pagesWith>>)
+    localStorage.setItem('solum.memory.view', 'map')
+    render(at())
+    await screen.findByText('This memory does not list its pages. Search for what you want to read.')
+    expect(screen.getAllByRole('radio').map(({ textContent }) => textContent)).toEqual(['Pages', 'By date'])
+    expect(screen.getByText('This memory is looked after outside Solum, so its pages can only be read here.')).toBeTruthy()
     expect(api.memoryPage).not.toHaveBeenCalled()
-    expect(graph.querySelectorAll('path[marker-end]')).toHaveLength(2)
-    fireEvent.click(graph.querySelector('path[marker-end]')!)
-    expect(api.memoryPage).toHaveBeenCalledWith('one', notes)
-    await screen.findByRole('heading', { name:'Today notes', level:3 })
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Busan' } })
+    fireEvent.click(await screen.findByRole('button', { name: '여행 계획' }))
+    await opened('여행 계획')
+  })
+})
+
+describe('the memory in use', () => {
+  const wiki: MemoryAdapterStatus = { kind: 'llm-wiki', rootDir: '/wiki', fileCount: 1, pendingProposals: 0, currentRevision: 'w', instance: 'wiki-1' }
+  const custom: MemoryAdapterStatus = { kind: 'custom:fixture', name: 'Custom fixture', rootDir: '/custom', fileCount: 0, pendingProposals: 0, currentRevision: 'c', instance: 'custom-1' }
+  const dataOf = (active: Bootstrap['activeMemorySystem'] = 'memory-forest', more: Partial<Bootstrap> = {}) =>
+    ({ workspaceDir: '/synthetic', settings: structuredClone(DEFAULT_SOLUM_SETTINGS), activeMemorySystem: active, memoryProposals: [], memoryStatuses: [memory(), wiki, custom], ...more }) as unknown as Bootstrap
+
+  it('opens the one chat of the assistant, the settings, and only a page that was asked for in this memory', async () => {
+    const openSearch = vi.fn(), openSettings = vi.fn(), data = dataOf(), more = { refresh, openSearch, openSettings }
+    const { rerender } = render(<MemoryView data={data} {...more}/>)
+    await opened('여행 계획')
+    press('Ask Solum')
+    expect(openSearch).toHaveBeenCalledOnce()
+    press('Memory settings')
+    expect(openSettings).toHaveBeenCalledOnce()
+    rerender(<MemoryView data={data} {...more} page={{ path: notes, instance: 'stale' }}/>)
+    expect(screen.queryByRole('heading', { name: 'Today notes', level: 2 })).toBeNull()
+    rerender(<MemoryView data={data} {...more} page={{ path: notes, instance: memory().instance }}/>)
+    await opened('Today notes')
+  })
+
+  it('takes nothing of a page along to another workspace, even with a connection of the same name', async () => {
+    const request = { path: notes, instance: 'one' }
+    const view = render(<MemoryView data={dataOf('memory-forest', { workspaceKey: 'alpha' })} page={request} refresh={refresh}/>)
+    await opened('Today notes')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Today' } })
+    view.rerender(<MemoryView data={dataOf('memory-forest', { workspaceKey: 'beta' })} page={request} refresh={refresh}/>)
+    await opened('여행 계획')
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('')
+  })
+
+  it('shows only the pages of the memory that is in use', async () => {
+    vi.mocked(api.memoryPages).mockImplementation(async instance => instance === wiki.instance ? { instance, readOnly: false, listed: true, pages: [{ path: 'topics/Only wiki.md', title: 'Only wiki page', layer: 'wiki', updatedAt: '' }], dailyNotes: [], dailyFolder: 'topics' }
+      : instance === custom.instance ? { instance, readOnly: true, listed: false, pages: [], dailyNotes: [], dailyFolder: '' } : { ...structuredClone(list), instance })
+    stored['topics/Only wiki.md'] = page('topics/Only wiki.md', 'Only wiki page', '# Only wiki page\n')
+    const view = render(<MemoryView data={dataOf()} refresh={refresh}/>)
+    await opened('여행 계획')
+    view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>)
+    await opened('Only wiki page')
+    expect(screen.queryByText('여행 계획')).toBeNull()
+    view.rerender(<MemoryView data={dataOf('custom:fixture')} refresh={refresh}/>)
+    await screen.findByText('This memory does not list its pages. Search for what you want to read.')
+    expect(screen.queryByText('Only wiki page')).toBeNull()
+    expect(vi.mocked(api.memoryPages).mock.calls.map(([instance]) => instance)).toEqual(['one', 'wiki-1', 'custom-1'])
+  })
+
+  it('lists what has a date, says who wrote it when there are several, and goes to the words', async () => {
+    const entry = (title: string, path: string, excerpt: string, authors: string[]) => ({ date: today, title, path, layer: 'mtm' as const, excerpt, authors })
+    vi.spyOn(api, 'recentMemory').mockResolvedValue({ system: 'memory-forest', instance: 'one', revision: 'r1', readAt: today, changed: false, incomplete: false, truncated: false, authors: ['@user', 'codex'],
+      entries: [entry('Trip booked', trip, '- **See** Today notes and there', ['codex']), entry('Coffee', notes, 'Coffee with Ann', ['@user'])] })
+    render(<MemoryView data={dataOf()} refresh={refresh}/>)
+    await opened('여행 계획')
+    look('By date')
+    const booked = await screen.findByRole('button', { name: 'Trip booked' })
+    expect(booked.textContent).toBe('Trip bookedcodexSee Today notes and there')
+    expect(screen.getByRole('button', { name: 'Coffee' }).textContent).toBe('CoffeeYouCoffee with Ann')
+    fireEvent.click(booked)
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('See Today notes and there'))
+    expect(api.recentMemory).toHaveBeenCalledWith(expect.objectContaining({ instance: 'one', until: today }), expect.anything())
+  })
+
+  const proposal = (more: Partial<Bootstrap['memoryProposals'][number]> = {}): Bootstrap['memoryProposals'][number] =>
+    ({ id: 'p1', system: 'memory-forest', path: trip, layer: 'mtm', content: '- Window seat, please.\n', mode: 'append', baseRevision: 'r1', authorModel: 'unknown', agent: 'claude-code', provenance: 'user_direct', evidenceRefs: [], status: 'pending', createdAt: '2026-12-28T10:00:00Z', ...more })
+  const card = () => screen.queryByRole('region', { name: 'Waiting for your approval' })
+  const sentence = () => within(card()!).getByRole('heading').textContent
+  const written = () => within(card()!).getByRole('group', { name: 'What would be saved' })
+
+  it('asks in one sentence for what an agent wants to add, and saves it only on a yes, which can be taken back', async () => {
+    const commit = vi.spyOn(api, 'commit').mockResolvedValue({ path: trip, revisionId: 'rev-9' } as Awaited<ReturnType<typeof api.commit>>)
+    const back = vi.spyOn(api, 'putPageBack').mockResolvedValue({ path: trip, revision: 'rev-10' })
+    const data = dataOf('memory-forest', { memoryProposals: [proposal(), proposal({ id: 'elsewhere', system: 'llm-wiki' }), proposal({ id: 'over', status: 'rejected' })] })
+    const { container } = render(<MemoryView data={data} refresh={refresh}/>)
+    await waitFor(() => expect(card()).toBeTruthy())
+    expect(sentence()).toBe('Claude Code wants to add to “여행 계획”')
+    // Only what is new, as it reads.
+    expect(written().textContent!.trim()).toBe('Window seat, please.')
+    expect(card()!.textContent).not.toMatch(/ of |- Window/)
+    expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([])
+    expect(commit).not.toHaveBeenCalled()
+    press('Save it')
+    await screen.findByText('“여행 계획” is saved.')
+    expect(commit).toHaveBeenCalledExactlyOnceWith('p1')
+    expect(card()).toBeNull()
+    press('Undo')
+    await waitFor(() => expect(back).toHaveBeenCalledExactlyOnceWith({ instance: 'one', path: trip, revision: 'rev-9' }))
+  })
+
+  it('goes through several of them, shows what would go away, and leaves the memory as it is on a no', async () => {
+    const reject = vi.spyOn(api, 'reject').mockResolvedValue({} as Awaited<ReturnType<typeof api.reject>>), commit = vi.spyOn(api, 'commit')
+    stored[notes]!.content = '# Today notes\n\nTea\n'
+    const data = dataOf('memory-forest', { memoryProposals: [
+      proposal({ id: 'a', path: notes, mode: 'replace', content: '# Today notes\n\nCoffee\n', agent: undefined, authorModel: 'solum-local' }),
+      proposal({ id: 'b', path: '02-ltm/tea.md', mode: 'replace', content: '# Tea\n\nGreen.\n', agent: undefined }),
+      proposal({ id: 'c', stale: true }),
+    ] })
+    data.settings.general.assistantName = 'Mole'
+    render(<MemoryView data={data} refresh={refresh}/>)
+    await waitFor(() => expect(card()).toBeTruthy())
+    expect(sentence()).toBe('Mole wants to change “Today notes”')
+    expect([...written().querySelectorAll('.diff-line')].map(line => line.getAttribute('data-mark') + line.textContent!.trim())).toEqual(['@Line 1', ' # Today notes', ' ', '-Tea', '+Coffee'])
+    expect(within(card()!).getByText('1 of 3')).toBeTruthy()
+    press('Next')
+    await waitFor(() => expect(sentence()).toBe('An agent wants to write a new page, “Tea”'))
+    expect(written().textContent).toBe('Green.')
+    press('Don’t save')
+    await waitFor(() => expect(sentence()).toBe('Claude Code wants to add to “여행 계획”'))
+    expect(reject).toHaveBeenCalledExactlyOnceWith('b')
+    expect(within(card()!).getByText('The page has changed since then, so this cannot be saved any more.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Save it' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(commit).not.toHaveBeenCalled()
+  })
+
+  it('takes no answer along to another memory', async () => {
+    let resolve!: () => void
+    vi.spyOn(api, 'commit').mockImplementation(() => new Promise(done => { resolve = () => done({ path: trip, revisionId: 'r' } as Awaited<ReturnType<typeof api.commit>>) }))
+    const forest = dataOf('memory-forest', { memoryProposals: [proposal()] }), view = render(<MemoryView data={forest} refresh={refresh}/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Save it' }))
+    view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>)
+    await act(async () => resolve())
+    expect(screen.queryByText('“여행 계획” is saved.')).toBeNull()
+  })
+})
+
+describe('the map of the memory', () => {
+  const dot = (title: string) => within(screen.getByRole('region', { name: 'Map' })).queryByRole('button', { name: title })
+  const mount = async () => { const view = await openTrip(); look('Map'); return { ...view, map: screen.getByRole('region', { name: 'Map' }) } }
+
+  it('is the second view, shows the text of a page beside it, and is there again the next time', async () => {
+    list.graph = { edges: [[0, 1], [0, 1], [1, 0], [1, 1], [0, 88]], truncated: false }
+    const { map, unmount } = await mount()
+    expect(map.querySelectorAll('path[marker-end]')).toHaveLength(2)
+    expect(api.memoryPage).toHaveBeenCalledTimes(1)
+    expect(dot('여행 계획')!.getAttribute('aria-current')).toBe('page')
+    fireEvent.click(dot('Today notes')!)
+    await opened('Today notes')
+    expect(dot('Today notes')!.getAttribute('aria-current')).toBe('page')
     write('keep this')
-    fireEvent.click(buttons.getByRole('button', { name:'Open page 여행 계획' }))
+    fireEvent.click(dot('여행 계획')!)
     expect(screen.getByRole('alertdialog')).toBeTruthy()
     press('Keep writing')
     expect(field().value).toBe('keep this')
-    expect(api.memoryPage).toHaveBeenCalledTimes(1)
-    fireEvent.click(buttons.getByText('Page links (2)'))
-    fireEvent.click(buttons.getByRole('button', { name:'Open the link from Today notes to 여행 계획' }))
-    press('Discard')
-    await screen.findByRole('heading', { name:'여행 계획', level:3 })
-    expect(buttons.getByRole('button', { name:'Open page 여행 계획' }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(dot('여행 계획')!)
+    discard()
+    await opened('여행 계획')
+    unmount()
+    render(at())
+    expect(screen.getByRole('radio', { name: 'Map' }).getAttribute('aria-checked')).toBe('true')
   })
 
-  it('filters the graph and list together, keeps disconnected pages, and zooms independently of the reader', async () => {
-    list.graph = { edges:[[0,1]], truncated:false }
-    const graph = await mount()
-    press('Zoom in')
-    expect(within(graph).getByText('125%')).toBeTruthy()
-    press('Reset zoom')
-    expect(within(graph).getByText('100%')).toBeTruthy()
-    press('MTM: 1 pages')
-    expect(graph.querySelector('path[marker-end]')).toBeNull()
-    expect(within(graph).queryByRole('button',{name:'Open page Today notes'})).toBeNull()
-    expect(within(browser()).queryByText('Today notes')).toBeNull()
-    press('All layers')
-    fireEvent.change(screen.getByRole('searchbox', { name:'Filter pages' }), {target:{value:'2026-12-20'}})
-    expect(within(graph).getByRole('button',{name:'Open page 2026-12-20'})).toBeTruthy()
-    expect(within(graph).queryByRole('button',{name:'Open page 여행 계획'})).toBeNull()
-    expect(graph.querySelector('path[marker-end]')).toBeNull()
-    press('All layers')
-    expect(graph.querySelectorAll('path[marker-end]')).toHaveLength(1)
-    expect(api.memoryPage).not.toHaveBeenCalled()
-  })
-
-  it('narrows the graph and the reader to an exact folder prefix', async () => {
-    list.pages = [
-      {path:'docs/A.md', title:'Alpha', layer:'wiki'},
-      {path:'docs-old/B.md', title:'Beta', layer:'wiki'},
-      {path:'Index.md', title:'Index', layer:'wiki'},
-    ]
-    list.dailyNotes = []
-    render(<MemoryPages workspace="/a" memory={{...memory(),kind:'llm-wiki'}} refresh={refresh}/>)
-    const graph = within(await screen.findByRole('region', {name:'Memory graph'}))
-    fireEvent.click(graph.getByRole('button', {name:'docs: 1 pages'}))
-    expect(graph.getByRole('button', {name:'Open page Alpha'})).toBeTruthy()
-    expect(screen.queryByText('Beta')).toBeNull()
-    expect(screen.queryByText('Index')).toBeNull()
-    fireEvent.click(graph.getByRole('button', {name:'All pages'}))
-    expect(graph.getByRole('button', {name:'Open page Beta'})).toBeTruthy()
-    expect(graph.getByRole('button', {name:'Open page Index'})).toBeTruthy()
-  })
-
-  it('does not invent a page or link for a new empty memory', async () => {
-    list.pages = []; list.dailyNotes = []
-    const graph = await mount()
-    expect(within(graph).getByText('Start with Today to add your first page.')).toBeTruthy()
-    expect(graph.querySelector('path[marker-end]')).toBeNull()
-    expect(within(graph).queryByRole('button',{name:/^Open page/})).toBeNull()
-    expect(api.memoryPage).not.toHaveBeenCalled()
-  })
-
-  it('keeps dense networks and the chosen page’s real neighbors even beyond the original sample', () => {
-    const pages = Array.from({length:10_000}, (_, i) => ({path:'04-stm/' + i + '.md', title:'A'.repeat(500), layer:'stm' as const}))
-    const edges:[number,number][] = []
-    for (let i=0; i<64; i++) for (let j=0; j<64; j++) edges.push([i,j])
-    const data = {...list, pages, graph:{edges, truncated:false}}
-    const selected = page(pages.at(-1)!.path, 'End', '', { links:[link('[[last]]','Last',pages.at(-2)!.path)] })
-    const graph = memoryGraph(data, pages, 'memory-forest', selected)
-    expect(graph.nodes).toHaveLength(pages.length)
-    expect(graph.edges).toHaveLength(64 * 63 + 1)
-    expect(graph.truncated).toBe(false)
-    expect(graph.edges[0]!.from.page.path).toBe(selected.path)
-    expect(graph.edges[0]!.to.page.path).toBe(pages.at(-2)!.path)
-    expect(graph.nodes.every(node => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true)
+  it('shows what the search and the chosen layer leave', async () => {
+    list.graph = { edges: [[0, 1]], truncated: false }
+    list.pages.push(...['a', 'b'].map(name => ({ path: `03-mtm/${name}.md`, title: 'Plan ' + name, layer: 'mtm' as const })))
+    const { map } = await mount()
+    // Besides the one of the list, the page that is open tells of those that lead to it.
+    expect(map.querySelectorAll('path[marker-end]')).toHaveLength(2)
+    press('Medium term: 3 pages')
+    expect([dot('Plan a'), dot('Today notes'), map.querySelector('path[marker-end]')]).toEqual([expect.anything(), null, null])
+    press('Medium term: 3 pages')
+    expect(dot('Today notes')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Plan b' } })
+    expect([dot('Plan b'), dot('Plan a')]).toEqual([expect.anything(), null])
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nowhere' } })
+    expect(within(map).getByText('No pages match this view.')).toBeTruthy()
   })
 })
 
 describe('the menu of a memory page', () => {
   let stop: (() => void) | undefined
   beforeEach(() => {
-    list.versions = 'kept'
     stop = installContextMenu({ development: false, onRefresh: vi.fn() })
     HTMLDialogElement.prototype.showModal = function () { this.open = true }
     HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -654,8 +764,9 @@ describe('the menu of a memory page', () => {
   it('offers Open, Copy link, Rename and Move to trash, and changes the heading of the page', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    render(<><ContextMenuLayer/><MemoryPages workspace="/a" memory={memory()} refresh={refresh}/></>)
-    const item = await within(browser()).findByRole('button', { name: '여행 계획' })
+    render(<><ContextMenuLayer/>{at()}</>)
+    await opened('여행 계획')
+    const item = await row('여행 계획')
     rightClick(item)
     expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['Open', 'Copy link', 'Rename', 'Move to trash'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }))
@@ -670,22 +781,22 @@ describe('the menu of a memory page', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith({ instance: 'one', path: trip, content: '# 새 제목' + original.slice('# 여행 계획'.length), seen: 'hash of ' + original }))
     await waitFor(() => expect(screen.queryByLabelText('Title')).toBeNull())
     // Move to trash puts the page in the trash of its memory and keeps a way to put it back.
-    fireEvent.click(within(browser()).getByRole('button', { name: '여행 계획' }))
-    await screen.findByRole('heading', { name: '새 제목', level: 3 })
+    await pick('Today notes'); await opened('Today notes')
     const remove = vi.spyOn(api, 'deleteMemoryPage').mockResolvedValue({ path: trip, revision: 'rev-1' })
-    rightClick(within(browser()).getByRole('button', { name: '여행 계획' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Move to trash' }))
+    rightClick(await row('여행 계획')); fireEvent.click(screen.getByRole('menuitem', { name: 'Move to trash' }))
     await waitFor(() => expect(remove).toHaveBeenCalledWith({ instance: 'one', path: trip, seen: stored[trip]!.seen }))
     await screen.findByText('“여행 계획” is deleted.')
     expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy()
+    // The page that somebody reads meanwhile stays.
+    await opened('Today notes')
   })
 
   it('does not offer to trash a page that its memory keeps itself, and opens the page on Open', async () => {
     list.versions = 'plugin'
-    render(<><ContextMenuLayer/><MemoryPages workspace="/a" memory={memory()} refresh={refresh}/></>)
-    const item = await within(browser()).findByRole('button', { name: '여행 계획' })
-    rightClick(item)
+    render(<><ContextMenuLayer/>{at()}</>)
+    rightClick(await row('Today notes'))
     expect(screen.getByRole('menuitem', { name: 'Move to trash' }).getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
-    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    await opened('Today notes')
   })
 })

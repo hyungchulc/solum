@@ -10,7 +10,7 @@ import { openedModels } from './openedModels'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
 const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',run:'run-'+id,job,summary:'Out of reach',since:at,runs:1})
-const proposal:Notice={id:'p',at,seen:false,kind:'proposal',system:'llm-wiki',title:'02-ltm/a.md',author:'claude'}
+const proposal:Notice={id:'p',at,seen:false,kind:'proposal',system:'llm-wiki',title:'Travel',change:'add',authorModel:'claude'}
 const go=vi.fn()
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
 const settle=()=>act(async()=>{ await Promise.resolve() })
@@ -27,7 +27,7 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   fireEvent.click(button('Notices, 3 new'))
   const items=within(screen.getByRole('region',{name:'Notices'})).getAllByRole('listitem').map(item=>item.textContent)
   // What waits for a yes comes before all news.
-  expect(items).toEqual([expect.stringMatching(/^A memory page waits.*02-ltm\/a\.md in LLM Wiki, proposed by claude/),expect.stringMatching(/^Nightly failedOut of reach/),
+  expect(items).toEqual([expect.stringMatching(/^Claude Code wants to add to “Travel”Nothing is changed before your yes\./),expect.stringMatching(/^Nightly failedOut of reach/),
     expect.stringMatching(/^Search scored 41\.5%That is below your mark of 60%/),expect.stringMatching(/budget is used up\$10\.00 of \$10\.00/)])
   fireEvent.click(button('Open Memory')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Memory'); expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
@@ -50,7 +50,7 @@ it('lists everything that waits for a yes together, each with the way to its ans
   const panel=within(screen.getByRole('region',{name:'Notices'})),[asks,news]=panel.getAllByRole('list')
   expect(panel.getAllByRole('heading').map(({textContent})=>textContent)).toEqual(['Notices','Waits for your yes','News'])
   expect(within(asks!).getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,[...item.querySelectorAll('button')].at(-1)!.textContent])).toEqual([
-    ['A task waits for you to start it','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['A memory page waits for your approval','Open Memory']])
+    ['A task waits for you to start it','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['Claude Code wants to add to “Travel”','Open Memory']])
   expect(within(news!).getAllByRole('listitem')).toHaveLength(2)
   fireEvent.click(button('Open the record')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-1')
@@ -171,7 +171,7 @@ it('announces only what comes up while the app is open, once',async()=>{
   get.mockResolvedValue({notices:[proposal,failed('b'),failed('a')],unchecked:[]})
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   const popup=()=>screen.getByRole('status').textContent
-  expect(popup()).toMatch(/^A memory page waits.*And 1 more/)
+  expect(popup()).toMatch(/^Claude Code wants to add to “Travel”.*And 1 more/)
   fireEvent.click(button('Close')); rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
   expect(popup()).toBe('')
   get.mockResolvedValue({notices:[failed('c'),proposal,failed('b'),failed('a')],unchecked:[]})
@@ -456,7 +456,7 @@ it('opens the notices list when the system notification is clicked',async()=>{
   expect(screen.queryByRole('region',{name:'Notices'})).toBeNull()
   await act(async()=>{ tap?.([]); await Promise.resolve() })
   const panel=within(screen.getByRole('region',{name:'Notices'}))
-  expect(panel.getByText('A memory page waits for your approval')).toBeTruthy()
+  expect(panel.getByText('Claude Code wants to add to “Travel”')).toBeTruthy()
   // Nothing is marked seen by opening the list.
   expect(see).not.toHaveBeenCalled()
   unmount()
