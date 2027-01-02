@@ -2,12 +2,6 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// Which picture the daemon asks for in a capture: a stored capture is HEIC as in Reprise (#955); the frozen screen of
-/// the overlay (#954) is JPEG, which its route and overlay take and which is never stored.
-public enum CapturePictureFormat: String, Sendable {
-    case heic, jpeg
-}
-
 /// The picture that is kept beside the text, small enough for one line of the pipe.
 enum CapturePicture {
     static let limit=4*1024*1024
@@ -22,7 +16,7 @@ enum CapturePicture {
         encoded(image,cutTop:cutTop,type:"public.heic") ?? jpeg(image,cutTop:cutTop)
     }
 
-    /// JPEG, for the frozen screen of the overlay (#954), which is kept in memory only.
+    /// JPEG, for the screen that somebody draws on to ask about it (#954), which is kept in memory only.
     static func jpeg(_ image:CGImage,cutTop:Int=0)->Data? {
         encoded(image,cutTop:cutTop,type:"public.jpeg")
     }

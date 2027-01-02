@@ -53,33 +53,44 @@ bool solum_confirm_desktop_action(const char *title, const char *message, const 
     }
 }
 
-// WKWebView can still have the last composited frame when its window comes
-// back on screen. Cover it natively until the new generation has painted.
 @interface SolumTimelineCover : NSBox
 @end
 @implementation SolumTimelineCover
 @end
 
-bool solum_cover_timeline(void *value, bool cover) {
-    if (![NSThread isMainThread] || !value) return false;
+// As `Page` in native_timeline.rs.
+enum { kPageCovered, kPageUnseen, kPageSeen };
+
+// WKWebView can still have the last composited frame when its window comes back on screen. Until the new generation has
+// painted, it lies behind a cover in the colour of the window, or is not drawn at all where the screen behind it has to
+// stay as it is. There the clicks go to that screen too.
+bool solum_timeline_page(void *value, int state) {
+    if (![NSThread isMainThread] || !value || state < kPageCovered || state > kPageSeen) return false;
     NSWindow *window = (__bridge NSWindow *)value;
     NSView *content = window.contentView;
     if (!content) return false;
+    // A clear window that says it is opaque is black, and its shadow would fall on the screen behind it.
+    BOOL clear = window.backgroundColor.alphaComponent < 1;
+    window.opaque = !clear;
+    window.hasShadow = !clear;
+    window.ignoresMouseEvents = state == kPageUnseen;
+    SolumTimelineCover *shield = nil;
     for (NSView *view in content.subviews) {
-        if (![view isKindOfClass:SolumTimelineCover.class]) continue;
-        if (!cover) [view removeFromSuperview];
-        return true;
+        if ([view isKindOfClass:SolumTimelineCover.class]) shield = (SolumTimelineCover *)view;
+        else view.alphaValue = state == kPageUnseen ? 0 : 1;
     }
-    if (!cover) return false;
-    SolumTimelineCover *shield = [[SolumTimelineCover alloc] initWithFrame:content.bounds];
-    shield.boxType = NSBoxCustom;
-    shield.titlePosition = NSNoTitle;
-    shield.transparent = NO;
-    shield.borderWidth = 0;
-    shield.cornerRadius = 0;
+    if (state != kPageCovered) { [shield removeFromSuperview]; return true; }
+    if (!shield) {
+        shield = [[SolumTimelineCover alloc] initWithFrame:content.bounds];
+        shield.boxType = NSBoxCustom;
+        shield.titlePosition = NSNoTitle;
+        shield.transparent = NO;
+        shield.borderWidth = 0;
+        shield.cornerRadius = 0;
+        shield.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [content addSubview:shield positioned:NSWindowAbove relativeTo:nil];
+    }
     shield.fillColor = [window.backgroundColor colorWithAlphaComponent:1];
-    shield.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [content addSubview:shield positioned:NSWindowAbove relativeTo:nil];
     return true;
 }
 

@@ -164,10 +164,7 @@ fn areas(app: &tauri::AppHandle) -> Vec<Area> {
 }
 /// Under the pointer, as for the timeline.
 fn area_of_pointer(app: &tauri::AppHandle) -> Option<Area> {
-    let cursor = app.cursor_position().ok();
-    let monitor = cursor
-        .and_then(|at| app.monitor_from_point(at.x, at.y).ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let monitor = crate::displays::under_pointer(app)?;
     let area = monitor.work_area();
     Some(area_of(area.position, area.size, monitor.scale_factor()))
 }

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { getSettings, MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, type FreezeOutcome, type OneDb, type NativeCaptureContext, type NativeCaptureFrame, type NativeCaptureSample } from "@solum/core";
+import { getSettings, MAX_CAPTURE_PICTURE_BYTES, NativeCaptureWriter, type FreezeRefused, type ScreenPoint, type OneDb, type NativeCaptureContext, type NativeCaptureFrame, type NativeCaptureSample } from "@solum/core";
 import type { TrustedHelper } from "./nativeSpeechOwner.js";
 
 export type CaptureChild = ChildProcessByStdio<Writable, Readable, null>;
@@ -19,6 +19,28 @@ const rulesOf = (db: OneDb) => {
 };
 
 export type CaptureOutcome = "stored" | "unchanged" | "skipped";
+/** The screen of this moment in memory, as soon as its picture is there. */
+export interface TakenScreen {
+  state: "frozen";
+  at: string;
+  app: string;
+  title: string;
+  picture: Buffer;
+  /** What can be read on it, when it was read: empty when it could not be, and undefined when the user's rules refuse what is there. */
+  text: Promise<string | undefined>;
+}
+export type FreezeOutcome = TakenScreen | FreezeRefused;
+const refused = (reason: FreezeRefused["reason"]): FreezeRefused => ({ state: "refused", reason });
+const noPermission = (permission: "missing" | "unknown"): FreezeRefused => ({ state: "refused", reason: "permission", permission });
+/** What the helper may ask the grant for, and what becomes of the picture. */
+interface Grant {
+  /** Of the writer, for a picture that is stored. */
+  ticket?: string;
+  checked: boolean;
+  allowed: boolean;
+  /** The screen that somebody asks about, with the one place that its picture goes to. */
+  question?: { context: Packet; take: (frame?: NativeCaptureFrame) => void; taken: boolean };
+}
 export interface NativeCapturePort {
   /** Whether macOS allows it, as the helper of this moment says. Undefined when it does not answer. */
   readonly permitted: boolean | undefined;
@@ -30,8 +52,11 @@ export interface NativeCapturePort {
   /** Prepare OCR without a real picture or a grant. */
   warm(): Promise<boolean | undefined>;
   capture(): Promise<CaptureOutcome>;
-  /** Takes one picture of the screen now for a mark, also while recording is off (#954). It stores nothing. */
-  freeze?(ask: boolean): Promise<FreezeOutcome>;
+  /**
+   * Takes one picture of the screen now for a mark, also while recording is off (#954). It stores nothing.
+   * Undefined when this helper cannot do it at this moment: it reads another screen, or it has ended.
+   */
+  freeze?(ask: boolean, at?: ScreenPoint): Promise<FreezeOutcome | undefined>;
   close(): void;
 }
 
@@ -49,18 +74,12 @@ export class NativeCaptureOwner implements NativeCapturePort {
   private epoch = 0;
   /** Whether what the helper remembers of the screen is what is stored. */
   private kept = false;
-  /** The screen context that a freeze prepared, to check again when the helper asks for the grant. */
-  private frozenContext?: Packet;
-  /** The picture that a freeze received first, held in memory only until its text arrives; nothing is stored. */
-  private frozenFrame?: NativeCaptureFrame;
-  /** Why a frozen picture was turned down, kept so the answer names the closed reason. */
-  private frozenRefusal?: "excluded" | "secure";
   /** Whether the capture under way got its picture already, before its text. */
   private framed = false;
   private readonly writer: NativeCaptureWriter;
   private pending?: {
     id: number; type: string; resolve: (result: Packet | undefined) => void; timer?: ReturnType<typeof setTimeout>;
-    grant?: { ticket?: string; checked: boolean; allowed: boolean };
+    grant?: Grant;
   };
   private input: Buffer[] = [];
   private inputBytes = 0;
@@ -73,83 +92,56 @@ export class NativeCaptureOwner implements NativeCapturePort {
    * One picture of the screen now, for a mark the user is about to draw (#954). It works while recording is off,
    * because the shortcut is the user's own ask for this one picture: the helper is told the switch is on for this
    * call alone, and every other rule stays (excluded apps and titles, password fields, incognito, the permission of
-   * macOS, a full disk). Nothing is written to the workspace; the answer keeps the JPEG only in memory. A refusal is
-   * always returned as one of the closed reasons, never as an empty answer.
+   * macOS, a full disk). Nothing is written to the workspace. The answer is there with the picture; the text of the
+   * screen follows in it. A refusal is always returned as one of the closed reasons, never as an empty answer.
    */
-  async freeze(ask: boolean): Promise<FreezeOutcome> {
-    if (!this.alive) {
-      const allowed = await this.open();
-      if (allowed === undefined) return { state: "refused", reason: "helper" };
-    }
+  async freeze(ask: boolean, at?: ScreenPoint): Promise<FreezeOutcome | undefined> {
+    if (this.alive ? this.busy || this.pending : await this.open() === undefined) return undefined;
+    this.busy = true;
+    const epoch = this.epoch, done = () => { if (this.epoch === epoch) this.busy = false; };
+    let taken: FreezeOutcome | undefined;
+    try { taken = await this.question(ask, at); } finally { if (taken?.state !== "frozen") done(); }
+    if (taken?.state === "frozen") void taken.text.then(done);
+    return taken;
+  }
+  private async question(ask: boolean, at?: ScreenPoint): Promise<FreezeOutcome | undefined> {
     const allowed = () => this.permitted;
     if (allowed() === false && ask) await this.ask();
-    if (allowed() !== true) return { state: "refused", reason: "permission", permission: allowed() === false ? "missing" : "unknown" };
-    if (this.busy || this.pending) return { state: "refused", reason: "busy" };
-    if (!this.authorized()) return { state: "refused", reason: "helper" };
-    // The policy of the moment with the recording switch on for this one deliberate picture only.
-    const privacy = { ...rulesOf(this.db), enabled: true };
-    const prepared = await this.exchange("prepare", { privacy }, STATUS_MS);
-    if (!prepared) return allowed() === false ? { state: "refused", reason: "permission", permission: "missing" } : { state: "refused", reason: "helper" };
-    if (prepared.permitted !== true) return { state: "refused", reason: "permission", permission: "missing" };
-    const context = packet(prepared.context);
-    if (!context) return { state: "refused", reason: "excluded" };
-    const skipSecure = getSettings(this.db).privacy.skipSecureFields;
-    if (skipSecure && context.secureFieldActive === true) return { state: "refused", reason: "secure" };
-    // The frozen screen is the JPEG that app.ts checks and the overlay draws; a stored capture asks for Reprise's HEIC (#955).
-    const grant = { checked: false, allowed: false };
-    this.frozenContext = context;
-    this.frozenFrame = undefined;
-    this.frozenRefusal = undefined;
-    let final: Packet | undefined, kept: { frame?: NativeCaptureFrame; refusal?: "excluded" | "secure" } = {};
-    try {
-      final = await this.exchange("capture", { privacy, fresh: true, picture: "jpeg" }, CAPTURE_MS, grant);
-      kept = this.takeFrozen();
-    } finally {
-      this.frozenContext = undefined;
-      this.frozenFrame = undefined;
-      this.frozenRefusal = undefined;
+    if (allowed() !== true) return noPermission(allowed() === false ? "missing" : "unknown");
+    if (!this.authorized()) return undefined;
+    // Somebody may press the key right after they have gone to another window, so the one in front can still change.
+    for (let tries = 0; tries < 3; tries++) {
+      const privacy = { ...rulesOf(this.db), enabled: true };
+      const prepared = await this.exchange("prepare", { privacy, question: at ?? {} }, STATUS_MS);
+      if (!prepared) return undefined;
+      if (prepared.permitted !== true) return noPermission("missing");
+      const context = packet(prepared.context);
+      if (!context) return refused("excluded");
+      if (privacy.skipSecureFields && context.secureFieldActive === true) return refused("secure");
+      let take!: (frame?: NativeCaptureFrame) => void;
+      const picture = new Promise<NativeCaptureFrame | undefined>((resolve) => { take = resolve; });
+      const end = this.exchange("capture", { privacy }, CAPTURE_MS, { checked: false, allowed: false, question: { context, take, taken: false } });
+      const frame = await Promise.race([picture, end.then(() => undefined)]);
+      if (frame) {
+        const app = packet(context.activeApp)?.name, { windowTitle } = context;
+        return {
+          state: "frozen", at: Number.isFinite(Date.parse(frame.capturedAt)) ? frame.capturedAt : new Date().toISOString(),
+          app: typeof app === "string" ? app : "", title: typeof windowTitle === "string" ? windowTitle : "", picture: frame.picture,
+          text: end.then((final) => {
+            if (!final) return "";
+            const sample = sampleOf(final.sample);
+            return sample && sameScreen(context, sample.context as unknown as Packet) && typeof sample.text === "string" ? sample.text : undefined;
+          }),
+        };
+      }
+      const final = await end;
+      if (!final) return undefined;
+      if (final.permitted !== true) return noPermission("missing");
     }
-    if (!final) {
-      if (kept.refusal) return { state: "refused", reason: kept.refusal };
-      return allowed() === false ? { state: "refused", reason: "permission", permission: "missing" } : { state: "refused", reason: "helper" };
-    }
-    if (final.permitted !== true) return { state: "refused", reason: "permission", permission: "missing" };
-    if (!grant.allowed) return { state: "refused", reason: "excluded" };
-    if (kept.refusal) return { state: "refused", reason: kept.refusal };
-    const sample = sampleOf(final.sample);
-    if (!sample) return { state: "refused", reason: "excluded" };
-    // The picture comes first as `frame`, which is kept in memory only (there is no ticket, so nothing is stored). A helper
-    // that could not send it that way carries it on the terminal `sample`, as it does for a stored capture.
-    const picture = kept.frame?.picture ?? sample.picture;
-    if (!picture) return { state: "refused", reason: "excluded" };
-    const taken = packet(sample.context) ?? context;
-    if (skipSecure && taken.secureFieldActive === true) return { state: "refused", reason: "secure" };
-    const active = packet(taken.activeApp);
-    const capturedAt = kept.frame?.capturedAt ?? sample.capturedAt;
-    return {
-      state: "frozen",
-      at: typeof capturedAt === "string" && Number.isFinite(Date.parse(capturedAt)) ? capturedAt : new Date().toISOString(),
-      app: typeof active?.name === "string" ? active.name : "",
-      title: typeof taken.windowTitle === "string" ? taken.windowTitle : "",
-      text: typeof sample.text === "string" ? sample.text : "",
-      picture: picture.toString("base64"),
-    };
+    return refused("helper");
   }
 
   private authorized(): boolean { try { return this.stillAuthorized() === true; } catch { return false; } }
-  /** Takes what a finished freeze kept in memory, and lets go of it. */
-  private takeFrozen(): { frame?: NativeCaptureFrame; refusal?: "excluded" | "secure" } {
-    return { frame: this.frozenFrame, refusal: this.frozenRefusal };
-  }
-  /** The context the helper asks the grant for is the very window and inventory that the freeze prepared. */
-  private sameFrozenContext(context: Packet): boolean {
-    const prepared = this.frozenContext;
-    if (!prepared) return false;
-    return ["windowIdentity", "displayId", "windowTitle", "hasCompleteSourceInventory"].every(key => prepared[key] === context[key])
-      && JSON.stringify(prepared.activeApp) === JSON.stringify(context.activeApp)
-      && JSON.stringify(prepared.visibleApps) === JSON.stringify(context.visibleApps)
-      && JSON.stringify(prepared.visibleWindowTitles) === JSON.stringify(context.visibleWindowTitles);
-  }
   get alive(): boolean { return !!this.child && this.child.exitCode === null && this.child.signalCode === null; }
 
   async open(): Promise<boolean | undefined> {
@@ -204,8 +196,7 @@ export class NativeCaptureOwner implements NativeCapturePort {
       if (!allowed(prepared) || !packet(prepared.context)) return "skipped";
       if (!(ticket = this.writer.begin(prepared.context as unknown as NativeCaptureContext))) return "skipped";
       const grant = { ticket, checked: false, allowed: false };
-      // `picture` asks the helper for Reprise's HEIC at 0.85 (or its JPEG fallback), not the overlay's JPEG (#955).
-      const final = await this.exchange("capture", { privacy: rulesOf(this.db), fresh, picture: "heic" }, CAPTURE_MS, grant);
+      const final = await this.exchange("capture", { privacy: rulesOf(this.db), fresh }, CAPTURE_MS, grant);
       if (!allowed(final) || !grant.allowed) return "skipped";
       if (final.unchanged === true) { this.kept = true; return "unchanged"; }
       const sample = sampleOf(final.sample);
@@ -226,7 +217,7 @@ export class NativeCaptureOwner implements NativeCapturePort {
     }
   }
 
-  private exchange(type: string, fields: Packet, ms?: number, grant?: { ticket?: string; checked: boolean; allowed: boolean }): Promise<Packet | undefined> {
+  private exchange(type: string, fields: Packet, ms?: number, grant?: Grant): Promise<Packet | undefined> {
     if (!this.child || this.pending) return Promise.resolve(undefined);
     const id = ++this.serial;
     return new Promise((resolve) => {
@@ -259,17 +250,16 @@ export class NativeCaptureOwner implements NativeCapturePort {
       if (pending.type !== "capture" || !grant || !grant.checked || !grant.allowed) return false;
       const frame = frameOf(value.frame);
       if (!frame) return false;
-      if (!grant.ticket) {
-        // A freeze has no ticket, so the writer is not given anything: the picture stays in memory for this one answer,
-        // after the same check of the screen and of the password field that the writer makes for a stored capture.
-        if (this.frozenFrame || this.frozenRefusal) return false;
-        if (!this.sameFrozenContext(frame.context as unknown as Packet)) return false;
-        if (getSettings(this.db).privacy.skipSecureFields && frame.context.secureFieldActive === true) { this.frozenRefusal = "secure"; return true; }
-        this.frozenFrame = frame;
+      if (grant.question) {
+        // The writer is not given anything: the picture stays in memory for this one answer, after the same check of the
+        // screen and of the password field that the writer makes for a stored capture.
+        if (grant.question.taken || !sameScreen(grant.question.context, frame.context as unknown as Packet)) return false;
+        grant.question.taken = true;
+        grant.question.take(getSettings(this.db).privacy.skipSecureFields && frame.context.secureFieldActive ? undefined : frame);
         return true;
       }
       this.framed = true;
-      try { this.writer.commitPicture(grant.ticket, frame); } catch { return false; }
+      try { this.writer.commitPicture(grant.ticket!, frame); } catch { return false; }
       return true;
     }
     if (value.type === "revalidate") {
@@ -278,9 +268,9 @@ export class NativeCaptureOwner implements NativeCapturePort {
       grant.checked = true;
       this.permitted = value.permitted;
       try {
-        grant.allowed = this.permitted === true && (grant.ticket
-          ? this.writer.revalidate(grant.ticket, value.context as unknown as NativeCaptureContext)
-          : this.sameFrozenContext(packet(value.context)!));
+        grant.allowed = this.permitted === true && (grant.question
+          ? sameScreen(grant.question.context, packet(value.context)!)
+          : this.writer.revalidate(grant.ticket!, value.context as unknown as NativeCaptureContext));
       } catch { return false; }
       this.child!.stdin.write(JSON.stringify({ type: "grant", id: pending.id, allowed: grant.allowed }) + "\n");
       return true;
@@ -291,6 +281,12 @@ export class NativeCaptureOwner implements NativeCapturePort {
     clearTimeout(pending.timer); this.pending = undefined; pending.resolve(value);
     return true;
   }
+}
+
+/** The very window and inventory that the helper prepared, and no password field that was not there then. */
+function sameScreen(prepared: Packet, context: Packet): boolean {
+  return ["windowIdentity", "displayId", "windowTitle", "hasCompleteSourceInventory", "activeApp", "visibleApps", "visibleWindowTitles", "secureFieldActive"]
+    .every((key) => JSON.stringify(prepared[key]) === JSON.stringify(context[key]));
 }
 
 function sampleOf(value: unknown): NativeCaptureSample | undefined {

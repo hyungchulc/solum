@@ -29,16 +29,20 @@ const problemOf = ({ enabled, status, failed, conflict }: Anywhere): MessageKey 
         : status === 'fallback' && enabled ? 'The global shortcut is unavailable. The shortcut still works in Solum.' : undefined
 
 /** One key: what it does, whether it also works in other apps, and the keys. */
-export function ShortcutRow({ id, name, hint, value, busy, onSave, anywhere, children }: {
+export function ShortcutRow({ id, name, hint, value, busy, onSave, onClear, anywhere, said, children }: {
   id: string; name: string; hint?: string; value: string; busy: boolean; onSave: (shortcut: string) => Promise<unknown>; anywhere?: Anywhere; children?: ReactNode
+  /** For a key that can be switched off. */
+  onClear?: () => unknown
+  /** What the system said to a key that always works in every app. */
+  said?: DeviceShortcut['status']
 }) {
-  const { t } = useI18n(), everywhere = id + '-anywhere', problem = anywhere && problemOf(anywhere)
+  const { t } = useI18n(), everywhere = id + '-anywhere', problem = anywhere ? problemOf(anywhere) : said && problemOf({ enabled: true, status: said, failed: false })
   return <div className="shortcut-row"><Row label={name} id={id} hint={hint}>
     {children}
     {anywhere && <span className="shortcut-anywhere"><label htmlFor={everywhere}>{t('In every app')}</label>
       <button id={everywhere} type="button" role="switch" className="mac-switch" aria-label={t('{name} in every app', { name })} aria-checked={anywhere.enabled} disabled={busy || anywhere.disabled || anywhere.status === 'checking'}
         onClick={() => anywhere.toggle(!anywhere.enabled)}><span/></button></span>}
-    <ShortcutRecorder id={id} label={name} value={value} disabled={busy} onSave={onSave}/>
+    <ShortcutRecorder id={id} label={name} value={value} disabled={busy} onSave={onSave} onClear={onClear}/>
   </Row>{problem && <p role="alert" className="shortcut-problem">{t(problem)}</p>}</div>
 }
 
@@ -54,7 +58,7 @@ export function ShortcutSettings({ general, busy, change, hears, quickAsk, timel
   general: General; busy: boolean; change: ChangeGeneral
   /** Speech can be recognized on this computer. */
   hears: boolean
-  quickAsk?: QuickAskKey; timeline?: Anywhere; freeze?: Anywhere; note?: Anywhere; overApps?: { captions: Anywhere; answer: Anywhere }
+  quickAsk?: QuickAskKey; timeline?: Anywhere; freeze?: DeviceShortcut['status']; note?: Anywhere; overApps?: { captions: Anywhere; answer: Anywhere }
   quickWriteStatus: QuickWriteStatus
   /** Opens the list of every key in Help. */
   showAll: () => void
@@ -70,7 +74,8 @@ export function ShortcutSettings({ general, busy, change, hears, quickAsk, timel
       {quickAsk && <ShortcutRow id="quick-ask-shortcut" name={t('Quick Ask')} hint={t('A small window to ask your assistant or open an app.')} value={quickAsk.shortcut} busy={busy || quickAsk.status === 'checking'} onSave={quickAsk.changeShortcut}
         anywhere={{ ...quickAsk, failed: quickAsk.error === 'storage', conflict: quickAsk.error === 'conflict' }}><button type="button" className="btn" onClick={quickAsk.open}>{t('Open')}</button></ShortcutRow>}
       {row('globalShortcut', 'Timeline', 'Goes back to what was on the screen.', timeline)}
-      {native && can.system === 'mac' && freeze && row('freezeShortcut', 'Freeze the screen', 'Keeps the screen as it is, to draw on it and ask about a part of it.', freeze)}
+      {native && can.system === 'mac' && freeze && <ShortcutRow id="settings-general-freezeShortcut" name={t('Draw and ask')} hint={t('Draw around something on the screen and ask about it. It works in every app.')}
+        value={general.freezeShortcut} busy={busy} onSave={shortcut => change('freezeShortcut', shortcut)} onClear={() => change('freezeShortcut', '')} said={freeze}/>}
     </Group>
     <Group title={t('Write down and speak')}>
       {row('quickCaptureShortcut', 'Quick note', 'A small window for a note or a task.', note, general.quickCaptureShortcut !== DEFAULT_SOLUM_SETTINGS.general.quickCaptureShortcut ? undefined

@@ -16,10 +16,15 @@ import XCTest
     var afterPixels:(()->Void)?
     init(image:CGImage){self.image=image}
     func hasPermission()->Bool{permitted&&awake}
-    func currentContext(privacy:ScreenCapturePrivacy) async throws -> ScreenCaptureContext?{contextReads+=1;return context}
+    /// Nil as soon as the overlay has the focus, as for a picture of the Timeline with Solum in front.
+    var inFront=true
+    var purposes:[CapturePurpose]=[]
+    func currentContext(privacy:ScreenCapturePrivacy,for purpose:CapturePurpose) async throws -> ScreenCaptureContext?{
+        contextReads+=1;purposes.append(purpose);return inFront ? context : nil
+    }
     var awake=true
     func screenAllowed()->Bool{permitted}
-    func acquireOwned(expected:ScreenCaptureContext,privacy:ScreenCapturePrivacy,
+    func acquireOwned(expected:ScreenCaptureContext,privacy:ScreenCapturePrivacy,for purpose:CapturePurpose,
                       authorize:@MainActor () async -> Bool,secureAllowed:@MainActor () -> Bool) async throws->CapturedScreen?{
         guard secureAllowed(),await authorize()else{return nil}
         afterGrant?()
@@ -221,15 +226,59 @@ private extension NativeOwnedCapture {
         XCTAssertEqual(ImageType.of(data),"public.heic","Reprise's picture is HEIC")
         XCTAssertEqual(CapturePicture.qualities.first,0.85,"HEIC at quality 0.85 before anything smaller")
     }
-    func testTheFrozenScreenKeepsItsJpeg() async throws {
-        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+    func testAQuestionGetsItsPictureAtOnceAndItsTextWhileTheOverlayIsInFront() async throws {
+        let source=Source(image:try image());source.menuBarRows=20
+        var state=NativeSecureFieldState.clear
+        let owner=NativeOwnedCapture(source:source,secureState:{state})
         var frames:[NativeWireFrame]=[]
-        _=await owner.prepare(policy:policy())
-        let outcome=await owner.capture(policy:policy(),fresh:false,picture:.jpeg,authorize:{_ in true},frame:{ frames.append($0);return true })
-        XCTAssertNotNil(taken(outcome))
+        let at=CGPoint(x:720,y:450)
+        _=await owner.prepare(policy:policy(),for:.question(at:at))
+        let outcome=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{
+            frames.append($0)
+            // The page has its picture and takes the focus: another app is in front, and its control may not answer.
+            source.inFront=false;state = .unknown
+            return true
+        })
+        let sample=try XCTUnwrap(taken(outcome))
+        XCTAssertTrue(sample.text.contains("Synthetic nightjar fixture"))
+        XCTAssertEqual(sample.context,frames.first?.context)
+        XCTAssertTrue(source.purposes.allSatisfy{$0 == .question(at:at)},"every look is at the display that was asked for")
         let data=try XCTUnwrap(frames.first.flatMap{Data(base64Encoded:$0.picture)})
-        XCTAssertEqual(Array(data.prefix(3)),[0xFF,0xD8,0xFF])
         XCTAssertEqual(ImageType.of(data),"public.jpeg")
+        XCTAssertEqual(ImageType.size(data)?.height,160,"without the menu bar")
+    }
+    func testAQuestionStopsForAPasswordFieldOrAnotherWindowBeforeItsPicture() async throws {
+        let source=Source(image:try image())
+        var state=NativeSecureFieldState.clear
+        let owner=NativeOwnedCapture(source:source,secureState:{state})
+        source.afterPixels={state = .secure}
+        _=await owner.prepare(policy:policy(),for:.question())
+        let secure=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{_ in XCTFail("no picture after a password field");return true})
+        XCTAssertNil(taken(secure))
+        state = .clear;source.afterPixels={source.inFront=false}
+        _=await owner.prepare(policy:policy(),for:.question())
+        let other=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{_ in XCTFail("no picture of another window");return true})
+        XCTAssertNil(taken(other))
+    }
+    func testAQuestionWhoseTextTheRulesRefuseGivesNoText() async throws {
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        let words=NativeWirePolicy(enabled:true,excludedApps:[],excludedTitles:[],excludedNotificationApps:[],excludedNotificationKeywords:["nightjar"],skipSecureFields:true)
+        _=await owner.prepare(policy:words,for:.question())
+        let outcome=await owner.capture(policy:words,fresh:false,authorize:{_ in true},frame:{_ in true})
+        XCTAssertNil(taken(outcome))
+    }
+    func testAQuestionLeavesWhatTheTimelineRemembersAlone() async throws {
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        func once(_ purpose:CapturePurpose) async->NativeCaptureOutcome {
+            _=await owner.prepare(policy:policy(),for:purpose)
+            return await owner.capture(policy:policy(),fresh:false,authorize:{_ in true})
+        }
+        let first=await once(.timeline),question=await once(.question()),same=await once(.timeline)
+        XCTAssertNotNil(taken(first));XCTAssertNotNil(taken(question),"its text is read even when the screen did not change");XCTAssertTrue(isUnchanged(same))
+        source.inFront=false
+        let refused=await once(.question());XCTAssertNil(taken(refused))
+        source.inFront=true
+        let still=await once(.timeline);XCTAssertTrue(isUnchanged(still))
     }
     func testTheMenuBarIsLeftOutOfTheStoredPicture() async throws {
         let source=Source(image:try image());source.menuBarRows=20

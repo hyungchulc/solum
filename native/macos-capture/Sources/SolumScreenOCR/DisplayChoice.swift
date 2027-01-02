@@ -20,7 +20,16 @@ public struct ScreenDisplayInfo: Equatable, Sendable {
     public init(id: CGDirectDisplayID, bounds: CGRect) { self.id = id; self.bounds = bounds }
 }
 
-/// The display in use and what a picture of it would hold. Every app that is cut out (Solum, Notification Center and
+/// What a picture is taken for.
+public enum CapturePurpose: Equatable, Sendable {
+    /// Kept in the Timeline: the display in use, never with Solum in it.
+    case timeline
+    /// One picture that somebody has asked for with a key, to draw on it and ask (#954): the display that holds this point,
+    /// or the one under the pointer. Solum's own ordinary windows are part of it, as everything else that is there.
+    case question(at: CGPoint? = nil)
+}
+
+/// A display and what a picture of it would hold. Every app that is cut out (Solum, Notification Center and
 /// the apps the rules exclude) is missing from `visibleApps` and `visibleWindowTitles`, and its process is in `cutOutPIDs`.
 public struct DisplayCaptureChoice: Equatable, Sendable {
     public let displayID: CGDirectDisplayID
@@ -34,9 +43,11 @@ public struct DisplayCaptureChoice: Equatable, Sendable {
     public let visibleApps: [CaptureApp]
     public let visibleWindowTitles: [String]
     public let cutOutPIDs: Set<pid_t>
+    /// Solum's windows that belong to the picture all the same. Empty for a picture of the Timeline.
+    public let solumWindowIDs: [CGWindowID]
 }
 
-/// Which display is in use and what is on it, taken from the window server's front-to-back list, as Reprise's
+/// Which display is meant and what is on it, taken from the window server's front-to-back list, as Reprise's
 /// `CaptureEngine.activeContext()` does. Pure: no window, permission or clock is read here, so tests use made-up screens.
 public enum DisplayChooser {
     public static let solumBundleID = "dev.solum.app"
@@ -69,44 +80,63 @@ public enum DisplayChooser {
         return best
     }
 
-    /// `windows` are ordinary windows of regular apps, front to back. Nil when nothing is recorded: Solum is in front,
-    /// an excluded app is in front, or a window with an excluded title is anywhere on the display in use.
+    /// The app in front and the display in use. Nil while Solum, its Timeline or Quick Ask is in front.
+    private static func inUse(_ windows: [ScreenWindowInfo], displays: [ScreenDisplayInfo], pointer: CGPoint,
+                              secondsSinceTyped: Double, secondsSincePointer: Double,
+                              mainDisplayID: CGDirectDisplayID) -> (window: ScreenWindowInfo, display: ScreenDisplayInfo)? {
+        guard let front = windows.first, front.bundleID != solumBundleID else { return nil }
+        let pointerDisplay = displays.first { $0.bounds.contains(pointer) }
+        let focusDisplay = display(of: front.bounds, among: displays)
+        // The pointer counts when the person has scrolled or clicked more recently than they typed. A pointer that only moved is not enough.
+        let pointerInUse = focusDisplay == nil || secondsSincePointer + 1 < secondsSinceTyped
+        // Several displays: scrolling or clicking on another one, over a window of another app, records that display.
+        if displays.count > 1, let pointerDisplay, pointerDisplay.id != focusDisplay?.id, pointerInUse,
+           let underPointer = windows.first(where: { $0.bounds.contains(pointer) }),
+           underPointer.pid != front.pid, underPointer.bundleID != solumBundleID {
+            return (underPointer, pointerDisplay)
+        }
+        return (front, focusDisplay ?? pointerDisplay ?? displays.first { $0.id == mainDisplayID } ?? displays[0])
+    }
+
+    /// The display that somebody asks about, and the window on top there. An empty desktop belongs to the Finder.
+    private static func asked(_ windows: [ScreenWindowInfo], displays: [ScreenDisplayInfo], at point: CGPoint,
+                              pointer: CGPoint, mainDisplayID: CGDirectDisplayID) -> (window: ScreenWindowInfo, display: ScreenDisplayInfo) {
+        let chosen = displays.first { $0.bounds.contains(point) } ?? displays.first { $0.bounds.contains(pointer) }
+            ?? displays.first { $0.id == mainDisplayID } ?? displays[0]
+        let top = windows.first { display(of: $0.bounds, among: displays)?.id == chosen.id }
+        return (top ?? ScreenWindowInfo(id: kCGNullWindowID, pid: 0, name: "Finder", bundleID: "com.apple.finder", title: "", bounds: .null), chosen)
+    }
+
+    /// `windows` are ordinary windows of regular apps, front to back. Nil when nothing may be taken: an excluded app is in
+    /// front, a window with an excluded title is anywhere on the display, or, for the Timeline, Solum is in front.
     public static func choose(windows: [ScreenWindowInfo], displays: [ScreenDisplayInfo], pointer: CGPoint,
                               secondsSinceTyped: Double, secondsSincePointer: Double,
-                              privacy: ScreenCapturePrivacy, ownPID: pid_t, epoch: UInt64,
+                              privacy: ScreenCapturePrivacy, ownPID: pid_t, epoch: UInt64, purpose: CapturePurpose = .timeline,
                               mainDisplayID: CGDirectDisplayID = CGMainDisplayID()) -> DisplayCaptureChoice? {
         guard !displays.isEmpty else { return nil }
         // Notification Center (where every banner is drawn) is never a source and never decides which app is in front.
         let ordinary = windows.filter { !$0.bounds.isEmpty && !$0.name.isEmpty && !$0.bundleID.isEmpty &&
             $0.bundleID != notificationCenterBundleID && $0.pid != ownPID }
-        guard let front = ordinary.first else { return nil }
-        // Nothing while Solum, its Timeline or Quick Ask is in front.
-        if front.bundleID == solumBundleID || front.pid == ownPID { return nil }
-
-        let pointerDisplay = displays.first { $0.bounds.contains(pointer) }
-        let focusDisplay = display(of: front.bounds, among: displays)
-        // The pointer counts when the person has scrolled or clicked more recently than they typed. A pointer that only moved is not enough.
-        let pointerInUse = focusDisplay == nil || secondsSincePointer + 1 < secondsSinceTyped
-        let underPointer = ordinary.first { $0.bounds.contains(pointer) }
-        var active = front
-        var chosen = focusDisplay ?? pointerDisplay ?? displays.first { $0.id == mainDisplayID } ?? displays[0]
-        // Several displays: scrolling or clicking on another one, over a window of another app, records that display.
-        if displays.count > 1, let pointerDisplay, pointerDisplay.id != focusDisplay?.id, pointerInUse,
-           let underPointer, underPointer.pid != front.pid, underPointer.bundleID != solumBundleID {
-            active = underPointer
-            chosen = pointerDisplay
+        let found: (window: ScreenWindowInfo, display: ScreenDisplayInfo)?
+        let withSolum: Bool
+        switch purpose {
+        case .timeline:
+            withSolum = false
+            found = inUse(ordinary, displays: displays, pointer: pointer, secondsSinceTyped: secondsSinceTyped,
+                          secondsSincePointer: secondsSincePointer, mainDisplayID: mainDisplayID)
+        case .question(let point):
+            withSolum = true
+            found = asked(ordinary, displays: displays, at: point ?? pointer, pointer: pointer, mainDisplayID: mainDisplayID)
         }
-
         // An excluded app in front stops the whole picture.
-        if active.bundleID == solumBundleID || active.pid == ownPID ||
-            privacy.excludesApp(name: active.name, bundleID: active.bundleID) { return nil }
+        guard let (active, chosen) = found, !privacy.excludesApp(name: active.name, bundleID: active.bundleID) else { return nil }
 
         let onDisplay = ordinary.filter { overlap($0.bounds, chosen.bounds) > 0 }
         // A private window anywhere on the display stops the whole picture, also behind another window.
         if onDisplay.contains(where: { privacy.excludesTitle($0.title) }) { return nil }
 
         func cutOut(_ window: ScreenWindowInfo) -> Bool {
-            window.bundleID == solumBundleID || privacy.excludesApp(name: window.name, bundleID: window.bundleID)
+            (window.bundleID == solumBundleID && !withSolum) || privacy.excludesApp(name: window.name, bundleID: window.bundleID)
         }
         // Beside or behind another app an excluded app is cut out; only what remains is in the picture.
         let shown = onDisplay.filter { !cutOut($0) }
@@ -128,7 +158,8 @@ public enum DisplayChooser {
         return DisplayCaptureChoice(displayID: chosen.id, displayBounds: chosen.bounds,
             activeApp: CaptureApp(name: active.name, bundleID: active.bundleID), activePID: active.pid,
             windowTitle: trimmed(active.title), windowIdentity: identity, anchorWindowID: active.id,
-            anchorBounds: active.bounds, visibleApps: apps, visibleWindowTitles: titles, cutOutPIDs: cutOutPIDs)
+            anchorBounds: active.bounds.isNull ? nil : active.bounds, visibleApps: apps, visibleWindowTitles: titles,
+            cutOutPIDs: cutOutPIDs, solumWindowIDs: shown.filter { $0.bundleID == solumBundleID }.map { $0.id })
     }
 
     private static func trimmed(_ value: String) -> String {

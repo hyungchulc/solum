@@ -71,6 +71,15 @@ export function answerDrawingParts(drawing: Drawing, t: Translate): string[] {
 const LINE = { stroke: 'var(--label-primary)', strokeWidth: 2, fill: 'none' } as const
 const ACCENT_LINE = { stroke: 'var(--accent)', strokeWidth: 2, fill: 'none' } as const
 const SHAPE_FILL = { fill: 'none', stroke: 'var(--label-primary)', strokeWidth: 2 } as const
+/** A picture can have any colour, so what is drawn over it has an edge, as the line of the pen has. */
+const EDGE = { stroke: 'var(--accent-contrast)', strokeWidth: 6, fill: 'none' } as const
+
+/** A label begins where the model put it, or as far to the left of that as it needs to be read whole. `size` is in units of the drawing. */
+function Label({ text, x, y, size, width, edge }: { text: string; x: number; y: number; size: number; width: number; edge?: boolean }) {
+  const node = useRef<SVGTextElement>(null), [left, setLeft] = useState(x)
+  useLayoutEffect(() => { setLeft(Math.max(0, Math.min(x, width - (node.current?.getComputedTextLength?.() ?? 0) - size / 2))) }, [text, x, size, width])
+  return <text ref={node} x={left} y={y} style={{ fill: 'var(--label-primary)', fontSize: `calc(${size}px * var(--text-scale))`, fontWeight: 500, ...(edge && { ...EDGE, fill: 'var(--label-primary)', strokeWidth: 4, strokeLinejoin: 'round', paintOrder: 'stroke', fontWeight: 600 }) }}>{text}</text>
+}
 
 function Shape({ shape, marker }: { shape: AnswerDrawingShape; marker: string }) {
   const width = ANSWER_DRAWING_BOX.width, height = ANSWER_DRAWING_BOX.height
@@ -86,7 +95,7 @@ function Shape({ shape, marker }: { shape: AnswerDrawingShape; marker: string })
     case 'curve':
       return <path d={smoothAnswerPath(shape.points)} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" style={LINE} />
     case 'label':
-      return <text x={at(shape.x, width)} y={at(shape.y, height)} style={{ fill: 'var(--label-primary)', fontSize: 'calc(13px * var(--text-scale))', fontWeight: 500 }}>{shape.text}</text>
+      return <Label text={shape.text} x={at(shape.x, width)} y={at(shape.y, height)} size={21} width={width} />
   }
 }
 
@@ -141,24 +150,26 @@ function usePictureBox(node: RefObject<HTMLDivElement | null>): PictureBox {
   return box ?? UNMEASURED
 }
 
-function PictureShape({ shape, marker, box }: { shape: AnswerDrawingShape; marker: string; box: PictureBox }) {
+/** `marker` is missing for the edge of a shape, which lies under it. */
+function PictureShape({ shape, marker, box }: { shape: AnswerDrawingShape; marker?: string; box: PictureBox }) {
+  const look = <Style extends object>(style: Style) => marker ? style : EDGE
   switch (shape.kind) {
     case 'line': {
       const from = picturePoint(shape.from, box), to = picturePoint(shape.to, box)
-      return <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} vectorEffect="non-scaling-stroke" style={LINE} />
+      return <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} vectorEffect="non-scaling-stroke" style={look(LINE)} />
     }
     case 'arrow': {
       const from = picturePoint(shape.from, box), to = picturePoint(shape.to, box)
-      return <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} vectorEffect="non-scaling-stroke" markerEnd={marker} style={ACCENT_LINE} />
+      return <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} vectorEffect="non-scaling-stroke" markerEnd={marker} style={look(ACCENT_LINE)} />
     }
     case 'box':
-      return <rect x={shape.x * box.width} y={shape.y * box.height} width={shape.width * box.width} height={shape.height * box.height} rx={8} vectorEffect="non-scaling-stroke" style={{ ...SHAPE_FILL, fill: 'var(--fill-subtle)' }} />
+      return <rect x={shape.x * box.width} y={shape.y * box.height} width={shape.width * box.width} height={shape.height * box.height} rx={8} vectorEffect="non-scaling-stroke" style={look(SHAPE_FILL)} />
     case 'circle':
-      return <circle cx={shape.x * box.width} cy={shape.y * box.height} r={pictureRadius(shape.r, box)} vectorEffect="non-scaling-stroke" style={{ ...SHAPE_FILL, stroke: 'var(--accent)', fill: 'var(--accent-soft)' }} />
+      return <circle cx={shape.x * box.width} cy={shape.y * box.height} r={pictureRadius(shape.r, box)} vectorEffect="non-scaling-stroke" style={look({ ...SHAPE_FILL, stroke: 'var(--accent)' })} />
     case 'curve':
-      return <path d={smoothAnswerPath(shape.points, box)} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" style={LINE} />
+      return <path d={smoothAnswerPath(shape.points, box)} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" style={look(LINE)} />
     case 'label':
-      return <text x={shape.x * box.width} y={shape.y * box.height} style={{ fill: 'var(--label-primary)', fontSize: 'calc(13px * var(--text-scale))', fontWeight: 500 }}>{shape.text}</text>
+      return marker ? <Label text={shape.text} x={shape.x * box.width} y={shape.y * box.height} size={15} width={box.width} edge /> : null
   }
 }
 
@@ -176,12 +187,13 @@ export function PictureAnswerDrawing({ drawing }: { drawing: Drawing }) {
   return <div ref={overlay} className="answer-on-picture" data-answer-on-picture="" aria-hidden="true"
     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1, pointerEvents: 'none' }}>
     <svg viewBox={`0 0 ${box.width} ${box.height}`} preserveAspectRatio="none" aria-hidden="true" focusable="false"
-      style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', overflow: 'visible', filter: 'drop-shadow(0 0 2px var(--accent-contrast))' }}>
+      style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', overflow: 'visible' }}>
       <defs>
-        <marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: 'var(--accent)' }} />
+        <marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" overflow="visible">
+          <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: 'var(--accent)', stroke: 'var(--accent-contrast)', strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' }} />
         </marker>
       </defs>
+      {drawing.shapes.map((shape, index) => <PictureShape key={'edge-' + index} shape={shape} box={box} />)}
       {drawing.shapes.map((shape, index) => <PictureShape key={index} shape={shape} marker={`url(#${marker})`} box={box} />)}
     </svg>
   </div>

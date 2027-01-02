@@ -5,7 +5,7 @@ import {TimelineConversation} from './TimelineConversation'
 import { TimelineSearch } from './TimelineSearch'
 import {TimelineDraw,type Drawing} from './TimelineDraw'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { ArrowRightToLine, Bookmark, ChevronDown, ChevronLeft, ChevronRight, MessageSquareQuote, ScanText, Search, SkipBack, SkipForward, Snowflake, X, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
+import { ArrowRightToLine, Bookmark, ChevronDown, ChevronLeft, ChevronRight, MessageSquareQuote, ScanText, Search, SkipBack, SkipForward, X, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
 import { frameOfDay, nearestFrame, type SpacePause, type TimelineFrame, type TimelineLines, type TimelineWindow } from '../../../../packages/core/src/timeline/timeline'
 import { matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { isImeEvent } from '../commandPalette'
@@ -167,12 +167,12 @@ export interface Moment { id: string; at: number; spoken?: true }
 export const momentOf = ({ recordId: id, at, spoken }: RecordSearchHit): Moment => ({ id, at: Date.parse(at), ...(spoken && { spoken }) })
 
 /** One icon of the controls over the picture, with its words for a screen reader and, together with its key, for the pointer. */
-function Tool({ icon: Icon, label, keys, title = label, ...props }: { icon: LucideIcon; label: string; keys?: string } & ComponentProps<'button'>) {
-  return <button type="button" className="icon" aria-label={label} title={keys ? `${title} (${keys})` : title} {...props}><Icon aria-hidden="true"/></button>
+function Tool({ icon: Icon, label, keys, ...props }: { icon: LucideIcon; label: string; keys?: string } & ComponentProps<'button'>) {
+  return <button type="button" className="icon" aria-label={label} title={keys ? `${label} (${keys})` : label} {...props}><Icon aria-hidden="true"/></button>
 }
 
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
-export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome, identity, policyLocalOnly,modelChoices,modelDefault,start,openSource,pictureChoice }: { shortcut: string; close: () => void; onFirstFrame?: (ready: boolean) => void; /** Opens the screen frozen for a mark, from the same overlay (issue 954). */ onFreeze?: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;
+export function Timeline({ shortcut, close, onFirstFrame, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome, identity, policyLocalOnly,modelChoices,modelDefault,start,openSource,pictureChoice }: { shortcut: string; close: () => void; onFirstFrame?: (ready: boolean) => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;
   /** A capture to begin at, instead of the newest. */
   start?:Moment;openSource?:(place:AnswerPlace)=>void|Promise<unknown> }) {
   const { t, locale } = useI18n()
@@ -619,11 +619,10 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
             {calendarOpen && <TimelineCalendarPopover value={place!.at} recorded={recorded} onJump={at => { setCalendarOpen(false); goToMoment(at) }}/>}
           </span>
         </>}
-        {(place || onFreeze) && <span className="timeline-look timeline-glass">
-          {place && <Tool icon={Search} label={t('Find a moment')} keys={fixedKey('timelineSearch')} aria-pressed={hasChat} onClick={() => togglePanel('conversation')}/>}
+        {place && <span className="timeline-look timeline-glass">
+          <Tool icon={Search} label={t('Find a moment')} keys={fixedKey('timelineSearch')} aria-pressed={hasChat} onClick={() => togglePanel('conversation')}/>
           {(current || heard) && <Tool icon={MessageSquareQuote} label={t('What was said')} aria-pressed={hasSaid} onClick={() => togglePanel('said')}/>}
           {current && <Tool icon={ScanText} label={t('Text on this screen')} aria-pressed={hasText} onClick={() => togglePanel('text')}/>}
-          {onFreeze && <Tool icon={Snowflake} label={t('Freeze screen')} title={t('Freeze the screen now, draw on it, and ask about a part of it.')} onClick={onFreeze}/>}
           {current && <>
             <Tool icon={ZoomOut} label={t('Zoom out')} keys={fixedKey('zoomOut')} disabled={!zoomed} onClick={() => changeZoom(-1)}/>
             <Tool icon={ZoomIn} label={t('Zoom in')} keys={fixedKey('zoomIn')} disabled={!canZoom || view.zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => changeZoom(1)}/>

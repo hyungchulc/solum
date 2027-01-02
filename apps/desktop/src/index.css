@@ -171,6 +171,7 @@
   .sidebar, .unified-toolbar, .inspector, dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .timeline :is(.timeline-glass, .timeline-shade, .timeline-note, .timeline-panel, .timeline-more-menu, .timeline-draw-tools, .timeline-conversation-panel .timeline-conversation) { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .timeline .timeline-shade { --shade: linear-gradient(transparent, #000 40%); }
+  .draw-ask-pill { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 @theme inline {
@@ -1066,26 +1067,42 @@ span.timeline-app { border-radius: 5px; background: var(--app); color: #fff; fon
 /* The edge glow lies over the whole Timeline window and takes no clicks. */
 .timeline > .timeline-edge-glow { z-index: 6; }
 
-/* The screen frozen for a moment to draw on it (#954): the whole overlay window, the picture at its own shape in
-   the middle, the tools under it, and the shared question and answer over the picture when the mark is taken. */
-.screen-freeze { position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--bg-canvas); color: var(--label-primary); }
-.native-timeline-window .screen-freeze { top: var(--timeline-top, 0px); }
-.screen-freeze-stage { position: relative; min-height: 0; overflow: hidden; }
-.screen-freeze-stage .timeline-preview { position: absolute; inset: 0; }
-.screen-freeze-card { place-self: center; max-width: min(520px, calc(100% - 32px)); display: grid; gap: 10px; padding: 14px 16px; }
-.screen-freeze-card p { margin: 0; }
-.screen-freeze-card .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.screen-freeze-tools { position: relative; z-index: 6; display: grid; gap: 6px; justify-items: center; padding: 8px 28px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--separator); background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); }
-.screen-freeze-tools > p { margin: 0; max-width: 760px; text-align: center; }
-.screen-freeze-tools .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-.screen-freeze-tools .btn svg { width: 15px; height: 15px; }
-.screen-freeze-tools .btn[aria-pressed="true"] { background: var(--fill-active); color: var(--label-primary); box-shadow: inset 0 0 0 1px var(--accent); }
-.screen-freeze-draw :is(path,line,ellipse) { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
-.screen-freeze-line { stroke: var(--accent); stroke-width: 4px; }
-.screen-freeze-edge { stroke: var(--accent-contrast); stroke-width: 7px; }
-.screen-freeze-draw rect.screen-freeze-highlight { fill: rgb(255 221 74 / 0.38); stroke: none; stroke-dasharray: none; vector-effect: non-scaling-stroke; }
-.screen-freeze-draw rect.screen-freeze-box { fill: none; stroke: var(--accent); stroke-width: 2px; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; }
-.screen-freeze-ask { top: 12px; transform: translateX(-50%); --overlay-limit: min(60vh, 520px); }
+/* Draw and ask (#954): the picture of the screen lies exactly where it was taken, and the strip of the menu bar stays the screen itself. */
+:is(html, body, #root):has(.draw-ask-window) { background: transparent; }
+.draw-ask-picture { position: fixed; inset: auto 0 0; }
+.draw-ask-picture > img { display: block; width: 100%; }
+.draw-ask-picture > .timeline-draw { cursor: crosshair; cursor: image-set(url("./assets/cursors/pen.png") 1x, url("./assets/cursors/pen@2x.png") 2x) 3 21, crosshair; }
+/* The line around the display says it already. */
+.draw-ask-picture > .timeline-draw:focus-visible { outline: none; }
+.draw-ask-line { position: fixed; inset: var(--edge-top) 0 0; border: 2px solid var(--accent); pointer-events: none; }
+.draw-ask-pill, .draw-question { border: 1px solid var(--separator); box-shadow: 0 12px 32px rgb(0 0 0 / 0.24); color: var(--label-primary); }
+.draw-ask-pill { position: fixed; bottom: calc(var(--edge-bottom) + 16px); left: calc(50% + (var(--edge-left) - var(--edge-right)) / 2); transform: translateX(-50%); display: flex; align-items: center; gap: 2px; max-width: calc(100% - 32px); padding: 4px 6px 4px 16px; border-radius: 20px; background: var(--surface-toolbar); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); font: var(--type-callout); }
+.draw-ask-pill > p:first-child { margin-inline-end: 8px; }
+.draw-ask-pill .icon { border-radius: 50%; color: var(--label-primary); }
+.draw-ask-pill svg { width: 16px; height: 16px; }
+[data-contrast="more"] .draw-ask-pill, .draw-ask-refused { background: var(--bg-elevated); }
+.draw-ask-refused { display: grid; gap: 10px; width: 440px; padding: 14px 16px; border-radius: 16px; font: var(--type-body); }
+.draw-ask-window > .card { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); width: 440px; max-width: calc(100% - 32px); }
+.draw-question { position: fixed; z-index: 2; display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; background: var(--bg-elevated); animation: draw-question-in var(--motion-duration) var(--motion-ease); }
+@keyframes draw-question-in { from { opacity: 0; } }
+/* Its field stays where it is, and the answer grows away from it. */
+.draw-question[data-up] { flex-direction: column-reverse; }
+.draw-question-field { flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px; padding: 7px; }
+.draw-question-field > textarea { flex: 1 1 200px; min-width: 0; max-height: 140px; padding: 4px 6px; border: 0; outline: none; resize: none; background: transparent; color: var(--label-primary); font: var(--type-body); line-height: 20px; }
+.draw-question:focus-within { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }
+.draw-question-field > button { width: 28px; height: 28px; min-height: 0; border-radius: 50%; }
+.draw-question-field > .btn { border-color: transparent; background: none; box-shadow: none; }
+.draw-question-field > .btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.draw-question-field > button svg { width: 16px; height: 16px; }
+.draw-question-field > div { padding: 2px 6px 4px; }
+/* Where the words are is to be seen, so that sentence is only for a screen reader. */
+.draw-question-field[data-seen] > div { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.draw-question-answer { min-height: 0; overflow: auto; overscroll-behavior: contain; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 14px; border-top: 1px solid var(--separator); overflow-wrap: anywhere; }
+.draw-question[data-up] > .draw-question-answer { border-width: 0 0 1px; }
+.draw-question-answer:focus-visible { outline-offset: -3px; }
+.draw-question-more { display: flex; gap: 2px; margin: 0 -6px -4px; }
+:is(.draw-ask-line, .draw-ask-pill, .draw-question) { transition: opacity var(--motion-duration) var(--motion-ease); }
+.draw-ask:not([data-shown]) :is(.draw-ask-line, .draw-ask-pill), .draw-ask[data-drawing] .draw-ask-pill, .draw-question[data-away] { opacity: 0; pointer-events: none; }
 /* Meetings (#13) */
 .refresh-notice { display: flex; align-items: center; gap: 10px; padding: 8px 24px; background: var(--fill-subtle); }
 .refresh-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

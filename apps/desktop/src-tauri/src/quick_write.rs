@@ -848,12 +848,8 @@ mod mac {
         let handle = app.clone();
         on_main(&app, move || {
             let failed = |_| "Quick write unavailable".to_owned();
-            let cursor = handle.cursor_position().map_err(failed)?;
-            let monitor = handle
-                .monitor_from_point(cursor.x, cursor.y)
-                .map_err(failed)?
-                .or_else(|| handle.primary_monitor().ok().flatten())
-                .ok_or("Quick write unavailable")?;
+            let monitor =
+                crate::displays::under_pointer(&handle).ok_or("Quick write unavailable")?;
             let area = monitor.work_area();
             let (position, size) = placed(
                 (area.position.x, area.position.y),
@@ -861,12 +857,13 @@ mod mac {
                 monitor.scale_factor(),
                 stage,
             );
-            window
-                .set_size(tauri::PhysicalSize::new(size.0, size.1))
-                .map_err(failed)?;
-            window
-                .set_position(tauri::PhysicalPosition::new(position.0, position.1))
-                .map_err(failed)?;
+            crate::displays::place(
+                &window,
+                monitor.scale_factor(),
+                position.into(),
+                size.into(),
+            )
+            .map_err(failed)?;
             if stage == Stage::Status {
                 crate::native_timeline::front_without_focus(&window)?;
                 crate::native_shortcuts::take_escape(&handle, true);
