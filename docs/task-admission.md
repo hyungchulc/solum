@@ -279,4 +279,6 @@ Every database of an older version opens. Columns and rows stay and are read lik
 - A run that was `uncertain` is interrupted, or cancelled when the user had stopped it. Nothing has to be reviewed.
 - A Task that waited for a yes waits for **Start**, also one that had been held because a setting or its record had changed since.
 - `properties.taskMissing`, which once said what was missing, is not shown and goes with the next result. The notes say it now.
+- After a restore, and in a copy of the workspace, a Task from before is shown as it ended. It does not start or run again there, because it can
+  have gone on since the backup or in the other place.
 - A reply in the chat that says that a Task waits for a review stays as it was said. It is only shown in the language of its message.

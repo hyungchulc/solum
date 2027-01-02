@@ -167,9 +167,11 @@ export class TaskLifecycle {
   }
   inspect(runId:string) {
     const run=this.admissions.read(runId);
-    if(!run||run.workspace!==workspaceKey(this.db)) throw new HttpError(404,"Task not found.");
+    if(!run)throw new HttpError(404,"Task not found.");
+    // From before a restore, or from the place where a copy was made. It is shown as it ended, and nothing of it goes on here.
+    const past=run.workspace!==workspaceKey(this.db);
     const row=this.db.sqlite.prepare("SELECT state,cut_off,started_at,answer_state,answer_why FROM task_api_starts WHERE run_id=?").get(runId),stands=row&&this.stands({id:runId,state:run.state,start_state:row.state,cut_off:row.cut_off});
-    const snapshot=this.dispatch.snapshot(runId),start=!row?"not_started" as const:row.state==="running"&&this.active.has(runId)?"running" as const:"finished" as const;
+    const snapshot=this.dispatch.snapshot(runId),start=!row&&!past?"not_started" as const:row?.state==="running"&&this.active.has(runId)?"running" as const:"finished" as const;
     // Nothing of a run that is over can still be at work, whoever left it like that.
     const dispatch=start==="finished"?{workers:snapshot.workers.map(worker=>open(worker.state)?{...worker,state:"held" as const,reason:"interrupted",leaseUntil:undefined}:worker),waiting:[]}:snapshot;
     const startBlocker=start==="not_started"&&run.plan&&run.state!=="cancelled"?this.stopped(run.recordId,run.plan):undefined;
@@ -177,8 +179,8 @@ export class TaskLifecycle {
       queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0};
     for(const worker of dispatch.workers)workerSummary[worker.state]++;
     const apart=row?.answer_state==="plain"&&workerSummary.planned>1&&row.answer_why!==null;
-    const again=start==="finished"&&!!run.plan&&run.state!=="cancelled"&&(workerSummary.succeeded<workerSummary.planned||apart)&&row?.answer_state!=="due"&&row?.answer_state!=="sending";
-    const answer=this.answerView(runId);
+    const again=!past&&start==="finished"&&!!run.plan&&run.state!=="cancelled"&&(workerSummary.succeeded<workerSummary.planned||apart)&&row?.answer_state!=="due"&&row?.answer_state!=="sending";
+    const told=this.answerView(runId),answer=past&&(told?.state==="due"||told?.state==="sending")?undefined:told;
     const {projects,programs}=rulesForTask(this.db,run.recordId),limits={privateMode:isPrivateTask(this.db,run),projects,...(programs&&{programs})};
     return {run,dispatch,start,...(start==="running"&&{startedAt:String(row!.started_at)}),...(stands==="interrupted"&&{interrupted:true as const}),...(again&&{again:true as const}),limits,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker})};
   }
