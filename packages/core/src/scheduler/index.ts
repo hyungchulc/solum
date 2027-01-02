@@ -4,6 +4,7 @@ export { MOST_TASK_PROMPT, type JobDraft, type OwnJob, type OwnJobChat, type Own
 export { isOwnEvent, OWN_EVENTS, type OwnEvent } from "./ownEvents.js";
 export type { OwnJobReach } from "./ownRun.js";
 export { locksFolder } from "./jobLock.js";
+export { programsAtOnce } from "./lanes.js";
 export * from "./taskAdmission.js";
 export { stepCatalog, type PipelineStep, type PromptSettings, type StepInfo, type StepKind } from "./steps.js";
 export type { PipelineView, RunDetail, StepRun, StepState } from "./pipeline.js";

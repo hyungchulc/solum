@@ -4,7 +4,6 @@ import {
   Conversations, HomeTaskClosures, TaskWorkerNotSent, appLanguage, languageOfMessage, askTaskAnswer, forTask, isPrivateTask, isIncognito, isSafeMode, taskAnswerTurn, taskJoiners, taskOutcome, whyFull, workerName, workspaceKey,
   type AssistantReply, type Destination, type Language, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskJoiner, type TaskOutcome, type TaskPlan, type TaskThinking, type OneDb,
 } from "@solum/core";
-import { countTurnOfSolum } from "./homeConversation.js";
 
 type Answered = AssistantReply & { routing?: Routing; thinking?: TaskThinking };
 export type TaskAnswerState = "due" | "sending" | "model" | "plain" | "none";
@@ -193,7 +192,6 @@ export class TaskAnswers {
             ...(reply?.routing && { routing: reply.routing }), ...(reply?.usageId && { usageId: reply.usageId }),
             tools: [{ server: "Solum", tool: "task_results", input: { title: record.title }, outcome: "answered", text: "", taskAnswer: receipt }],
           }, () => true);
-          countTurnOfSolum(this.db, run.conversationId);
           state = reply ? "model" : "plain";
         }
       }

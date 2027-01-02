@@ -288,7 +288,7 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // Derived LLM context caches are reconstructed from canonical turns, not exported.
   "home_conversation_summaries",
   // An unsent draft and live admission are explicitly omitted in the manifest. Completed turns are exported above.
-  "home_conversation", "chat_note_origins",
+  "home_conversation", "home_aside", "chat_note_origins",
   // What the system of a source said about somebody last. It is asked again with the next question.
   "team_checks",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.

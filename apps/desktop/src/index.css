@@ -492,6 +492,20 @@
   .message-user { background: var(--accent); color: var(--accent-contrast); border-radius: 14px; border-end-end-radius: 4px; margin-inline-start: auto; width: fit-content; max-width: 85%; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .message-user .muted { color: inherit; }
   .message-user::selection, .message-user *::selection { background: var(--accent-contrast); color: var(--accent); }
+  /* What goes on beside the newest question, right above the field. */
+  .beside-turns { width: 100%; max-block-size: min(45vh, 420px); overflow: auto; overscroll-behavior: contain; margin-block-end: 8px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 12px; }
+  .beside-turns > li + li { border-block-start: 1px solid var(--separator); }
+  .beside-line { display: flex; align-items: center; gap: 6px; padding: 5px 7px; }
+  .beside-what { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; min-height: 29px; padding: 3px 5px; border-radius: var(--radius-control); text-align: start; }
+  .beside-what:hover { background: var(--fill-subtle); }
+  .beside-what > svg { flex: none; width: 14px; height: 14px; color: var(--label-secondary); }
+  .beside-what > .status-dot { flex: none; margin-inline: 3px; }
+  .beside-what[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+  .beside-what[aria-expanded="true"] .beside-title { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .beside-copy { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; align-items: baseline; column-gap: 10px; }
+  .beside-title { flex: 1 1 14em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-headline); }
+  .beside-now { min-width: 0; font: var(--type-caption); color: var(--label-secondary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .beside-body { display: grid; gap: 10px; min-width: 0; padding: 2px 12px 12px; overflow-wrap: anywhere; }
   .queued-line { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-block-start: 6px; font: var(--type-caption); color: var(--label-secondary); overflow-wrap: anywhere; }
   .message-assistant { padding: 4px 0; line-height: 1.65; }
   .markdown { overflow-wrap: anywhere; }
@@ -1394,7 +1408,6 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .timeline-conversation:is([data-has-exchange], [data-has-results]) .timeline-conversation-compose { max-height:calc(var(--overlay-limit, 580px) * .55); }
 .timeline-conversation-compose .actions { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; }
 .overlay-field { display:flex; align-items:center; gap:4px; min-width:0; min-height:38px; border-radius:10px; }
-.overlay-field:focus-within { outline:var(--focus-width) solid var(--focus-ring); outline-offset:3px; }
 .overlay-field :is(input,textarea) { flex:1; field-sizing:content; min-width:0; min-height:28px; max-height:120px; padding:2px 4px; border:0; outline:none; resize:none; background:transparent; color:var(--label-primary); font:var(--type-title2); line-height:1.45; }
 .overlay-field button { padding:0; width:28px; height:28px; min-height:0; flex:none; }
 .overlay-field svg, .timeline-lookup-hit svg { width:17px; height:17px; }
@@ -1562,6 +1575,7 @@ button.done-card-title:hover, .done-card-link:hover { color:var(--accent); }
 .chat-answer-detail-body [data-chat-citation]:focus { background:var(--accent-soft); border-radius:4px; }
 .timeline-conversation-turn {gap:10px}
 .timeline-conversation-log {gap:18px}
+.timeline-conversation > .beside-turns { flex:0 1 auto; width:auto; max-block-size:40%; margin:0 8px 8px; }
 
 .home-composer-notices { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; inline-size:100%; margin-block-start:6px; font:var(--type-caption); color:var(--label-secondary); }
 .home-composer-notices:empty { display:none; }

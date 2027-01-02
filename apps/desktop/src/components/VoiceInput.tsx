@@ -11,7 +11,7 @@ import { createTalk } from '../talk'
 import { createVoice } from '../voice'
 import { insertSpoken } from '../voiceText'
 import { useApi } from '../workspace'
-import { newestOf, TalkButton, type SpokenMessage } from './TalkButton'
+import { spokenNow, TalkButton, type SpokenMessage } from './TalkButton'
 import { elsewhereOf, macOf, spokenLanguage, useAlive, VoiceHelp, type ChatNow, type VoiceHost } from './voiceParts'
 
 /** A press that is shorter goes on listening until the next one, for whoever cannot hold a button. */
@@ -247,7 +247,7 @@ function SpeakButton(props: Props) {
   const { data, field, draft, visible, disabled, voice, taken, awaited, composing, keep, refresh, onDevice, setDraft, send } = props
   const now = useRef(props); now.current = props
   return <DictateButton host={data} refresh={refresh} field={field} draft={draft} setDraft={setDraft} send={send} visible={visible} disabled={disabled} onDevice={onDevice} taken={taken} voice={voice} composing={composing} keep={keep}
-    heard={words => { awaited.current = { words, key: newestOf(now.current.chat) } }}/>
+    heard={words => { awaited.current = spokenNow(words, now.current.chat) }}/>
 }
 
 

@@ -68,7 +68,8 @@ describe("an answer while it is written", () => {
     expect((await reply).status).not.toBe(200);
     const stopped = await desk.state();
     expect(stopped.active).toMatchObject({ id, phase: "interrupted", partial: "Herons are " });
-    expect(stopped.draft.value).toBe("Tell me about herons");
+    // It stands there with what there is of its answer, so its words are not in the way of the next ones.
+    expect(stopped.draft.value).toBe("");
     desk.go();
     await (await desk.ask("And storks?")).reply;
     const after = await desk.state();
@@ -147,7 +148,7 @@ describe("an answer while it is written", () => {
 
 it("says that a program is at its limit and until when, keeps the message in the field, and shows none of its words", async () => {
   await desk.open();
-  const problem = async () => (await desk.state()).active?.problem, claude = (reason: SolumText) => ({ key: "{name}: {reason}", params: { name: "Claude", reason } });
+  const problem = async () => (await desk.state()).active?.problem, claude = (reason: SolumText) => ({ key: "{name}: {reason}", params: { name: "Claude Code", reason } });
   desk.play([{ when: "herons", error: "You've hit your weekly limit. Upgrade at https://example.com/plans" }]);
   expect((await (await desk.ask("Tell me about herons")).reply).status).toBe(502);
   expect(await problem()).toEqual(claude({ key: "Its {window} limit is used up.", params: { window: { key: "weekly" } } }));

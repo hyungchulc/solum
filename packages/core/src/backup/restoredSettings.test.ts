@@ -416,6 +416,38 @@ describe("a restore", () => {
     expect(status.chatsKept!.sort()).toEqual(["a", "b"]);
   });
 
+
+  it("brings back what was being answered as questions without an answer, and nothing of who was to answer them", async () => {
+    const id = new Conversations(db).touch(undefined, "Plan a trip", "claude", false)!;
+    installHomeConversationSchema(db);
+    const beside = db.sqlite.prepare(`INSERT INTO home_aside (active_id, active_message, active_private, active_files, active_model, active_effort, active_phase, active_started, active_call, active_owner, active_workspace, active_partial, active_answer)
+      VALUES (?, ?, ?, '["f1"]', 'claude', 'high', ?, '2026-12-31T10:00:00.000Z', 'call', 77, 'w', ?, ?)`);
+    beside.run("trip", "Plan a trip", 1, "running", "Day one", null);
+    beside.run("list", "Write a list", 0, "cancelling", null, null);
+    beside.run("done", "What is 2 + 2?", 0, "running", null, 5);
+    db.sqlite.prepare("UPDATE home_conversation SET conversation_id = ?, draft = 'Half a', draft_model = 'claude', active_id = 'tents', active_message = 'Compare ten tents', active_private = 0, active_model = 'claude', active_phase = 'waiting', active_started = '2026-12-31T10:01:00.000Z', active_call = 'c', active_owner = 77, active_workspace = 'w', active_clear_revision = 3, active_turn_count = 0").run(id);
+    const rows = () => ["home_aside", "home_conversation"].flatMap((table) => db.sqlite.prepare(`SELECT active_message AS message, active_private AS here, active_phase AS phase, active_end AS "end", active_partial AS partial, active_model AS model, active_call AS call, active_owner AS owner FROM ${table} WHERE active_id IS NOT NULL ORDER BY active_id DESC`).all());
+    await restored(() => {});
+    const over = { phase: "interrupted", model: null, call: null, owner: null };
+    expect(rows()).toEqual([
+      { ...over, message: "Plan a trip", here: 1, end: "interrupted", partial: "Day one" }, { ...over, message: "Write a list", here: 0, end: "stopped", partial: null },
+      { ...over, message: "Compare ten tents", here: 0, end: "interrupted", partial: null },
+    ]);
+    expect(db.sqlite.prepare("SELECT draft, draft_model FROM home_conversation").get()).toEqual({ draft: "Half a", draft_model: null });
+
+    // An earlier Solum wrote only how many turns there were when it began, and had nothing beside it.
+    db.sqlite.exec("DROP TABLE home_aside");
+    for (const column of ["active_answer", "active_partial", "active_end", "active_restored", "active_additions"]) db.sqlite.exec(`ALTER TABLE home_conversation DROP COLUMN ${column}`);
+    const old = (turns: number) => { db.sqlite.prepare("UPDATE home_conversation SET active_id = 'heron', active_message = 'What is a heron?', active_phase = 'running', active_started = 'x', active_turn_count = ?").run(turns); };
+    old(0);
+    await restored(() => {});
+    expect(db.sqlite.prepare("SELECT active_message, active_phase FROM home_conversation").get()).toEqual({ active_message: "What is a heron?", active_phase: "interrupted" });
+    db.transaction(() => new Conversations(db).addInTransaction(id, { message: "What is a heron?", reply: "A bird.", modelUsed: "claude", onDevice: false, context: [], files: [] }));
+    old(0);
+    await restored(() => {});
+    expect(db.sqlite.prepare("SELECT active_id, active_message FROM home_conversation").get()).toEqual({ active_id: null, active_message: null });
+  });
+
   it("never switches private mode off that is on by now for the conversation, for a message or for a project", async () => {
     const chats = () => new Conversations(db), home = () => db.sqlite.prepare("SELECT private_mode FROM home_conversation").get()!.private_mode;
     chats(); installHomeConversationSchema(db);

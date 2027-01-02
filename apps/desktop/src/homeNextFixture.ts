@@ -6,10 +6,12 @@ import {homeConversationFixture,homeTurnFixture,mockHome,type HomeAsk,type HomeR
 const refused=(message:string,status=409)=>Object.assign(new Error(message),{status})
 export const nextFixture=(message:string,extra:Partial<HomeNext>={}):HomeNext=>({id:'next-'+message,message,onDevice:false,files:[],createdAt:'2026-12-30T00:00:00Z',revision:1,state:'waiting',...extra})
 export const activeFixture=(message:string,extra:Partial<NonNullable<HomeSnapshot['active']>>={}):NonNullable<HomeSnapshot['active']>=>({id:'turn-'+message,message,onDevice:false,phase:'running',startedAt:'2026-12-30T00:00:00Z',modelId:'claude',...extra})
-export function mockHomeNext(initial:Partial<HomeSnapshot>={}) {
+/** `together`: there is room for all, so what runs goes on beside the next question. */
+export function mockHomeNext(initial:Partial<HomeSnapshot>={},{together=false}={}) {
   const daemon=mockHome('key',{conversation:homeConversationFixture(),...initial})
   let count=0,at=1,woken:(()=>void)[]=[],answers=new Map<string,{resolve:(reply:HomeReply)=>void;reject:(error:Error)=>void}>()
-  const active=()=>daemon.read().active,next=()=>daemon.read().next??[]
+  const active=()=>daemon.read().active,next=()=>daemon.read().next??[],beside=()=>daemon.read().beside??[]
+  const answer=(id:string,reply:string)=>answers.get(id)?.resolve({reply,modelUsed:'claude',contextSnippets:[],conversation:homeConversationFixture()} as unknown as HomeReply)
   const setNext=(items:HomeNext[])=>daemon.set({next:items.length?items:undefined})
   const wake=()=>{at++;const list=woken;woken=[];list.forEach(run=>run())}
   const clear=()=>{const {draft}=daemon.read();daemon.set({draft:{...draft,privateMode:undefined,value:'',onDevice:false,attachmentIds:[],attachments:[],revision:draft.revision+1}})}
@@ -18,7 +20,8 @@ export function mockHomeNext(initial:Partial<HomeSnapshot>={}) {
     const {draft}=daemon.read()
     if(req.expectedRevision!==draft.revision||req.message.trim()!==draft.value.trim())throw refused('The shared draft changed. Refresh it before sending.')
     clear()
-    if(active()&&active()!.phase!=='interrupted'){
+    if(together&&active())daemon.set({beside:[...beside(),active()!],active:undefined})
+    else if(active()&&active()!.phase!=='interrupted'){
       const id='next-'+ ++count
       setNext([...next(),nextFixture(req.message,{id,onDevice:!!req.onDevice,...(req.modelId&&{modelId:req.modelId}),files:req.attachmentIds.map(file=>({id:file,name:file+'.txt'}))})])
       return {next:{id}}
@@ -47,7 +50,12 @@ export function mockHomeNext(initial:Partial<HomeSnapshot>={}) {
       const was=active()!,[first,...rest]=next()
       daemon.set({active:undefined,turns:[...daemon.read().turns,homeTurnFixture(was.message,{reply,createdAt:new Date().toISOString()})]})
       if(first&&first.state==='waiting'){setNext(rest);start(first.message,first)}
-      wake();answers.get(was.id)?.resolve({reply,modelUsed:'claude',contextSnippets:[],conversation:homeConversationFixture()} as unknown as HomeReply)
+      wake();answer(was.id,reply)
+    },
+    /** The same for one that went on beside it. */
+    finishBeside:(message:string,reply:string)=>{
+      const was=beside().find(turn=>turn.message===message)!,rest=beside().filter(turn=>turn!==was)
+      daemon.set({beside:rest.length?rest:undefined,turns:[...daemon.read().turns,homeTurnFixture(message,{reply,createdAt:new Date().toISOString()})]});answer(was.id,reply)
     },
     fail:(message:string,kept?:string)=>{const was=active()!;daemon.set({active:{...was,phase:'interrupted',partial:kept,doing:undefined}});wake();answers.get(was.id)?.reject(new Error(message))},
   }

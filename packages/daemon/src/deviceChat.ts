@@ -79,7 +79,7 @@ type Models = Awaited<ReturnType<HomeHands["models"]>>;
 /** What a phone needs of a conversation that goes on for years, and one more, which tells that there is more. It is read several times a second while an answer is written. */
 const PART = { last: DEVICE_CHAT.turns + 1, shared: true } as const;
 /** Something that Solum has asked the user in the chat. */
-interface Open { id: string; kind: "tool" | "place" | "task"; title: string; /** The number of the turn that proposes it. */ turn?: number }
+interface Open { id: string; kind: "tool" | "place" | "task"; title: string; /** The number of the turn that proposes it. */ turn?: number; /** The message whose answer waits for it. */ question?: string }
 
 export class DeviceChat {
   /** One look for each device. The next one ends it, so that a phone that lost its connection takes no places. */
@@ -152,9 +152,9 @@ export class DeviceChat {
 
   /** How far one question is. */
   private question(id: string, { name }: Models): object {
-    const turn = this.ctx.devices.questions.get(id)?.turn, state = this.hands.owner().state({ last: 1, from: turn }), { active, next = [] } = state, said = turn !== undefined && state.turns.find((one) => one.id === turn);
+    const turn = this.ctx.devices.questions.get(id)?.turn, state = this.hands.owner().state({ last: 1, from: turn }), { next = [] } = state, running = runningOf(state, id), said = turn !== undefined && state.turns.find((one) => one.id === turn);
     if (said && !said.onDevice) return { ...turnFor(said, name), id };
-    if (active && !active.onDevice && (active.id === id || active.additions?.some((added) => added.id === id))) return { ...runningFor(active, name), id };
+    if (running) return { ...runningFor(running, name), id };
     const waits = next.find((one) => one.id === id);
     return waits ? waitingFor(waits) : { id, state: "gone" };
   }
@@ -184,17 +184,18 @@ export class DeviceChat {
 
   /** Another one when anything can have changed: in the database, by whomever, or of the answer that is being written. */
   private mark(): string {
-    const { sqlite } = this.ctx.db, { attempt } = this.hands.owner();
-    return [sqlite.prepare("SELECT total_changes() AS n").get()!.n, sqlite.prepare("PRAGMA data_version").get()!.data_version, attempt?.id, attempt?.live.at, attempt?.waiting?.id].join(" ");
+    const { sqlite } = this.ctx.db, { attempts } = this.hands.owner();
+    return [sqlite.prepare("SELECT total_changes() AS n").get()!.n, sqlite.prepare("PRAGMA data_version").get()!.data_version, ...[...attempts.values()].flatMap(({ id, live, waiting }) => [id, live.at, waiting?.id])].join(" ");
   }
 
   private view(since: number | undefined, models: Models) {
-    const { ctx, hands } = this, state = hands.owner().state(PART), { active } = state, all = shared(state), fresh = since === undefined ? all : all.filter(({ id }) => id! > since), turns = fresh.slice(-DEVICE_CHAT.turns);
+    const { ctx, hands } = this, state = hands.owner().state(PART), { active } = state, beside = turnsOf(state).filter((turn) => !turn.onDevice && turn !== active), all = shared(state), fresh = since === undefined ? all : all.filter(({ id }) => id! > since), turns = fresh.slice(-DEVICE_CHAT.turns);
     const { available, ...who } = models.who(state.draft.modelId), most = ctx.devices.door().questions;
     const now = {
       conversation: state.conversation?.id ?? null, who: { ...who, available }, questions: { left: Math.max(0, most - ctx.devices.questions.today()), most },
-      // Of one that stays on this computer, the phone learns no more than that it has to wait.
-      ...(active && (active.onDevice ? isGoing(active) && { busy: true } : { now: runningFor(active, models.name) })),
+      // Of one that stays on this computer, the phone learns no more than that there is one.
+      ...(active && !active.onDevice ? { now: runningFor(active, models.name) } : turnsOf(state).some((turn) => turn.onDevice && isGoing(turn)) && { busy: true }),
+      ...(beside.length && { beside: beside.map((turn) => runningFor(turn, models.name)) }),
       next: (state.next ?? []).filter(({ onDevice }) => !onDevice).map(waitingFor), asks: this.open(state),
     };
     return { at: digest([now, all.at(-1)?.id]), ...now, turns: turns.map((turn) => turnFor(turn, models.name)), more: turns.length < fresh.length };
@@ -208,9 +209,9 @@ export class DeviceChat {
   // What Solum asks
 
   private open(state: HomeConversationState): Open[] {
-    const call = !state.active?.onDevice && state.active?.waiting, runs = shared(state).slice(-DEVICE_CHAT.turns).flatMap(({ id: turn, tools = [] }) => tools.flatMap(({ taskProposal: task }) => (task ? [{ ...task, turn: turn! }] : [])));
+    const calls = turnsOf(state).flatMap(({ id: question, onDevice, waiting }) => (waiting && !onDevice ? [{ ...waiting, question }] : [])), runs = shared(state).slice(-DEVICE_CHAT.turns).flatMap(({ id: turn, tools = [] }) => tools.flatMap(({ taskProposal: task }) => (task ? [{ ...task, turn: turn! }] : [])));
     return [
-      ...(call ? [{ id: call.id, kind: call.position ? "place" as const : "tool" as const, title: call.position ? "" : `${call.server.name}: ${call.tool}` }] : []),
+      ...calls.map((call) => ({ id: call.id, kind: call.position ? "place" as const : "tool" as const, title: call.position ? "" : `${call.server.name}: ${call.tool}`, question: call.question })),
       ...runs.filter(({ runId }) => this.task(runId)).map(({ runId, title, turn }) => ({ id: runId, kind: "task" as const, title, turn })),
     ];
   }
@@ -227,19 +228,18 @@ export class DeviceChat {
   private whole(id: string, { name }: Models): object {
     const state = this.hands.owner().state(), ask = this.open(state).find((one) => one.id === id);
     if (!ask) throw answered();
-    const call = state.active?.waiting, task = ask.kind === "task" && this.task(id);
+    const turn = turnsOf(state).find(({ waiting }) => waiting?.id === id), call = turn?.waiting, task = ask.kind === "task" && this.task(id);
     const all = {
       ...ask,
       ...(task ? { workers: task.workers.map(({ role, destination: { model } }) => ({ role, who: { id: model, name: name(model) } })) }
-        : call && this.callFor(call, state, name)),
+        : call && this.callFor(call, turn, name)),
     };
     return { ...all, shown: digest(all) };
   }
 
-  private callFor({ server, tool, description, readOnly, outside, input, position }: ToolCall, { active }: HomeConversationState, name: (id: string) => string): object {
+  private callFor({ server, tool, description, readOnly, outside, input, position }: ToolCall, { modelId: model = "quota" }: Active, name: (id: string) => string): object {
     // The window on the computer looks up where that is and shows it, so only there can somebody say yes.
     if (position) return { who: { id: position.model, name: name(position.model) }, web: position.web, exact: position.exact, onlyNo: true };
-    const model = active?.modelId ?? "quota";
     return { who: { id: model, name: name(model) }, server: server.name, tool, ...(description && { description }), readOnly, ...(outside && { outside }), input };
   }
 
@@ -256,7 +256,7 @@ export class DeviceChat {
       if (allow && ask.shown !== shown) throw new ChatRefused(409, { why: "changed" }, "This is not the question as it is now. Show it again.");
       ctx.devices.used(device);
       const task = ask.kind === "task" && this.task(id);
-      if (!task) await begun(ctx, hands.decide(id, allow), () => hands.owner().attempt?.waiting?.id !== id);
+      if (!task) await begun(ctx, hands.decide(id, allow), () => !hands.owner().asking(id));
       else if (allow) ctx.taskLifecycle!.start(id);
       else ctx.taskLifecycle!.cancel(id);
       return { id, state: allow ? "allowed" : "refused" };
@@ -265,14 +265,14 @@ export class DeviceChat {
 
   // Stopping
 
-  /** The answer that is being written, whoever asked for it, or a question of this device that has not gone out yet. */
+  /** An answer that is being written, whoever asked for it, or a question of this device that has not gone out yet. */
   private async stop(id: string, still: () => Known): Promise<object> {
     const { ctx, hands } = this, models = await hands.models();
     return ctx.db.writing(async () => {
-      const device = this.ready(still), owner = hands.owner(), { active, next = [] } = owner.state();
-      if (active && !active.onDevice && isGoing(active) && (active.id === id || active.additions?.some((added) => added.id === id))) {
+      const device = this.ready(still), owner = hands.owner(), state = owner.state(), { next = [] } = state, running = runningOf(state, id);
+      if (running && isGoing(running)) {
         ctx.devices.used(device);
-        if (active.phase !== "cancelling") hands.cancel(active.id);
+        if (running.phase !== "cancelling") hands.cancel(running.id);
         return { id, state: "stopping" };
       }
       this.own(id, device.id);
@@ -290,6 +290,9 @@ export class DeviceChat {
 const shared = ({ turns }: HomeConversationState) => turns.filter(({ onDevice }) => !onDevice);
 type Active = NonNullable<HomeConversationState["active"]>;
 const isGoing = ({ phase }: Active) => phase !== "interrupted";
+const turnsOf = ({ active, beside = [] }: HomeConversationState): Active[] => [...beside, ...(active ? [active] : [])];
+/** The turn that answers this question, as far as a device may know of it. */
+const runningOf = (state: HomeConversationState, id: string) => turnsOf(state).find((turn) => !turn.onDevice && (turn.id === id || turn.additions?.some((added) => added.id === id)));
 const RUNNING = { running: "running", waiting: "asks", cancelling: "stopping" } as const;
 
 const runningFor = (active: Active, name: (id: string) => string) => ({

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { ChangeReceipts } from "../db/changeReceipts.js";
+import { HOME_TURN_TABLES } from "../db/homeConversationSchema.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { isIncognito } from "../incognito/session.js";
@@ -124,12 +125,11 @@ export class HomeTaskClosures {
     });
   }
 
-  /** A turn of Home that is being answered now (`home_conversation`, see `HomeConversationStore`). */
+  /** A turn of Home that is being answered now (see `HomeConversationStore`). */
   private homeTurnActive(): boolean {
-    if (!there(this.db, "home_conversation")) return false;
-    const columns = new Set(this.db.sqlite.prepare("PRAGMA table_info(home_conversation)").all().map((column) => String(column.name)));
-    if (!columns.has("active_id") || !columns.has("active_phase")) return false;
-    const row = this.db.sqlite.prepare("SELECT active_id, active_phase FROM home_conversation WHERE singleton=1").get() as { active_id?: unknown; active_phase?: unknown } | undefined;
-    return typeof row?.active_id === "string" && row.active_phase !== "interrupted";
+    return HOME_TURN_TABLES.some((table) => {
+      const columns = new Set(this.db.sqlite.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({ name }) => name));
+      return columns.has("active_id") && columns.has("active_phase") && !!this.db.sqlite.prepare(`SELECT 1 FROM ${table} WHERE active_id IS NOT NULL AND active_phase <> 'interrupted'`).get();
+    });
   }
 }

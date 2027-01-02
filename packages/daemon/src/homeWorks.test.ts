@@ -1,6 +1,6 @@
 import type { ConversationTurn, HomeActive, HomeConversationState, HomeNext } from "@solum/core";
 import { describe, expect, it } from "vitest";
-import { elapsedText, homeWorksPrompt, JUST_ENDED_MS, MOST_LINES, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
+import { elapsedText, homeWorksPrompt, JUST_ENDED_MS, MOST_LINES, RUNNING_CHARS, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
 
 const NOW = Date.parse("2026-12-31T12:45:00.000Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -77,7 +77,7 @@ describe("elapsedText", () => {
 describe("worksOf", () => {
   it("lists the running answer, the messages that wait and the turns that just ended, in that order", () => {
     expect(worksOf({ active: active(), next: [queued()], turns: [turn()] }, { now: NOW })).toEqual([
-      { id: "turn-1", title: "List my open tasks", state: "running", since: ago(3 * 60_000) },
+      { id: "turn-1", title: "List my open tasks", state: "running", answering: true, since: ago(3 * 60_000) },
       { id: "next-1", title: "What is a heron?", state: "waiting", since: ago(40_000) },
       { id: "1", title: "What time is my train?", state: "done", since: ago(60_000) },
     ]);
@@ -93,10 +93,28 @@ describe("worksOf", () => {
 
   it("calls a turn that waits for a question of the user waiting, and one that is being stopped still running", () => {
     expect(worksOf({ active: active({ phase: "waiting" }), turns: [] }, { now: NOW })).toEqual([
-      { id: "turn-1", title: "List my open tasks", state: "waiting", since: ago(3 * 60_000) },
+      { id: "turn-1", title: "List my open tasks", state: "waiting", answering: true, doing: "waits for the user to allow something", since: ago(3 * 60_000) },
     ]);
     expect(worksOf({ active: active({ phase: "cancelling" }), turns: [] }, { now: NOW })).toEqual([
-      { id: "turn-1", title: "List my open tasks", state: "running", since: ago(3 * 60_000) },
+      { id: "turn-1", title: "List my open tasks", state: "running", doing: "is being stopped", since: ago(3 * 60_000) },
+    ]);
+  });
+
+  it("lists every answer that is being made, the oldest first, with what was added to it and what it does now", () => {
+    const works = worksOf({
+      beside: [
+        active({ id: "trip", message: "Plan a trip", additions: [{ id: "hotel", message: "Also a hotel" }], doing: { kind: "web" } }),
+        active({ id: "gone", phase: "interrupted" }),
+        active({ id: "tents", doing: { kind: "tool", name: "Notes" } }),
+        active({ id: "papers", doing: { kind: "reading", count: 3 } }),
+      ],
+      active: active({ id: "story", partial: "Once " }),
+    }, { now: NOW });
+    expect(works.map(({ id, title, doing }) => [id, title, doing])).toEqual([
+      ["trip", "Plan a trip Also a hotel", "searching the web"],
+      ["tents", "List my open tasks", "using Notes"],
+      ["papers", "List my open tasks", "reading 3 sources"],
+      ["story", "List my open tasks", "writing its answer"],
     ]);
   });
 
@@ -150,11 +168,14 @@ describe("worksOf", () => {
     expect(works).toEqual([]);
   });
 
-  it("shows a title of a long request as one short line", () => {
-    const works = worksOf({ active: active({ message: "Book\n\nthe train " + "to Stockholm ".repeat(20) }) }, { now: NOW });
-    expect(works[0]!.title).toHaveLength(TITLE_CHARS);
-    expect(works[0]!.title.endsWith("…")).toBe(true);
-    expect(works[0]!.title.startsWith("Book the train")).toBe(true);
+  it("shows a title of a long request as one short line, with more of one that something can be added to", () => {
+    const message = "Book\n\nthe train " + "to Stockholm ".repeat(40);
+    for (const [works, length] of [[worksOf({ next: [queued({ message })] }, { now: NOW }), TITLE_CHARS], [worksOf({ active: active({ message }) }, { now: NOW }), RUNNING_CHARS]] as const) {
+      expect(works[0]!.title.length).toBeGreaterThan(length - "Stockholm ".length);
+      expect(works[0]!.title.length).toBeLessThanOrEqual(length);
+      expect(works[0]!.title.endsWith("…")).toBe(true);
+      expect(works[0]!.title.startsWith("Book the train")).toBe(true);
+    }
   });
 
   it("has no work when there is none", () => {
@@ -164,8 +185,8 @@ describe("worksOf", () => {
   it("takes the values out of the whole message before cutting its title", () => {
     const message = "a".repeat(70) + "minsu.kim@example.com please";
     const hide = (text: string) => text.replace(/minsu\.kim@example\.com/gu, "[EMAIL_1]");
-    expect(worksOf({ active: active({ message }) }, { now: NOW, hide })[0]!.title).toBe("a".repeat(70) + "[EMAIL_1]…");
-    expect(worksOf({ active: active({ message }) }, { now: NOW })[0]!.title).toBe("a".repeat(70) + "minsu.kim…");
+    expect(worksOf({ next: [queued({ message })] }, { now: NOW, hide })[0]!.title).toBe("a".repeat(70) + "[EMAIL_1]…");
+    expect(worksOf({ next: [queued({ message })] }, { now: NOW })[0]!.title).toBe("a".repeat(70) + "minsu.kim…");
   });
 });
 
@@ -178,6 +199,15 @@ describe("workListText", () => {
       '- waiting for 40 seconds: "What is a heron?"',
       '- done 1 minute ago: "What time is my train?"',
     ].join("\n"));
+  });
+
+  it("says what each answer that is being made does now", () => {
+    const works = worksOf({ beside: [active({ id: "a", phase: "waiting" }), active({ id: "b", message: "Plan a trip", doing: { kind: "web" } })], next: [queued()] }, { now: NOW });
+    expect(workListText(works, { now: NOW }).split("\n").slice(1)).toEqual([
+      '- running for 3 minutes, searching the web: "Plan a trip"',
+      '- waiting for 3 minutes, waits for the user to allow something: "List my open tasks"',
+      '- waiting for 40 seconds: "What is a heron?"',
+    ]);
   });
 
   it("says that nothing is running, waiting or just ended when there is nothing", () => {

@@ -105,7 +105,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "agent_history_imports", "agent_history_records", "agent_history_imported", "agent_history_runs",
   // Sync itself.
   "sync_items", "sync_changed", "sync_devices", "sync_links", "sync_conflicts",
-  "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "home_next", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "home_task_closures", "chat_note_origins",
+  "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "home_aside", "home_next", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "home_task_closures", "chat_note_origins",
 ]);
 
 const RECORD = words(SYNCED.records!.sent), TURN = words(SYNCED.conversation_turns!.sent), CHAT = words(SYNCED.conversations!.sent);

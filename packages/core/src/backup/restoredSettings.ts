@@ -329,8 +329,8 @@ export const RESTORED: {
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
     // No connection is on again by itself, so none has stopped.
     connection_outages: "narrower",
-    // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
-    home_conversation: "narrower", home_conversation_summaries: "narrower",
+    // The Home thread comes back with what the user wrote, without the model of its draft. What was being answered is a question without an answer, see `endRestoredTurns`.
+    home_conversation: "narrower", home_aside: "narrower", home_conversation_summaries: "narrower",
     // The receipt of a note that was saved from a chat. It holds no text of its own.
     chat_note_origins: "back",
     // What the user has inserted into other apps with Quick write. The list goes on only once they turn it on again.

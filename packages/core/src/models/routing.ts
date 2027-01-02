@@ -78,7 +78,7 @@ export function classifyTask(message: string): ModelTask {
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
 
 /** What is on this computer, with each account of a program that was added, and the models of the companies for which the user has added a key. */
-const modelsNow = async (db: OneDb) => [...withAccounts(await detectAvailableModels({ checkGrok: getSettings(db).general.onboardingCompleted && "once" })), ...new ApiKeys(db).models()];
+const modelsNow = async (db: OneDb) => [...withAccounts(await detectAvailableModels({ look: getSettings(db).general.onboardingCompleted && "once" })), ...new ApiKeys(db).models()];
 /** The names of a list with the account that each one means now. Two names can mean the same one, and that is asked once. */
 const throughAccounts = (ids: string[]) => [...new Set(ids.map(atAccount))];
 /** The other way round, for what is noted by account: "claude" there is the login of this computer. */

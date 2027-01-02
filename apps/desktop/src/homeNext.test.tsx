@@ -29,11 +29,22 @@ async function ask(place:Place,text:string,at?:ReturnType<typeof within>) {
 const log=()=>screen.getByRole('log')
 afterEach(()=>{cleanup();vi.restoreAllMocks();localStorage.clear();initializeI18n().setPreference('en')})
 
-it('says of an answer that was stopped, and has its place in the conversation, that it is not complete',async()=>{
+it('says of an answer that was stopped, and has its place in the conversation, just that it was stopped',async()=>{
   mockHomeNext({turns:[homeTurnFixture('Tell me about herons',{reply:'Herons are **gr',unfinished:'stopped'})]});render(view('Home'))
-  expect(await screen.findByText('This answer is not complete.',undefined,soon)).toBeTruthy()
+  expect(await screen.findByText('Stopped',undefined,soon)).toBeTruthy()
+  expect(screen.queryByText('This answer is not complete.')).toBeNull()
   // Half a sign of the markdown is not left over.
   expect(log().textContent).toContain('Herons are gr');expect(log().textContent).not.toContain('**')
+})
+
+it.each(['Home','Timeline'] as const)('says the same in %s right after the stop, and that an answer is not complete only when nobody stopped it',async place=>{
+  const active=(end?:'stopped')=>activeFixture('Tell me about herons',{phase:'interrupted',partial:'Herons are gr',...(end&&{end})})
+  mockHomeNext({active:active('stopped')});const {unmount}=render(view(place))
+  expect(await screen.findByText('Stopped',undefined,soon)).toBeTruthy()
+  expect(screen.queryByText(/not complete|Interrupted/)).toBeNull()
+  unmount();vi.restoreAllMocks()
+  mockHomeNext({active:active()});render(view(place))
+  expect(await screen.findByText(/^Interrupted/,undefined,soon)).toBeTruthy()
 })
 
 it('allows a local card request in Home when no model is available and leaves ordinary chat blocked',async()=>{
@@ -73,10 +84,13 @@ describe('Home after months',()=>{
 })
 
 describe.each(places)('%s during an answer',place=>{
+  // Quick Ask shows nothing of what was asked elsewhere, so there is nothing of it to change there.
+  const elsewhere=it.skipIf(place==='Quick Ask')
   it('takes the next message at once, shows it as waiting, and both are answered in their order without another press',async()=>{
     const daemon=mockHomeNext();render(view(place))
     await ask(place,'First question')
-    await screen.findByText('First question',{selector:'.message-user'},soon);await ready()
+    await screen.findByText('Thinking…',undefined,soon);await ready()
+    expect(screen.queryAllByText('First question',{selector:'.message-user'})).toHaveLength(place==='Quick Ask'?0:1)
     expect(field().value).toBe('')
     await ask(place,'Second question')
     const waiting=within(await screen.findByRole('group',{name:'Second question'},soon))
@@ -87,13 +101,13 @@ describe.each(places)('%s during an answer',place=>{
     expect(await screen.findByText('First answer',undefined,soon)).toBeTruthy()
     await waitFor(()=>expect(screen.queryByRole('group',{name:'Second question'})).toBeNull(),soon)
     // The first answer has only just come, so it stays beside the second question.
-    expect(screen.getByText('First answer')).toBeTruthy();expect(screen.getAllByText('Second question')).toHaveLength(1)
+    expect(screen.getByText('First answer')).toBeTruthy();expect(screen.queryAllByText('Second question')).toHaveLength(place==='Quick Ask'?0:1)
     await act(async()=>daemon.finish('Second answer'))
     expect(await screen.findByText('Second answer',undefined,soon)).toBeTruthy()
     expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['First question','Second question'])
     expect(daemon.ask).toHaveBeenCalledTimes(2);expect(daemon.sendAgain).not.toHaveBeenCalled()
   })
-  it('says from which device a message came, while it waits, while it is answered and afterwards',async()=>{
+  elsewhere('says from which device a message came, while it waits, while it is answered and afterwards',async()=>{
     mockHomeNext({active:{...activeFixture('Running'),device:'My phone',additions:[{id:'a',message:'Added',device:'My tablet'}]},next:[{...nextFixture('Later'),device:'My phone'},nextFixture('From here')]});render(view(place))
     expect((await screen.findByText('Running',{selector:'.message-user'},soon)).textContent).toBe('RunningAsked on My phone')
     expect(screen.getByText('Added',{selector:'.message-user'}).textContent).toBe('AddedAsked on My tablet')
@@ -101,7 +115,7 @@ describe.each(places)('%s during an answer',place=>{
     cleanup();mockHomeNext({turns:[{...homeTurnFixture('Old question',{reply:'Old answer'}),device:'My phone'}]});render(view(place))
     if(place==='Home')expect((await screen.findByText('Old question',{selector:'.message-user'},soon)).textContent).toBe('Old questionAsked on My phone')
   })
-  it('says which message Cancel stops, once more than one is there',async()=>{
+  elsewhere('says which message Cancel stops, once more than one is there',async()=>{
     const daemon=mockHomeNext({active:activeFixture('A question that is a good deal longer than one line of a button')});render(view(place))
     const plain=place==='Home'?'Cancel':'Stop'
     await screen.findByRole('button',{name:plain},soon)
@@ -110,7 +124,7 @@ describe.each(places)('%s during an answer',place=>{
     await waitFor(()=>expect(daemon.cancel).toHaveBeenCalledExactlyOnceWith('turn-A question that is a good deal longer than one line of a button'))
     expect(daemon.takeBack).not.toHaveBeenCalled()
   })
-  it('sends the words as they were changed, and never the ones from before',async()=>{
+  elsewhere('sends the words as they were changed, and never the ones from before',async()=>{
     const daemon=mockHomeNext({active:activeFixture('Running'),next:[nextFixture('Old words')]});render(view(place))
     const item=await screen.findByRole('group',{name:'Old words'},soon)
     fireEvent.click(button('Edit',within(item)))
@@ -129,7 +143,7 @@ describe.each(places)('%s during an answer',place=>{
     document.removeEventListener('keydown',outside)
     expect(outside).not.toHaveBeenCalled();expect(screen.getByRole('group',{name:'New words'})).toBeTruthy();expect(daemon.change).toHaveBeenCalledTimes(1)
   })
-  it('puts what is taken back into the empty field, with its files and its privacy',async()=>{
+  elsewhere('puts what is taken back into the empty field, with its files and its privacy',async()=>{
     const daemon=mockHomeNext({active:activeFixture('Running'),next:[nextFixture('Private words',{onDevice:true,files:[{id:'file-1',name:'plan.txt'}]})]});render(view(place))
     const item=within(await screen.findByRole('group',{name:/Private words/},soon))
     expect(item.getByText('Waiting · Only on this computer')).toBeTruthy()
@@ -139,7 +153,7 @@ describe.each(places)('%s during an answer',place=>{
     expect(document.activeElement).toBe(field());expect(screen.queryByRole('group',{name:/Private words/})).toBeNull()
     expect(daemon.ask).not.toHaveBeenCalled()
   })
-  it('keeps what is taken back beside the field while that has other words, and puts it there when asked',async()=>{
+  elsewhere('keeps what is taken back beside the field while that has other words, and puts it there when asked',async()=>{
     const daemon=mockHomeNext({active:activeFixture('Running'),next:[nextFixture('Taken words')]});render(view(place))
     await ready();fireEvent.change(field(),{target:{value:'Other words'}})
     fireEvent.click(within(await screen.findByRole('group',{name:'Taken words'},soon)).getByRole('button',{name:'Take back'}))
@@ -148,7 +162,7 @@ describe.each(places)('%s during an answer',place=>{
     expect(field().value).toBe('Other words\n\nTaken words');expect(screen.queryByText('Not sent, kept here: Taken words')).toBeNull()
     await waitFor(()=>expect(daemon.read().draft.value).toBe('Other words\n\nTaken words'))
   })
-  it('keeps what was being changed when the message goes out meanwhile, and says so',async()=>{
+  elsewhere('keeps what was being changed when the message goes out meanwhile, and says so',async()=>{
     const daemon=mockHomeNext({active:activeFixture('Running'),next:[nextFixture('Quick one')]});render(view(place))
     fireEvent.click(within(await screen.findByRole('group',{name:'Quick one'},soon)).getByRole('button',{name:'Edit'}))
     fireEvent.change(screen.getByRole('textbox',{name:'Edit'}),{target:{value:'Quick one, but better'}})
@@ -156,21 +170,21 @@ describe.each(places)('%s during an answer',place=>{
     expect(await screen.findByText('Not sent, kept here: Quick one, but better',undefined,soon)).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('This message no longer waits, so your change was not saved.')
   })
-  it('says that a message has gone out when that was faster than the button',async()=>{
+  elsewhere('says that a message has gone out when that was faster than the button',async()=>{
     const daemon=mockHomeNext({active:activeFixture('Running'),next:[nextFixture('Late')]});render(view(place))
     const item=within(await screen.findByRole('group',{name:'Late'},soon))
     daemon.setNext([])
     fireEvent.click(item.getByRole('button',{name:'Take back'}))
     expect((await screen.findByRole('alert')).textContent).toBe('This message has gone out already.');expect(field().value).toBe('')
   })
-  it('shows why a message is held, and lets it go only with a press',async()=>{
+  elsewhere('shows why a message is held, and lets it go only with a press',async()=>{
     const daemon=mockHomeNext({next:[nextFixture('Held words',{state:'held',reason:'The model is gone.',modelId:'codex'})]});render(view(place))
     const item=within(await screen.findByRole('group',{name:'Held words'},soon))
     expect(item.getByText('Not sent: The model is gone. · Codex')).toBeTruthy();expect(item.getByRole('button',{name:'Edit'})).toBeTruthy();expect(item.getByRole('button',{name:'Take back'})).toBeTruthy()
     fireEvent.click(item.getByRole('button',{name:'Send again'}))
     await waitFor(()=>expect(daemon.sendAgain).toHaveBeenCalledExactlyOnceWith('next-Held words'));expect(await item.findByText('Waiting · Codex',undefined,soon)).toBeTruthy()
   })
-  it('says that a message waits for a connection, tries it now with a press, and gives it back',async()=>{
+  elsewhere('says that a message waits for a connection, tries it now with a press, and gives it back',async()=>{
     const daemon=mockHomeNext({next:[nextFixture('No network',{state:'offline',modelId:'claude'}),nextFixture('Behind it',{state:'offline'})]});render(view(place))
     const item=await screen.findByRole('group',{name:'No network'},soon)
     expect(within(item).getByText('Waits for a connection · Claude')).toBeTruthy()
@@ -181,7 +195,7 @@ describe.each(places)('%s during an answer',place=>{
     await waitFor(()=>expect(field().value).toBe('Behind it'),soon)
     expect(daemon.takeBack).toHaveBeenCalledWith('next-Behind it');expect(daemon.ask).not.toHaveBeenCalled()
   })
-  it('shows what goes into the running answer without a way to change it, and then under the message',async()=>{
+  elsewhere('shows what goes into the running answer without a way to change it, and then under the message',async()=>{
     const daemon=mockHomeNext({active:activeFixture('List my tasks'),next:[nextFixture('Only this week',{state:'joining'})]});render(view(place))
     const item=within(await screen.findByRole('group',{name:'Only this week'},soon))
     expect(item.getByText('Goes into the answer that is being made')).toBeTruthy();expect(item.queryAllByRole('button')).toHaveLength(0)
@@ -189,7 +203,7 @@ describe.each(places)('%s during an answer',place=>{
     await waitFor(()=>expect(screen.queryByRole('group',{name:'Only this week'})).toBeNull(),soon)
     expect([...log().querySelectorAll('.message-user')].map(row=>row.textContent)).toEqual(['List my tasks','Only this week'])
   })
-  it('with a solumd that takes no second message, keeps the words in the field and says the reason until the answer is there',async()=>{
+  elsewhere('with a solumd that takes no second message, keeps the words in the field and says the reason until the answer is there',async()=>{
     const daemon=mockHome('key',{active:activeFixture('Running')})
     const live=vi.spyOn(api,'homeLive').mockRejectedValue(Object.assign(new Error('Not found'),{status:404}))
     daemon.ask.mockRejectedValue(Object.assign(new Error('The shared conversation already has an active turn.'),{status:409}))
@@ -229,6 +243,7 @@ describe.each(places)('%s during an answer',place=>{
 })
 
 describe.each(places)('the answer while it is written in %s',place=>{
+  const elsewhere=it.skipIf(place==='Quick Ask')
   it('shows what goes on, then the text as it will look, and at the end the answer once',async()=>{
     const daemon=mockHomeNext();render(view(place))
     await ask(place,'Tell me');await screen.findByText('Thinking…',undefined,soon)
@@ -264,13 +279,13 @@ describe.each(places)('the answer while it is written in %s',place=>{
     expect(screen.getByRole('log').textContent).toContain('Interrupted · This answer is not complete.');expect(log().querySelectorAll('.markdown')).toHaveLength(1)
     expect(screen.queryByRole('button',{name:/^(Cancel|Stop)/})).toBeNull()
   })
-  it('goes by the usual look where solumd has no other way',async()=>{
+  elsewhere('goes by the usual look where solumd has no other way',async()=>{
     const daemon=mockHomeNext({active:activeFixture('Tell me',{partial:'Some text'})});daemon.live.mockRejectedValue(Object.assign(new Error('Not found'),{status:404}))
     render(view(place));expect(await screen.findByText('Some text',undefined,soon)).toBeTruthy()
     daemon.set({active:activeFixture('Tell me',{partial:'Some text and more'})});expect(await screen.findByText('Some text and more',undefined,soon)).toBeTruthy()
     expect(daemon.live).toHaveBeenCalledTimes(1)
   })
-  it('asks nothing while nobody sees the window, and goes on when it is there again',async()=>{
+  elsewhere('asks nothing while nobody sees the window, and goes on when it is there again',async()=>{
     const seen=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden')
     const daemon=mockHomeNext({active:activeFixture('Tell me')});render(view(place));await screen.findByText('Tell me',undefined,soon)
     expect(daemon.live).not.toHaveBeenCalled()
@@ -300,17 +315,17 @@ describe.each(places)('the answer while it is written in %s',place=>{
   })
 })
 
-it('two windows show the same order and text, and send and change nothing twice',async()=>{
+it('two windows show the same message, and send and change nothing twice',async()=>{
   const daemon=mockHomeNext()
   const page=render(<><div data-testid="home">{view('Home')}</div><div data-testid="quick">{view('Quick Ask')}</div></>)
   const home=within(page.getByTestId('home')),quick=within(page.getByTestId('quick'))
-  await ask('Home','One',home);await quick.findByText('One',{selector:'.message-user'},soon)
-  await ask('Quick Ask','Two',quick);await home.findByRole('group',{name:'Two'},soon)
-  await waitFor(()=>expect(field(home).value).toBe(''));await ask('Home','Three',home);await quick.findByRole('group',{name:'Three'},soon)
+  await ask('Home','One',home);await home.findByText('One',{selector:'.message-user'},soon)
+  await waitFor(()=>expect(field(quick).value).toBe(''));await ask('Quick Ask','Two',quick);await home.findByRole('group',{name:'Two'},soon)
+  await waitFor(()=>expect(field(home).value).toBe(''));await ask('Home','Three',home);await home.findByRole('group',{name:'Three'},soon)
   const order=(at:typeof home)=>[...at.getByRole('log').querySelectorAll('.message-user')].map(row=>row.textContent)
-  await waitFor(()=>expect([order(home),order(quick)]).toEqual([['One','Two','Three'],['One','Two','Three']]),soon)
+  await waitFor(()=>expect([order(home),order(quick)]).toEqual([['One','Two','Three'],['Two']]),soon)
   await act(async()=>daemon.write('Shared te'))
-  expect(await home.findByText('Shared te')).toBeTruthy();expect(await quick.findByText('Shared te')).toBeTruthy()
+  expect(await home.findByText('Shared te')).toBeTruthy();expect(quick.queryByText('Shared te')).toBeNull()
   // Both change the same message. The second one is told and can still decide.
   fireEvent.click(button('Edit',within(home.getByRole('group',{name:'Two'}))));fireEvent.click(button('Edit',within(quick.getByRole('group',{name:'Two'}))))
   fireEvent.change(home.getByRole('textbox',{name:'Edit'}),{target:{value:'Two from Home'}});fireEvent.change(quick.getByRole('textbox',{name:'Edit'}),{target:{value:'Two from Quick Ask'}})
@@ -321,11 +336,13 @@ it('two windows show the same order and text, and send and change nothing twice'
   fireEvent.click(quick.getByRole('button',{name:'Save'}));await home.findByRole('group',{name:'Two from Quick Ask'},soon)
   for(const answer of ['1','2','3'])await act(async()=>daemon.finish('Answer '+answer))
   await home.findByText('Answer 3',undefined,soon)
+  // The one that was asked there, with the words it had in the end.
+  expect(quick.queryByText('Answer 3')).toBeNull();expect(home.getByText('Answer 2')).toBeTruthy()
   expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['One','Two from Quick Ask','Three']);expect(daemon.ask).toHaveBeenCalledTimes(3)
 })
 
 it('puts what was taken back into the draft before the window goes away, because only that outlives it',async()=>{
-  const daemon=mockHomeNext({active:activeFixture('Running'),next:[nextFixture('Taken words')]});render(view('Quick Ask'))
+  const daemon=mockHomeNext({active:activeFixture('Running'),next:[nextFixture('Taken words')]});render(view('Timeline'))
   await ready();fireEvent.change(field(),{target:{value:'Other words'}})
   fireEvent.click(within(await screen.findByRole('group',{name:'Taken words'},soon)).getByRole('button',{name:'Take back'}));await screen.findByText('Not sent, kept here: Taken words')
   await act(async()=>{expect(await guard.current!()).toBe(true)})
@@ -349,7 +366,7 @@ it('lets the next message be written while a call that was allowed is still carr
   const call={id:'call',server:{id:'s',name:'Fixture'},tool:'read',readOnly:true,input:{}}
   const daemon=mockHomeNext({active:activeFixture('Running',{phase:'waiting',waiting:call})})
   vi.spyOn(api,'decideHomeCall').mockImplementation(()=>{daemon.set({active:activeFixture('Running')});return new Promise(()=>{})})
-  render(view('Quick Ask'));fireEvent.click(await screen.findByRole('button',{name:'Allow once'},soon))
+  render(view('Timeline'));fireEvent.click(await screen.findByRole('button',{name:'Allow once'},soon))
   await waitFor(()=>expect(screen.queryByRole('button',{name:'Allow once'})).toBeNull(),soon)
-  expect(button('Stop').disabled).toBe(false);await ask('Quick Ask','Next one');expect(await screen.findByRole('group',{name:'Next one'},soon)).toBeTruthy()
+  expect(button('Stop').disabled).toBe(false);await ask('Timeline','Next one');expect(await screen.findByRole('group',{name:'Next one'},soon)).toBeTruthy()
 })

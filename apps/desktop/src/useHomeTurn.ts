@@ -2,9 +2,9 @@ import {localWidgetPlan} from '../../../packages/core/src/widgets/local'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {useApi} from './workspace'
 import {isUsedUp} from '../../../packages/core/src/models/limits'
-import type {Api,Bootstrap,Effort,HomeLive,HomeNext} from './api'
+import type {Api,Bootstrap,Effort,HomeActive,HomeLive,HomeNext} from './api'
 import {homeDecision,isAlways,type Decision} from './components/ChatTools'
-import type {HomeSnapshot,SharedHomeDraft,useCanonicalHome} from './useCanonicalHome'
+import {turnCount,type HomeSnapshot,type SharedHomeDraft,type useCanonicalHome} from './useCanonicalHome'
 import {useI18n,type MessageKey} from './i18n'
 import {homeError} from './homeError'
 import {anotherThan} from './limits'
@@ -14,6 +14,8 @@ import {anotherThan} from './limits'
 type Canonical=ReturnType<typeof useCanonicalHome>
 type Active=HomeSnapshot['active']
 export const isRunning=(active:Active):active is NonNullable<Active>=>!!active&&active.phase!=='interrupted'
+/** All that is being answered, or was left without an answer: what goes on beside the newest question, and that one last. */
+export const homeTurns=(snapshot:Pick<HomeSnapshot,'active'|'beside'>|undefined):HomeActive[]=>[...(snapshot?.beside??[]),...(snapshot?.active?[snapshot.active]:[])]
 const statusOf=(problem:unknown)=>(problem as {status?:number}|undefined)?.status
 
 /** Why Send cannot work. `quiet`: another line says it already, so this one comes only when the user tries it all the same. */
@@ -37,7 +39,7 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
   more?:(accepted:SharedHomeDraft)=>Partial<Ask>
   before?:()=>void;after?:(result:Awaited<ReturnType<Api['askHome']>>)=>unknown;failed?:()=>void
 }) {
-  const api=useApi(),{t,locale}=useI18n(),{snapshot,draft,ready,conflict,editDraft,flush,look}=canonical
+  const api=useApi(),{t,locale}=useI18n(),{snapshot,draft,ready,conflict,editDraft,flush,look,announce}=canonical
   const [sending,setSending]=useState(false),[error,setError]=useState('')
   const alive=useRef(false),going=useRef<{revision?:number}|undefined>(undefined),field=useRef<HTMLElement|undefined>(undefined),refused=useRef<string|undefined>(undefined)
   const workspace=useRef(0),attempt=useRef(0)
@@ -96,9 +98,9 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
       mine.revision=accepted.revision
       const asked=api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,...(accepted.privateMode&&{privateMode:true}),expectedRevision:accepted.revision,...more?.(accepted)})
       // The message shows as soon as it is taken, and not with the next look.
-      soon=setTimeout(()=>{if(here())void look()},150)
+      soon=setTimeout(()=>{if(here())void look().then(announce)},150)
       const result=await asked
-      if(here())await look()
+      if(here())await look().then(announce)
       if(here())await after?.(result)
     }catch(problem){
       if(!here())return
@@ -107,7 +109,7 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
       if(!here()||request!==attempt.current)return
       // The interrupted turn already tells all windows what happened. Don't
       // announce it again under the draft, or replay a late failure over a newer ask.
-      const shown=statusOf(problem)===502&&now?.active?.phase==='interrupted'&&now.active.problem&&now.active.id!==snapshot?.active?.id&&now.active.message===message
+      const before=homeTurns(snapshot).map(turn=>turn.id),shown=statusOf(problem)===502&&homeTurns(now).some(turn=>turn.phase==='interrupted'&&turn.problem&&turn.message===message&&!before.includes(turn.id))
       if(!shown)setError(homeError(problem,locale))
       if(statusOf(problem)===409&&isRunning(now?.active))refused.current=now.active.id
     }finally{clearTimeout(soon);finish(mine)}
@@ -170,13 +172,12 @@ export function useLiveAnswer({snapshot,look}:Canonical,visible=true):Pick<HomeL
 }
 
 /** What the user decides about a call of a tool. Only that call is locked: the rest of the answer comes with the reply, and until
- * then the turn can be stopped and the next message can be written. */
-export function useDecision({snapshot,look}:Canonical,setError:(error:string)=>void,always?:()=>void) {
-  const api=useApi(),{locale}=useI18n(),[deciding,setDeciding]=useState<string>(),going=useRef<string|undefined>(undefined)
-  const call=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
-  return {deciding:!!call&&deciding===call.id,decide:async(decision:Decision)=>{
-    if(!call||going.current===call.id)return
-    going.current=call.id;setDeciding(call.id);setError('')
+ * then the turn can be stopped and the next message can be written. Each turn has a question of its own. */
+export function useDecision({look}:Canonical,setError:(error:string)=>void,always?:()=>void) {
+  const api=useApi(),{locale}=useI18n(),[deciding,setDeciding]=useState<readonly string[]>([]),going=useRef(new Set<string>())
+  return {deciding:({waiting}:HomeActive)=>!!waiting&&deciding.includes(waiting.id),decide:async({id,phase,waiting:call}:HomeActive,decision:Decision)=>{
+    if(phase!=='waiting'||!call||going.current.has(call.id))return
+    going.current.add(call.id);setDeciding([...going.current]);setError('')
     const soon=setTimeout(()=>void look(),150)
     let failed:unknown
     try{await api.decideHomeCall(...homeDecision(call,decision));if(isAlways(decision))always?.()}
@@ -184,21 +185,33 @@ export function useDecision({snapshot,look}:Canonical,setError:(error:string)=>v
     finally{
       clearTimeout(soon)
       const now=await look()
-      if(failed&&(statusOf(failed)!==502||!now?.active?.problem||now.active.id!==snapshot?.active?.id))setError(homeError(failed,locale))
-      if(going.current===call.id){going.current=undefined;setDeciding(undefined)}
+      if(failed&&(statusOf(failed)!==502||!homeTurns(now).some(turn=>turn.id===id&&turn.problem)))setError(homeError(failed,locale))
+      going.current.delete(call.id);setDeciding([...going.current])
     }
   }}
 }
+export type DecisionOf=ReturnType<typeof useDecision>
 
 /** The last thing that the user has asked. It stays the same when a message that waited goes out by itself, so that the view does
  * not jump away from someone who reads further up. */
 export const newestAsked=({active,next}:Pick<HomeSnapshot,'active'|'next'>)=>[...(active?[active,...(active.additions??[])]:[]),...(next??[])].at(-1)?.message
 
-/** Whether the running message is one that has waited. Then the answer before it has only just come, and stays in view. */
-export function useWentOutByItself(snapshot:HomeSnapshot|undefined) {
-  const waited=useRef<string[]>([]),active=snapshot?.active
-  if(snapshot?.next?.length)waited.current=snapshot.next.flatMap(item=>[item.id,item.message])
-  return !!active&&(waited.current.includes(active.id)||waited.current.includes(active.message))
+export type Asked={id?:string|number;message:string;additions?:{message:string}[]}
+const paragraphs=(text:string)=>'\n\n'+text.trim()+'\n\n'
+// What was added to a message stands in the same turn, as a paragraph of its own.
+const holds=({message,additions=[]}:Asked,words:string)=>!!words&&[message,...additions.map(item=>item.message)].some(text=>paragraphs(text).includes(words))
+/** What was asked in this opening of a window, out of all that the shared conversation has. It is known by its words until it has an
+ * id, and then by both, so one that is changed while it waits is still there. */
+export function useAskedHere(snapshot:Pick<HomeSnapshot,'active'|'beside'|'next'>|undefined) {
+  const words=useRef(new Set<string>()),ids=useRef(new Set<string>()),newest=useRef<{id?:string;words:string}>({words:''})
+  const has=(item:Asked)=>typeof item.id==='string'&&ids.current.has(item.id)||[...words.current].some(one=>holds(item,one))
+  const isNewest=(item:Asked)=>item.id!==undefined&&item.id===newest.current.id||holds(item,newest.current.words)
+  for(const item of [...homeTurns(snapshot),...(snapshot?.next??[])])if(has(item)){
+    if(isNewest(item))newest.current={id:item.id,words:paragraphs(item.message)}
+    ids.current.add(item.id);words.current.add(paragraphs(item.message))
+  }
+  return {has,/** Whether it is the last of them. */isNewest,
+    add:(message:string)=>{if(!message.trim())return;words.current.add(paragraphs(message));newest.current={words:paragraphs(message)}}}
 }
 
 /** Words that no longer go out, for as long as the field has others. */
@@ -258,6 +271,8 @@ export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonic
     }),
     sendAgain:(item:HomeNext)=>act(item,()=>api.sendHomeNext(item.id)),
     use:(words:KeptWords)=>{put(words);setKept(list=>list.filter(item=>item!==words));setError('')},
+    /** A question without an answer, with all that was added to it. Nothing is sent before the user sends it. */
+    askAgain:({message,additions=[],onDevice,files=[],privateMode}:HomeActive)=>put({message:[message,...additions.map(item=>item.message)].join('\n\n'),onDevice,files,...(privateMode&&{privateMode})}),
     drop:(words:KeptWords)=>{setKept(list=>list.filter(item=>item!==words));setError('')},
     /** Before the window goes away, because only the draft outlives it. */
     putAll:()=>{

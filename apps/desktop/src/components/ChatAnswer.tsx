@@ -7,12 +7,13 @@ import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {languageOfMessage} from '../../../../packages/core/src/languages'
 import {TASK_TEXTS} from '../../../../packages/core/src/models/taskMessages'
-import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
+import {LOCAL_TEXTS,type SolumText} from '../../../../packages/core/src/texts'
 import {HOME_CHANGE_TEXTS} from '../../../../packages/core/src/models/homeChanges'
 import {HOME_WIDGET_TEXTS} from '../../../../packages/core/src/models/homeWidgets'
 import {MODE_NAMES,modelName as nameOfModel} from '../modelChoice'
 import {accountIn} from '../../../../packages/core/src/models/accountIds'
 import {insteadText} from '../limits'
+import {homeReason} from '../homeError'
 import {closeMarkdown} from '../markdown/partial'
 import {CopyButton,Markdown} from './Markdown'
 import {CONNECTED_PLACES,ConnectedSources} from './ConnectedSources'
@@ -89,7 +90,7 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:Where[];failed:Where[];w
   return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
-type Answer = AnswerWords&Pick<ConversationTurn,'web'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
+type Answer = AnswerWords&Pick<ConversationTurn,'web'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>&{/** Why it is not complete. */problem?:SolumText}
 export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays,menu}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
@@ -127,20 +128,22 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   connected.forEach(({label})=>add(label))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const tools=answer.tools?.filter(step=>!step.taskProposal&&!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
+  const stopped=answer.tools?.filter(step=>step.server==='Solum'&&step.tool==='stop_work'&&step.outcome==='answered')??[]
+  const tools=answer.tools?.filter(step=>!stopped.includes(step)&&!step.taskProposal&&!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article ref={contextMenu.ref} onContextMenu={contextMenu.onContextMenu} className="message-assistant chat-answer">
     <AnswerHeader identity={identity} model={localCard?t('Dashboard'):nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
     {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
-    {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}
+    {answer.unfinished&&<p className="muted">{answer.unfinished==='stopped'?t('Stopped'):[t('This answer is not complete.'),homeReason(answer.problem,locale)].filter(Boolean).join(' ')}</p>}
     <MessageLanguage value={said}>
       <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
       <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
       <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
     </MessageLanguage>
     {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
+    {stopped.map((step,index)=><p key={index} className="muted">{translate(said,'Stopped: {request}',{request:String(step.input.title)})}</p>)}
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} message={answer.message} visible={visible} modelName={nameOf} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}

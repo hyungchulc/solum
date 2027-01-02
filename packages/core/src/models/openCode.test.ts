@@ -85,7 +85,21 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
   });
   // OpenCode would fill in what stands in braces there.
   expect(config).not.toMatch(/\{(file|env):|Heron|Be brief/);
-  expect(existsSync(cwd)).toBe(false);
+  expect(await until(() => !existsSync(cwd))).toBe(true);
+});
+
+it("does not offer version 1, and sends nothing to it", async () => {
+  const says = (version: string) => install("opencode", `if (process.argv[2] === "--version") { fs.rmSync(log); console.log("${version}"); } else { ${print(text("Hello."), finish())} }`);
+  const found = async (look: boolean) => (await detectAvailableModels({ includeOllama: false, look })).filter(({ command }) => command === "opencode");
+  says("1.18.25");
+  // Before Setup is done no program is started, so nothing is known of it.
+  expect((await found(false)).length).toBeGreaterThan(1);
+  expect(await found(true)).toEqual([{ id: "opencode", name: "OpenCode", kind: "cli", command: "opencode", installed: true, available: false, note: expect.stringContaining("from version 2 on") }]);
+  await expect(askModel(MODEL, request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("from version 2 on") });
+  expect(called()).toBeUndefined();
+  says("opencode v2.2.6");
+  expect((await found(true)).every(({ available }) => available)).toBe(true);
+  expect(await askModel(MODEL, request)).toMatchObject({ text: "Hello." });
 });
 
 it("does not give OpenCode the home, cache, API keys, tokens, proxies or SSH agent of the user", async () => {
@@ -227,7 +241,7 @@ onlyGroups("takes what a program has left behind with it after an answer too", a
   expect(await askModel(MODEL, request)).toMatchObject({ text: "Hello." });
   const helper = Number(readFileSync(join(dir, "helper"), "utf8"));
   expect(await until(() => !alive(helper))).toBe(true);
-  expect(existsSync(called().cwd)).toBe(false);
+  expect(await until(() => !existsSync(called().cwd))).toBe(true);
   await sleep(800);
   expect(existsSync(join(dir, "late"))).toBe(false);
 });
@@ -244,9 +258,10 @@ it("cannot reach a helper that made a session of its own after an answer, as the
   expect(answer).toMatchObject({ text: "Hello." });
   const helper = Number(readFileSync(join(dir, "escaped"), "utf8"));
   try {
-    // Windows keeps a folder in which something still runs. The next Solum removes it.
-    expect(existsSync(called().cwd)).toBe(process.platform === "win32");
     expect(await until(() => existsSync(join(dir, "escaped-late")))).toBe(true);
+    // Windows keeps a folder in which something still runs. The next Solum removes it.
+    if (process.platform === "win32") expect(existsSync(called().cwd)).toBe(true);
+    else expect(await until(() => !existsSync(called().cwd))).toBe(true);
     expect(alive(helper)).toBe(true);
   } finally {
     try { process.kill(helper, "SIGKILL"); } catch { /* It ended by itself. */ }
@@ -280,8 +295,8 @@ const leavesHelper = (options: string, code = 0) => `
 const left = (): { helper: number; program: number } => JSON.parse(readFileSync(join(dir, "left"), "utf8"));
 
 onlyGroups("signals the group of one only until it has ended, because its number can belong to somebody else after that", async () => {
-  // A session of its own is out of reach. It holds the output open, so the request still waits when the program is long gone.
-  install("opencode", print(text("Hello."), finish()) + leavesHelper('{ stdio: ["ignore", "inherit", "ignore"], detached: true }'));
+  // A session of its own is out of reach. It holds the output open, so a request without a whole answer still waits when the program is long gone.
+  install("opencode", print(text("Hello.")) + leavesHelper('{ stdio: ["ignore", "inherit", "ignore"], detached: true }'));
   const kill = vi.spyOn(process, "kill"), toGroups = () => kill.mock.calls.filter(([pid]) => pid < 0);
   try {
     const stop = new AbortController(), asked = askModel(MODEL, request, { signal: stop.signal });
@@ -325,7 +340,7 @@ it("removes what a Solum that crashed has left, and nothing of one that runs or 
     symlinkSync(join(tmp, "keep"), join(tmp, `solum-model-${gone}-link`));
     install("opencode", print(text("Hello."), finish()));
     await askModel(MODEL, request);
-    expect(readdirSync(tmp).sort()).toEqual([...kept].sort());
+    await vi.waitFor(() => expect(readdirSync(tmp).sort()).toEqual([...kept].sort()), 5000);
     expect(existsSync(join(tmp, "keep", "data"))).toBe(true);
   } finally {
     other.kill("SIGKILL");

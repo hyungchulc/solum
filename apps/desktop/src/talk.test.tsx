@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import axe from 'axe-core'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SpeechFailure } from '../../../packages/core/src/meetings/meetingCompletion'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api, showWorkspace, type Bootstrap, type SolumSettings, type SpokenWords } from './api'
@@ -219,16 +219,38 @@ it('ends with an answer that proposes a job at set times', async () => {
   expect([on(), said().includes('Something waits for your yes.'), microphone.used()]).toEqual([false, true, false])
 })
 
-it('does not mix with another answer: it waits for its end to begin, and keeps what is said during one', async () => {
-  await home(); const other = { id: 'other', message: 'typed', phase: 'running', startedAt: 'x', onDevice: false, modelId: 'claude' }
-  daemon.set({ active: other } as never); await pass(5000)
-  // A typed message could be sent now, and would wait.
-  fireEvent.change(field(), { target: { value: 'more' } }); await pass(0)
-  expect([button().disabled, screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled]).toEqual([true, false])
-  fireEvent.change(field(), { target: { value: '' } }); daemon.set({ active: undefined }); await pass(5000); expect(button().disabled).toBe(false)
-  await begin(); await sound(800, 0.1); daemon.set({ active: other } as never); await pass(5000)
-  await sound(1300, 0.001); await pass(0)
-  expect([on(), messages(), field().value, microphone.used()]).toEqual([false, [], 'what is on today', false])
+describe('beside another answer', () => {
+  const other = { id: 'other', message: 'typed', phase: 'running', startedAt: 'x', onDevice: false, modelId: 'claude' }
+  const turn = (message: string, reply: string, more = {}) => ({ message, reply, modelUsed: 'claude', onDevice: false, context: [], files: [], createdAt: message + reply, ...more })
+  /** What solumd does with the spoken message. The turn is over when a test says so. */
+  const taken = (put: (message: string) => object, answer: object | Promise<never> = new Promise<never>(() => {})) => daemon.ask.mockImplementationOnce(async ({ message }) => {
+    const { draft } = daemon.read()
+    daemon.set({ draft: { ...draft, value: '', revision: draft.revision + 1 }, ...put(message) } as never)
+    return answer as never
+  })
+  beforeEach(async () => { daemon.set({ active: other } as never); await home(aloud); expect(button().disabled).toBe(false); await begin() })
+
+  it('sends what is said during one, and waits for its own answer', async () => {
+    taken(message => ({ beside: [other], active: { ...other, id: 'mine', message } })); await sentence(); await pass(0)
+    expect([messages(), said().includes('Solum is thinking.')]).toEqual([['what is on today'], true])
+    daemon.set({ beside: [], turns: [turn('typed', 'Not for the ear.')] } as never); await pass(5000)
+    expect([on(), said().includes('Solum is thinking.'), synth.said.length]).toEqual([true, true, 0])
+    daemon.set({ active: undefined, turns: [turn('typed', 'Not for the ear.'), turn('what is on today', 'Two meetings.')] } as never); await pass(5000)
+    expect([on(), synth.said.map(({ text }) => text)]).toEqual([true, ['Two meetings.']])
+  })
+
+  it('waits for the one that the words were added to', async () => {
+    taken(message => ({ active: { ...other, additions: [{ id: 'more', message }] } }), { next: { id: 'more' } }); await sentence(); await pass(5000)
+    expect([on(), said().includes('Solum is thinking.')]).toEqual([true, true])
+    daemon.set({ active: undefined, turns: [turn('typed\n\nwhat is on today', 'Both.')] } as never); await pass(5000)
+    expect([on(), synth.said.map(({ text }) => text)]).toEqual([true, ['Both.']])
+  })
+
+  it('ends when its own is stopped, and reads nothing of it', async () => {
+    taken(message => ({ beside: [other], active: { ...other, id: 'mine', message } })); await sentence(); await pass(0)
+    daemon.set({ active: undefined, turns: [turn('what is on today', 'Two mee', { unfinished: 'stopped' })] } as never); await pass(5000)
+    expect([on(), said().includes('There was no answer to your message.'), synth.said.length]).toEqual([false, true, 0])
+  })
 })
 
 it('ends when there is no answer, and leaves the message where it is', async () => {
@@ -247,9 +269,9 @@ it('sends what was written before along, but nothing that was changed meanwhile'
   await home(); fireEvent.change(field(), { target: { value: 'Shortly:' } }); await begin(); await sentence(); await pass(0); expect(messages()).toEqual(['Shortly: what is on today'])
   await sound(500, 0.1); fireEvent.change(field(), { target: { value: 'I am writ' } }); await sound(1300, 0.001); await pass(0)
   expect([messages().length, field().value, on(), said().includes('It was not sent, because the message was changed meanwhile')]).toEqual([1, 'I am writ what is on today', false, true])
-  // Also when nothing can be sent just now, such as while another window has a message on its way.
+  // Also when nothing can be sent just now, such as while an earlier message is kept.
   fireEvent.change(field(), { target: { value: '' } }); await pass(200); await begin(); await sound(500, 0.1)
-  daemon.set({ active: { id: 'a', message: 'Other', phase: 'running', startedAt: 'x', onDevice: false } }); await pass(1500); await sound(1300, 0.001); await pass(0)
+  daemon.set({ queue: [{ id: 'a', message: 'Other', files: [] }] } as never); await pass(1500); await sound(1300, 0.001); await pass(0)
   expect([messages().length, field().value, on()]).toEqual([1, 'what is on today', false])
 })
 

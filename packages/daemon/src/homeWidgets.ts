@@ -1,6 +1,6 @@
 import {
   Conversations, HOME_WIDGET_TEXTS, LOCAL_MODEL, localWidgetPlan, MadeWidgets, USAGE_GROUPS, USAGE_PERIODS, readWidget, textsOf, WIDGET_BUTTONS, WIDGET_LIMITS, WIDGET_SIZES, WIDGET_TONES, WIDGET_TYPES,
-  type OneDb, type ToolStep, type WidgetSpec,
+  type Language, type OneDb, type ToolStep, type WidgetSpec,
 } from "@solum/core";
 import { randomUUID } from "node:crypto";
 import { wordsFrom } from "./homeChanges.js";
@@ -8,8 +8,8 @@ import { wordsFrom } from "./homeChanges.js";
 export { localWidgetPlan };
 
 /** A local command uses the same receipt and explicit save as a model proposal. Only the renderer asks for the values. */
-export function localWidgetAnswer(message: string, offerForTurn: () => HomeWidgetOffer | undefined) {
-  const plan = localWidgetPlan(message);
+export function localWidgetAnswer(message: string, language: Language, offerForTurn: () => HomeWidgetOffer | undefined) {
+  const plan = localWidgetPlan(message, language);
   if (!plan) return;
   const offer = offerForTurn();
   if (!offer) return;
@@ -25,7 +25,7 @@ export function localWidgetAnswer(message: string, offerForTurn: () => HomeWidge
 export const CONSIDER_WIDGET_RULE = `Emit only {"tool":"consider_widget"} if capabilities.makeWidget is true and the CURRENT direct user message asks to show something on the dashboard (e.g. usage by model), create a widget or card on the first screen, or change the widget just shown here ("smaller", "the overdue ones too"). A separate call uses only that message. Solum previews real data and saves only on confirmation. Never claim you created or changed a widget.`;
 
 /**
- * The model that writes the description gets the message of the user, today's date and, for a change, the description that is there. No
+ * The model that writes the description gets the message of the user, the language of the app, today's date and, for a change, the description that is there. No
  * record, no value, no history. So nothing that somebody else wrote can ask for a widget, and it does not learn what a widget shows.
  */
 export const WIDGET_RULES = `You describe a widget for the first screen of Solum, an app with the user's own tasks, events, notes and projects. You get the message of the user and, when there is one that it can be about, the description of a widget as "widget". You see no data. Solum looks it up and draws it.
@@ -36,11 +36,11 @@ Reply with one JSON object and no prose, exactly one of:
 {"done":true} when the message does not ask for a widget or for a change of this one, or only quotes or asks about such a wish.
 The description:
 {"version":1,"title":"…","size":"medium","parts":[{"kind":"check_list","query":{"types":["task"],"when":{"by":"due","in":"this_month"},"sort":"due","limit":10}}]}
-- title: a few words in the language of the user. size: ${WIDGET_SIZES.join(", ")}. parts: 1 to ${WIDGET_LIMITS.parts}, only what the user asked for. Each can have a "title" and a "tone" (${WIDGET_TONES.join(", ")}).
+- title: a few words in the language of the app, which "language" names, also when the message is in another one. So is every other title and label. Only names, and words that the user wants there as they are, stay. A title that "widget" has already stays too, unless the message asks for another. size: ${WIDGET_SIZES.join(", ")}. parts: 1 to ${WIDGET_LIMITS.parts}, only what the user asked for. Each can have a "title" and a "tone" (${WIDGET_TONES.join(", ")}).
 - "usage" is Solum's own model requests and tokens, including failures, with "period" (${USAGE_PERIODS.join(", ")}) and "groupBy" (${USAGE_GROUPS.join(", ")}). Default to last_7_days and total. Example: {"kind":"usage","period":"this_week","groupBy":"model"}. No query, content, spend, account limits, usage outside Solum, or filters on individual providers. Use no_data for unsupported metrics or periods. Never write counts into the description.
 - Parts with a query: "kpi" is one number, "record_list" a list, "check_list" a list of tasks that can be checked off, "progress" what is done of all, "chart" a count for each day with "style" "bar" or "line".
 - "countdown" has "to" as YYYY-MM-DD or YYYY-MM-DDTHH:MM, or a query for what comes next. "clock" can have "zone", such as "Asia/Tokyo". "text" has "text", only with words of the user that stand in the message.
-- "buttons" has "buttons", 1 to ${WIDGET_LIMITS.buttons}, each {"do":…} with an optional "label": ${WIDGET_BUTTONS.join(", ")}. "check_off" is for the first task of a list in the same widget, "ask_home" needs a "question", which goes to the chat when it is pressed.
+- "buttons" has "buttons", 1 to ${WIDGET_LIMITS.buttons}, each {"do":…} with an optional "label": ${WIDGET_BUTTONS.join(", ")}. "check_off" is for the first task of a list in the same widget, "ask_home" needs a "question" in the language of the message, which goes to the chat when it is pressed.
 - query: "limit" is always needed, 1 to ${WIDGET_LIMITS.listed}. Optional: "types" (${WIDGET_TYPES.join(", ")}), "statuses" (inbox, todo, in_progress, done, archived), "priorities" (low, medium, high), "tags" (any of them), "words" (all of them in the title), "when", "sort" (due, start, done, created, changed, title, priority).
 - when: "by" is due (for an event, when it begins), start, done, created or changed. "in" is overdue, today, tomorrow, this_week, this_month, next_days or last_days. The last two need "days", 1 to ${WIDGET_LIMITS.days}, today included. A chart needs "when" with days.
 - Without "statuses", only what is open is there, so leave them out unless the user asks for something else. A bill, a birthday or a class is a tag or a word of the title and no type of its own.
@@ -60,10 +60,10 @@ function replyOf(text: string): Record<string, unknown> | undefined {
 }
 
 /** Asks for the description and says what is wrong with it, a few times at most. Undefined when nobody could be asked. Nothing is saved. */
-export async function planWidget({ message, current, now }: { message: string; current?: WidgetSpec; now: string }, ask: (payload: object) => Promise<string | undefined>): Promise<PlannedWidget | undefined> {
+export async function planWidget({ message, current, now, language }: { message: string; current?: WidgetSpec; now: string; language: Language }, ask: (payload: object) => Promise<string | undefined>): Promise<PlannedWidget | undefined> {
   let said: { yourAnswer: unknown; problems: string[] } | undefined;
   for (let round = 0; round < ROUNDS; round++) {
-    const text = await ask({ message, now, ...(current && { widget: current }), ...said });
+    const text = await ask({ message, language: new Intl.DisplayNames(["en"], { type: "language" }).of(language), now, ...(current && { widget: current }), ...said });
     if (text === undefined) return undefined;
     const reply = replyOf(text), keys = Object.keys(reply ?? {});
     if (reply?.done === true && keys.length === 1) return { refused: "unclear" };

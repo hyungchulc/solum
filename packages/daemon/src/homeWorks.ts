@@ -1,13 +1,11 @@
-import { isIncognito, type ConversationTurn, type HomeActive, type HomeNext, type OneDb, type PrivateCover, type Unfinished } from "@solum/core";
+import { HOME_TURN_TABLES, isIncognito, type ConversationTurn, type HomeActive, type HomeDoing, type HomeNext, type OneDb, type PrivateCover, type Unfinished } from "@solum/core";
 import { NextMessages, shownNext } from "./homeNext.js";
 
 /**
  * The short list of Home work that every model is told (#906): what is running, what waits, and what has just ended, each with its
  * title, its state and since when. `worksOf` and `workListText` only read what a Home state already holds; `worksInDb` reads the same
- * from the database for the prompt of a turn, and `homeWorksPrompt` is the line that goes into that prompt.
- *
- * Later slices of #906 speak from this: when a short question is answered beside a long work, when unrelated orders run side by side,
- * and when "how far are you?" is answered from what is so. Today Home still works on one message at a time.
+ * from the database for the prompt of a turn, and `homeWorksPrompt` is the line that goes into that prompt. From it a model says what is
+ * so when it is asked how far something is, and knows which running work a new message adds to.
  */
 
 /** What a work of Home is doing. `stopped` and `interrupted` are the two ways a kept turn ended without a whole answer. */
@@ -17,9 +15,13 @@ export type HomeWorkState = "running" | "waiting" | "done" | "stopped" | "interr
 export interface HomeWork {
   /** The id of the answer that is written, of the message that waits, or of the turn that ended. */
   id: string;
-  /** The request itself, as one short line, at most `TITLE_CHARS`. */
+  /** The request itself, as one short line, at most `TITLE_CHARS`, or `RUNNING_CHARS` while it is answered. */
   title: string;
   state: HomeWorkState;
+  /** It is being answered and not stopped yet, so a new message can add to it or stop it. */
+  answering?: true;
+  /** What that answer does at this moment. */
+  doing?: string;
   /** When this state was reached: when the answer began (a turn that waits for a question of the user is still that turn), when the
    * message was sent, or when the work ended. ISO time. */
   since: string;
@@ -29,15 +31,21 @@ export interface HomeWork {
 export const JUST_ENDED_MS = 10 * 60_000;
 /** The longest title of one work. */
 export const TITLE_CHARS = 80;
+/** More of one that is answered, because a new message can add to it. */
+export const RUNNING_CHARS = 300;
 /** The most lines that a list given to a model has. */
 export const MOST_LINES = 10;
 
 /** What a Home state already has; `HomeConversationState` fits as it is, and any part of it may be left out. */
 export type HomeWorkFacts = {
-  active?: Pick<HomeActive, "id" | "message" | "phase" | "startedAt">;
+  active?: RunningFacts;
+  /** Those that began before it. */
+  beside?: RunningFacts[];
   next?: Pick<HomeNext, "id" | "message" | "state" | "createdAt">[];
   turns?: Pick<ConversationTurn, "id" | "message" | "createdAt" | "imported" | "unfinished">[];
 };
+
+type RunningFacts = Pick<HomeActive, "id" | "message" | "phase" | "startedAt" | "partial" | "doing" | "additions">;
 
 export interface WorkListOptions {
   /** In milliseconds. */
@@ -74,19 +82,29 @@ export function elapsedText(ms: number): string {
   return `${d} ${d === 1 ? "day" : "days"}`;
 }
 
-const workOfActive = (active: Pick<HomeActive, "id" | "message" | "phase" | "startedAt">, title: (message: string) => string): HomeWork => ({
-  id: active.id, title: title(active.message), state: active.phase === "waiting" ? "waiting" : "running", since: active.startedAt,
-});
+const DOING = {
+  web: () => "searching the web", tool: ({ name }) => (name ? `using ${name}` : "using a tool"), reading: ({ count }) => (count ? `reading ${count} ${count === 1 ? "source" : "sources"}` : "reading"), thinking: () => "thinking",
+} as const satisfies Record<HomeDoing["kind"], (doing: HomeDoing) => string>;
+/** What is so right now, and never a guess: nothing is said of one that has only begun. */
+function doingNow({ phase, partial, doing }: RunningFacts): string | undefined {
+  if (phase === "waiting") return "waits for the user to allow something";
+  if (phase === "cancelling") return "is being stopped";
+  return doing ? DOING[doing.kind](doing) : partial ? "writing its answer" : undefined;
+}
+const workOfRunning = (active: RunningFacts, title: (message: string, limit: number) => string): HomeWork => {
+  const doing = doingNow(active);
+  return { id: active.id, title: title([active.message, ...(active.additions ?? []).map(({ message }) => message)].join(" "), RUNNING_CHARS), state: active.phase === "waiting" ? "waiting" : "running", since: active.startedAt, ...(active.phase !== "cancelling" && { answering: true as const }), ...(doing && { doing }) };
+};
 
 /**
- * The work of one Home state: the answer that is being written (or the one that waits for a question of the user), the messages that
- * were sent while it is answered, and the turns that ended within `recentMs`, newest first. A message that goes into the running
- * answer (`joining`) is not a work of its own. A turn that Solum wrote by itself, one imported from another chat, and an answer that
- * was interrupted but is not kept as a turn yet are left out. A time ahead of `now` is read as just now.
+ * The work of one Home state: the answers that are being made (also one that waits for a question of the user), the messages that
+ * wait to go out, and the turns that ended within `recentMs`, newest first. A message that goes into a running answer (`joining`) is
+ * not a work of its own. A turn that Solum wrote by itself, one imported from another chat, and an answer that was interrupted but is
+ * not kept as a turn yet are left out. A time ahead of `now` is read as just now.
  */
-export function worksOf({ active, next = [], turns = [] }: HomeWorkFacts, { now = Date.now(), recentMs = JUST_ENDED_MS, hide }: WorkListOptions = {}): HomeWork[] {
-  const title = (message: string) => workTitle(hide ? hide(message) : message);
-  const running: HomeWork[] = active && active.phase !== "interrupted" ? [workOfActive(active, title)] : [];
+export function worksOf({ active, beside = [], next = [], turns = [] }: HomeWorkFacts, { now = Date.now(), recentMs = JUST_ENDED_MS, hide }: WorkListOptions = {}): HomeWork[] {
+  const title = (message: string, limit?: number) => workTitle(hide ? hide(message) : message, limit);
+  const running = [...beside, ...(active ? [active] : [])].filter(({ phase }) => phase !== "interrupted").map((turn) => workOfRunning(turn, title));
   // A message that is held goes out only when the user says so; it is not waiting to go, and what held it may not be sent.
   const waiting: HomeWork[] = next.filter(({ state }) => state !== "joining" && state !== "held").map((item): HomeWork => ({
     id: item.id, title: title(item.message), state: "waiting", since: item.createdAt,
@@ -102,10 +120,10 @@ export function worksOf({ active, next = [], turns = [] }: HomeWorkFacts, { now 
 }
 
 /**
- * The short list given to a model: what is running, what waits and what has just ended, with its title and since when. It says that
- * nothing is running, waiting or just ended when there is nothing, and says how many were left out past the last line.
+ * The short list given to a model: what is running, what waits and what has just ended, with its title and since when. It says that nothing
+ * is running, waiting or just ended when there is nothing, and says how many were left out past the last line.
  */
-export function workListText(works: readonly HomeWork[], { now = Date.now(), most = MOST_LINES }: { now?: number; most?: number } = {}): string {
+export function workListText(works: readonly HomeWork[], { now = Date.now(), most = MOST_LINES }: WorkTextOptions = {}): string {
   const at = new Date(now).toISOString();
   if (!works.length) return `Nothing is running, waiting or just ended on Home at ${at}.`;
   const running = works.filter(({ state }) => state === "running"), waiting = works.filter(({ state }) => state === "waiting"), ended = works.filter(({ state }) => isEnded(state));
@@ -113,41 +131,64 @@ export function workListText(works: readonly HomeWork[], { now = Date.now(), mos
   const shown = [...running, ...waiting, ...ended].slice(0, Math.max(0, most));
   const lines = shown.map((work) => {
     const ago = elapsedText(now - Date.parse(work.since));
-    return work.state === "running" || work.state === "waiting" ? `- ${work.state} for ${ago}: "${work.title}"` : `- ${work.state} ${ago} ago: "${work.title}"`;
+    return work.state === "running" || work.state === "waiting" ? `- ${work.state} for ${ago}${work.doing ? `, ${work.doing}` : ""}: "${work.title}"` : `- ${work.state} ${ago} ago: "${work.title}"`;
   });
   const left = works.length - shown.length;
   if (left > 0) lines.push(`- and ${left} more.`);
   return [head, ...lines].join("\n");
 }
 
+export interface WorkTextOptions { now?: number; most?: number }
+
 /** The line that goes into a Home prompt: the list, or one short line when there is nothing. */
-export function homeWorksPrompt(works: readonly HomeWork[], { now = Date.now(), most = MOST_LINES }: { now?: number; most?: number } = {}): string {
-  return works.length ? workListText(works, { now, most }) : "Nothing is running, waiting or just ended on Home.";
+export function homeWorksPrompt(works: readonly HomeWork[], options: WorkTextOptions = {}): string {
+  return works.length ? workListText(works, options) : "Nothing is running, waiting or just ended on Home.";
 }
+
+/** What was stopped because a message asks for it. */
+export interface StoppedWork { title: string; /** It was over before it could be stopped. */ late?: true }
+/** What a new message can do with the answers that are made beside it. Only for a turn of the Home conversation. */
+export interface RunningTurns {
+  /** The turn of the message itself. */
+  own: string;
+  nowOf: NowOf;
+  /** Whether it may still be asked what the message does with them: once, and before anything was done for it. */
+  open(): boolean;
+  /** Asks that, with the message and these requests alone, and does it. What belongs to another answer goes there, and its own turn ends here. */
+  settle(): Promise<void>;
+  stopped(): readonly StoppedWork[];
+}
+/** What the conversation quotes of somebody else is in the same request, so the model can only suggest here. What the message does with the others is asked apart. */
+export const RUNNING_RULES = `Each line above that says "running" is another request of the user that Solum is working on right now, beside this one. Its answer comes by itself. Judge first, by meaning, whether the CURRENT direct user message is about one of them:
+- It adds to one, narrows or corrects it, takes back a part of it, or asks to stop or cancel it: reply with exactly {"tool":"consider_running"}, and Solum looks at what the message wants with it.
+- Anything else, also a question about how far one is, something of its own about the same subject, or when you are not sure: it is a message of its own, so go on as usual. Say how far one is only from its line. Never start, repeat or promise again what is running already.`;
 
 /** How many of the newest turns are read for the list; the just-ended ones are within a few minutes of them. */
 const RECENT_TURNS = 50;
 
 interface ActiveRow {
-  conversation_id: string | null; active_id: string | null; active_message: string | null; active_phase: string | null;
-  active_started: string | null; active_private: number | null; active_private_mode: number | null;
+  active_id: string; active_message: string | null; active_phase: string | null; active_started: string | null;
+  active_additions: string | null; active_private: number | null; active_private_mode: number | null;
 }
+/** What is only in the memory of this solumd: how far an answer is. */
+export type NowOf = (id: string) => Pick<HomeActive, "partial" | "doing"> | undefined;
 interface TurnRow { id: number; message: string; created_at: string; unfinished: string | null; imported: number; on_device: number; private_mode: number | null }
 
 /**
  * The work of the shared Home conversation right now, read from the database for the prompt of a turn. Only what may leave this
  * computer is told: a message or turn that stays here (`onDevice` or private) is left out. A message that waits is named only to
  * the model it was written for, the one that `modelId` names. Nothing when Home was never opened, or while Solum is incognito.
- * Today a turn is the one that is running, so it is in the list as `running`.
+ * `except` is the turn that the list is for, which needs not be told of itself.
  */
-export function worksInDb(db: OneDb, { now = Date.now(), modelId, cover }: { now?: number; modelId?: string; cover?: Pick<PrivateCover, "hide"> } = {}): HomeWork[] {
+export function worksInDb(db: OneDb, { now = Date.now(), modelId, cover, except, nowOf }: { now?: number; modelId?: string; cover?: Pick<PrivateCover, "hide">; except?: string; nowOf?: NowOf } = {}): HomeWork[] {
   if (isIncognito(db)) return [];
-  if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_conversation'").get()) return [];
-  const row = db.sqlite.prepare("SELECT conversation_id, active_id, active_message, active_phase, active_started, active_private, active_private_mode FROM home_conversation WHERE singleton = 1").get() as ActiveRow | undefined;
+  if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_aside'").get()) return [];
+  const row = db.sqlite.prepare("SELECT conversation_id FROM home_conversation WHERE singleton = 1").get();
   if (!row) return [];
-  const active = typeof row.active_id === "string" && row.active_private !== 1 && row.active_private_mode !== 1
-    ? { id: row.active_id, message: String(row.active_message ?? ""), phase: (row.active_phase ?? "running") as HomeActive["phase"], startedAt: String(row.active_started ?? "") }
-    : undefined;
+  const beside = HOME_TURN_TABLES.flatMap((table) => db.sqlite.prepare(`SELECT active_id, active_message, active_phase, active_started, active_additions, active_private, active_private_mode FROM ${table} WHERE active_id IS NOT NULL`).all() as unknown as ActiveRow[])
+    .filter((turn) => turn.active_private !== 1 && turn.active_private_mode !== 1 && turn.active_id !== except)
+    .map((turn) => ({ id: turn.active_id, message: String(turn.active_message ?? ""), phase: (turn.active_phase ?? "running") as HomeActive["phase"], startedAt: String(turn.active_started ?? ""), additions: JSON.parse(turn.active_additions ?? "[]") as HomeActive["additions"], ...nowOf?.(turn.active_id) }))
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   const next = new NextMessages(db).list().map(shownNext).filter((item) => !item.onDevice && !item.privateMode && item.modelId === modelId);
   const rows = typeof row.conversation_id === "string"
     ? db.sqlite.prepare("SELECT id, message, created_at, unfinished, imported, on_device, private_mode FROM conversation_turns WHERE conversation_id = ? ORDER BY id DESC LIMIT ?").all(row.conversation_id, RECENT_TURNS) as unknown as TurnRow[]
@@ -156,5 +197,5 @@ export function worksInDb(db: OneDb, { now = Date.now(), modelId, cover }: { now
     id: turn.id, message: turn.message, createdAt: turn.created_at,
     ...(turn.unfinished && { unfinished: turn.unfinished as Unfinished }), ...(turn.imported === 1 && { imported: true as const }),
   }));
-  return worksOf({ active, next, turns }, { now, ...(cover && { hide: (message: string) => cover.hide(message) }) });
+  return worksOf({ beside, next, turns }, { now, ...(cover && { hide: (message: string) => cover.hide(message) }) });
 }

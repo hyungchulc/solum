@@ -1515,6 +1515,7 @@ export const zhHant: LoadedTexts = {
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.": "已安裝，但 Solum 還不會向它提問，也沒有查看它是誰的程式。",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.": "你為此選擇的程式已不在那裡。請在「設定」的「模型」中選擇一個。",
   "The program with this name says that it is another one, so Solum sends nothing to it.": "使用這個名稱的程式表明自己是另一個程式，因此 Solum 不會傳送任何內容給它。",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.": "Solum 從 OpenCode 2 開始支援提問。這部電腦上的版本較舊，因此不會向它傳送任何內容。",
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.": "你為 {name} 選擇的程式已不在那裡：{path}。Solum 不會自行改用其他程式。請在「設定」的「模型」中選擇一個。",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.": "{path} 的程式是 {other}，不是 {name}。Solum 不會把要給 {name} 的內容傳給它。",
   "Solum does not find this program any more, so nothing was changed. Look at the list again.": "Solum 已找不到這個程式，因此沒有更改任何內容。請重新查看清單。",

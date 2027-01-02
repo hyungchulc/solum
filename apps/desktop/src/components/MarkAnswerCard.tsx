@@ -56,7 +56,7 @@ export interface MarkAnswerCardProps {
   running?: boolean
   /** The turn was cut off before it ended. */
   incomplete?: boolean
-  /** What the answer is doing now, such as "Thinking…". */
+  /** What the answer is doing now, such as "Thinking…", or how it ended when that was not by itself. */
   status?: string
   modelName?: string
   identity?: Identity
@@ -173,7 +173,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
     </div>}
     {cardDrawing && <AnswerDrawing drawing={cardDrawing}/>}
     {pictureDrawing && <AnswerDrawingParts drawing={pictureDrawing}/>}
-    {running && <p className="muted" role="status" aria-live="off" style={{ margin: 0 }}>{status ?? t('Answering…')}</p>}
+    {(running || status) && <p className="muted" role="status" aria-live="off" style={{ margin: 0 }}>{status ?? t('Answering…')}</p>}
     {incomplete && <p className="muted" style={{ margin: 0 }}>{t('This answer is not complete.')}</p>}
     <div className="mark-answer-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
       <CopyButton text={copyText} label={t('Copy answer')}/>

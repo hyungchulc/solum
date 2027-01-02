@@ -154,16 +154,17 @@ describe("one question over everything", () => {
     expect(sent()[1]!.prompt).toContain("Pay the dentist (task, status: done, saved on 2026-12-30 (");
   });
 
-  it("sends nothing more when the status of a source changes while the model thinks", async () => {
+  it("goes on with a source as it is now when its status changes while the model thinks", async () => {
     const task = ctx.db.createRecord({ type: "task", title: "Pay the dentist", body: "dentist", status: "todo", provenance: "user_direct" });
-    script({ tool: "search_records", query: "dentist" }, { tool: "search_records", query: "pay", wait: true }, answer("no"));
+    script({ tool: "search_records", query: "dentist" }, { tool: "search_records", query: "pay", wait: true }, answer("It is paid [R1]."));
     const asking = ask("What about the dentist?");
     await sentUntil(2);
+    // An order in an answer that is made beside this one can do that.
     ctx.db.updateRecord(task.id, { status: "done" });
     writeFileSync(join(dir, "go"), "");
-    expect((await asking).status).toBeGreaterThanOrEqual(400);
-    expect(sent()).toHaveLength(2);
-    expect((await call("GET", "/api/home/conversation")).data.turns).toEqual([]);
+    expect(await asking).toMatchObject({ status: 200, data: { reply: "It is paid [R1].", recordContext: { sources: [{ recordId: task.id, cited: true }] } } });
+    expect(sent().map(({ prompt }) => /status: (\w+)/.exec(prompt)?.[1])).toEqual([undefined, "open", "done"]);
+    expect((await call("GET", "/api/home/conversation")).data.turns).toHaveLength(1);
   });
 
   it("goes on in a long meeting from a line that the model names, as a source with its own second", async () => {

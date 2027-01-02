@@ -27,9 +27,9 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
   beginIncognito(db, reads);
   ctx.nativeCaptureRuntime?.follow();
   if (!before) {
-    // A turn of the shared conversation that was on its way is stopped here. Nothing of the session goes into that conversation,
-    // and its row is not written until the session is over.
-    existingHomeConversation(ctx)?.attempt?.controller.abort();
+    // Every turn of the shared conversation that was on its way is stopped here. Nothing of the session goes into that conversation,
+    // and its rows are not written until the session is over.
+    for (const { controller } of existingHomeConversation(ctx)?.attempts.values() ?? []) controller.abort();
     for (const id of [...ctx.toolRuns.keys()]) { expireCall(ctx, id); ended.calls++; }
     ctx.chatQueue.rest();
     ctx.channels.forget();
@@ -64,15 +64,15 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
   return { incognito: incognitoState(ctx), discarded };
 }
 
-/** A turn of the shared conversation that the session stopped is settled now that its row may be written again. */
+/** The turns of the shared conversation that the session stopped are settled now that their rows may be written again. */
 function settleHome(ctx: SolumContext): void {
-  const home = existingHomeConversation(ctx), attempt = home?.attempt;
+  const home = existingHomeConversation(ctx);
   // They were sent before the session, and time has passed since.
   home?.store.next.holdAll(NEXT_HELD.incognito);
-  if (!home || !attempt) return;
-  home.attempt = undefined;
-  if (attempt.waiting) expireCall(ctx, attempt.waiting.id);
-  home.end(attempt, false);
+  for (const attempt of [...home?.attempts.values() ?? []]) {
+    if (attempt.waiting) expireCall(ctx, attempt.waiting.id);
+    if (home!.attempts.has(attempt.id)) home!.end(attempt, false);
+  }
 }
 
 /** A file for an incognito chat. It is never on the disk. */

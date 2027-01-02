@@ -120,20 +120,37 @@ it("tells of an end that took too long only when it has cut something off", () =
 it("leaves out an answer that was kept right before the stop, and everything after a restore", () => {
   new Conversations(db);
   installHomeConversationSchema(db);
-  const turn = (count: number) => db.sqlite.prepare("UPDATE home_conversation SET active_id = 'a', active_message = 'What is due?', active_phase = 'running', active_started = ?, active_turn_count = ?").run(at(1, 30).toISOString(), count);
-  crash(at(1), at(2), () => { turn(-1); });
+  const turn = (answer: number | null) => db.sqlite.prepare("UPDATE home_conversation SET active_id = 'a', active_message = 'What is due?', active_phase = 'running', active_started = ?, active_answer = ?").run(at(1, 30).toISOString(), answer);
+  crash(at(1), at(2), () => { turn(1); });
   expect(start(at(3))!.work).toEqual([]);
-  crash(at(1), at(2), () => { turn(0); });
+  crash(at(1), at(2), () => { turn(null); });
   expect(start(at(3))!.work).toEqual([{ kind: "home", title: "What is due?" }]);
   // Home has another question now.
   db.sqlite.exec("UPDATE home_conversation SET active_id = NULL");
   expect(stopNotice(db)!.work).toEqual([{ kind: "home" }]);
   rmSync(join(dir, "recovery"), { recursive: true });
-  crash(at(1), at(2), () => { turn(0); noteImport(dir, "chats", at(1, 30)); });
+  crash(at(1), at(2), () => { turn(null); noteImport(dir, "chats", at(1, 30)); });
   beginRun(dir, { now: at(3) });
   noteStop(db, true);
   expect(stopNotice(db)).toBeUndefined();
   expect(existsSync(join(dir, "recovery", "import-chats.json"))).toBe(false);
+});
+
+it("names each question that was being answered, also when the workspace is from before there could be several", () => {
+  new Conversations(db);
+  installHomeConversationSchema(db);
+  const began = at(1, 30).toISOString();
+  db.sqlite.prepare("UPDATE home_conversation SET active_id = 'b', active_message = 'What is a heron?', active_phase = 'running', active_started = ?").run(at(1, 31).toISOString());
+  const aside = db.sqlite.prepare("INSERT INTO home_aside (active_id, active_message, active_phase, active_started, active_answer) VALUES (?, ?, ?, ?, ?)");
+  crash(at(1), at(2), () => {
+    aside.run("a", "Compare ten tents", "running", began, null);
+    aside.run("kept", "It has its answer", "running", began, 7);
+    aside.run("stopped", "The user stopped it", "interrupted", began, null);
+  });
+  expect(start(at(3))!.work).toEqual([{ kind: "home", title: "What is a heron?" }, { kind: "home", title: "Compare ten tents" }]);
+  rmSync(join(dir, "recovery"), { recursive: true });
+  crash(at(1), at(2), () => { db.sqlite.exec("DROP TABLE home_aside; ALTER TABLE home_conversation DROP COLUMN active_answer"); });
+  expect(start(at(3))!.work).toEqual([{ kind: "home", title: "What is a heron?" }]);
 });
 
 it("is one entry behind the bell, and a job that it names is no second one", async () => {

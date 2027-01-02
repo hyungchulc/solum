@@ -48,6 +48,31 @@ describe("single Home history continuity",()=>{
       expect(after.compact?.text).toContain("Earlier decision and later notes");
     }finally{db.close();await rm(dir,{recursive:true,force:true});}
   });
+  it("lets two turns that run side by side each go on when one of them extends the synopsis, but not when a turn in it changes",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"solum-beside-context-")),db=new OneDb({workspaceDir:dir});
+    try{
+      const chats=new Conversations(db);let id:string|undefined;
+      for(let i=0;i<140;i++)id=chats.add(id,{message:`Decision ${i} ${"x".repeat(800)}`,reply:`Confirmed ${i} ${"y".repeat(800)}`,modelUsed:"claude",onDevice:false,context:[],files:[]})!.id;
+      const kept=()=>prepareHomeContinuity(db,id!,false)!.summary?.text;
+      for(const words of ["First","Second","Third"]){
+        // As an earlier Solum has written it.
+        if(words==="Third")db.sqlite.exec("UPDATE home_conversation_summaries SET generation=NULL");
+        const one=prepareHomeContinuity(db,id!,false)!,other=prepareHomeContinuity(db,id!,false)!;
+        expect(one.save(`${words} synopsis`,"claude")?.text).toContain(`${words} synopsis`);
+        expect(other.current()).toBe(true);
+        // It serves the turn that has made it. What is kept is the one that was there first.
+        expect(other.save("Another one","claude")?.text).toContain("Another one");
+        expect(kept()).toContain(`${words} synopsis`);
+        expect(one.current()&&other.current()).toBe(true);
+      }
+      const one=prepareHomeContinuity(db,id!,false)!,other=prepareHomeContinuity(db,id!,false)!,covered=chats.turns(id!)[0]!.id!;
+      db.sqlite.prepare("UPDATE conversation_turns SET reply='Changed' WHERE id=?").run(covered);
+      expect([one.current(),other.current(),kept()]).toEqual([false,false,undefined]);
+      // Made anew with the words as they are now, it is not the one that they have got.
+      prepareHomeContinuity(db,id!,false)!.save("Made anew","claude");
+      expect([one.current(),other.current()]).toEqual([false,false]);
+    }finally{db.close();await rm(dir,{recursive:true,force:true});}
+  });
   it("asks for a synopsis only now and then once a conversation is long, and still leaves no turn out",async()=>{
     const dir=await mkdtemp(join(tmpdir(),"solum-often-synopsis-")),db=new OneDb({workspaceDir:dir});
     try{

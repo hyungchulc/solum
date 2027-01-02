@@ -305,6 +305,7 @@ export const NOTE_TEXTS = [
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.",
   "The program with this name says that it is another one, so Solum sends nothing to it.",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that the provider keeps nothing of them and does not train on them.",
   "Uses your own API key. The company bills you for each use, apart from any subscription. It receives your message and matching notes.",
   "Its company does not list it for your key any more.",
@@ -492,6 +493,7 @@ export const ERROR_TEXTS = [
   // models/providers.ts
   "Solum could not reach the service of {name}. {reason}",
   "The {command} command was not found on PATH.",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.",
   // models/programs.ts and the choice of a program
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.",

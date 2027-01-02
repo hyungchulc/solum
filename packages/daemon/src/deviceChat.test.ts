@@ -95,8 +95,25 @@ describe("asking from a phone", () => {
     expect((await phone.ask("What is a heron?")).data.id).not.toBe(again[0]!.data.id);
   });
 
-  it("waits while another answer is written, and can be taken back until it goes out", async () => {
+  it("is answered while the computer is still at something long, and sees that go on beside it", async () => {
     const phone = await pair();
+    desk.play([SLOW]);
+    const { reply } = await desk.ask("What is a heron?");
+    await until(async () => (await phone.chat()).now?.answer === "Herons ");
+    const { data } = await phone.ask("And a stork?");
+    expect(await is(phone, data.id, "done")).toMatchObject({ answer: "Fine.", from: "Phone" });
+    const seen = await phone.chat();
+    expect(seen).toMatchObject({ turns: [{ text: "And a stork?" }], beside: [{ text: "What is a heron?", answer: "Herons ", state: "running" }] });
+    expect(seen.now).toBeUndefined();
+    desk.go();
+    expect((await reply).status).toBe(200);
+    expect((await phone.chat()).turns.map(({ text }: { text: string }) => text)).toEqual(["And a stork?", "What is a heron?"]);
+    expect(desk.asked()).toEqual(["What is a heron?", "And a stork?"]);
+  });
+
+  it("waits while there is no room for another answer, and can be taken back until it goes out", async () => {
+    const phone = await pair();
+    homeConversation(desk.ctx!).store.most = 1;
     desk.play([SLOW]);
     const { reply } = await desk.ask("What is a heron?");
     await until(async () => (await phone.chat()).now?.answer === "Herons ");
@@ -166,6 +183,7 @@ describe("asking from a phone", () => {
     vi.stubEnv("TZ", "Europe/Berlin");
     try {
       const phone = await pair(), { ctx } = desk;
+      homeConversation(ctx!).store.most = 1;
       desk.play([SLOW]);
       const first = (await phone.ask("What is a heron?", undefined, { timeZone: "America/New_York" })).data;
       await is(phone, first.id, "running", ({ answer }) => answer);
@@ -199,6 +217,7 @@ describe("asking from a phone", () => {
 
   it("has a limit for a day that the user can see and change, and one for those that wait", async () => {
     const phone = await pair(), tablet = await pair("Tablet");
+    homeConversation(desk.ctx!).store.most = 1;
     desk.play([SLOW]);
     expect((await app("PATCH", "devices", { questions: 7 })).door).toMatchObject({ questions: 7, asked: 0, open: true });
     for (const questions of [0, 1001]) expect((await desk.send("PATCH", "/api/devices", { questions })).status).toBe(400);
@@ -221,6 +240,8 @@ describe("asking from a phone", () => {
     await is(phone, (await phone.ask("Hello")).data.id, "done");
     expect(desk.runs().at(-1)!.locked).toBe(true);
     const kept = homeConversation(desk.ctx!).store;
+    // Without room beside it, so it is written down how it waits.
+    kept.most = 1;
     desk.play([SLOW]);
     const { reply } = await desk.ask("What is a heron?", { web: "claude" });
     await until(async () => (await desk.state()).active?.partial);
@@ -335,7 +356,7 @@ describe("what Solum asks", () => {
   it("shows the question of a tool as the computer does, and allows it once", async () => {
     const phone = await pair(), used = await tool(), { id } = (await phone.ask("Water the fern")).data;
     const ask = await asked(phone, "tool");
-    expect(ask).toEqual({ id: expect.any(String), kind: "tool", title: "Garden: water" });
+    expect(ask).toEqual({ id: expect.any(String), kind: "tool", title: "Garden: water", question: id });
     expect((await phone.one(id)).state).toBe("asks");
     const { waiting } = (await desk.state()).active!, whole = (await phone.send("GET", `/v1/chat/asks/${ask.id}`)).data;
     expect(whole).toEqual({ ...ask, who: { id: "claude", name: "Claude Code" }, server: "Garden", tool: "water", description: "Waters a plant.", readOnly: false, input: { plant: "fern" }, shown: expect.any(String) });
@@ -454,6 +475,7 @@ describe("stopping, and the end of a device", () => {
   });
 
   it("says nothing more after End or without the right, finishes what is written, and sends nothing that waited", async () => {
+    homeConversation(desk.ctx!).store.most = 1;
     for (const how of ["end", "right"] as const) {
       desk.hold(); desk.play([SLOW]);
       const phone = await pair(how), before = desk.asked().length, { id } = (await phone.ask("What is a heron?")).data;
@@ -502,7 +524,11 @@ it("says from which device a turn came also when Solum ended right after it was 
   const cut = new HomeConversationStore(db, workspaceKey).state(() => []);
   expect([cut.active, cut.draft.value]).toEqual([expect.objectContaining({ id, phase: "interrupted", partial: "Herons ", device: "Phone" }), ""]);
   db.sqlite.exec("UPDATE home_conversation SET active_owner = 999999999, active_phase = 'running'");
-  new Conversations(db).add(cut.conversation!.id, { message: "What is a heron?", reply: "Herons are grey.", modelUsed: "claude", onDevice: false, context: [], files: [] });
+  const chats = new Conversations(db), { store } = homeConversation(desk.ctx!);
+  db.transaction(() => {
+    chats.addInTransaction(cut.conversation!.id, { message: "What is a heron?", reply: "Herons are grey.", modelUsed: "claude", onDevice: false, context: [], files: [] });
+    store.kept(id, chats.lastTurn(cut.conversation!.id));
+  });
   expect(new HomeConversationStore(db, workspaceKey).state(() => [])).toMatchObject({ active: undefined, turns: [{ device: "Phone" }] });
 });
 

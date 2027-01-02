@@ -132,7 +132,7 @@ it("discovers only supported Grok models after Setup and keeps each program's ch
   expect(await providerCatalog("grok", true)).toEqual([]);
   expect(await namedModelRows(await detectAvailableModels({ includeOllama: false }))).toEqual([]);
   expect(existsSync(log)).toBe(false);
-  const models = await detectAvailableModels({ includeOllama: false, checkGrok: true });
+  const models = await detectAvailableModels({ includeOllama: false, look: true });
   expect(await namedModelRows(models)).toEqual([]);
   expect(calls().every(call => !call.auth && call.args[0].startsWith("--"))).toBe(true);
   const choices = await namedModelRows(models, { includeCliCatalogs: true, includeAccountCatalogs: true });
@@ -151,7 +151,7 @@ it("discovers only supported Grok models after Setup and keeps each program's ch
 
 it("chooses by what it found out before, and looks at a program again only when its file is another one", async () => {
   program(join(bin, "grok"), false);
-  const grok = async (checkGrok: boolean | "once") => (await detectAvailableModels({ includeOllama: false, checkGrok })).find(row => row.id === "grok");
+  const grok = async (look: boolean | "once") => (await detectAvailableModels({ includeOllama: false, look })).find(row => row.id === "grok");
   expect(await grok("once")).toMatchObject({ available: true });
   const looked = calls().length, later = performance.now() + 6 * 60_000;
   vi.spyOn(performance, "now").mockReturnValue(later);

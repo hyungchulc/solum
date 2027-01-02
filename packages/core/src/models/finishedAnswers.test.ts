@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,12 +36,26 @@ const PROGRAMS = Object.entries(WHOLE), idOf = (program: string) => program === 
 const ask = (modelId: string, signal?: AbortSignal) => answerChat(db, { message: "What is new?", modelId, contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, { signal });
 const last = () => new UsageLog(db).list(1)[0]!;
 
-describe("a program that ends with an error after its answer", () => {
-  it.each(PROGRAMS)("%s: the answer arrives and what it used is counted", async (program, output) => {
-    install(program, output);
-    expect(await askModel(idOf(program), { system: "", prompt: "Hi" })).toMatchObject({ text: "All of it.", usage: { inputTokens: 40, outputTokens: 7 }, ended: "It had answered in full, and then it ended with exit code 1. could not write its log" });
+const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+
+describe("a program that has given its whole answer", () => {
+  it.each(PROGRAMS)("%s: nobody waits for what it does then, and it is ended when that takes long", async (program, output) => {
+    install(program, output, `require("node:fs").writeFileSync(${JSON.stringify(join(dir, "at"))}, JSON.stringify({ pid: process.pid, cwd: process.cwd() })); setInterval(() => {}, 1000);`);
+    const began = Date.now();
     expect(await ask(idOf(program))).toMatchObject({ reply: "All of it." });
-    expect(last()).toMatchObject({ status: "ok", usageSource: "measured", inputTokens: 40, outputTokens: 7, error: "It had answered in full, and then it ended with exit code 1. could not write its log" });
+    // It would go on for ever, and its time to put things in order is two seconds.
+    const { pid, cwd } = await vi.waitFor(() => JSON.parse(readFileSync(join(dir, "at"), "utf8")) as { pid: number; cwd: string }, 5000);
+    expect(alive(pid) || Date.now() - began > 2000).toBe(true);
+    expect(last()).toMatchObject({ status: "ok", usageSource: "measured", inputTokens: 40, outputTokens: 7 });
+    await vi.waitFor(() => expect([alive(pid), existsSync(cwd)]).toEqual([false, false]), { timeout: 10_000, interval: 50 });
+  }, 20_000);
+
+  it.each(PROGRAMS)("%s: that it ends with an error is no fault of the answer", async (program, output) => {
+    install(program, output);
+    expect(await askModel(idOf(program), { system: "", prompt: "Hi" })).toEqual({ text: "All of it.", usage: expect.objectContaining({ inputTokens: 40, outputTokens: 7 }) });
+    expect(await ask(idOf(program))).toMatchObject({ reply: "All of it." });
+    expect(last()).toMatchObject({ status: "ok", usageSource: "measured", inputTokens: 40, outputTokens: 7 });
+    expect(last().error).toBeUndefined();
   });
 
   it.each(PROGRAMS)("%s: an answer that was cut off is an error", async (program, output) => {
@@ -79,15 +93,12 @@ describe("a program that ends with an error after its answer", () => {
     await expect(askModel("codex", { system: "", prompt: "Hi", web: true })).rejects.toThrow("something else than a search");
   });
 
-  it("gives no answer after the person has stopped it, also when it was complete", async () => {
-    install("claude", WHOLE.claude, `require("node:fs").writeFileSync(${JSON.stringify(join(dir, "written"))}, ""); setInterval(() => {}, 1000);`);
-    const stop = new AbortController(), asked = ask("claude", stop.signal);
-    asked.catch(() => {});
-    await vi.waitFor(() => expect(existsSync(join(dir, "written"))).toBe(true), 5000);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    stop.abort();
-    await expect(asked).rejects.toMatchObject({ kind: "stopped" });
-    expect(last()).toMatchObject({ status: "stopped", usageSource: "measured", inputTokens: 40, outputTokens: 7 });
+  it("gives no answer once the person has stopped it, also when all of it comes at the same moment", async () => {
+    install("codex", WHOLE.codex);
+    const stop = new AbortController();
+    // The words and the end of the turn arrive together, and the stop comes while the words are read.
+    const live = { text: () => stop.abort(), doing: () => {}, acts: () => {} };
+    await expect(askModel("codex", { system: "", prompt: "Hi" }, { signal: stop.signal, live })).rejects.toMatchObject({ kind: "stopped", usage: { inputTokens: 40, outputTokens: 7 } });
   });
 
   it("is no reason for Quota or the choice of Solum to avoid it", async () => {
