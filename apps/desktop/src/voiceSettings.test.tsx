@@ -18,7 +18,7 @@ const said = () => screen.getByRole('status').textContent
 beforeEach(() => {
   vi.useFakeTimers(); refuse = false; act(() => initializeI18n().setPreference('en'))
   vi.stubGlobal('AudioContext', class { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect: () => {} } } async resume() {} async close() {} })
-  vi.stubGlobal('AudioWorkletNode', class { port = { set onmessage(listener: (event: { data: Float32Array }) => void) { give = level => act(() => listener({ data: new Float32Array(1600).fill(level) })) } } })
+  vi.stubGlobal('AudioWorkletNode', class { port = { postMessage: () => {}, set onmessage(listener: (event: { data: Float32Array }) => void) { give = level => act(() => listener({ data: new Float32Array(1600).fill(level) })) } } })
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { if (refuse) throw new DOMException('no', 'NotAllowedError'); return { getTracks: () => [track], getAudioTracks: () => [track] } } } })
   vi.stubGlobal('speechSynthesis', synth); vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
   synth.voices = [{ voiceURI: 'far', name: 'Far', lang: 'ja-JP', localService: false }, { voiceURI: 'Yuna', name: 'Yuna', lang: 'ko-KR', localService: true }, { voiceURI: 'Samantha', name: 'Samantha', lang: 'en-US', localService: true }]
@@ -35,7 +35,8 @@ it('shows in a test that sound arrives, in words too, and lets go of the microph
   fireEvent.click(screen.getByRole('button', { name: 'End the test' })); expect([microphone.used(), said()]).toEqual([false, ''])
   // By itself after a while, with the settings, and when the microphone goes.
   fireEvent.click(screen.getByRole('button')); await pass(20_000); expect(microphone.used()).toBe(false)
-  fireEvent.click(screen.getByRole('button')); await pass(0); act(() => track.onended!()); expect(said()).toContain('The microphone is gone')
+  fireEvent.click(screen.getByRole('button')); await pass(0); give(0.1); act(() => track.onended!()); expect(said()).toContain('The microphone is gone')
+  fireEvent.click(screen.getByRole('button')); await pass(0); act(() => track.onended!()); expect(said()).toContain('No sound came from the microphone of your computer.')
   refuse = true; fireEvent.click(screen.getByRole('button')); await pass(0); expect(said()).toContain('Solum may not use the microphone.')
   refuse = false; fireEvent.click(screen.getByRole('button')); await pass(0); cleanup(); expect(microphone.used()).toBe(false)
   // On Linux it is Solum that asks.

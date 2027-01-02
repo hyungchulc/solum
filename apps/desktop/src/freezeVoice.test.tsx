@@ -28,7 +28,7 @@ class Engine {
 let give: ((samples: Float32Array) => void)[], track: { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }
 const ask = vi.fn(async () => { track = { stop: vi.fn(), onended: null }; return { getTracks: () => [track], getAudioTracks: () => [track] } })
 class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} }); resume = async () => {}; close = async () => {} }
-class Node { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
+class Node { port = { postMessage: () => {}, onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
 
 const FROZEN = {
   state: 'frozen' as const, id: '12345678-1234-4234-8234-123456789abc', at: '2027-01-02T01:30:00.000Z',

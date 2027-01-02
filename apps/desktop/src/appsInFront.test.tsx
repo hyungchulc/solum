@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.stubGlobal('__TAURI_INTERNALS__', { invoke: async (command: string) => { if (command === 'app_in_front') return front; throw new Error(command) } })
   vi.stubGlobal('MediaStream', class { constructor(readonly tracks: unknown[]) {} })
   vi.stubGlobal('AudioContext', class { state = 'running'; sampleRate = RATE; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect: () => {}, disconnect: () => {} } } async resume() {} async close() {} })
-  vi.stubGlobal('AudioWorkletNode', class { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { ears.push(data => this.port.onmessage?.({ data })) } })
+  vi.stubGlobal('AudioWorkletNode', class { port = { postMessage: () => {}, onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { ears.push(data => this.port.onmessage?.({ data })) } })
   const track = { stop: () => {} }; Object.assign(navigator, { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } })
 })
 afterEach(() => { cleanup(); act(() => speech.stop()); showWorkspace(undefined); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })

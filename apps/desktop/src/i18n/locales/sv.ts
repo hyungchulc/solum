@@ -2496,6 +2496,7 @@ export const sv: LoadedTexts = {
   "no sound": "inget ljud",
   "This app cannot use a microphone here.": "Appen kan inte använda en mikrofon här.",
   "Solum may not use the microphone. Allow it in the settings of your computer, and try again.": "Solum får inte använda mikrofonen. Tillåt det i datorns inställningar och försök igen.",
+  "No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.": "Det kom inget ljud från datorns mikrofon. Välj en annan i ljudinställningarna och försök igen.",
   "Solum may not use the microphone. Try again and choose “Allow”.": "Solum får inte använda mikrofonen. Försök igen och välj ”Tillåt”.",
   "No microphone was found.": "Ingen mikrofon hittades.",
   "The microphone could not be opened.": "Mikrofonen kunde inte öppnas.",

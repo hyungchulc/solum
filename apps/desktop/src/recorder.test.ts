@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { showWorkspace, WorkspaceGone, type Api } from './api'
@@ -53,6 +56,19 @@ describe('the converter', () => {
 })
 
 describe('the microphone', () => {
+  it('is as loud as it is when it has a second channel without a sound, and the mean of two that have one', () => {
+    const given: Float32Array[] = []
+    let Recorder!: new () => { process(inputs: Float32Array[][]): boolean; port: { onmessage: () => void } }
+    class Processor { port = { postMessage: (samples: Float32Array) => given.push(samples), onmessage: () => {} } }
+    new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../public/recorder-worklet.js'), 'utf8'))(Processor, (_: string, made: typeof Recorder) => { Recorder = made }, 1280)
+    const sound = (value: number) => new Float32Array(128).fill(value), loud = (...inputs: Float32Array[][]) => { const one = new Recorder(); given.length = 0; inputs.forEach(input => one.process([input])); return given.map(([first]) => Math.round(first! * 100) / 100) }
+    expect(loud([sound(0.5), sound(0)], [sound(0), sound(0)], [sound(0.5), sound(0)])).toEqual([0.5, 0, 0.5])
+    expect(loud([sound(0.5), sound(0.1)], [sound(0.5), sound(0)])).toEqual([0.3, 0.25])
+    expect(loud([sound(0)], [], [sound(0.5)])).toEqual([0, 0.5])
+    // What is known about one does not count for the next.
+    const one = new Recorder(); one.process([[sound(0.5), sound(0.5)]]); one.port.onmessage(); given.length = 0; one.process([[sound(0.5), sound(0)]])
+    expect(given.map(([first]) => first)).toEqual([0.5])
+  })
   it('goes on by itself when the system has suspended the sound, and not after it was closed', async () => {
     let context!: Context
     class Context {

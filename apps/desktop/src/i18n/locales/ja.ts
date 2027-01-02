@@ -2670,6 +2670,7 @@ export const ja = {
   "no sound": "音がありません",
   "This app cannot use a microphone here.": "ここではこのアプリはマイクを使えません。",
   "Solum may not use the microphone. Allow it in the settings of your computer, and try again.": "Solumにマイクの使用が許可されていません。コンピュータの設定で許可してから、もう一度お試しください。",
+  "No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.": "コンピュータのマイクから音が入りませんでした。コンピュータのサウンド設定で別のマイクを選んでから、もう一度お試しください。",
   "Solum may not use the microphone. Try again and choose “Allow”.": "Solum にマイクが許可されていません。もう一度試して「許可」を選んでください。",
   "No microphone was found.": "マイクが見つかりませんでした。",
   "The microphone could not be opened.": "マイクを開けませんでした。",

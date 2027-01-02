@@ -31,7 +31,7 @@ class Engine {
 let give: ((samples: Float32Array) => void)[], track: { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }
 const ask = vi.fn(async () => { track = { stop: vi.fn(), onended: null }; return { getTracks: () => [track], getAudioTracks: () => [track] } })
 class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} }); resume = async () => {}; close = async () => {} }
-class Node { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
+class Node { port = { postMessage: () => {}, onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 const speak = (seconds = 1, loud = 0.5) => act(async () => give.forEach(one => one(new Float32Array(16_000 * seconds).fill(loud))))
@@ -142,6 +142,16 @@ it('keeps what was said until the microphone was gone, and says when there is no
 it('goes on with the next microphone, and does not send the message by itself after that', async () => {
   await home({ general: { voiceSendOnRelease: true } }); await hold(); await speak(); await act(async () => track.onended!()); await pass(500); expect(said()).toContain('Listening')
   await speak(); await letGo(); expect([field().value, said().includes('A part of what you said is missing'), daemon.ask.mock.calls.length, ask.mock.calls.length]).toEqual(['see you at three', true, 0, 2])
+})
+
+it('sends the message when the first microphone never gave a sound, because nothing of it is missing', async () => {
+  await home({ general: { voiceSendOnRelease: true } }); await hold(); await speak(1, 0); await act(async () => track.onended!()); await pass(1000); expect([said().includes('Listening'), ask.mock.calls.length]).toEqual([true, 2])
+  await speak(); await letGo(); expect([said().includes('A part of what you said is missing'), daemon.ask.mock.calls.map(([{ message }]) => message)]).toEqual([false, ['see you at three']])
+})
+
+it('says so when nothing but zeros came, and nothing when it was only quiet', async () => {
+  await home(); await hold(); await speak(2, 0.001); await letGo(); expect(said()).not.toContain('No sound came')
+  await hold(); await speak(2, 0); await letGo(); expect([said().includes('No sound came from the microphone of your computer.'), recognize.mock.calls.length]).toEqual([true, 0])
 })
 
 it('never goes over to a recognition that may send the sound away without a word', async () => {

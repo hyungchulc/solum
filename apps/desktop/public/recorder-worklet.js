@@ -5,14 +5,19 @@ class Recorder extends AudioWorkletProcessor {
     this.size = Math.max(128, Math.round(sampleRate / 10))
     this.samples = new Float32Array(this.size)
     this.filled = 0
+    /** Which channels have ever had a sound. A microphone that has one can come with a second one that stays empty, and would be half as loud with it. */
+    this.used = []
+    /** Another microphone comes now. */
+    this.port.onmessage = () => { this.used = [] }
   }
 
   process([input]) {
-    const channels = input.length
-    for (let i = 0; channels && i < input[0].length; i++) {
+    input.forEach((channel, at) => { this.used[at] ||= channel.some(value => value !== 0) })
+    const channels = input.filter((_, at) => this.used[at])
+    for (let i = 0; i < (input[0]?.length ?? 0); i++) {
       let sum = 0
-      for (let channel = 0; channel < channels; channel++) sum += input[channel][i]
-      this.samples[this.filled++] = sum / channels
+      for (const channel of channels) sum += channel[i]
+      this.samples[this.filled++] = channels.length ? sum / channels.length : 0
       if (this.filled === this.size) {
         this.port.postMessage(this.samples, [this.samples.buffer])
         this.samples = new Float32Array(this.size)
