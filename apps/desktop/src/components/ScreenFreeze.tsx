@@ -186,7 +186,7 @@ export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDef
     const area = freezeRegion(chosen)
     if (!area) return
     const picture = image.current ? cutOut(image.current, area) : undefined
-    // The whole frozen screen goes beside the marked part, only together with it (#954).
+    // The whole frozen screen goes beside the marked part, only together with it (issue 954).
     const whole = picture && image.current ? wholePicture(image.current) : undefined
     setBusy(true)
     try {

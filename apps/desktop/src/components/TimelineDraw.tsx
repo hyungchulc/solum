@@ -53,7 +53,7 @@ export function TimelineDraw({ image, drawing, children }: { image: RefObject<HT
     if (!region || busy || !drawing) return
     setBusy(true)
     const picture = image.current ? cutOut(image.current, region) : undefined
-    // The whole picture goes beside the marked part, only together with it (#954).
+    // The whole picture goes beside the marked part, only together with it (issue 954).
     const whole = picture && image.current ? wholePicture(image.current) : undefined
     if (!await drawing.use({ region, ...(picture && { picture }), ...(whole && { whole }) })) setBusy(false)
   }

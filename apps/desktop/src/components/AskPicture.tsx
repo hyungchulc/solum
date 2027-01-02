@@ -26,12 +26,12 @@ const Picture = ({ src, alt, caption }: { src: string; alt: string; caption: str
  * A picture of a marked part of a screen would go to a model that is not on this computer. The first time,
  * Solum asks with the picture, the model and the company or computer that gets it; the answer is remembered except
  * "this time only". Nothing is sent before the answer. When the picture of the whole screen goes out beside the marked
- * part (#954), the card shows both pictures and says that both go, so the person sees everything the model gets.
+ * part (issue 954), the card shows both pictures and says that both go, so the person sees everything the model gets.
  */
 export function AskPicture({ callId, picture, model, busy, decide }: { callId: string; picture: PictureConsent; model: string; busy: boolean; decide: (decision: { pictureChoice: PictureConsentAnswer }) => void }) {
   const api = useApi(), { t } = useI18n()
   const [image, setImage] = useState<string>(), [whole, setWhole] = useState<string>(), [problem, setProblem] = useState('')
-  /** Both pictures go out when the whole screen is part of this question (#954). */
+  /** Both pictures go out when the whole screen is part of this question (issue 954). */
   const both = !!picture.wholeAttachmentId
   useEffect(() => {
     const stop = new AbortController()
