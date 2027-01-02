@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, cliPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, cliPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
@@ -1322,12 +1322,17 @@ async function timelineImage({ ctx, params }: RouteCall) {
   return readAttachedImage(ctx,file);
 }
 
-/** Only the picture of the open question about sending a picture of the screen outside this computer (#520), and only while it waits. */
+/** Only the pictures of the open question about sending a picture of the screen outside this computer (#520), and only while it waits. */
 async function pictureQuestionImage({ ctx, params }: RouteCall) {
   const picture = ctx.toolRuns.get(params[0]!)?.run.openPicture?.();
   if (!picture) throw refuse(404, "This question is no longer open, so nothing was done. Ask again.");
-  const file = found(ctx.db.listAttachments().find(({ id }) => id === picture.attachmentId), "Attachment");
-  return readAttachedImage(ctx, file);
+  const items = ctx.db.listAttachments();
+  const file = found(items.find(({ id }) => id === picture.attachmentId), "Attachment");
+  const shown = await readAttachedImage(ctx, file);
+  // The whole screen that goes out beside the marked part (#954): shown from the same open question only.
+  if (!picture.wholeAttachmentId) return shown;
+  const whole = found(items.find(({ id }) => id === picture.wholeAttachmentId), "Attachment");
+  return { ...shown, wholeDataUrl: (await readAttachedImage(ctx, whole)).dataUrl };
 }
 
 function timelineContext({ctx}:RouteCall) {
@@ -1610,7 +1615,13 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   // Only the text that `homeMoment` wrote is the text of a mark; another pair of files is left as it is.
   if (!wrote.includes(ANNOTATION_CROP_MARKER)) return { attached: base, images };
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
-  const readable = bytes !== undefined && bytes.length >= 2 && bytes.length <= ANNOTATION_CROP_BYTES_LIMIT && bytes[0] === 0xff && bytes[1] === 0xd8;
+  // The whole screen beside the marked part, when the app sent it along (#954): its own file, read and checked the same
+  // way. It goes only together with the marked part, under the same decision and to the same place.
+  const wholeItem = annotationWholePicture(items, pair.picture);
+  const wholeBytes = wholeItem ? await readFile(path.join(ctx.workspaceDir, wholeItem.relativePath)).catch(() => undefined) : undefined;
+  const jpegOk = (data: Buffer | undefined) => data !== undefined && data.length >= 2 && data.length <= ANNOTATION_CROP_BYTES_LIMIT && data[0] === 0xff && data[1] === 0xd8;
+  // Fail-closed: when a whole picture is part of the message, every picture of it must be usable or none goes.
+  const readable = jpegOk(bytes) && (!wholeItem || jpegOk(wholeBytes));
   const support = await pictureSupportOf(ctx, modelId, staysHere);
   // A message that stays on this computer is answered only by a model on it. Unless that model is positively a local
   // one with vision, the marked part is not given a picture (the text goes as before).
@@ -1628,7 +1639,10 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   let delivery = decide(), oneTime = false;
   // The first time a picture would go to a model outside this computer: ask. Nothing is sent before the answer.
   if (delivery.reason === "needs_consent" && ask && modelId) {
-    const answer = await ask({ model: modelId, to: support.to, attachmentId: pair.picture.id, attachmentName: pair.picture.name });
+    const answer = await ask({
+      model: modelId, to: support.to, attachmentId: pair.picture.id, attachmentName: pair.picture.name,
+      ...(wholeItem && { wholeAttachmentId: wholeItem.id, wholeAttachmentName: wholeItem.name }),
+    });
     if (answer === undefined) throw told(ModelError, "The question about the picture was closed, so nothing was sent.", undefined, "stopped");
     // All but "this time only" are remembered in the settings, for this computer alone.
     if (answer !== "this_time") updateSettings(ctx.db, { privacy: { pictureOutside: answer } });
@@ -1638,16 +1652,19 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   }
   // The user chose that only an AI on this computer gets it: neither the picture nor its text goes to a model elsewhere.
   if (delivery.blocked) throw told(ModelError, "You chose that screen pictures go only to an AI on this computer, so nothing was sent to {model}. Choose a model on this computer, or change it in Settings.", { model: modelId ?? "" });
-  const pictureAt = items.indexOf(pair.picture);
+  const pictureAt = items.indexOf(pair.picture), wholeAt = wholeItem ? items.indexOf(wholeItem) : -1;
   const withCrop = (texts: string[]): string[] => {
     const out = [...texts];
-    out[at] = `${out[at] ?? ""}\n${annotationCropDeliveryNote(delivery.reason)}`;
+    out[at] = `${out[at] ?? ""}\n${annotationCropDeliveryNote(delivery.reason, wholeItem !== undefined)}`;
     if (pictureAt >= 0) out[pictureAt] = delivery.sendPicture ? `Attached image: ${pair.picture.name}` : `The picture ${pair.picture.name} is not attached to this message.`;
+    if (wholeAt >= 0) out[wholeAt] = delivery.sendPicture ? `Attached image: ${wholeItem!.name}` : `The picture ${wholeItem!.name} is not attached to this message.`;
     return out;
   };
   const attached: AttachedFiles = { texts: withCrop(base.texts), to: async (forModel) => withCrop(await base.to(forModel)) };
-  if (delivery.sendPicture && bytes) {
-    images.push({ mimeType: "image/jpeg", dataBase64: bytes.toString("base64") });
+  if (delivery.sendPicture && jpegOk(bytes)) {
+    images.push({ mimeType: "image/jpeg", dataBase64: bytes!.toString("base64") });
+    // The whole screen goes second, under the same decision; the note above says which is which (#954).
+    if (wholeItem && jpegOk(wholeBytes)) images.push({ mimeType: "image/jpeg", dataBase64: wholeBytes!.toString("base64") });
     return { attached, images, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
   }
   return { attached, images };
@@ -2099,8 +2116,12 @@ function momentFiles(ctx: SolumContext, source: { at: Date; app: string; title: 
   const at = source.at, two = (value: number) => String(value).padStart(2, "0");
   const region = body.region === undefined ? undefined : readAnnotation({ version: ANNOTATION_VERSION, anchor: source.anchor, region: body.region, marks: [] }).region;
   const picture = optString(body, "picture"), part = picture === undefined ? undefined : decodeBase64(picture);
+  // The whole screen beside the marked part (#954): it only comes with the marked part, under strict checks of its own.
+  const wholeEncoded = optString(body, "whole"), whole = wholeEncoded === undefined ? undefined : decodeBase64(wholeEncoded);
   if (part && !region) throw new InputError("picture needs the region that it shows.");
+  if (whole && !part) throw new InputError("whole needs the picture of the marked part beside it.");
   if (part && (part.length > MAX_MARK_BYTES || mediaType("picture", part) !== "image/jpeg")) throw refuse(415, "The picture of the marked part cannot be used.");
+  if (whole && (whole.length > MAX_MARK_BYTES || mediaType("picture", whole) !== "image/jpeg")) throw refuse(415, "The picture of the whole screen cannot be used.");
   const time = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`, app = source.app.trim();
   const name = `${time.replace(":", ".")}${app && " " + app.slice(0, 60)}`;
   const attachment = ctx.db.addAttachment({
@@ -2109,7 +2130,12 @@ function momentFiles(ctx: SolumContext, source: { at: Date; app: string; title: 
       ...(region ? [`${ANNOTATION_CROP_MARKER} ${annotationPlaceInWords(region)}.`] : []),
       "", source.text].join("\n")),
   });
-  return { attachment, ...(part && { picture: ctx.db.addAttachment({ name: `${name}.jpg`, mimeType: "image/jpeg", bytes: part }) }) };
+  return {
+    attachment,
+    ...(part && { picture: ctx.db.addAttachment({ name: `${name}.jpg`, mimeType: "image/jpeg", bytes: part }) }),
+    // The whole screen keeps its own name beside the crop (#954), so the two are never taken for one another.
+    ...(part && whole && { whole: ctx.db.addAttachment({ name: annotationWholeName(`${name}.jpg`), mimeType: "image/jpeg", bytes: whole }) }),
+  };
 }
 function homeMoment(call:RouteCall) {
   const {ctx,body}=call;

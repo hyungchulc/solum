@@ -967,8 +967,8 @@ export const api = {
   freezeScreen: (ask:boolean) => request<{freeze:FreezeScreenAnswer}>('capture/freeze','POST',{ask},undefined,ASKED),
   /** Forgets a frozen screen at once when the overlay closed without a question. */
   releaseFreeze: (frozenId:string) => request<{released:boolean}>('capture/freeze/'+id(frozenId),'DELETE',undefined,undefined,ASKED),
-  /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
-  homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
+  /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too, with the whole screen beside it when it could be cut out (#954). */
+  homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta;whole?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
   cancelHome: (activeId:string) => request<{active?:HomeActive}>('home/cancel','POST',{id:activeId},undefined,ASKED),
   previewHomeReset: () => request<{token:string;conversations:number;imported:number;turns:number;queued:number;files:number}>('home/reset','POST',{},undefined,ASKED),
   confirmHomeReset: (confirmToken:string) => request<{cleared:boolean;state:HomeConversationState}>('home/reset','POST',{confirmToken},undefined,ASKED),
@@ -1240,8 +1240,8 @@ export const api = {
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>(isNativeTimelineWindow()?'timeline/picture/'+id(attachment):'attachments/'+id(attachment)+'/image','GET',undefined,signal),
   /** The picture of an attachment of the draft, in every window (the one above reads capture pictures in the timeline window). */
   attachedPicture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
-  /** The picture of the open question about sending a picture of the screen to a model outside this computer (#520): only while that question waits. */
-  pictureQuestion: (call:string,signal?:AbortSignal) => request<{dataUrl:string}>('home/calls/'+id(call)+'/picture','GET',undefined,signal,ASKED),
+  /** The pictures of the open question about sending a picture of the screen to a model outside this computer (#520): only while that question waits. The whole screen comes too when it goes out beside the marked part (#954). */
+  pictureQuestion: (call:string,signal?:AbortSignal) => request<{dataUrl:string;wholeDataUrl?:string}>('home/calls/'+id(call)+'/picture','GET',undefined,signal,ASKED),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
   updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
   deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),

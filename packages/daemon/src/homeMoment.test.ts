@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }) => {
   const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/${path}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { status: response.status, data: await response.json() as { attachment: AttachmentMeta; picture?: AttachmentMeta; error?: string } };
+  return { status: response.status, data: await response.json() as { attachment: AttachmentMeta; picture?: AttachmentMeta; whole?: AttachmentMeta; error?: string } };
 };
 const capture = (body: string, properties: Record<string, unknown> = { appName: "Browser" }) =>
   ctx.db.createRecord({ type: "capture", title: "Invented page", body, properties, provenance: "user_direct", startAt: "2026-12-30T05:00:00.000Z" });
@@ -407,4 +407,79 @@ it("gives the text to a local model without vision when the chat stays on this c
     const entries = new SentLog(ctx.db).list({ usedFor: "chat" }).entries;
     for (const { parts } of entries) expect(parts.some(({ kind }) => kind === "crop")).toBe(false);
   } finally { await stub.close(); }
+});
+
+const wholeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(24), Buffer.from("PICTURE-OF-THE-WHOLE-SCREEN")]);
+
+it("keeps the whole screen beside the marked part under its own name, and refuses one that is none, too large, or without the marked part (#954)", async () => {
+  const { id } = capture("Invented words on the screen");
+  const { status, data } = await call("POST", "home/moment", { id, region, picture: jpeg.toString("base64"), whole: wholeJpeg.toString("base64") }) as { status: number; data: { attachment: AttachmentMeta; picture?: AttachmentMeta; whole?: AttachmentMeta } };
+  expect(status).toBe(200);
+  expect(data.whole).toMatchObject({ name: data.attachment.name.replace(/\.txt$/, " (whole screen).jpg"), mimeType: "image/jpeg", kind: "image" });
+  expect(readFileSync(join(ctx.workspaceDir, data.whole!.relativePath)).equals(wholeJpeg)).toBe(true);
+  // The whole screen is not taken for the crop of the mark: the crop keeps its own name and bytes.
+  expect(data.picture).toMatchObject({ name: data.attachment.name.replace(/txt$/, "jpg"), mimeType: "image/jpeg" });
+  expect(readFileSync(join(ctx.workspaceDir, data.picture!.relativePath)).equals(jpeg)).toBe(true);
+  // An attachment of its own is kept for it, not only the text and the crop.
+  expect(ctx.db.listAttachments().filter(({ id: kept }) => [data.attachment.id, data.picture!.id, data.whole!.id].includes(kept))).toHaveLength(3);
+  const kept = ctx.db.listAttachments().length;
+  // A whole screen comes only with the marked part beside it, and only as a JPEG within the bound.
+  const picture = jpeg.toString("base64"), whole = wholeJpeg.toString("base64");
+  for (const body of [{ whole }, { region, whole }, { id, region, picture, whole: 5 }]) {
+    expect((await call("POST", "home/moment", { id, ...body })).status, JSON.stringify(body)).toBe(400);
+  }
+  for (const other of [Buffer.from("<svg/>"), Buffer.from("GIF89a-and-more"), Buffer.concat([wholeJpeg, Buffer.alloc(1_500_000)])]) {
+    expect((await call("POST", "home/moment", { id, region, picture, whole: other.toString("base64") })).status).toBe(415);
+  }
+  // Nothing of the refused ones was kept.
+  expect(ctx.db.listAttachments()).toHaveLength(kept);
+});
+
+it("gives the marked part and the whole screen together to a vision model on this computer, in that order, and says which is which (#954)", async () => {
+  const stub = await ollamaStub({ vision: true });
+  try {
+    vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${stub.port}`);
+    runnable(join(dir, "ollama"), `#!${process.execPath}\nprocess.exit(0)\n`);
+    const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+    const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64"), whole: wholeJpeg.toString("base64") }) as { data: { attachment: AttachmentMeta; picture: AttachmentMeta; whole: AttachmentMeta } };
+    const { reply, error } = await askHome("ollama/seer:1b", [data.attachment.id, data.picture.id, data.whole.id]);
+    expect(error).toBeUndefined();
+    expect(reply).toContain("Invented answer");
+    const withPicture = stub.asked.filter(({ messages }) => messages?.some(({ images }) => images?.length));
+    expect(withPicture).toHaveLength(1);
+    const user = withPicture[0]!.messages![1]!;
+    expect(user.images).toEqual([picture.toString("base64"), wholeJpeg.toString("base64")]);
+    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second.");
+    expect(user.content).toContain(`Attached image: ${data.whole.name}`);
+    expect(user.content).toContain(`Attached image: ${data.picture.name}`);
+    expect(user.content).not.toContain("Not included: the pictures of the marked part and of the whole screen.");
+    expect(user.content).not.toContain("Solum cannot read what is in this file");
+    for (const secret of [data.picture.relativePath, data.whole.relativePath, ctx.workspaceDir]) expect(JSON.stringify(stub.asked)).not.toContain(secret);
+  } finally { await stub.close(); }
+});
+
+it("holds back both the marked part and the whole screen from a model without vision, and says that neither is included (#954)", async () => {
+  const stub = await ollamaStub({ vision: false });
+  try {
+    vi.stubEnv("HOME", dir); vi.stubEnv("USERPROFILE", dir); vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${stub.port}`);
+    runnable(join(dir, "ollama"), `#!${process.execPath}\nprocess.exit(0)\n`);
+    const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
+    const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64"), whole: wholeJpeg.toString("base64") }) as { data: { attachment: AttachmentMeta; picture: AttachmentMeta; whole: AttachmentMeta } };
+    const { reply, error } = await askHome("ollama/seer:1b", [data.attachment.id, data.picture.id, data.whole.id]);
+    expect(error).toBeUndefined();
+    expect(reply).toContain("Invented answer");
+    for (const { messages } of stub.asked) for (const message of messages ?? []) expect(message.images).toBeUndefined();
+    const said = stub.asked.map(({ messages }) => messages?.map(({ content }) => content).join("\n") ?? "").join("\n");
+    expect(said).toContain("Not included: the pictures of the marked part and of the whole screen. This model cannot be given pictures here.");
+    expect(said).toContain(`The picture ${data.whole.name} is not attached to this message.`);
+    expect(JSON.stringify(stub.asked)).not.toContain(picture.toString("base64"));
+    expect(JSON.stringify(stub.asked)).not.toContain(wholeJpeg.toString("base64"));
+  } finally { await stub.close(); }
+});
+
+it("gives nothing away of a whole screen while Solum is incognito (#954)", async () => {
+  const { id } = capture("Invented words");
+  expect((await call("PUT", "incognito", {})).status).toBe(200);
+  expect((await call("POST", "home/moment", { id, region, picture: jpeg.toString("base64"), whole: wholeJpeg.toString("base64") })).status).toBe(409);
+  expect(ctx.db.listAttachments()).toEqual([]);
 });

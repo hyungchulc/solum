@@ -3,9 +3,11 @@
  *
  * When the user draws around a part of a Timeline frame and asks about it, `homeMoment` writes two files into the
  * shared draft: the text of the whole screen with the place that was marked, and the JPEG of the marked part beside
- * it. This module is the pure, fail-closed decision whether that JPEG is handed to the chosen model as a picture, or
- * whether the model gets only the text as before. It also says, in one sentence, what the model is told about the
- * picture, and finds the two files of a mark among the attachments of a message.
+ * it. When the app could also cut out the whole screen, a third file beside them holds that whole picture (#954), and
+ * it goes only together with the picture of the marked part, under the same decision. This module is the pure,
+ * fail-closed decision whether those JPEGs are handed to the chosen model as pictures, or whether the model gets only
+ * the text as before. It also says, in one sentence, what the model is told about the pictures, and finds the files of
+ * a mark among the attachments of a message.
  *
  * What the owner decided about a picture going to a model that is not on this computer (#520):
  *
@@ -147,13 +149,19 @@ export function decideAnnotationCropDelivery(input: AnnotationCropDeliveryInput)
   return { sendPicture: true, reason: "picture_sent", destination, blocked: false };
 }
 
-/** What the model is told about the picture of the marked part, as one line added to the text of the whole screen. */
-export function annotationCropDeliveryNote(reason: AnnotationCropDeliveryReason): string {
-  const notIncluded = "Not included: the picture of that part.";
+/**
+ * What the model is told about the pictures of the mark, as one line added to the text of the whole screen.
+ * `wholeScreen` says that the picture of the whole screen goes beside the marked part (#954): it goes under the same
+ * decision, so a sent one says both are attached and a held-back one says neither is.
+ */
+export function annotationCropDeliveryNote(reason: AnnotationCropDeliveryReason, wholeScreen = false): string {
+  const notIncluded = wholeScreen ? "Not included: the pictures of the marked part and of the whole screen." : "Not included: the picture of that part.";
   const whole = "The text of the whole screen is in this message, and which of it is inside the marked part is not known.";
   switch (reason) {
     case "picture_sent":
-      return "The picture of the marked part is attached to this message: look at it together with the text of the whole screen in it.";
+      return wholeScreen
+        ? "The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second. Look at them together with the text of the whole screen in it."
+        : "The picture of the marked part is attached to this message: look at it together with the text of the whole screen in it.";
     case "incognito":
       return `${notIncluded} Solum is incognito, so nothing of it is sent or kept. ${whole}`;
     case "model_cannot_see_pictures":
@@ -197,4 +205,22 @@ export function annotationCropPair<T extends AnnotationCropFile>(files: readonly
     if (text) return { text, picture };
   }
   return undefined;
+}
+
+/**
+ * The name that `homeMoment` gives the whole-screen picture beside the crop of a mark (#954): the crop `X.jpg` has
+ * `X (whole screen).jpg` beside it. It has another name, so `annotationCropPair` never takes it for the crop.
+ */
+export function annotationWholeName(cropName: string): string {
+  return `${cropName.endsWith(".jpg") ? cropName.slice(0, -".jpg".length) : cropName} (whole screen).jpg`;
+}
+
+/**
+ * The whole-screen picture of a mark among the attachments of a message: an image JPEG named after the crop by
+ * `annotationWholeName` (#954). Anything else (another name, another type, no crop) is none.
+ */
+export function annotationWholePicture<T extends AnnotationCropFile>(files: readonly T[], crop: T): T | undefined {
+  if (!Array.isArray(files) || !crop?.name.endsWith(".jpg")) return undefined;
+  const wanted = annotationWholeName(crop.name);
+  return files.find((file) => file?.kind === "image" && file.mimeType === "image/jpeg" && file.name === wanted);
 }

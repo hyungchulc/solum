@@ -7120,4 +7120,8 @@ export const ptBR: LoadedTexts = {
   "You have not chosen a memory yet.": "Voc\u00ea ainda n\u00e3o escolheu uma mem\u00f3ria.",
   "{name} is in use now.": "{name} est\u00e1 em uso agora.",
   "Do not show this again": "N\u00e3o mostrar novamente",
+  "{model} would get the whole screen and the part that you marked.": "{model} receberia a tela inteira e a parte que você marcou.",
+  "The whole screen": "A tela inteira",
+  "The part that you marked": "A parte que você marcou",
+  "The picture of the whole screen cannot be used.": "Não é possível usar a imagem da tela inteira.",
 }

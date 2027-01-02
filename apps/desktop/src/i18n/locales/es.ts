@@ -7120,4 +7120,8 @@ export const es: LoadedTexts = {
   "You have not chosen a memory yet.": "A\u00fan no has elegido una memoria.",
   "{name} is in use now.": "{name} est\u00e1 en uso ahora.",
   "Do not show this again": "No mostrar de nuevo",
+  "{model} would get the whole screen and the part that you marked.": "{model} recibiría toda la pantalla y la parte que marcaste.",
+  "The whole screen": "Toda la pantalla",
+  "The part that you marked": "La parte que marcaste",
+  "The picture of the whole screen cannot be used.": "No se puede usar la imagen de toda la pantalla.",
 }

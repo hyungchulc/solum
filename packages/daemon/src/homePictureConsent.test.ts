@@ -520,3 +520,86 @@ it("sends only the text to Claude Code when its own help does not declare the pi
   expect(runs.at(-1).input).toContain("This model cannot be given pictures here.");
   expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
 });
+
+const wholeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(24), Buffer.from("PICTURE-OF-THE-WHOLE-SCREEN")]);
+async function momentWithWhole() {
+  const { id } = capture("Words on the screen");
+  const { data } = await call("POST", "home/moment", { id, region, picture: jpeg.toString("base64"), whole: wholeJpeg.toString("base64") });
+  return { attachment: data.attachment as AttachmentMeta, picture: data.picture as AttachmentMeta, whole: data.whole as AttachmentMeta, ids: [data.attachment.id, data.picture.id, data.whole.id] as string[] };
+}
+
+it("shows the whole screen beside the marked part on the consent card, and sends both in order by the answer (#954)", async () => {
+  const stub = await ollamaStub({ tags: () => CLOUD });
+  try {
+    stub.use();
+    const { picture, whole, ids } = await momentWithWhole();
+    const asked = await ask("ollama/seer:1b", ids);
+    expect(asked.status, JSON.stringify(asked.data)).toBe(200);
+    // Nothing has gone to the model while the question waits, and the card names both pictures that would go.
+    expect(stub.chats()).toHaveLength(0);
+    expect(asked.data.waiting).toMatchObject({
+      tool: "picture_consent",
+      picture: {
+        model: "ollama/seer:1b", to: { kind: "company", name: "Ollama" },
+        attachmentId: picture.id, attachmentName: picture.name,
+        wholeAttachmentId: whole.id, wholeAttachmentName: whole.name,
+      },
+    });
+    const shown = await call("GET", `home/calls/${asked.data.waiting.id}/picture`);
+    expect(shown.status, JSON.stringify(shown.data)).toBe(200);
+    expect(shown.data.dataUrl).toBe(`data:image/jpeg;base64,${jpeg.toString("base64")}`);
+    expect(shown.data.wholeDataUrl).toBe(`data:image/jpeg;base64,${wholeJpeg.toString("base64")}`);
+    const done = await answer(asked.data.waiting.id, "this_time");
+    expect(done.status, JSON.stringify(done.data)).toBe(200);
+    expect(done.data.reply).toContain("Invented answer");
+    expect(stub.pictures()).toHaveLength(1);
+    const user = stub.pictures()[0]!.messages![1]!;
+    expect(user.images).toEqual([jpeg.toString("base64"), wholeJpeg.toString("base64")]);
+    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second.");
+    // The whole screen is given to the question alone: closed, nothing more is shown.
+    await call("DELETE", `home/calls/${asked.data.waiting.id}`);
+    expect((await call("GET", `home/calls/${asked.data.waiting.id}/picture`)).status).toBe(404);
+  } finally { await stub.close(); }
+});
+
+it("keeps both the marked part and the whole screen back for text only and not allowed, and keeps private mode stronger than always (#954)", async () => {
+  for (const choice of ["text_only", "never"] as const) {
+    updateSettings(ctx.db, { privacy: { pictureOutside: "" } });
+    const stub = await ollamaStub({ tags: () => CLOUD });
+    try {
+      stub.use();
+      const { whole, ids } = await momentWithWhole();
+      const asked = await ask("ollama/seer:1b", ids);
+      const done = await answer(asked.data.waiting.id, choice);
+      expect(done.status, JSON.stringify(done.data)).toBe(200);
+      expect(stub.pictures()).toHaveLength(0);
+      expect(stub.text()).toContain("Not included: the pictures of the marked part and of the whole screen.");
+      expect(stub.text()).toContain(`The picture ${whole.name} is not attached to this message.`);
+    } finally { await stub.close(); }
+  }
+  // Private mode stays stronger than Always: no question, and neither picture goes.
+  updateSettings(ctx.db, { privacy: { pictureOutside: "always", privateMode: true } });
+  const stub = await ollamaStub({ tags: () => CLOUD });
+  try {
+    stub.use();
+    const { ids } = await momentWithWhole();
+    const done = await ask("ollama/seer:1b", ids);
+    expect(done.data.waiting, JSON.stringify(done.data)).toBeUndefined();
+    expect(done.data.reply).toContain("Invented answer");
+    expect(stub.pictures()).toHaveLength(0);
+    expect(stub.text()).toContain("Not included: the pictures of the marked part and of the whole screen. Private mode is on, so only the text goes to a model outside this computer.");
+  } finally { await stub.close(); }
+});
+
+it("sends nothing at all with a whole screen for 'only an AI on this computer' (#954)", async () => {
+  const stub = await ollamaStub({ tags: () => CLOUD });
+  try {
+    stub.use();
+    const { ids } = await momentWithWhole();
+    const asked = await ask("ollama/seer:1b", ids);
+    const done = await answer(asked.data.waiting.id, "local_only");
+    expect(done.status).toBe(502);
+    expect(done.data.error).toContain("only to an AI on this computer");
+    expect(stub.chats()).toHaveLength(0);
+  } finally { await stub.close(); }
+});

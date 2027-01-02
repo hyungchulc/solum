@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, claudePictureInput, cliPictureSupport, codexPictureInput, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, ollamaUrl, placeOf, saysNotReached } from "./providers.js";
+import { askModel, checkSignIn, claudePictureInput, cliPictureSupport, codexPictureInput, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS, MODEL_IMAGE_LIMITS, nobodyGot, ollamaUrl, placeOf, saysNotReached } from "./providers.js";
 import { namedModelRows,providerCatalog,namedChoice } from "./namedChoices.js";
 import { parseGrokModels } from "./grokCompatibility.js";
 import { staysWithin, type Reach } from "./routing.js";
@@ -668,10 +668,9 @@ function installWithPictures(command: "claude" | "codex", help: string) {
     if (args.includes("--help")) { console.log(${JSON.stringify(help)}); process.exit(0); }
     if (args.includes("--version")) { console.log(${JSON.stringify(command === "claude" ? "2.1.197 (Claude Code)" : "codex-cli 0.163.0")}); process.exit(0); }
     const input = fs.readFileSync(0, "utf8");
-    const pictureName = args.find((arg) => arg.startsWith("--image="))?.slice("--image=".length);
-    const stat = pictureName && fs.statSync(pictureName);
-    const run = { args, input, cwd: process.cwd(), files: fs.readdirSync("."),
-      ...(stat && { picture: { name: pictureName, mode: stat.mode & 0o777, size: stat.size, dataBase64: fs.readFileSync(pictureName).toString("base64") } }) };
+    const pictureNames = args.filter((arg) => arg.startsWith("--image=")).map((arg) => arg.slice("--image=".length));
+    const pictures = pictureNames.map((name) => { const stat = fs.statSync(name); return { name, mode: stat.mode & 0o777, size: stat.size, dataBase64: fs.readFileSync(name).toString("base64") }; });
+    const run = { args, input, cwd: process.cwd(), files: fs.readdirSync("."), ...(pictures.length && { picture: pictures[0], pictures }) };
     fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(run) + String.fromCharCode(10));
     ${says}
   `);
@@ -759,5 +758,36 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
     const none = installWithPictures("codex", codexHelp.replace("--image", "--still"));
     await expect(askModel("codex", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
     expect(none.runs()).toEqual([]);
+  });
+
+  it("sends the marked part and the whole screen together: two pictures, each on its own, and never three (#954)", async () => {
+    const wholeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("PICTURE-OF-THE-WHOLE-SCREEN")]);
+    const wholeImage = { mimeType: "image/jpeg" as const, dataBase64: wholeJpeg.toString("base64") };
+    expect(MODEL_IMAGE_LIMITS.count).toBe(2);
+    // Claude Code: two picture blocks of its stream-json input, the marked part first and the whole screen second.
+    const claude = installWithPictures("claude", claudeHelp);
+    await askModel("claude", { ...request, images: [markedImage, wholeImage] }, { pictureCheck: () => {} });
+    expect(JSON.parse(claude.runs()[0].input).message.content).toEqual([
+      { type: "text", text: request.prompt },
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: markedImage.dataBase64 } },
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: wholeImage.dataBase64 } },
+    ]);
+    // Codex: two 0600 files, each named with its own `--image=`, both removed after the run.
+    const codex = installWithPictures("codex", codexHelp);
+    await askModel("codex", { ...request, images: [markedImage, wholeImage] }, { pictureCheck: () => {} });
+    // The stand-ins of this test share one log: the Claude Code run is the first line and the Codex run the second.
+    const run = codex.runs()[1];
+    expect(run.args.filter((arg: string) => arg.startsWith("--image="))).toEqual(["--image=picture.jpg", "--image=picture-2.jpg"]);
+    expect(run.files.sort()).toEqual(["picture-2.jpg", "picture.jpg"]);
+    expect(run.pictures).toEqual([
+      expect.objectContaining({ name: "picture.jpg", size: markedJpeg.length, dataBase64: markedImage.dataBase64 }),
+      expect.objectContaining({ name: "picture-2.jpg", size: wholeJpeg.length, dataBase64: wholeImage.dataBase64 }),
+    ]);
+    if (process.platform !== "win32") for (const picture of run.pictures) expect(picture.mode).toBe(0o600);
+    expect(existsSync(run.cwd)).toBe(false);
+    // A third picture is refused before anything is sent.
+    await expect(askModel("claude", { ...request, images: [markedImage, wholeImage, markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    await expect(askModel("codex", { ...request, images: [markedImage, wholeImage, wholeImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    expect(codex.runs()).toHaveLength(2);
   });
 });

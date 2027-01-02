@@ -62,6 +62,9 @@ export interface PictureConsent {
   /** The attachment of the marked part, to show. */
   attachmentId: string;
   attachmentName: string;
+  /** The attachment of the whole screen, when it goes out beside the marked part (#954): the window shows both. */
+  wholeAttachmentId?: string;
+  wholeAttachmentName?: string;
 }
 
 export type ToolDoubt = "other" | "unknown" | "again";
