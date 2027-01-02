@@ -72,7 +72,7 @@ export const DASHBOARD_CARD_DEFAULT_SPANS: Readonly<Record<DashboardCardKind, nu
 };
 
 /** The same for a card with a widget of the user's own, by the size that the widget asks for. */
-export const DASHBOARD_WIDGET_SPANS: Readonly<Record<WidgetSpec["size"], number>> = { small: 1, medium: 2, large: 4 };
+const DASHBOARD_WIDGET_SPANS: Readonly<Record<WidgetSpec["size"], number>> = { small: 1, medium: 2, large: 4 };
 
 /** The order the default dashboard lays its cards out in: what is running first, so the screen is alive at a glance. */
 const DEFAULT_CARD_ORDER: readonly DashboardCardKind[] = [
