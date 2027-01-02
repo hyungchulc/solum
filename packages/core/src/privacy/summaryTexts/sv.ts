@@ -41,7 +41,7 @@ export const sv: SummaryTexts = {
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "Utelämnat innan något sparas: undantagna appar: {apps}, appar vars notiser undantas: {notificationApps}, undantagna ord i notiser: {notificationKeywords}.",
   "leaves.routing.manual": "Modeller körs bara när du väljer en i en chatt eller ett jobb.",
-  "leaves.routing.auto": "Auto kan välja en modell åt dig. Uppgifter som ska stanna på den här datorn använder fortfarande Solum Local.",
+  "leaves.routing.quota": "Med Kvot väljer Solum ett av dina anslutna program åt dig. Uppgifter som ska stanna på den här datorn använder fortfarande Solum Local.",
   "leaves.provider.claude": provider("Claude körs som ett kommando", SEARCH),
   "leaves.provider.codex": provider("Codex körs som ett kommando", SEARCH),
   "leaves.provider.grok": provider("Grok körs som ett kommando"),

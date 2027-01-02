@@ -15,24 +15,24 @@ import { SettingsModal } from './components/SettingsModal'
 import { HomeModelControls } from './components/HomeModelControls'
 import { brand, brandOfModel, PROGRAM_BRANDS } from './components/ProgramBrand'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES } from './i18n'
+import { choicesIn } from './menuTestFixture'
 
 type ProgramKey = 'claude' | 'codex' | 'agy' | 'grok' | 'cursor-agent' | 'opencode'
 type State = 'ready' | 'signed-out' | 'installed'
-const PROGRAMS: readonly { key: ProgramKey; id: string; name: string; display: string }[] = [
-  { key: 'claude', id: 'claude', name: 'Claude', display: 'Claude Code' },
-  { key: 'codex', id: 'codex', name: 'Codex', display: 'Codex' },
-  { key: 'agy', id: 'agy', name: 'Gemini', display: 'Antigravity CLI' },
-  { key: 'grok', id: 'grok', name: 'Grok', display: 'Grok CLI' },
-  { key: 'cursor-agent', id: 'cursor-agent', name: 'Grok Build', display: 'Grok Build' },
-  { key: 'opencode', id: 'opencode', name: 'OpenCode', display: 'OpenCode' },
+const PROGRAMS: readonly { key: ProgramKey; id: string; name: string }[] = [
+  { key: 'claude', id: 'claude', name: 'Claude Code' },
+  { key: 'codex', id: 'codex', name: 'Codex' },
+  { key: 'agy', id: 'agy', name: 'Antigravity CLI' },
+  { key: 'grok', id: 'grok', name: 'Grok CLI' },
+  { key: 'cursor-agent', id: 'cursor-agent', name: 'Grok Build' },
+  { key: 'opencode', id: 'opencode', name: 'OpenCode' },
 ]
 
 function fixture(state: Partial<Record<ProgramKey, State>> = {}) {
   const models: Bootstrap['models'] = [
     { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Offline workspace tools; no language model.' },
-    { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: 'Picks for each message and says why. It may ask Claude Code, Codex.' },
-    { id: 'quota', name: 'Quota', kind: 'builtin', available: true, note: 'Picks by what is left of your subscriptions and when that expires, and says why. It may ask Claude Code, Codex.' },
-    { id: 'auto_quota', name: 'Auto + Quota', kind: 'builtin', available: true, note: 'Auto picks how strong a model answers, and Quota picks whose. It may ask Claude Code, Codex.' },
+    { id: 'quota', name: 'Quota', kind: 'builtin', available: true, note: '' },
+    { id: 'auto', name: 'Solum chooses', kind: 'builtin', available: true, note: '' },
   ]
   const clis: OnboardingConnections['clis'] = []
   for (const program of PROGRAMS) {
@@ -171,7 +171,6 @@ describe('the first page of Setup in three groups', () => {
     await waitFor(() => expect(within(programs).getByText('More')).toBeTruthy())
     expect(screen.getByRole('heading', { name: 'Your AI programs' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'On this computer' })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Which one answers?' })).toBeNull()
     // Installed and signed in come first, so with none installed every program is under More.
     expect(shownTiles(programs)).toEqual([])
     const tiles = moreTiles(programs)
@@ -192,60 +191,43 @@ describe('the first page of Setup in three groups', () => {
     expect(remote.checked).toBe(false)
     fireEvent.click(remote)
     expect(remote.checked).toBe(true)
-    expect(screen.queryByRole('heading', { name: 'Which one answers?' })).toBeNull()
+    // With one program, Quota would have nothing to weigh.
     expect(shownTiles(region('Your AI programs')).map(labelText)).toEqual(['Claude Code'])
     await finish()
     await waitFor(() => expect(complete).toHaveBeenCalledOnce())
     expect(updateSettings.mock.calls[0]![0]).toMatchObject({ general: { onboardingCompleted: true }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
   })
 
-  it('lists found programs with logos and saves only ready routes when Auto and Quota are explicitly selected', async () => {
-    const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready', agy: 'signed-out', 'cursor-agent': 'ready', opencode: 'ready' }, [
-      { id: 'ollama/cloud', name: 'Cloud (Ollama)', kind: 'api', available: true, note: '' },
-    ])
-    fireEvent.click(await screen.findByText('Which one answers?'))
-    const auto = () => screen.getByRole('checkbox', { name: 'Auto' }) as HTMLInputElement
-    await waitFor(() => expect(auto().checked).toBe(false))
-    const programs = region('Your AI programs')
-    const tiles = shownTiles(programs)
-    expect(tiles.map(labelText)).toEqual(['Claude Code', 'Codex', 'Grok Build', 'OpenCode', 'Antigravity CLI'])
-    expect(tiles.every(tile=>!tile.checked)).toBe(true)
-    const routing=region('Which one answers?')
-    expect(routing.textContent).toContain('Claude, Codex, Grok Build, Model One (OpenCode)')
-    expect(routing.textContent).not.toContain('Gemini')
-    expect(routing.textContent).not.toContain('Cloud (Ollama)')
-    fireEvent.click(auto())
-    // Same logo or name alone everywhere: Claude Code has no logo (written reason), the others show the maker's file.
-    const tile = (name: string) => tiles.find(tile => labelText(tile) === name)!.closest('label')!
-    expect(tile('Claude Code').querySelector('img')).toBeNull()
-    expect(tile('Codex').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('codex')
-    expect(tile('Codex').querySelector('img.for-light')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_Black.svg')
-    expect(tile('Codex').querySelector('img.for-dark')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_White.svg')
-    expect(tile('Antigravity CLI').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('antigravity')
-    expect(tile('Grok Build').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('grok-build')
-    expect(tile('OpenCode').querySelector('.program-mark')?.getAttribute('data-logo')).toBe('opencode')
-    const quota = screen.getByRole('checkbox', { name: 'Quota' }) as HTMLInputElement
-    expect(quota.checked).toBe(false)
+  it('shows the found programs with their marks, and offers Quota beside them where there is more than one', async () => {
+    const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready', agy: 'signed-out', 'cursor-agent': 'ready', opencode: 'ready' })
+    const quota = await screen.findByRole<HTMLInputElement>('radio', { name: /^Quota/ })
+    await screen.findAllByText('Signed in')
+    const tiles = shownTiles(region('Your AI programs'))
+    expect(tiles.map(labelText)).toEqual(['Quota', 'Claude Code', 'Codex', 'Grok Build', 'OpenCode', 'Antigravity CLI'])
+    // Nothing is chosen by itself.
+    expect(tiles.every(tile => !tile.checked)).toBe(true)
+    const mark = (name: string) => tiles.find(tile => labelText(tile) === name)!.closest('label')!.querySelector('.program-mark')!
+    // The maker's file, or the first letter where the maker does not allow that (written reason).
+    expect([mark('Claude Code').getAttribute('data-letter'), mark('Claude Code').textContent, mark('Claude Code').querySelector('img')]).toEqual(['claude', 'C', null])
+    expect(mark('Codex').querySelector('img.for-light')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_Black.svg')
+    expect(mark('Codex').querySelector('img.for-dark')?.getAttribute('data-file')).toBe('OAI_OpenAI-Blossom_White.svg')
+    expect(['Codex', 'Antigravity CLI', 'Grok Build', 'OpenCode'].map(name => mark(name).getAttribute('data-logo'))).toEqual(['codex', 'antigravity', 'grok-build', 'opencode'])
     fireEvent.click(quota)
-    expect(screen.getByText('Auto + Quota')).toBeTruthy()
+    expect(quota.checked).toBe(true)
     await finish()
     await waitFor(() => expect(complete).toHaveBeenCalledOnce())
-    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ models: { routingMode: 'auto_quota', providerPriority: ['claude','codex','cursor-agent','opencode/model-one'] } })
+    expect(updateSettings.mock.calls[0]![0].models).toEqual({ routingMode: 'quota' })
   })
 
-  it('turns Auto and Quota off when a program is chosen, because that one is then always the one that answers', async () => {
-    const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
-    fireEvent.click(await screen.findByText('Which one answers?'))
-    const auto = () => screen.getByRole('checkbox', { name: 'Auto' }) as HTMLInputElement
-    await waitFor(() => expect(auto().disabled).toBe(false))
-    fireEvent.click(auto())
-    expect(auto().checked).toBe(true)
+  it('saves one program when it is chosen in place of Quota', async () => {
+    const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready' })
+    const quota = await screen.findByRole<HTMLInputElement>('radio', { name: /^Quota/ })
+    fireEvent.click(quota)
     fireEvent.click(screen.getByRole('radio', { name: /^Codex/ }))
-    expect(auto().checked).toBe(false)
-    expect((screen.getByRole('checkbox', { name: 'Quota' }) as HTMLInputElement).checked).toBe(false)
+    expect(quota.checked).toBe(false)
     await finish()
     await waitFor(() => expect(complete).toHaveBeenCalledOnce())
-    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ models: { routingMode: 'manual', defaultProvider: 'codex' } })
+    expect(updateSettings.mock.calls[0]![0].models).toEqual({ routingMode: 'manual', defaultProvider: 'codex' })
   })
 
   it('preselects Apple Intelligence when ready and never substitutes a signed-in program', async () => {
@@ -291,10 +273,10 @@ describe('same logo, name and order in Settings and the pickers', () => {
     render(<SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={vi.fn()} />)
     const section = screen.getByRole('heading', { name: 'Your AI programs' }).closest('section')!
     const group = within(section)
-    const names = [...section.querySelectorAll('.ai-program-summary .program-name')].map(node => node.textContent)
+    const names = [...section.querySelectorAll('.ai-program-summary .program-name strong')].map(node => node.textContent)
     expect(names).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'OpenCode'])
     const marks = section.querySelectorAll('.program-name .program-mark')
-    expect([...marks].map(mark => mark.getAttribute('data-logo'))).toEqual(['codex', 'antigravity', 'grok-cli', 'grok-build', 'opencode'])
+    expect([...marks].map(mark => mark.getAttribute('data-logo') ?? mark.getAttribute('data-letter'))).toEqual(['claude', 'codex', 'antigravity', 'grok-cli', 'grok-build', 'opencode'])
     expect(group.getByText('Codex')).toBeTruthy()
     await waitFor(() => {
       expect(within(group.getByRole('listitem', { name: 'Grok Build' })).getByText('Signed in')).toBeTruthy()
@@ -302,14 +284,10 @@ describe('same logo, name and order in Settings and the pickers', () => {
     })
   })
 
-  it('orders CLI choices in the model picker and shows the mark of the chosen program', async () => {
+  it('has the same names and marks in the menu of the message field', () => {
     const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', grok: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
-    const models = data.models.filter(model => model.id !== 'solum-local' && model.id !== 'opencode/model-one')
-    const view = render(<HomeModelControls models={models} picked="codex" defaultModel="claude" disabled={false} change={vi.fn()} />)
-    const provider = screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement
-    const picker = [...provider.options].filter(option => option.value && option.value !== '__no_ai__')
-    expect(picker.map(option => option.value)).toEqual(['codex', 'claude', 'agy', 'grok', 'cursor-agent', 'auto', 'quota', 'auto_quota'])
-    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Codex CLI', 'Claude CLI', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
+    const view = render(<HomeModelControls models={data.models} picked="codex" defaultModel="claude" disabled={false} change={vi.fn()} />)
+    expect(choicesIn('Provider')).toEqual(['Quota', 'Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'OpenCode'])
     expect(view.container.querySelector('.home-model-controls .program-mark')?.getAttribute('data-logo')).toBe('codex')
   })
 })
@@ -324,15 +302,14 @@ describe('a note is never cut with an ellipsis', () => {
     expect(css).not.toMatch(/\.setup-provider-note[^{]*\{[^}]*-webkit-line-clamp/)
   })
 
-  it('translates the three headings and the hints in all ten languages', async () => {
+  it('translates the headings and the hints in all ten languages', async () => {
     for (const locale of SUPPORTED_LOCALES) {
       const entry = LOCALES[locale]
       if (entry.load && !entry.messages) entry.messages = await entry.load()
       expect(entry.messages?.['Your AI programs'], locale).toBeTruthy()
-      expect(entry.messages?.['Which one answers?'], locale).toBeTruthy()
+      expect(entry.messages?.['Uses the program with the most left until its reset.'], locale).toBeTruthy()
       expect(entry.messages?.['More'], locale).toBeTruthy()
       expect(entry.messages?.['These need no account. Solum Local cannot answer questions.'], locale).toBeTruthy()
-      expect(entry.messages?.['With Auto and Quota off, the one you choose above answers every message.'], locale).toBeTruthy()
     }
   })
 })

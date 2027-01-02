@@ -86,7 +86,7 @@ export function signInAiAccount(call: Call): { install: AiInstallState } {
   return { install: installer.signIn(program, undefined, workspace, id) };
 }
 
-/** Out of the lists of this workspace too. In another workspace Auto passes it over, because it is not there. */
+/** Out of the lists of this workspace too. In another workspace it is passed over, because it is not there. */
 function takeOut(db: OneDb, id: string): void {
   const { providerPriority, roles, taskOverrides } = getSettings(db).models, without = (list: string[]) => list.filter((other) => other !== id);
   const orders = Object.entries(roles).filter(([, { order }]) => order.includes(id)).map(([role, { order }]) => [role, { order: without(order) }]);

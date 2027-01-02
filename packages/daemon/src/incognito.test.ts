@@ -315,7 +315,7 @@ describe("an incognito session", () => {
     expect(raw()).not.toContain(SECRET);
   });
 
-  it("gives nothing to a program that keeps a history of its own, also not through Auto", async () => {
+  it("gives nothing to a program that keeps a history of its own, also not through Quota", async () => {
     installClaude();
     for (const name of ["grok", "agy"]) {
       writeFileSync(join(dir, "bin", name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(dir, "kept"))}, "started");`);
@@ -331,13 +331,13 @@ describe("an incognito session", () => {
     updateSettings(ctx.db, { models: { routingMode: "manual", defaultProvider: "agy/fixture-model" } });
     const byDefault = await chat(SECRET, { modelId: undefined });
     expect([byDefault.status, byDefault.data.text.params.reason.key]).toEqual([502, reason]);
-    updateSettings(ctx.db, { models: { routingMode: "auto", providerPriority: ["grok", "agy", "claude"], taskOverrides: { quick_lookup: "grok" } } });
-    const { data } = await chat("Hi", { modelId: "auto" });
-    expect([data.modelUsed, data.routing.skipped]).toEqual(["claude", ["grok", "agy"].map((model) => ({ model, reason }))]);
+    updateSettings(ctx.db, { models: { routingMode: "quota", providerPriority: ["grok", "agy", "claude"], taskOverrides: { quick_lookup: "grok" } } });
+    const { data } = await chat("Hi", { modelId: "quota" });
+    expect([data.modelUsed, data.routing.skipped]).toEqual(["claude", [{ model: "agy", reason }]]);
     expect(existsSync(join(dir, "kept"))).toBe(false);
   });
 
-  it("gives nothing to one model of such a program either, picked, given to a part of Solum or through Auto", async () => {
+  it("gives nothing to one model of such a program either, picked, given to a part of Solum or through Quota", async () => {
     installClaude();
     // Both answer like the real ones, so what stops them can only be Solum. They write down what they got.
     const got = (name: string) => `fs.appendFileSync(${JSON.stringify(join(dir, "kept"))}, "${name}: " + fs.readFileSync(0, "utf8"));`;
@@ -361,8 +361,8 @@ describe("an incognito session", () => {
       // Captions go the same way as everything else that asks a model.
       expect((await call("POST", "/api/captions/translate", { modelId, to: "ko-KR", lines: [SECRET] })).data.error ?? "").toContain(reason);
     }
-    updateSettings(ctx.db, { models: { routingMode: "auto", providerPriority: [...ids, "claude/opus", "claude"] } });
-    const { data } = await chat("Hi", { modelId: "auto" });
+    updateSettings(ctx.db, { models: { routingMode: "quota", providerPriority: [...ids, "claude/opus", "claude"] } });
+    const { data } = await chat("Hi", { modelId: "quota" });
     expect(data.modelUsed).toBe("claude");
     expect(data.routing.skipped.filter((one: { model: string }) => ids.includes(one.model))).toEqual(ids.map((model) => ({ model, reason })));
     expect(kept()).toBe("");

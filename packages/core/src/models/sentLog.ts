@@ -51,8 +51,8 @@ export interface SentPart {
 }
 
 /**
- * What the user has said yes to, so that this could go out. A model gets it by the user's choice of it ("model") or by the list for
- * Auto ("list"), and some need one more yes: to terms by which it may learn ("terms", or "terms_once" for this request alone), to
+ * What the user has said yes to, so that this could go out. A model gets it by the user's choice of it ("model") or by the choice
+ * of Solum ("list"), and some need one more yes: to terms by which it may learn ("terms", or "terms_once" for this request alone), to
  * the bill of the user's own key ("billing"), or to a CLI that may use its own tools ("cli_auto", "cli_bypass"). A tool is called by
  * a yes to exactly this call ("call") or to the tool ("tool"). `version` is what the yes was for: the words, or the program.
  */

@@ -1,5 +1,6 @@
 import { Fragment, useId, useState } from 'react'
 import { ChevronDown, Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
+import { defaultModelOf } from '../../../../packages/core/src/settings/settings'
 import { type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
@@ -85,7 +86,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
         <MetricWidget label={t('Last eval score')} value={metric(latestEval,evalKey)} hint={latestEval ? runName(latestEval) : t('No evaluations yet')}/>
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
       </div>
-      <OwnJobs jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={data.settings.models.defaultProvider} refresh={refresh}/>
+      <OwnJobs jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={defaultModelOf(data.settings.models)} refresh={refresh}/>
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{builtIn.length}</span></h2>
           {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause the schedule')}</button>}</div>

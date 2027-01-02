@@ -135,15 +135,15 @@ it("does not start a job of an agent a second time when solumd is killed in the 
   expect((await call("GET", "/api/agent-asks")).data).toMatchObject({ asks: [], unclear: [{ id, agent: "codex", job: { id: "nightly_maintenance" } }] });
 }, 40_000);
 
-it("asks nobody after a restore whom the user had taken off the list by then, and refuses an editor from before it", async () => {
-  const folder = join(dir, "backups"), models = (providerPriority: string[]) => call("PATCH", "/api/settings", { models: { providerPriority } });
+it("asks nobody after a restore whom the user had switched off by then, and refuses an editor from before it", async () => {
+  const folder = join(dir, "backups"), models = (providersOff: string[]) => call("PATCH", "/api/settings", { models: { providersOff } });
   mkdirSync(folder);
   await call("PATCH", "/api/settings", { advanced: { backupDir: folder } });
-  await models(["claude", "solum-local"]);
+  await models(["codex"]);
   const mine = step("prompt", { prompt: { name: "Words", prompt: "One kind sentence.", modelId: "auto" } });
   await save(mine);
   expect((await call("POST", "/api/backups", {})).status).toBe(200);
-  await models(["solum-local"]);
+  await models(["codex", "claude"]);
   const { data: { workspaceKey } } = await call("GET", "/api/bootstrap"), { pipeline } = (await call("GET", `${NIGHTLY}/pipeline`)).data;
   const { data: { workspace, backups: [{ name, digest }] } } = await call("GET", "/api/backups");
   expect((await call("POST", "/api/backups/restore", { name, digest, workspace, folder, confirm: true })).status).toBe(200);
@@ -151,13 +151,13 @@ it("asks nobody after a restore whom the user had taken off the list by then, an
 
   // The list of now stays, so the step can go on as it would have without the restore.
   const { restore } = (await call("GET", "/api/backups")).data;
-  expect(restore).toMatchObject({ done: true, settingsKept: ["models.providerPriority"] });
+  expect(restore).toMatchObject({ done: true, settingsKept: ["models.providersOff"] });
   expect(restore.stepsOff).toBeUndefined();
-  expect((await call("GET", "/api/bootstrap")).data.settings.models.providerPriority).toEqual(["solum-local"]);
+  expect((await call("GET", "/api/bootstrap")).data.settings.models.providersOff).toEqual(["codex", "claude"]);
   const body = JSON.stringify({ version: pipeline.version, steps: pipeline.steps }), put = (headers: Record<string, string>) => fetch(`${url}${NIGHTLY}/pipeline`, { method: "PUT", body, headers: { "Content-Type": "application/json", ...headers } });
   // The app says which workspace it shows. A script need not, and is stopped by the version.
   expect([(await put({ "X-Solum-Workspace": workspaceKey })).status, (await put({})).status]).toEqual([409, 409]);
-  expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "error", steps: 1, summary: expect.stringContaining("Auto") });
+  expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "error", steps: 1, summary: "Words: No program is connected that Solum may ask. Connect one in Settings." });
   expect(asked()).toEqual([]);
 }, 40_000);
 

@@ -166,9 +166,8 @@ the resulting plan against the same scope again before admission. No model, effo
 recipient changes after approval.
 
 A routine extraction favors a light model. Ordinary analysis, summaries, writing and
-coding favor standard models. Difficult reasoning can use a top model. Quota alone aims
-for standard strength. The two Quota modes order the programs by available headroom
-without disclosing usage figures. A named assignment in the request or an applicable
+coding favor standard models. Difficult reasoning can use a top model. The programs are
+ordered by available headroom without disclosing usage figures. A named assignment in the request or an applicable
 role override takes priority. Otherwise Solum uses the configured tiers and role limits,
 the available effort controls and reported quota windows. Familiar model families give
 an estimate when a tier is unset. An unfamiliar name alone establishes no strength or

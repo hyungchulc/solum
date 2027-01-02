@@ -1,7 +1,8 @@
 # Program logos and names (#946)
 
 Setup, Settings and every model picker name the AI programs that Solum can use. This file records, for each maker,
-where a logo came from, when it was read, which rule applies, and why a maker has no logo and only its name is shown.
+where a logo came from, when it was read, which rule applies, and why a maker has no logo, so that a plain letter and the
+name are shown.
 The one catalogue in the app is `apps/desktop/src/components/ProgramBrand.tsx`; a logo is the maker's own file,
 unused for anything else than naming that maker's program, and it is not changed.
 
@@ -57,9 +58,20 @@ the window's Content Security Policy allows only `img-src 'self' data:`.
   wordmark are separate, so use one or the other, never both together"; do not recolor, stretch or add shadows; the
   logo is at least 16 × 20 px; "OpenCode and the OpenCode logo are trademarks of Anomaly. Do not use them to suggest
   that Anomaly endorses or sponsors you, in your product or company name, or on merchandise without permission."
-- How Solum uses it: the logo alone to name OpenCode, on the appearance's matching file, at 22–24 px, nothing added.
+- How Solum uses it: the logo alone to name OpenCode, on the appearance's matching file, at 20 px or more, nothing added.
 
-## Makers without a logo: only the name
+## One size for all
+
+`ProgramMark` in `ProgramBrand.tsx` is the one component that draws a logo. Its place is a square of at least 20 px, which is
+what the rule of OpenCode needs. The files have margins of different widths around the mark, so the same size of file would
+show marks of different sizes: each logo has a `scale` with which its whole file is drawn, and the mark then fills the place
+as far as the others do. The file is not cut and not changed, and its clear space reaches over the place, where nothing else
+stands.
+
+## Makers without a logo: a plain letter
+
+The first letter of the name stands in the place of the logo, in the text color of the app on a quiet square, so that the
+names of a list begin at one line. It is a letter of Solum's own font and imitates no mark.
 
 Each reason below is also on the catalogue entry (`whyNoLogo`), and `apps/desktop/src/setupProviders.test.tsx`
 fails if a maker has neither a logo file nor a reason, or if a reason is missing from this file.
@@ -88,9 +100,11 @@ fails if a maker has neither a logo file nor a reason, or if a reason is missing
 
 ## Where the same name, logo and order are used
 
-- Setup (`OnboardingModal.tsx`): "Your AI programs" (Claude Code, Codex, Antigravity, Grok CLI, Grok Build, Cursor
-  CLI when it is Cursor, OpenCode), "On this computer", "Which one answers?".
-- Settings: the detected CLI providers and "The model of this Mac" (`SettingsModal.tsx`), "Which program answers"
-  (`ModelPrograms.tsx`).
-- Pickers: `ModelPicker.tsx` and `HomeModelControls.tsx` show the same names in the catalogue's order, with the mark
-  of the program that is chosen.
+- Setup (`OnboardingModal.tsx`): "Your AI programs" (Claude Code, Codex, Antigravity CLI, Grok CLI, Grok Build, Cursor CLI when
+  it is Cursor, OpenCode) and "On this computer".
+- The menus of the chat (`HomeModelControls.tsx`): every connected program with its mark, in the order that the person has set.
+- Settings → Models: "Programs that Solum may choose" (`ModelChoice.tsx`), "Which program answers" (`ModelPrograms.tsx`) and the
+  programs found here (`AiProgramsPanel.tsx`).
+- Connections: "Local agents" (`LocalAgents.tsx`).
+- Without a mark, by the same names: Usage, notices, the checks of the Doctor and everything else that asks `modelName`
+  (`modelChoice.ts`).

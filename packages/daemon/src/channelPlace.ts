@@ -48,7 +48,7 @@ export const mayGoToMessenger = (db: OneDb): SourceFilter => (title, text) => !h
 /** Whether a line is of another day than this one, so that “today” in it means that day. */
 export const fromEarlierDay = ({ lines, now }: Pick<AskedInChat, "lines" | "now">): boolean => lines.some(({ sentAt }) => new Date(sentAt).toDateString() !== new Date(now).toDateString());
 
-/** Whether only a model on this computer gets what this one is asked. Nobody knows that of Auto before it has picked. */
+/** Whether only a model on this computer gets what this one is asked. Nobody knows that of a choice by Solum before it is made. */
 export const answersHere = async (db: OneDb, modelId: string): Promise<boolean> =>
   modelId === LOCAL_MODEL || privateMode(db).localOnly || needsNoAccount(modelId) && (await placeOf(modelId)).at === "here";
 

@@ -63,7 +63,7 @@ export const placesOf = (program: string) => (program === OLLAMA ? 1 : 2);
 const OWN_WORK = 4;
 const OLLAMA = "ollama";
 
-/** Which program a model is of. Undefined while nobody knows, as with Auto: such a one counts for the computer and for no program. */
+/** Which program a model is of. Undefined while nobody knows, as when Solum chooses: such a one counts for the computer and for no program. */
 const programOf = (modelId: string): string | undefined => {
   if (isChoosing(modelId)) return undefined;
   // Apple's model is on this computer too, and shares the one place there.

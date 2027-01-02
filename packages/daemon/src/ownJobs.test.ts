@@ -93,7 +93,7 @@ it("proposes the job that the user asks for, saves it only with a yes to exactly
   const answer = await say("매일 아침 8시에 오늘 일정 정리해줘"), proposal = proposed(answer);
   expect(answer.status).toBe(200);
   expect(proposal.job).toEqual({
-    name: "오늘 일정 정리", prompt: "오늘 일정을 정리한다.", modelId: "claude", onDevice: false, schedule: "0 8 * * *", timeZone: "", reads: { records: true, memory: false }, result: { note: true, notice: true },
+    name: "오늘 일정 정리", prompt: "오늘 일정을 정리한다.", modelId: "auto", onDevice: false, schedule: "0 8 * * *", timeZone: "", reads: { records: true, memory: false }, result: { note: true, notice: true },
   });
   // The one that wrote it down had the message, the time and nothing else.
   expect(JSON.parse(asked().at(-1)!)).toEqual({ message: "매일 아침 8시에 오늘 일정 정리해줘", now: "Wednesday, 2026-12-30 10:00", timeZone: "Asia/Seoul", offer: { tool: "plan_job" } });
@@ -157,7 +157,7 @@ it("proposes a job that waits for something and ends by itself, runs it once for
   put("plan", { tool: "plan_job", title: "회의 정리", prompt: "회의에서 할 일을 정리한다.", event: "event-ended", about: "주간", everyMinutes: 30, reads: [], result: ["note", "chat"], until: "2027-01-31", runs: 5, stopWhen: "프로젝트가 끝나면" });
   const proposal = proposed(await say("주간 회의가 끝날 때마다 할 일을 정리해서 텔레그램으로 보내줘. 프로젝트가 끝나면 그만."));
   expect(proposal).toEqual({ id: expect.any(String), pickChat: true, job: {
-    name: "회의 정리", prompt: "회의에서 할 일을 정리한다.", modelId: "claude", onDevice: false, schedule: "@event-ended", timeZone: "", reads: { records: false, memory: false }, result: { note: true, notice: false },
+    name: "회의 정리", prompt: "회의에서 할 일을 정리한다.", modelId: "auto", onDevice: false, schedule: "@event-ended", timeZone: "", reads: { records: false, memory: false }, result: { note: true, notice: false },
     event: { about: "주간", everyMinutes: 30 }, stop: { until: "2027-01-31", runs: 5, when: "프로젝트가 끝나면" },
   } });
   const only = (result: string[]) => put("plan", { tool: "plan_job", title: "x", prompt: "x", event: "task-due", reads: [], result });

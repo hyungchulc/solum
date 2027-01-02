@@ -3,7 +3,7 @@ import { accountPlace, atAccount, homePolicy, privateMode, providerOfChoice, tas
 import type { SolumContext } from "./app.js";
 import { MAIN, SUPPORTED, WORKER } from "./homeTaskPlanner.js";
 
-/** Only one that the user has named, as it would answer now. Auto is no worker. */
+/** Only one that the user has named, as it would answer now. A choice by Solum is no worker. */
 function workerOf(modelId: string): Destination | undefined {
   const company = SUPPORTED[providerOfChoice(modelId)];
   if (!company) return undefined;

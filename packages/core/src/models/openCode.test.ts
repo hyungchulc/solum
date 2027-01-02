@@ -36,6 +36,7 @@ afterEach(() => {
 /** A stand-in that writes down how it was called, in a file of its own name, and then runs `script`. */
 function install(command: string, script = "") {
   writeFileSync(join(dir, command), `#!${process.execPath}
+    if (["auth", "login"].includes(process.argv[2])) process.exit(0);
     const fs = require("node:fs"), path = require("node:path");
     const input = fs.readFileSync(0, "utf8");
     const log = ${JSON.stringify(join(dir, `${command}.json`))};
@@ -394,28 +395,27 @@ it("finds the program that it does not ask, says why, and never starts it", asyn
 
 const chat = { message: "Hi", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
 
-it("lets Auto ask a model that may learn only after a yes to the current terms for it, and never for a message that stays here", async () => {
-  for (const command of ["opencode", "grok", "agy", "cursor-agent"]) install(command, print(text("Hello."), finish()));
-  await expect(answerChat(db, { ...chat, modelId: "auto" })).rejects.toThrow("No model in your Auto list");
-  expect(called()).toBeUndefined();
-  updateSettings(db, { models: { providerPriority: [...getSettings(db).models.providerPriority, "opencode", "opencode/big-pickle", MODEL] } });
-  await expect(answerChat(db, { ...chat, modelId: "auto", onDevice: true })).rejects.toThrow("does not run on this computer");
+it("lets Quota ask OpenCode without being told, but one of its models that may learn only after a yes to the current terms for it, and none for a message that stays here", async () => {
+  for (const command of ["opencode", "grok", "cursor-agent"]) install(command, print(text("Hello."), finish()));
+  await expect(answerChat(db, { ...chat, modelId: "quota", onDevice: true })).rejects.toThrow("does not run on this computer");
   await expect(answerChat(db, { ...chat, modelId: MODEL, onDevice: true })).rejects.toThrow("only go to a model on this computer");
   expect(called()).toBeUndefined();
-  // Nothing agreed to: Auto passes the model that may learn over, and asks the next one that may answer.
-  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({
+  expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({ modelUsed: MODEL, routing: { skipped: [] } });
+  updateSettings(db, { models: { providerPriority: ["opencode/big-pickle", MODEL], providersOff: [] } });
+  // Nothing agreed to: Quota passes the model that may learn over, and asks the next one that may answer.
+  expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({
     reply: "Hello.", modelUsed: MODEL,
     routing: { skipped: expect.arrayContaining([expect.objectContaining({ model: "opencode/big-pickle", reason: "It may learn from what is sent to it, and you have not agreed to that for this model." })]) },
   });
-  for (const command of ["grok", "agy", "cursor-agent"]) expect(called(command)).toBeUndefined();
-  expect(new SentLog(db).list({})).toMatchObject({ entries: [{ name: MODEL, place: { at: "provider", name: "OpenCode" }, status: "ok" }] });
+  for (const command of ["grok", "cursor-agent"]) expect(called(command)).toBeUndefined();
+  expect(new SentLog(db).list({}).entries).toMatchObject([1, 2].map(() => ({ name: MODEL, place: { at: "provider", name: "OpenCode" }, status: "ok" })));
   expect(new UsageLog(db).list()[0]).toMatchObject({ model: MODEL, usageSource: "measured", inputTokens: 93, outputTokens: 7 });
   // A yes to an older version of the terms does not count.
   updateSettings(db, { models: { learnsConsent: { "opencode/big-pickle": "2025-01-01" } } });
-  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe(MODEL);
-  // A yes to the current version of the terms, for this exact model, lets Auto ask it.
+  expect((await answerChat(db, { ...chat, modelId: "quota" })).modelUsed).toBe(MODEL);
+  // A yes to the current version of the terms, for this exact model, lets Quota ask it.
   updateSettings(db, { models: { learnsConsent: { "opencode/big-pickle": OPENCODE_TERMS_VERSION } } });
-  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
+  expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
 });
 
 it("refuses a model that may learn when it is picked without a yes, lets one Use once through and uses it up, and asks again", async () => {
@@ -442,14 +442,14 @@ it("refuses a model that may learn when it is picked without a yes, lets one Use
   expect(allowedBy()).toEqual([{ yes: "model" }, { yes: "terms", version: OPENCODE_TERMS_VERSION }]);
 });
 
-it("lets one Auto request go to a model that may learn with Use once, and passes it over again after", async () => {
+it("lets one request of Quota go to a model that may learn with Use once, and passes it over again after", async () => {
   install("opencode", print(text("Hello."), finish()));
   updateSettings(db, { models: { providerPriority: ["opencode/big-pickle", MODEL] } });
-  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe(MODEL);
+  expect((await answerChat(db, { ...chat, modelId: "quota" })).modelUsed).toBe(MODEL);
   allowLearnOnce(db, "opencode/big-pickle");
-  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
+  expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
   expect(getSettings(db).models.learnsConsent).toEqual({});
-  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe(MODEL);
+  expect((await answerChat(db, { ...chat, modelId: "quota" })).modelUsed).toBe(MODEL);
 });
 
 it("removes a stored choice of a model that may learn when there is no yes to the current terms, keeps the rest, and runs once", async () => {
@@ -493,12 +493,14 @@ it("follows the user's rules for all models of OpenCode, and those for one of th
 it("passes over a model that has reached the user's limit in tokens, and goes on after a limit of the program", async () => {
   install("opencode", print(text("Hello."), finish()));
   updateSettings(db, { models: { providerPriority: [MODEL, "opencode/hy4-flash-free"], tokenLimits: { [MODEL]: 50 } } });
-  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe(MODEL);
-  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe("opencode/hy4-flash-free");
+  expect((await answerChat(db, { ...chat, modelId: "quota" })).modelUsed).toBe(MODEL);
+  expect((await answerChat(db, { ...chat, modelId: "quota" })).modelUsed).toBe("opencode/hy4-flash-free");
   install("opencode", failed("provider.free-limit", "Free usage limit reached. Subscribe."));
   install("claude", print({ type: "result", is_error: false, result: "From Claude." }));
   updateSettings(db, { models: { providerPriority: ["opencode/hy4-flash-free", "claude"] } });
-  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({
+  // Nobody knows what is left of either, so they take turns.
+  expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({ reply: "From Claude.", routing: { skipped: [] } });
+  expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({
     reply: "From Claude.", routing: { skipped: [{ model: "opencode/hy4-flash-free", reason: "OpenCode: Its limit is used up." }] },
   });
 });

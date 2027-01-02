@@ -29,12 +29,12 @@ describe("names of models in Ollama", () => {
     expect([sameModel("Gemma3", "gemma3:latest"), sameModel("gemma3", "gemma3:4b"), sameModel("library/a", "a")]).toEqual([true, false, true]);
   });
 
-  it("tells what the settings use a model for, and does not count the general entry of Auto", () => {
+  it("tells what the settings use a model for, and does not count the general entry of the order", () => {
     const { models, memory } = DEFAULT_SOLUM_SETTINGS;
     expect(usesOfModel({ models, memory }, "a:latest")).toEqual([]);
     expect(usesOfModel({
       models: { ...models, defaultProvider: "ollama/a:latest", providerPriority: ["ollama", "ollama/a"], taskOverrides: { ...models.taskOverrides, local_private: "ollama/a:latest", coding: "ollama/b:latest" } },
       memory: { ...memory, embeddingModel: "a" },
-    }, "a:latest")).toEqual(["default", "auto", "local_private", "embedding"]);
+    }, "a:latest")).toEqual(["default", "choice", "local_private", "embedding"]);
   });
 });

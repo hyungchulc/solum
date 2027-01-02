@@ -178,7 +178,7 @@ it("sends nothing at all to a model elsewhere for 'only an AI on this computer',
   } finally { await stub.close(); }
 });
 
-it("sends nothing at all for 'only an AI on this computer' also to a model without vision, in private mode, to a program and with Auto", async () => {
+it("sends nothing at all for 'only an AI on this computer' also to a model without vision, in private mode, to a program and with Quota", async () => {
   const refused = "You chose that screen pictures go only to an AI on this computer, so nothing was sent to ";
   // A model outside this computer that cannot see pictures: the text of the screen went there before.
   const stub = await ollamaStub({ vision: false, tags: () => CLOUD });
@@ -208,10 +208,10 @@ it("sends nothing at all for 'only an AI on this computer' also to a model witho
   expect(program.status, JSON.stringify(program.data)).toBe(502);
   expect(program.data.error).toContain(refused + "claude");
   expect(existsSync(ran)).toBe(false);
-  // Auto asks no model elsewhere either.
-  const auto = await ask("auto", ids);
-  expect(auto.status, JSON.stringify(auto.data)).toBe(502);
-  expect(auto.data.error).toContain("only to an AI on this computer");
+  // Quota asks no model elsewhere either.
+  const quota = await ask("quota", ids);
+  expect(quota.status, JSON.stringify(quota.data)).toBe(502);
+  expect(quota.data.error).toContain("only to an AI on this computer");
   expect(existsSync(ran)).toBe(false);
 });
 

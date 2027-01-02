@@ -50,7 +50,7 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 ### 2.1 Auto Model Routing & Real/Estimated Usage Tracking (#6)
 - **Acceptance Criteria:**
   - Strict CLI-first execution across `claude`, `codex`, `grok`, `gemini`/`agy`, `cursor-agent`, and `ollama`; GPT/OpenAI-only option to switch between Codex CLI (default) and ChatGPT OAuth.
-  - **Auto mode** routing per task type (chat, coding, analysis, quick lookup, local/private) by capability and remaining provider quota/rate-limit headroom.
+  - In the chat, the person picks provider, model and thinking, or **Quota**, which goes by the remaining provider quota/rate-limit headroom. Workers and jobs choose per task type (coding, analysis, quick lookup, local/private) by capability and the same headroom.
   - Automatic fallback when a provider is rate-limited, exhausted, or over budget, with recorded routing rationale.
   - Manual overrides per provider/task type, priority order, reasoning effort, and per-model budgets.
   - Real usage & quota reading where CLIs expose it (tokens, requests, cost, reset timestamps), and clearly labeled `estimated` metrics otherwise.

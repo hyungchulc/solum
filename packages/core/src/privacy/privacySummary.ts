@@ -107,10 +107,10 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "채팅이나 작업에서 모델을 직접 고를 때만 모델이 실행됩니다.",
     ja: "チャットやジョブでモデルを選んだときだけモデルが動きます。",
   },
-  "leaves.routing.auto": {
-    en: "Auto may pick a model for you. Tasks marked to stay on this computer still use Solum Local.",
-    ko: "자동 선택은 모델을 대신 고를 수 있습니다. 이 컴퓨터에 머무르도록 표시한 작업은 계속 Solum Local을 씁니다.",
-    ja: "自動選択はモデルを代わりに選ぶことがあります。このコンピューターに留まると指定した作業は Solum Local のままです。",
+  "leaves.routing.quota": {
+    en: "With Quota, Solum picks one of your connected programs for you. Tasks marked to stay on this computer still use Solum Local.",
+    ko: "쿼터를 쓰면 Solum이 연결된 프로그램 중 하나를 대신 고릅니다. 이 컴퓨터에 머무르도록 표시한 작업은 계속 Solum Local을 씁니다.",
+    ja: "クォータでは、Solumが接続済みのプログラムから1つを代わりに選びます。このコンピューターに留まると指定した作業は Solum Local のままです。",
   },
   "leaves.provider.claude": {
     en: "Claude runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
@@ -465,11 +465,11 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   });
 
   // Can leave this computer when the user asks a model or a tool, or to a backup folder they chose.
-  // Auto, Quota and both together pick a model by themselves, and so would a mode that this does not know yet.
-  const routing = settings.models.routingMode === "manual" ? "manual" : "auto";
+  // Quota picks a program by itself, and so would a mode that this does not know yet.
+  const routing = settings.models.routingMode === "manual" ? "manual" : "quota";
   add({
-    id: "can-leave.routing", group: "can-leave", tag: routing === "auto" ? "leaves" : "optional",
-    key: routing === "auto" ? "leaves.routing.auto" : "leaves.routing.manual", setting: "models.routingMode", screen: "models",
+    id: "can-leave.routing", group: "can-leave", tag: routing === "quota" ? "leaves" : "optional",
+    key: `leaves.routing.${routing}`, setting: "models.routingMode", screen: "models",
   });
   const providers = new Map<string, { available: boolean; used: number }>();
   for (const provider of Array.isArray(input.models.providers) ? input.models.providers : []) {

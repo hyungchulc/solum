@@ -8,6 +8,7 @@ import { todayOf } from './components/FirstScreen'
 import { MorningBrief } from './components/MorningBrief'
 import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
+import { chooseIn, chosenIn } from './menuTestFixture'
 import { createDefaultDashboardLayout } from '../../../packages/core/src/settings/dashboardLayout'
 import { bills, mockWidgets } from './widgetTestFixture'
 import { ContextMenuLayer, installContextMenu } from './contextMenu'
@@ -104,7 +105,7 @@ describe('the first screen', () => {
     data = {
       settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, language: 'en', onboardingCompleted: true, defaultLandingView: 'Dashboard' }, models: { ...DEFAULT_SOLUM_SETTINGS.models, routingMode: 'manual', defaultProvider: 'claude' } }, workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
       budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
-      models: [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }, { id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }],
+      models: [{ id: 'quota', name: 'Quota', kind: 'builtin', available: true, note: '', takes: 'claude' }, { id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }],
       records: [record('Write the letter', { type: 'task', status: 'in_progress' }), record('Buy bread', { type: 'task' }), record('Thoughts', { type: 'note' })],
       savedViews: [], captures: { total: 0, listed: 0 }, dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
       jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: '' } } },
@@ -199,9 +200,8 @@ describe('the first screen', () => {
     expect(document.querySelector('.first-screen')).toBe(dashboard)
     expect([...dashboard.querySelectorAll('[data-card-id]')]).toEqual(initialCards)
     expect(dashboard.scrollTop).toBe(167)
-    const model = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Chat model' })
-    fireEvent.change(model, { target: { value: 'auto' } })
-    await waitFor(() => expect(model.value).toBe('auto'))
+    chooseIn('Provider', 'Quota')
+    await waitFor(() => expect(chosenIn('Provider')).toBe('Quota · Claude Code'))
     fireEvent.change(field(), { target: { value: 'Half a thought' } })
     const element = field()
     fireEvent.keyDown(field(), { key: 'Escape', isComposing: true })
@@ -216,7 +216,7 @@ describe('the first screen', () => {
     await screen.findByRole('heading', { name: 'Home', level: 1 })
     expect(field()).toBe(element)
     expect(field().value).toBe('Half a thought')
-    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Chat model' }).value).toBe('auto')
+    expect(chosenIn('Provider')).toBe('Quota · Claude Code')
   })
 
   it('reserves the workspace inspector for Home and still opens a dashboard task in One DB', async () => {

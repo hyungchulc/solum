@@ -41,7 +41,7 @@ export const es: SummaryTexts = {
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "Se deja fuera antes de guardar nada. Apps excluidas: {apps}; apps de notificaciones excluidas: {notificationApps}; palabras clave de notificaciones excluidas: {notificationKeywords}.",
   "leaves.routing.manual": "Los modelos solo se ejecutan cuando eliges uno en un chat o en un trabajo.",
-  "leaves.routing.auto": "Auto puede elegir un modelo por ti. Las tareas marcadas para quedarse en este equipo siguen usando Solum Local.",
+  "leaves.routing.quota": "Con Quota, Solum elige por ti uno de tus programas conectados. Las tareas marcadas para quedarse en este equipo siguen usando Solum Local.",
   "leaves.provider.claude": provider("Claude se ejecuta como un comando", SEARCH),
   "leaves.provider.codex": provider("Codex se ejecuta como un comando", SEARCH),
   "leaves.provider.grok": provider("Grok se ejecuta como un comando"),

@@ -22,7 +22,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-limits-"));
   db = new OneDb({ workspaceDir: dir });
   vi.stubEnv("PATH", dir); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", join(dir, "accounts")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9"); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "");
-  settings({ general: { onboardingCompleted: true }, models: { routingMode: "auto", providerPriority: ["claude", "codex"] } });
+  settings({ general: { onboardingCompleted: true }, models: { routingMode: "quota", providerPriority: ["claude", "codex"] } });
   codex();
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
@@ -56,8 +56,8 @@ const claude = ({ refuses, resets, usage = {} }: { refuses?: string; resets?: Da
 const codex = () => install("codex", `if (args[0] === "login") process.exit(0); if (args[0] === "app-server") { note("usage"); process.exit(1); }
   note("asked"); say({ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }); say({ type: "turn.completed" });`);
 
-const chat = async (at = new Date(), modelId = "auto") => {
-  const { modelUsed, routing } = await answerChat(db, { message: "What is new?", modelId, contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, { now: () => at });
+const chat = async (at = new Date()) => {
+  const { modelUsed, routing } = await answerChat(db, { message: "What is new?", modelId: "quota", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, { now: () => at });
   return { by: modelUsed, why: routing?.skipped.map(({ reason }) => reason).join(" ") ?? "" };
 };
 /** What the window and the route of solumd do with an answer. */
@@ -65,10 +65,10 @@ const read = async () => new LimitChecks(db).read(await refreshQuotaStatus());
 const ROOM = { five_hour: { utilization: 30 }, seven_day: { utilization: 60 } };
 
 describe("a limit and what the program says later", () => {
-  it("is over when the next reading shows room, though it was to last until tomorrow, and Auto asks with the next message", async () => {
+  it("is over when the next reading shows room, though it was to last until tomorrow, and Quota asks with the next message", async () => {
     claude({ refuses: "seven_day", resets: inHours(26), usage: ROOM });
     expect(await chat()).toMatchObject({ by: "codex", why: expect.stringContaining("weekly limit is used up") });
-    expect(await chat()).toMatchObject({ by: "codex", why: expect.stringContaining("weekly limit is used up") });
+    expect(await chat()).toEqual({ by: "codex", why: "" });
     expect(count("claude", "asked")).toBe(1);
     await read();
     expect(new LimitLog(db).list().filter(({ reached }) => reached)).toEqual([]);
@@ -107,16 +107,13 @@ describe("a limit and what the program says later", () => {
     expect((await chat()).by).toBe("claude");
   });
 
-  it("holds for Quota, too", async () => {
-    settings({ models: { routingMode: "quota" } });
-    claude({ refuses: "seven_day", resets: inHours(26), usage: ROOM });
-    await chat(new Date(), "quota");
-    expect((await chat(new Date(), "quota")).by).toBe("codex");
+  it("holds where no other program is left, too", async () => {
     settings({ models: { providerPriority: ["claude"] } });
-    await expect(chat(new Date(), "quota")).rejects.toThrow("weekly limit is used up");
+    claude({ refuses: "seven_day", resets: inHours(26), usage: ROOM });
+    await expect(chat()).rejects.toThrow("weekly limit is used up");
     claude({ usage: ROOM });
     await read();
-    expect((await chat(new Date(), "quota")).by).toBe("claude");
+    expect(await chat()).toEqual({ by: "claude", why: "" });
   });
 
   it("leaves a program alone for one hour, then two and four, when it refuses though its number shows room, also after a restart", async () => {
@@ -136,7 +133,7 @@ describe("a limit and what the program says later", () => {
         db.close(); db = new OneDb({ workspaceDir: dir });
         const { by, why } = await chat(at);
         expect(by).toBe("codex");
-        expect(why).toContain("It refused although its usage shows room");
+        expect(why).toContain("It said that its limit is used up, so Solum asks it again only after");
         expect(count("claude", "asked")).toBe(asked);
         step(0.1);
       }
@@ -198,12 +195,11 @@ describe("a limit and what the program says later", () => {
   it("goes by the account that is signed in now: another one with room ends the limit, and one that is signed out leaves nothing behind", async () => {
     claude({ refuses: "seven_day", resets: inHours(26), usage: "signed out" });
     await chat(); await read();
-    expect((await chat()).by).toBe("codex");
+    expect([(await chat()).by, count("claude", "asked")]).toEqual(["codex", 0]);
     // Somebody else signs in, who has not used anything yet.
     claude({ refuses: "seven_day", resets: inHours(100), usage: { five_hour: { utilization: 0 }, seven_day: { utilization: 0 } } });
     await read(); await chat(); await read(); await chat();
-    expect(count("claude", "asked")).toBe(3);
-    expect((await chat()).why).toContain("It refused although");
+    expect([(await chat()).by, count("claude", "asked")]).toEqual(["codex", 2]);
     // And the first one comes back. What was known about the second one does not hold for them.
     claude({ usage: "signed out" }); await read();
     claude({ usage: ROOM }); await read();
@@ -228,7 +224,7 @@ describe("the look while nobody looks", () => {
     expect((await chat()).by).toBe("claude");
   });
 
-  it("does not happen in incognito, when only models on this computer may be used, before setup is done, or for a program that the user took off the list", async () => {
+  it("does not happen in incognito, when only models on this computer may be used, before setup is done, or for a program that the user has switched off", async () => {
     await limited();
     const looks = async () => { await lookAtLimits(db, none); return count("claude", "usage"); };
     beginIncognito(db, true);
@@ -241,9 +237,9 @@ describe("the look while nobody looks", () => {
     settings({ privacy: { homeLocalOnly: false } });
     settings({ general: { onboardingCompleted: false } });
     expect(await looks()).toBe(0);
-    settings({ general: { onboardingCompleted: true }, models: { providerPriority: ["codex"] } });
+    settings({ general: { onboardingCompleted: true }, models: { providersOff: ["claude"] } });
     expect(await looks()).toBe(0);
-    settings({ models: { providerPriority: ["claude", "codex"] } });
+    settings({ models: { providersOff: [] } });
     expect(await looks()).toBe(1);
   });
 

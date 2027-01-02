@@ -189,6 +189,12 @@ export async function cachedGrok(path: string): Promise<GrokEvidence | undefined
   return observed && cached?.identity.key === observed.key && age >= 0 && age < GROK_COMPATIBILITY_TTL_MS ? cached : undefined;
 }
 
+/** What was found out about this very file, however long ago. It is enough to choose by, because who is asked is looked at again before the question goes out. */
+export async function seenGrok(path: string): Promise<GrokEvidence | undefined> {
+  const observed = await grokIdentity(path), seen = observed && grokEvidence.get(observed.key);
+  return seen?.status === "unknown" ? cachedGrok(path) : seen;
+}
+
 export async function probeGrok(path: string, signal?: AbortSignal, base = process.env): Promise<GrokEvidence | undefined> {
   const identity = await grokIdentity(path, base);
   if (!identity) return;

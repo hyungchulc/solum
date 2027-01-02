@@ -76,7 +76,7 @@ function ProgramRow({ cli, brandId, showCommand, actions, checked, onChecked, mo
   const detailLabel = t(unverified ? 'Publisher unverified' : models.some(model => model.learns) ? 'May learn from what you send' : 'Program details')
   return <li className="ai-program" aria-label={name}>
     <div className="ai-program-summary">
-      <span className="program-name"><span className="ai-program-mark">{!unknown && <ProgramMark id={brandId} size={18}/>}</span><strong>{name}</strong></span>
+      <span className="program-name">{unknown ? <span/> : <ProgramMark id={brandId}/>}<strong>{name}</strong></span>
       <StatusPill tone={status === 'Signed in' || status === 'Available' ? 'success' : status === 'Not signed in' || status === 'Not supported' ? 'warning' : 'neutral'}>{t(status)}</StatusPill>
       <span className="ai-program-actions">
         {install && (!installed || canSignIn) && <InstallAction {...{id,installed,install,actions}} compact/>}
@@ -172,7 +172,7 @@ export function AiProgramsPanel({ data, refresh, showLocalInventory = false }: {
       </div>
     </Group>
     {apple && <Group title={t('The model of this Mac')}>
-      <Row label={<span className="program-name"><MarkOfModel id={apple.id} name={apple.name} size={18}/>{brandNameOf(apple.id,apple.name)}</span>} hint={said(apple.note,NOTE_TEXTS,locale)}>
+      <Row label={<span className="program-name"><MarkOfModel id={apple.id} name={apple.name}/>{brandNameOf(apple.id,apple.name)}</span>} hint={said(apple.note,NOTE_TEXTS,locale)}>
         <StatusPill tone={apple.available ? 'success' : 'neutral'}>{t(apple.available ? 'Available' : 'Unavailable')}</StatusPill>
         {refresh && <RefreshModel refresh={refresh}/>}
       </Row>

@@ -85,13 +85,13 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('Usage overview')}</h2></div>
-      <div className="usage-actions"><button className="btn routing-mode-pill" onClick={openModelSettings}>{t(MODE_NAMES[data.settings.models.routingMode])}<ArrowRight/><span className="sr-only">{t('Open model routing settings')}</span></button></div>
+      <div className="usage-actions"><button className="btn" onClick={openModelSettings}>{t('Model settings')}<ArrowRight/></button></div>
     </header>
     <UsageConnections data={data} report={report} live={live}
       busy={quotaCheck?.busy??quotaBusy} refresh={quotaCheck?.refresh??(()=>void checkQuotas())} error={quotaCheck?.error??quotaError}/>
     {error && <p role="alert">{t('Couldn’t load usage.')} {error}</p>}
     {report && (report.budget.warning || report.budget.usedUp) && <p className="usage-warning" role="status">
-      {t(report.budget.usedUp ? 'The budget is used up. Auto now asks only models on this computer.' : 'You reached your warning mark for this budget.')}</p>}
+      {t(report.budget.usedUp ? 'The budget is used up. Solum now chooses only among models on this computer.' : 'You reached your warning mark for this budget.')}</p>}
     {/* What Solum has counted itself. What is left of a subscription is above, and comes from the provider. */}
     <details className="disclosure usage-history"><summary><ChevronRight/><h3>{t('Usage history')}</h3></summary><div className="disclosure-content">
     <div className="usage-panel-heading"><p className="usage-note">{t('Counted by Solum from its own requests. Use outside Solum is not in it.')}</p><button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
@@ -111,12 +111,12 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
         <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Usage by model')}</h3><span className="usage-note">{t('Input tokens')} / {t('Output tokens')}</span></div><ModelBreakdownBarChart totals={report.totals.map(total => ({ ...total, name: modelName(total.model) }))}/></section>
       </div>}
       <section aria-label={t('Models')}><h3 className="usage-section-title">{t('Models')}</h3>
-        {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Soft limits for Auto')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
+        {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Soft limits for a month')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
           <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong>{estimated(limit.incomplete)}</div>
           <div className="flex items-center gap-3"><BudgetGauge percent={limit.usedTokens / limit.limitTokens * 100} label={t('Limit of {model} used', { model: modelName(limit.model) })}/>
-            <p>{t('{used} of {limit} tokens. Starts over on {date}.', { used: number(limit.usedTokens), limit: number(limit.limitTokens), date: formatDate(locale, report.budget.resetsAt) })}<br/>{t('Counted by Solum from its own requests. Use outside Solum is not in it.')}{limit.incomplete && <><br/>{t('Some requests reported no tokens, so they are estimated or missing.')}</>}{limit.usedUp && <><br/>{t('Limit reached. Auto passes over it.')}</>}</p></div>
+            <p>{t('{used} of {limit} tokens. Starts over on {date}.', { used: number(limit.usedTokens), limit: number(limit.limitTokens), date: formatDate(locale, report.budget.resetsAt) })}<br/>{t('Counted by Solum from its own requests. Use outside Solum is not in it.')}{limit.incomplete && <><br/>{t('Some requests reported no tokens, so they are estimated or missing.')}</>}{limit.usedUp && <><br/>{t('Limit reached. Solum passes over it.')}</>}</p></div>
         </li>)}</ul>}
-        {report.budget.caps?.map(cap => <p className="usage-note" key={`${cap.period} ${cap.model ?? ''}`}>{t(cap.period === 'day' ? '{name}: {used} of {limit} tokens today.' : '{name}: {used} of {limit} tokens in this budget period.', { name: cap.model ? modelName(cap.model) : t('All models together'), used: number(cap.usedTokens), limit: number(cap.limitTokens) })} {cap.usedUp && t('Limit reached. Auto passes over it.')} {cap.incomplete && t('Some requests reported no tokens, so they are estimated or missing.')}</p>)}
+        {report.budget.caps?.map(cap => <p className="usage-note" key={`${cap.period} ${cap.model ?? ''}`}>{t(cap.period === 'day' ? '{name}: {used} of {limit} tokens today.' : '{name}: {used} of {limit} tokens in this budget period.', { name: cap.model ? modelName(cap.model) : t('All models together'), used: number(cap.usedTokens), limit: number(cap.limitTokens) })} {cap.usedUp && t('Limit reached. Solum passes over it.')} {cap.incomplete && t('Some requests reported no tokens, so they are estimated or missing.')}</p>)}
         {!report.totals.length && <p className="usage-note">{t('No requests yet.')}</p>}
         <div className="provider-quota-grid">{report.totals.map(total => <article className="usage-panel provider-quota-card" key={total.model}>
           <div className="usage-panel-heading"><h4>{modelName(total.model)}</h4>{estimated(total.estimatedCalls)}</div>

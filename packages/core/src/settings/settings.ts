@@ -6,7 +6,9 @@ import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { Effort, ExclusionRules, ModelRole, RoleSettings, SettingsPatch, SettingsSection, SolumSettings, Tier } from "../types.js";
 import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
+import { programIn } from "../models/accountIds.js";
 import { OPENCODE_LEARNS, OPENCODE_TERMS_VERSION } from "../models/openCodeTerms.js";
+import { PROGRAMS } from "../models/programNames.js";
 import { DEFAULT_MEANING_SOURCES, MEANING_SOURCES, OPENAI_EMBEDDING_MODEL_IDS } from "../memory/meaningOptions.js";
 import { told } from "../texts.js";
 import { normalizeAccent } from "./accent.js";
@@ -17,15 +19,21 @@ import { ASSISTANT_ICONS, normalizeAssistantName } from "./assistantIdentity.js"
 export const TIERS: readonly Tier[] = ["light", "standard", "top"];
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 export const MODEL_ROLES: readonly ModelRole[] = ["chat", "coding", "analysis", "quick_lookup", "summary", "writing", "local_private"];
-/** What Quota keeps of a limit where the user has not said how much, in percent. */
+/** What Solum leaves of a plan where the user has not said how much, in percent. */
 export const DEFAULT_RESERVE = 10;
+/** Aliases that Claude documents for its newest models. No other program has names that stay, so the user fills those in. */
+export const KNOWN_TIERS: SolumSettings["models"]["tierModels"] = { claude: { light: "haiku", top: "opus" } };
 
-/** Every model id that stands for a choice by Solum: the routing modes but "manual". */
+/** Every model id that stands for a choice by Solum. "auto_quota" comes only from what earlier versions have stored. */
 export const CHOOSING_MODELS = ["auto", "quota", "auto_quota"] as const;
 export const isChoosing = (modelId: string): modelId is typeof CHOOSING_MODELS[number] => (CHOOSING_MODELS as readonly string[]).includes(modelId);
-/** Whom a request without a model of its own goes to. */
+/** In the chat, Solum chooses by what is left of each plan and by nothing else. */
+export const chatModel = (modelId: string): string => isChoosing(modelId) ? "quota" : modelId;
+/** For a worker or a job, it goes by the work too. */
+export const workModel = (modelId: string): string => isChoosing(modelId) ? "auto" : modelId;
+/** Whom a message without a model of its own goes to. */
 export const defaultModelOf = ({ routingMode, defaultProvider }: Pick<SolumSettings["models"], "routingMode" | "defaultProvider">): string =>
-  routingMode === "manual" ? defaultProvider : routingMode;
+  routingMode === "manual" ? defaultProvider : "quota";
 
 const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) => [role, make()])) as Record<ModelRole, T>;
 
@@ -52,13 +60,11 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
   },
   models: {
-    // Messages and notes leave this computer only once the user picks a model or turns Auto on.
+    // Messages and notes leave this computer only once the user picks a program or Quota.
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
-    // A program that Solum learns to run later is not added here: Auto asks it only once the user has put it on the list.
-    providerPriority: ["codex", "claude", "ollama"],
+    providerPriority: ["codex", "claude", "ollama"], providersOff: [],
     taskOverrides: perRole(() => ""), roles: perRole((): RoleSettings => ({ effort: "", min: "light", max: "top", order: [] })),
-    // Off, Auto does what it did before there was such a choice. Whoever picks Auto in the app gets it switched on in the same step.
-    autoDifficulty: false, autoTaskProposals: true, tierModels: {}, reserves: {}, quotaTurns: false,
+    autoTaskProposals: true, tierModels: {}, reserves: {}, quotaTurns: false,
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, dailyTokenLimits: {}, tokenCapDay: 0, tokenCapMonth: 0,
     limitWarnings: true, limitWarningPct: 80,
     // "Tell me about new models" in Settings → Models (#527). On, a check only compares free provider metadata and asks before any switch.
@@ -138,7 +144,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.captionColor": ["white", "yellow", "black"],
   "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
   "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],
-  "models.routingMode": ["manual", "auto", "quota", "auto_quota"],
+  "models.routingMode": ["manual", "quota"],
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "memory.openaiEmbedding": ["", ...OPENAI_EMBEDDING_MODEL_IDS],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
@@ -231,7 +237,7 @@ function parseTierModels(path: string, value: unknown) {
       const model = typeof name === "string" ? name.trim() : undefined;
       if (model === undefined || (model && !MODEL_NAME.test(model))) throw told(TypeError, "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.", { name: String(name) });
       // Claude can bill these beyond the plan: https://code.claude.com/docs/en/model-config
-      if (provider === "claude" && /fable/i.test(model)) throw told(TypeError, "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.", { name: model });
+      if (provider === "claude" && /fable/i.test(model)) throw told(TypeError, "Claude can charge for {name} beyond your subscription, so Solum never chooses it by itself.", { name: model });
       return [tier, model];
     }))];
   }));
@@ -284,6 +290,9 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
       if (!accent) throw new TypeError("appearance.accent must be a preset or #RRGGBB.");
       return accent;
     }
+    // Earlier versions and their backups name two more ways of choosing.
+    if ((path === "models.routingMode" || path === "models.defaultProvider") && isChoosing(value.trim())) return chatModel(value.trim());
+    if (path === "scheduler.briefModel" && isChoosing(value.trim())) return workModel(value.trim());
     const allowed = CHOICES[path.replace(/^(models\.roles\.)\w+/, "$1*")];
     if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
@@ -392,19 +401,29 @@ export const settingPaths = (patch: SettingsPatch) =>
  */
 export const getSettings = (db: Pick<OneDb, "sqlite">): SolumSettings => settingsIn(db.sqlite).settings;
 
+/**
+ * Earlier versions asked only who was on the list. Whoever stood on it from the start and was taken off stays off, and a list with
+ * nothing but models on this computer lets no program be asked.
+ */
+function offBefore(list: readonly string[]): string[] {
+  const on = new Set(list.map(programIn)), { providerPriority } = DEFAULT_SOLUM_SETTINGS.models;
+  return [...new Set([...PROGRAMS.some((program) => on.has(program)) ? [] : PROGRAMS, ...providerPriority])].filter((program) => !on.has(program));
+}
+
 /** Also for a database that no engine has open. `unread` names the stored ones that this version cannot read, which are at their defaults. */
 export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; unread: string[] } {
-  const unread: string[] = [];
+  const unread: string[] = [], stored = new Set<string>();
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS) as unknown as Record<string, Record<string, unknown>>;
   for (const row of sqlite.prepare("SELECT key, value FROM settings").all()) {
     const [section, field] = (row.key as string).split(".") as [string, string];
     // The table also holds Solum's own notes, which are not settings.
     if (!Object.hasOwn(settings, section) || !Object.hasOwn(settings[section]!, field)) continue;
+    stored.add(row.key as string);
     try {
-      let stored: unknown = JSON.parse(row.value as string);
+      let saved: unknown = JSON.parse(row.value as string);
       // Versions before the three-way choice stored Reduce motion as true or false. false followed the system setting.
-      if (row.key === "appearance.reducedMotion" && typeof stored === "boolean") stored = stored ? "on" : "system";
-      const value = parse(row.key as string, stored, settings[section]![field]);
+      if (row.key === "appearance.reducedMotion" && typeof saved === "boolean") saved = saved ? "on" : "system";
+      const value = parse(row.key as string, saved, settings[section]![field]);
       const standard = settings[section]![field];
       // Another version can know fewer roles.
       settings[section]![field] = field === "taskOverrides" ? { ...standard as object, ...value as object }
@@ -414,6 +433,7 @@ export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; 
       unread.push(row.key as string);
     }
   }
+  if (stored.has("models.providerPriority") && !stored.has("models.providersOff")) settings.models!.providersOff = offBefore(settings.models!.providerPriority as string[]);
   return { settings: settings as unknown as SolumSettings, unread };
 }
 
@@ -438,8 +458,8 @@ export const isDefaultSetting = (path: string, value: unknown): boolean => {
   return !!fields && Object.hasOwn(fields, field) && sameSetting(value, fields[field]);
 };
 
-/** The settings that older versions also kept under another name, see `OLD_SETTINGS`. */
-const oldNamedPaths = () => new Set(Object.values(OLD_SETTINGS).flatMap(({ paths }) => paths));
+/** What an older version can say in another way when there is no row: under another name, see `OLD_SETTINGS`, or by another setting, see `offBefore`. */
+const oldNamedPaths = () => new Set([...Object.values(OLD_SETTINGS).flatMap(({ paths }) => paths), "models.providersOff"]);
 
 /** Stores a choice, or takes its row out when the value is what Solum starts with, so that no row looks like a choice (#939). */
 function storeChoice(db: OneDb, path: string, value: unknown): void {
@@ -510,7 +530,7 @@ export function resetSettings(db: OneDb, section?: SettingsSection, keys?: reado
   return getSettings(db);
 }
 
-/** Programs that the list of Auto once held from the start, although Solum could not run them. */
+/** Programs that the list once held from the start, although Solum could not run them. */
 const NEVER_ASKED = ["grok", "agy", "cursor-agent"];
 const LIST_CLEARED = "auto.listCleared";
 const LEARNS_CLEARED = "models.learnsCleared";
@@ -534,7 +554,7 @@ export const OLD_SETTINGS: Record<string, { paths: string[]; convert(value: neve
 
 /**
  * A model whose terms say that what is sent to it may learn from it is not asked because an older version left it in a list or a
- * choice. Auto and Quota need a yes for the current version of the terms, for that model alone, and nothing of that existed before.
+ * choice. To choose it, Solum needs a yes for the current version of the terms, for that model alone, and nothing of that existed before.
  */
 function clearLearnsChoices(db: OneDb): void {
   const learns = new Set<string>(OPENCODE_LEARNS), without = (list: unknown) => Array.isArray(list) ? list.filter((name) => !learns.has(name)) : list;

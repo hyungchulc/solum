@@ -128,8 +128,8 @@ it("runs with Bypass only where the user has chosen the program, and writes each
   expect(said(await ask("Tidy my folder"))).toContain("Bypass permissions");
   // The plan before the answer ran without that.
   expect((await call("GET", "/api/sent")).entries.map(({ allowed }: { allowed: object[] }) => allowed)).toEqual([[{ yes: "model" }, { yes: "cli_bypass", version }], [{ yes: "model" }]]);
-  updateSettings(ctx.db, { models: { routingMode: "auto", providerPriority: ["claude"] } });
-  const routed = await ask("Tidy my folder", "auto");
+  updateSettings(ctx.db, { models: { routingMode: "quota", providerPriority: ["claude"] } });
+  const routed = await ask("Tidy my folder", "quota");
   expect(routed.modelUsed).toBe("claude");
   expect(said(routed)).toContain("Bypass counts only when you choose the program yourself");
   expect(modes()).toEqual([`plan: ${LOCKED}`, "answer: bypassPermissions", `plan: ${LOCKED}`]);

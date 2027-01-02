@@ -25,7 +25,7 @@ const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTon
   error: { label: 'Failed', tone: 'destructive' }, stopped: { label: 'Stopped', tone: 'neutral' }, unsent: { label: 'Not sent', tone: 'neutral' },
 }
 const YES = {
-  model: 'your choice of this model', list: 'your list for Auto', terms: 'your yes to its terms, by which it may learn from what you send (version {version})', terms_once: 'your yes to its terms for this one time, by which it may learn from what you send',
+  model: 'your choice of this model', list: 'the programs that Solum may choose', terms: 'your yes to its terms, by which it may learn from what you send (version {version})', terms_once: 'your yes to its terms for this one time, by which it may learn from what you send',
   billing: 'your yes to the bill of your own API key (version {version}, {date})', cli_auto: 'your choice of “Auto (approve for me)” for version {version}', cli_bypass: 'your yes to “Bypass permissions” for version {version}',
   call: 'your yes to exactly this call', tool: 'your standing yes to this tool', chat: 'your choice of this chat', agent: 'your connection with this agent',
 } as const satisfies Record<NonNullable<SentEntry['allowed']>[number]['yes'], MessageKey>

@@ -74,13 +74,16 @@ it("uses reported headroom for a model window without sending it to another logi
   expect(selected(scope(claude, "Use Opus only"), "claude/opus", "complex").destination.model).toBe("claude/opus");
   const own = route("claude@12345678/sonnet");
   expect(selected(scope([...claude, own]), own.destination.model, "quick_lookup").destination.model).toBe(own.destination.model);
-  updateSettings(db, { models: { routingMode: "quota" } });
-  expect(selected(source, "claude/haiku", "quick_lookup")).toMatchObject({ destination: { model: "claude/sonnet" }, thinking: "default" });
+  // How a message in the chat finds its program has nothing to do with the strength that the work of a worker needs.
+  for (const routingMode of ["quota", "manual"] as const) {
+    updateSettings(db, { models: { routingMode } });
+    expect(selected(source, "claude/sonnet", "quick_lookup")).toMatchObject({ destination: { model: "claude/haiku" }, thinking: "low" });
+  }
 });
 
-it("orders the Quota offer by headroom without passing usage to the planner or modifying scope", () => {
+it("orders the offer by what is left without passing usage to the planner or modifying scope", () => {
   const now = new Date(), resetsAt = new Date(now.getTime() + 3 * 86_400_000).toISOString();
-  updateSettings(db, { models: { routingMode: "auto_quota", providerPriority: ["claude", "codex"] } });
+  updateSettings(db, { models: { providerPriority: ["claude", "codex"] } });
   new LimitLog(db).save("claude", [{ window: "seven_day", usedPct: 100, reached: true, resetsAt }], { now, answered: false });
   const source = scope([...claude, ...codex]);
   const offer = workerOffer(db, source, () => true);

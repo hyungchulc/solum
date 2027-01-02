@@ -104,7 +104,7 @@ function saying<T extends { routing?: Routing }>(because: typeof WAITED | typeof
   const why: SolumText[] = [{ key: because }, ...(reply.routing.why ?? []).filter(({ key }) => key !== because && key !== "Chosen by you.")];
   return { ...reply, routing: { ...reply.routing, why, reason: why.map(inEnglish).join(" ") } };
 }
-/** An answer to a message that has waited says so. With Auto, why it was this model stays there too. */
+/** An answer to a message that has waited says so. Why it was this model stays there too. */
 export const afterWaiting = <T extends { routing?: Routing }>(reply: T): T => saying(WAITED, reply);
 
 /** Sends one that has waited, as an ordinary message of its chat as it is now. */

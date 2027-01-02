@@ -441,7 +441,7 @@ describe("server basics", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it("ends a limit that was to last until tomorrow when the program says that there is room, and Auto asks it with the next message", async () => {
+  it("ends a limit that was to last until tomorrow when the program says that there is room, and Quota asks it with the next message", async () => {
     const bin=path.join(workspaceDir,"limit-ends-bin"); await mkdir(bin);
     const asked=path.join(workspaceDir,"limit-ends-asked"), free=path.join(workspaceDir,"limit-ends-free");
     runnable(path.join(bin,"claude"), `#!${process.execPath}
@@ -452,13 +452,13 @@ else{fs.appendFileSync(${JSON.stringify(asked)},"x");fs.readFileSync(0);
 if(fs.existsSync(${JSON.stringify(free)}))say({type:"result",is_error:false,result:"From Claude"});
 else{say({type:"rate_limit_event",rate_limit_info:{status:"rejected",rateLimitType:"seven_day",resetsAt:Math.floor(Date.now()/1000)+86400}});say({type:"result",is_error:true,result:"You've hit your weekly limit"});process.exitCode=1;}}`);
     runnable(path.join(bin,"codex"), `#!${process.execPath}
-if(process.argv[2]!=="exec")process.exit(1);
+if(process.argv[2]!=="exec")process.exit(process.argv[2]==="login"?0:1);
 console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"From Codex"}}));console.log(JSON.stringify({type:"turn.completed"}));`);
     vi.stubEnv("PATH",bin); vi.stubEnv("OLLAMA_HOST","127.0.0.1:1"); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC","");
     const {general:{onboardingCompleted},models:{routingMode,providerPriority}}=getSettings(ctx.db);
     try {
-      await ok("PATCH","/api/settings",{general:{onboardingCompleted:true},models:{routingMode:"auto",providerPriority:["claude","codex"]}});
-      const say=async()=>(await ok("POST","/api/chat",{message:"What is new?",modelId:"auto"})).modelUsed;
+      await ok("PATCH","/api/settings",{general:{onboardingCompleted:true},models:{routingMode:"quota",providerPriority:["claude","codex"]}});
+      const say=async()=>(await ok("POST","/api/chat",{message:"What is new?",modelId:"quota"})).modelUsed;
       expect([await say(),await say(),await readFile(asked,"utf8")]).toEqual(["codex","codex","x"]);
       await writeFile(free,"");
       expect(await say()).toBe("codex");
@@ -532,13 +532,14 @@ if (process.argv.slice(2).join(" ") === "auth status") {
       const choices = async () => (await ok("GET", "/api/bootstrap")).models as { id: string; available: boolean; installed?: boolean; note: string }[];
       let models = await choices();
       expect(models.find(({id}) => id === "claude")).toMatchObject({ installed: true, available: false });
-      expect(models.filter(({id}) => ["auto", "quota", "auto_quota"].includes(id)).every(({available,note}) => !available && !note.includes("Claude"))).toBe(true);
+      const solumChooses = () => models.filter(({id}) => ["auto", "quota", "auto_quota"].includes(id)).map(({id, available, note}) => [id, available, note]);
+      expect(solumChooses()).toEqual([["quota", false, "No program is connected that Solum may ask."], ["auto", false, "No program is connected that Solum may ask."]]);
       expect(await readFile(authCalls, "utf8")).toBe("x");
       await rm(signedOut);
       expect(await ask("/api/models/claude/sign-in")).toMatchObject({ signedIn: true });
       models = await choices();
       expect(models.find(({id}) => id === "claude")?.available).toBe(true);
-      expect(models.find(({id}) => id === "auto")?.note).toContain("It may ask Claude.");
+      expect(solumChooses()).toEqual([["quota", true, "Uses the program with the most left until its reset."], ["auto", true, "Goes by the work and by what is left of each plan."]]);
       expect(await readFile(authCalls, "utf8")).toBe("xx");
     } finally { vi.unstubAllEnvs(); }
   });
@@ -1035,7 +1036,7 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       try {
         const before = notes().length;
         // Solum Local, what is chosen by itself while no AI is connected, and a turn that stays on this computer.
-        for (const [message, model, extra] of [["메모해줘: 우유 사기 #장보기\n두 개", "solum-local", {}], ["牛乳を買うってメモして", "auto", {}], ["Make a note: buy milk", "auto", { onDevice: true }]] as const) {
+        for (const [message, model, extra] of [["메모해줘: 우유 사기 #장보기\n두 개", "solum-local", {}], ["牛乳を買うってメモして", "quota", {}], ["Make a note: buy milk", "quota", { onDevice: true }]] as const) {
           const result = await canonicalAsk(message, model, extra), { savedNote } = result.tools[0];
           expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "solum-local" });
           expect((await homeState()).turns.at(-1)).toMatchObject({ message, onDevice: "onDevice" in extra, tools: [{ savedNote }] });
@@ -2230,23 +2231,17 @@ describe("models", () => {
     expect((await homeState()).draft.value).toBe("Is it open?");
   });
 
-  it("asks Auto when the user turned it on, and shows what it did", async () => {
+  it("says that nobody is there to ask when the user has chosen Quota, and sends nothing", async () => {
     expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
-    await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed"] } });
-    expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
-      .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
-    await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed", "solum-local"] } });
-    expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
-      .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
-
-    const answer = await ok("POST", "/api/chat", { message: "Which notes mention the launch?" });
-    expect(answer).toMatchObject({
-      modelUsed: "solum-local",
-      routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
-    });
-    const shared=await canonicalAsk("Which notes mention the launch?","auto");
-    expect(shared).toMatchObject({modelUsed:"solum-local",reply:NO_AI_TEXTS.none,routing:{task:"quick_lookup",skipped:[{model:"not-installed",reason:"It is not available."}]}});
-    expect((await homeState()).turns.at(-1).routing).toEqual(shared.routing);
+    for (const providerPriority of [[], ["not-installed", "solum-local"]]) {
+      await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority } });
+      const { models } = await ok("GET", "/api/bootstrap");
+      expect(models.find((model: { id: string }) => model.id === "quota")).toMatchObject({ available: false, note: "No program is connected that Solum may ask." });
+      expect(models.filter((model: { room?: unknown; takes?: unknown }) => model.room || model.takes)).toEqual([]);
+    }
+    const alone = await call("POST", "/api/chat", { message: "Which notes mention the launch?" }), shared = await canonicalCall("Which notes mention the launch?", "quota");
+    for (const { status, data } of [alone, shared]) expect([status, data.error]).toEqual([502, "No program could answer. not-installed: It is not available."]);
+    expect((await homeState()).active).toMatchObject({ phase: "interrupted", modelId: "quota", problem: shared.data.text });
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
     expect((await call("GET", "/api/models/solum-local/sign-in", undefined, { "X-Solum-Request": "1" })).status).toBe(404);
     const { totals, calls, daily, budget } = await ok("GET", "/api/usage?days=7");
@@ -2268,8 +2263,7 @@ describe("Quota", () => {
     try {
       await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
       const { models } = await ok("GET", "/api/bootstrap");
-      expect(models.filter(({ kind }: { kind: string }) => kind === "builtin").map(({ id, available }: Record<string, unknown>) => [id, available])).toEqual([["solum-local", true], ["auto", true], ["quota", true], ["auto_quota", true]]);
-      expect(models.find(({ id }: { id: string }) => id === "quota").note).toBe("Picks by what is left of your subscriptions and when that expires, and says why. It may ask Claude, Codex.");
+      expect(models.filter(({ kind }: { kind: string }) => kind === "builtin").map(({ id, available }: Record<string, unknown>) => [id, available])).toEqual([["solum-local", true], ["quota", true], ["auto", true]]);
       expect(models.find(({ id }: { id: string }) => id === "claude")).toMatchObject({ takesModel: true, efforts: ["low", "medium", "high", "xhigh", "max"] });
 
       // Nothing is known at first, so the list decides, and then it is the turn of the other one.
@@ -2279,14 +2273,14 @@ describe("Quota", () => {
       expect(answer).toMatchObject({ modelUsed: "claude", reply: expect.stringContaining("--effort max"), routing: { mode: "quota", reason: expect.stringMatching(/^62% of its weekly limit is left .* Thinking: Maximum\.$/) } });
       expect((await ok("GET", `/api/conversations/${answer.conversation.id}`)).turns[0].routing).toEqual(answer.routing);
       const usage = await ok("GET", "/api/usage");
-      expect(usage.quota).toEqual([{ model: "claude", reserve: 10, why: answer.routing.why[0] }, { model: "codex", reserve: 10, why: { key: expect.stringContaining("has not reported lately") } }]);
+      const rooms = [{ model: "claude", state: "room", left: 62, resetsAt: new Date(resetsAt * 1000).toISOString(), reserve: 10, why: answer.routing.why[0] }, { model: "codex", state: "unknown", reserve: 10, why: { key: expect.stringContaining("has not said lately") } }];
+      expect(usage.quota).toEqual(rooms);
+      const { homeModels } = await ok("GET", "/api/bootstrap"), roomOf = (id: string) => homeModels.find((model: { id: string }) => model.id === id).room;
+      expect(homeModels.find(({ id }: { id: string }) => id === "quota").takes).toBe("claude");
+      expect([roomOf("claude"), roomOf("codex")]).toEqual(rooms.map(({ state, left, resetsAt }) => ({ state, left, resetsAt })));
       expect(usage.calls[0]).toMatchObject({ mode: "quota", why: answer.routing.why });
-      // Hybrid Auto+Quota is also a legitimate selection mode; its actual
-      // provider differs from the mode name but stays within the chosen list.
-      const blended=await ok("POST","/api/chat",{message:"Hi",modelId:"auto_quota"});
-      expect(["claude","codex"]).toContain(blended.modelUsed);
-      expect(blended.routing.mode).toBe("auto_quota");
-      expect((await ok("GET","/api/usage")).calls[0]).toMatchObject({mode:"auto_quota",model:blended.modelUsed});
+      // What could be chosen in the chat once goes on with Quota.
+      for (const modelId of ["auto", "auto_quota"]) expect(await ok("POST", "/api/chat", { message: "Hi", modelId })).toMatchObject({ modelUsed: "claude", routing: { mode: "quota" } });
 
       expect((await call("POST", "/api/chat", { message: "Hi", effort: "most" })).status).toBe(400);
       for (const wrong of [{ tierModels: { claude: { top: "--mcp-config x" } } }, { reserves: { claude: 91 } }, { roles: { chat: { min: "top", max: "light" } } }]) expect((await call("PATCH", "/api/settings", { models: wrong })).status).toBe(400);
@@ -2304,19 +2298,19 @@ describe("limits", () => {
   it("keeps with the answer which limit was hit and who answered, shows and warns of it once, also after a restart", async () => {
     const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
     const install = (command: string, lines: object[], exit = 0) => runnable(path.join(bin, command),
-      `#!${process.execPath}\nrequire("node:fs").readFileSync(0); console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`);
+      `#!${process.execPath}\nif (process.argv[2] === "auth") process.exit(0);\nrequire("node:fs").readFileSync(0); console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`);
     const reset = Math.floor(Date.now() / 1000) + 7200, resetsAt = new Date(reset * 1000).toISOString(), limit = { window: "five_hour", resetsAt };
     const rejected = { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: reset, rateLimitType: "five_hour", overageStatus: "rejected", account: "john@example.com" } };
     await install("claude", [rejected, { type: "result", is_error: true, result: "You've hit your session limit · resets 3pm (UTC)" }], 1);
     await install("codex", [{ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }, { type: "turn.completed" }]);
     vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
     try {
+      await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority: ["claude", "codex"] } });
+      const answer = await ok("POST", "/api/chat", { message: "Hi" });
+      expect(answer).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } });
       const manual = await call("POST", "/api/chat", { message: "Hi", modelId: "claude" });
       expect([manual.status, manual.data.text]).toEqual([502, { key: "{name}: {reason}", params: { name: "Claude",
         reason: { key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { window: { key: "5-hour" }, resetsAt } } } }]);
-      await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["claude", "codex"] } });
-      const answer = await ok("POST", "/api/chat", { message: "Hi" });
-      expect(answer).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } });
       const warnings = async () => (await ok("GET", "/api/notices")).notices.filter(({ kind }: { kind: string }) => kind === "limit");
       const [notice, ...others] = await warnings();
       expect([notice, others]).toEqual([expect.objectContaining({ model: "claude", reached: true, seen: false, ...limit }), []]);
@@ -2333,7 +2327,7 @@ describe("limits", () => {
       expect(await warnings()).toMatchObject([{ id: notice.id, seen: true }]);
       const usage = await ok("GET", "/api/usage");
       expect(usage.limits).toEqual([{ model: "claude", at: expect.any(String), over: false, room: false, reached: true, ...limit }]);
-      expect(usage.calls.map(({ model, status, limit }: Record<string, unknown>) => [model, status, limit])).toEqual([["codex", "ok", undefined], ["claude", "limit", limit]]);
+      expect(usage.calls.map(({ model, status, limit }: Record<string, unknown>) => [model, status, limit])).toEqual([["claude", "limit", limit], ["codex", "ok", undefined], ["claude", "limit", limit]]);
       // Only the fields that Solum knows are kept.
       expect(JSON.stringify(usage) + JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM model_limits").all())).not.toMatch(/john@|overage|hit your/);
     } finally {

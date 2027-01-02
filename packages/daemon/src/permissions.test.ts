@@ -83,7 +83,7 @@ it("shows what each feature itself allows, without a switch of its own, and only
   // From before the record began, so nobody claims to know since when.
   expect(first.permissions[0]).toMatchObject({ before: true, since: first.recordedSince, tracked: true }); expect(first.permissions[0]).not.toHaveProperty("lastUsed");
   chooseCapture(ctx.db, true);
-  await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" }, models: { routingMode: "auto", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
+  await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" }, models: { routingMode: "quota", providerPriority: ["codex", "claude"], providersOff: ["agy", "grok", "cursor-agent", "opencode", "ollama"], taskOverrides: { coding: "claude" } } });
   const then = await list();
   expect(kinds(then)).toEqual(["agents on", "agents-http on", "models on", "capture on"]);
   expect(then.permissions.find(({ kind }) => kind === "models")).toMatchObject({ auto: true, models: ["claude", "codex"], tracked: false });

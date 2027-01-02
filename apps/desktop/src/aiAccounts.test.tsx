@@ -9,8 +9,9 @@ import { AiAccounts } from './components/AiAccounts'
 import { ChatAnswer } from './components/ChatAnswer'
 import { CompactUsage } from './components/CompactUsage'
 import { HomeModelControls } from './components/HomeModelControls'
-import { OrderList } from './components/ModelChoice'
+import { Programs } from './components/ModelChoice'
 import { initializeI18n } from './i18n'
+import { choicesIn } from './menuTestFixture'
 import { modelName } from './modelChoice'
 import { WorkspaceApi } from './workspace'
 
@@ -134,17 +135,18 @@ describe('an account elsewhere in the app', () => {
     render(<ChatAnswer answer={{ reply: 'Hi', modelUsed: `${WORK}/opus`, context: [] } as never} modelName={id => id} models={models}/>)
     expect(document.querySelector('.chat-answer-header')!.textContent).toBe('Claude Opus (latest) (Work)')
   })
-  it('is in the order of Auto and in no menu of models', async () => {
-    const save = vi.fn()
-    render(<OrderList label="Order" order={['claude', 'codex']} models={models} save={save}/>)
-    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['1. Claude (chosen account)', '2. Codex'])
+  it('can be put beside the programs that Solum may choose, and is in no menu of the chat', () => {
+    const save = vi.fn(async () => true)
+    render(<Programs models={models} settings={{ ...DEFAULT_SOLUM_SETTINGS.models, providerPriority: ['claude', 'codex'] }} save={save} busy={false}/>)
+    expect(screen.getAllByRole('listitem').map(item => item.querySelector(':scope > span:not(.program-mark)')!.textContent)).toEqual(['Claude (chosen account)', 'Codex'])
+    fireEvent.click(screen.getByText('Details'))
     const add = screen.getByRole('combobox') as HTMLSelectElement
     expect([...add.options].map(option => option.textContent)).toEqual(['Add a model…', 'Claude (login of this computer)', 'Claude (Work)', 'Claude Opus (latest)'])
     fireEvent.change(add, { target: { value: WORK } })
-    expect(save).toHaveBeenCalledWith(['claude', 'codex', WORK])
+    expect(save).toHaveBeenCalledWith({ providerPriority: ['claude', 'codex', WORK], providersOff: [] })
     cleanup()
     render(<HomeModelControls models={models} picked="" defaultModel="claude" disabled={false} change={vi.fn()}/>)
-    expect([...(screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement).options].map(option => option.value)).toEqual(['', 'codex', 'claude'])
+    expect(choicesIn('Provider')).toEqual(['Claude', 'Codex'])
   })
   it('has its own line in the sidebar, and numbers from before a change of account are gone', () => {
     const at = new Date().toISOString(), limit = (model: string, usedPct: number) => ({ model, window: 'seven_day', usedPct, reached: false, over: false, room: false, at, resetsAt: new Date(Date.now() + 86_400_000).toISOString() })

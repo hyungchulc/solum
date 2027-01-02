@@ -100,9 +100,9 @@ it("keeps what was agreed through several windows, four models and a restart, an
   expect([wide.model, wide.sent.at(-1)!.by]).toEqual(["codex/wide", "codex"]);
   expect(wide.reply).toMatch(/FACT-TUESDAY FACT-THURSDAY/);
   expect(wide.sent.at(-1)!.prompt.length).toBeGreaterThan(first.sent.at(-1)!.prompt.length * 1.3);
-  // Auto: whoever answers knows it.
-  const auto = await ask("When is it? Auto", "auto");
-  expect(auto.reply).toMatch(/FACT-TUESDAY FACT-THURSDAY/);
+  // Quota: whoever answers knows it.
+  const quota = await ask("When is it? Quota", "quota");
+  expect(quota.reply).toMatch(/FACT-TUESDAY FACT-THURSDAY/);
 
   const restarted = (await home()).turns.length;
   await stop(server); ctx.db.close(); await open();
@@ -123,7 +123,7 @@ it("keeps what was agreed through several windows, four models and a restart, an
   const { turns } = await home();
   expect(turns).toHaveLength(68);
   expect(new Set(turns.map(({ message }: { message: string }) => message)).size).toBe(68);
-  expect(turns.slice(-5).map(({ modelUsed }: { modelUsed: string }) => modelUsed.split("/")[0])).toEqual(["claude", "codex", auto.model.split("/")[0], "ollama", "claude"]);
+  expect(turns.slice(-5).map(({ modelUsed }: { modelUsed: string }) => modelUsed.split("/")[0])).toEqual(["claude", "codex", quota.model.split("/")[0], "ollama", "claude"]);
   expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM conversations").get()?.n).toBe(1);
 }, 120_000);
 

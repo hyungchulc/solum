@@ -22,7 +22,7 @@ import { accountIn, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { codexDiagnostic, codexSearchArgs, codexSignedOut } from "./codexSearch.js";
 import { accountById, accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
 import { accountProblem, accountSignIn, forgetAccountCheck } from "./accountStatus.js";
-import {GROK_CONTROL_ENV,cachedGrok,grokArgsFor,grokEnvironment,grokIdentity,grokLoginPath,probeGrok,signedInFromGrok,type GrokEvidence} from "./grokCompatibility.js";
+import {GROK_CONTROL_ENV,cachedGrok,grokArgsFor,grokEnvironment,grokIdentity,grokLoginPath,probeGrok,seenGrok,signedInFromGrok,type GrokEvidence} from "./grokCompatibility.js";
 import {grokCompatibilityText} from "./grokCompatibilityText.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
@@ -1627,8 +1627,8 @@ export function ollamaPlace(models: readonly ModelProviderInfo[]): "absent" | "t
 
 export async function detectAvailableModels({ includeOllama = true, look = false }: {
   includeOllama?: boolean;
-  /** After Setup only. Ask Grok and OpenCode for their version, and Grok for its controls, without a login or a prompt. */
-  look?: boolean;
+  /** After Setup only. Ask Grok and OpenCode for their version, and Grok for its controls, without a login or a prompt. "once" does that only for a file that was never inspected. */
+  look?: boolean | "once";
 } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
     ...Object.entries(CLI_PROVIDERS).filter(([id]) => id !== OPENCODE).map(([id, { name }]) => ({ id, name, why: undefined as string | undefined })),
@@ -1638,7 +1638,7 @@ export async function detectAvailableModels({ includeOllama = true, look = false
     const executable=await findExecutable(id),found=executable!==undefined,said=executable?await programSaid(executable):undefined;
     const absent=!found&&await goneProgram(id)?GONE:"Command unavailable on PATH.";
     if (executable && (id === "grok" || id === "cursor-agent")) {
-      const evidence = await cachedGrok(executable) ?? (look ? await probeGrok(executable) : undefined);
+      const evidence = await (look === "once" ? seenGrok : cachedGrok)(executable) ?? (look ? await probeGrok(executable) : undefined);
       const family = evidence?.family ?? said?.is, version = evidence ? evidence.version : said?.version;
       if (isOther(id, { is: family ?? "unknown", version: version ?? null })) return { id, name: id, kind: "cli", command: id, installed: true, available: false, note: OTHER };
       if (id === "cursor-agent" && family !== "grok") {
@@ -1666,7 +1666,7 @@ export async function detectAvailableModels({ includeOllama = true, look = false
     { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
       note: "Offline workspace tools; no language model." },
     ...(await Promise.all(clis)),
-    ...(await openCodeModels(look)),
+    ...(await openCodeModels(!!look)),
     // Apple's last, because it is the smallest.
     ...(includeOllama ? [...await ollamaModels(), ...await appleModels()] : []),
   ];

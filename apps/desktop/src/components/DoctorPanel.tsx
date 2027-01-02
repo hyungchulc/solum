@@ -5,10 +5,10 @@ import { usesManagedDaemon } from '../daemonConnection'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { ProgramPlaces, programLabel } from './ModelPrograms'
+import { brandNameOf } from './ProgramBrand'
 import { StatusPill } from './ui'
 
 const labels:Record<string,MessageKey>={'disk.space':'Free space on the disk',node:'Node.js',workspace:'Workspace','workspace.permissions':'Workspace permissions',database:'Database','database.permissions':'Database permissions','database.integrity':'Database integrity',port:'Daemon port',memory:'Memory','memory.runtime':'Memory adapter','memory.active':'Memory adapter',scheduler:'Scheduler',embedding:'Embedding model',config:'Stored settings','speech.copies':'Copies of meeting sound'}
-export const cliNames:Record<string,string>={codex:'Codex',claude:'Claude',grok:'Grok',agy:'Gemini',opencode:'OpenCode'}
 export function DoctorPanel() {
   const api=useApi()
   const {t}=useI18n()
@@ -32,7 +32,7 @@ export function DoctorPanel() {
     finally {if(pending.current===controller){pending.current=undefined;setBusy(false)}}
   }
   const program=(id:string)=>id.startsWith('cli.')?programs?.find(one=>one.command===id.slice(4)):undefined
-  const label=(id:string)=>id==='cli.cursor-agent'&&program(id)?`CLI: ${programLabel(program(id)!)}`:id.startsWith('cli.')?`CLI: ${cliNames[id.slice(4)]??id.slice(4)}`:id.startsWith('memory.plugin.')?t('Plugin {count}',{count:id.slice(14)}):id.startsWith('config.')?`${t('Stored settings')}: ${id.slice(7)}`:id==='memory.memory-forest'?'Memory Forest':id==='memory.llm-wiki'?'LLM Wiki':t(labels[id]??'Diagnostic check')
+  const label=(id:string)=>id==='cli.cursor-agent'&&program(id)?`CLI: ${programLabel(program(id)!)}`:id.startsWith('cli.')?`CLI: ${brandNameOf(id.slice(4))}`:id.startsWith('memory.plugin.')?t('Plugin {count}',{count:id.slice(14)}):id.startsWith('config.')?`${t('Stored settings')}: ${id.slice(7)}`:id==='memory.memory-forest'?'Memory Forest':id==='memory.llm-wiki'?'LLM Wiki':t(labels[id]??'Diagnostic check')
   const count=(status:'pass'|'warn'|'fail')=>report?.checks.filter(check=>check.status===status).length??0
   return <section className="space-y-3" aria-label={t('Setup health')}>
     <p className="muted">{t('Run a local diagnostic without changing settings or calling a model. CLI sign-in status may take a few seconds.')}</p>

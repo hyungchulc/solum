@@ -44,7 +44,7 @@ it('allows a first conversation completed between polls without treating newly o
 
 it('tells the Timeline while an answer is on its way, so its edge can glow until it is answered', async () => {
   const daemon=mockHome('key',snapshot([previous],{active:{id:'active-fixture',message:'Active question',phase:'running',modelId:'claude',startedAt:'2030-01-01',onDevice:false}}))
-  const models=[{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']
+  const models=[{id:'quota',name:'Quota',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']
   const onAsking=vi.fn()
   render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="claude" onAsking={onAsking}/>)
   await waitFor(()=>expect(onAsking).toHaveBeenLastCalledWith(true))
@@ -54,7 +54,7 @@ it('tells the Timeline while an answer is on its way, so its edge can glow until
 
 it('keeps active approval visible, appends the exact new answer only, and Home still displays all turns in one shared session',async()=>{
   const daemon=mockHome('key',snapshot([previous],{active:{id:'active-fixture',message:'Active question',phase:'waiting',modelId:'claude',startedAt:'2030-01-01',onDevice:false,waiting:{id:'call-fixture',server:{id:'fixture',name:'Fixture'},tool:'read',readOnly:true,input:{value:'invented'}}}}))
-  const models=[{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']
+  const models=[{id:'quota',name:'Quota',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']
   const data={settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',workspaceDir:'/synthetic',models,homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
   const expand=vi.fn(),beforeClose={current:undefined}
   const page=render(<><div data-testid="home"><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}}/></div>
@@ -111,8 +111,8 @@ it('Quick Ask reuses compact current exchange and keeps Enter explicit, IME-safe
 
 it('the Timeline opens again with the answer to the question that was sent from it, and with nothing older or newer',async()=>{
   const daemon=mockHome('key',snapshot([previous]))
-  const models=[{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}] as Bootstrap['models']
-  const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="auto"/>)
+  const models=[{id:'quota',name:'Quota',kind:'builtin',available:true,note:''}] as Bootstrap['models']
+  const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="quota"/>)
   const field=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
   // The window goes away before the answer comes.
   daemon.ask.mockImplementation(()=>new Promise(()=>{}))

@@ -15,7 +15,7 @@ const RUNNING_MS = 1000, IDLE_MS = 5000
 const SUGGESTED_EMBEDDING = 'bge-m3'
 const EXAMPLE = 'gemma3:4b'
 const USES = {
-  default: 'Default provider', auto: 'The list of Auto', embedding: 'Search by meaning', chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', local_private: 'Local & Private',
+  default: 'In the chat', choice: 'Programs that Solum may choose', embedding: 'Search by meaning', chat: 'Other work', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', local_private: 'Local & Private',
 } satisfies Record<ModelUse, MessageKey>
 const REFERENCE_LABELS = { settings: 'Settings', home_conversation: 'Home', conversations: 'Chats', waiting_messages: 'Waiting', scheduled_jobs: 'Scheduled jobs', tasks: 'Tasks', answer_cases: 'Saved cases', earlier_conversations: 'Earlier conversations' } satisfies Record<ModelReferenceKind, MessageKey>
 type VerifiedReferences = Pick<ModelReferenceSummary,'total'|'counts'|'complete'>
@@ -276,7 +276,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
       {(lost || error) && <p role="alert">{lost || error}</p>}
     </div>
     {local?.state === 'ready' && <>
-      <div className="settings-row"><div className="settings-label"><label htmlFor="local-answers">{t('Answers that stay on this computer')}</label><p>{t('What Auto asks first when a message may not leave this computer. This is “Local & Private” below.')}</p></div>
+      <div className="settings-row"><div className="settings-label"><label htmlFor="local-answers">{t('Answers that stay on this computer')}</label><p>{t('Asked first when a message may not leave this computer.')}</p></div>
         <div className="settings-control"><select id="local-answers" value={answers} onChange={event => void save({ models: { taskOverrides: { ...settings.models.taskOverrides, local_private: event.target.value } } } as SettingsPatch)}>
           <option value="">{t('Use default')}</option>{[...new Set([...(answers ? [answers] : []), ...answerIds])].map(id => <option key={id} value={id}>{id.startsWith('ollama/') ? id.slice(7) : nameOf(id)}</option>)}</select></div></div>
       {settings.memory.openaiEmbedding ? <p className="muted">{t('Search by meaning now uses OpenAI. Choose Off or a model on this computer under Settings → Memory.')}</p>

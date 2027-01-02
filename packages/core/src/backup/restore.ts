@@ -35,6 +35,7 @@ import { closeRestoredInbox } from "../adapters/agentInbox.js";
 import { clearRestoredLocalAgents } from "../adapters/localAgents.js";
 import { INCOGNITO_KEY } from "../incognito/session.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
+import { PROGRAMS } from "../models/programNames.js";
 import { endRestoredDevices } from "../adapters/devices.js";
 import { restoreRights, rightsIn } from "../team/restore.js";
 import { APPLE_CONTACTS_KEY } from "../connectors/appleContacts.js";
@@ -135,9 +136,9 @@ const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
 const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
   ...SWITCHED_OFF,
   ["privacy.telemetryAsked", false],
-  ["models.providerPriority", []], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
+  ["models.providerPriority", []], ["models.providersOff", PROGRAMS], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
   ["models.roles", Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...DEFAULT_SOLUM_SETTINGS.models.roles[role], max: "light", order: ["solum-local"] }]))],
-  ["models.tierModels", {}], ["models.autoDifficulty", false], ["models.quotaTurns", false],
+  ["models.tierModels", {}], ["models.quotaTurns", false],
   ["advanced.dataRetentionDays", 0], ["advanced.captureStorageLimitGB", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0], ["advanced.versionRetentionDays", 0],
 ];
 

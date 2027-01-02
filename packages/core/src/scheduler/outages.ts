@@ -9,7 +9,7 @@ const GRACE_MS = 3 * 3_600_000;
 const SIGN_IN = /\b(log|sign|signed|logged)[ -]?in\b|signed out|\/login\b|unauthori[sz]ed|\b401\b|authenticat|\bapi[ _-]?key|accept your key|no key for|credential|\boauth\b/i;
 const OF_KEY = /\b(your|no) key\b/i;
 const LIMIT = /\blimit\b[^.]{0,20}\b(used up|reached)|\b(rate|usage|session|weekly|daily|monthly|spend(ing)?) limit|quota|too many requests|\b429\b/i;
-/** The names of programs whose ids are other words. Auto names a model by its id, and the model itself by its name. */
+/** The names of programs whose ids are other words. The choice of Solum names a model by its id, and the model itself by its name. */
 const NAMES: Record<string, string> = { agy: "gemini", "cursor-agent": "cursor" };
 const programOf = (name: string) => { const id = name.split("/")[0]!.trim().toLowerCase(); return NAMES[id] ?? id; };
 
@@ -28,7 +28,7 @@ export function causeOf(failure: string | SolumText): Cause {
 function partsOf(failure: string | SolumText, name = ""): { about: string; name: string; kind: string; ofKey: boolean }[] {
   if (typeof failure !== "string") {
     const { params = {} } = failure, { reasons, reason } = params;
-    // What each model of an Auto list has said.
+    // What each one that was asked has said.
     if (Array.isArray(reasons)) return reasons.flatMap((each) => partsOf(each));
     const own = typeof params.name === "string" ? params.name : name;
     if (failure.key === "{name}: {reason}" && (typeof reason === "string" || typeof reason === "object" && !Array.isArray(reason))) return partsOf(reason, own);

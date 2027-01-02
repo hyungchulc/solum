@@ -190,9 +190,10 @@ describe("a time that Codex cannot have meant", () => {
   });
 });
 
-/** A stand-in that notes how it was called, prints these lines and exits. */
+/** A stand-in that is signed in, notes how it was called, prints these lines and exits. */
 function install(command: string, lines: (object | string)[], exit = 0) {
   writeFileSync(join(dir, command), `#!${process.execPath}
+    if (["auth", "login"].includes(process.argv[2])) process.exit(0);
     const fs = require("node:fs");
     fs.writeFileSync(${JSON.stringify(join(dir, `${command}.json`))}, JSON.stringify({ args: process.argv.slice(2), input: fs.readFileSync(0, "utf8") }));
     console.log(${JSON.stringify(lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n"))}); process.exitCode = ${exit};`);
@@ -203,7 +204,7 @@ const ok = (result = "From Claude") => ({ type: "result", is_error: false, resul
 const codexOk = [{ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }, { type: "turn.completed" }];
 const REJECTED = { type: "result", is_error: true, result: "You've hit your weekly limit · resets 11am (UTC)" };
 const chat = (request: Partial<ChatRequest> = {}, at = new Date()) => answerChat(db, {
-  message: "What is new?", modelId: "auto", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
+  message: "What is new?", modelId: "quota", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
 }, { now: () => at });
 /** The stand-ins are run at the real time, so their resets are ahead of that. */
 const soon = (hours: number) => new Date(Math.floor(Date.now() / 1000) * 1000 + hours * HOUR);
@@ -266,6 +267,8 @@ describe("a limit that only the event tells", () => {
     const path = join(dir, command);
     writeFileSync(path, `${readFileSync(path, "utf8")}\nfs.appendFileSync(${JSON.stringify(join(dir, `${command}.starts`))}, "x");${then}`);
   };
+  /** Quota would begin with somebody else after a limit or an answer. */
+  const forget = () => { new LimitLog(db); new UsageLog(db); db.sqlite.exec("DELETE FROM model_limits; DELETE FROM model_usage"); };
   const starts = (command: string) => (existsSync(join(dir, `${command}.starts`)) ? readFileSync(join(dir, `${command}.starts`), "utf8").length : 0);
   beforeEach(() => updateSettings(db, { models: { providerPriority: ["claude", "codex"], autoFallbackOnRateLimit: false } }));
 
@@ -274,6 +277,7 @@ describe("a limit that only the event tells", () => {
     let calls = 0;
     const plain = refused("Request rejected.");
     for (const [exit, ...lines] of [[0, reached, plain], [1, reached, plain], [0, plain, reached], [1, plain, reached], [1, reached, refused("")], [1, reached, refused("API Error: 500")]] as [number, ...object[]][]) {
+      forget();
       counting("claude", lines, exit);
       const name = JSON.stringify([exit, ...lines]);
       await expect(chat(), name).rejects.toMatchObject({ kind: "limit", message: expect.stringMatching(/^Claude: Its 5-hour limit is used up\. It resets on/), limits: [{ ...hit, reached: true }] });
@@ -287,13 +291,14 @@ describe("a limit that only the event tells", () => {
   it("does the same for one without a name, without a result or with an answer that failed, and goes on only with the user's yes", async () => {
     counting("codex", codexOk);
     for (const lines of [[event({ status: "rejected", rateLimitType: "seven_day_new" }), refused("Request rejected.")], [reached], [reached, ok("Half an answer")], [reached, ok(" ")]]) {
+      forget();
       counting("claude", lines, 1);
       await expect(chat(), JSON.stringify(lines)).rejects.toMatchObject({ kind: "limit" });
     }
     expect(starts("codex")).toBe(0);
     updateSettings(db, { models: { autoFallbackOnRateLimit: true } });
+    forget();
     counting("claude", [reached, refused("Request rejected.")], 1);
-    new UsageLog(db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown", durationMs: 0 });
     expect((await chat()).routing!.skipped).toMatchObject([{ model: "claude", limit: hit }]);
     expect(starts("codex")).toBe(1);
   });
@@ -306,6 +311,7 @@ describe("a limit that only the event tells", () => {
     for (const [limit, ...lines] of [[hit, reached, statusless], [hit, reached, unknown], [hit, reached, week], [hit, reached, week, unknown, statusless], [hit, five({ status: "allowed" }), reached, week],
       [{}, unnamed, week], [{}, unnamed, five({ status: "allowed" }), statusless]] as [object, ...object[]][]) {
       for (const end of [[plain], [], [ok(" ")]]) for (const exit of [0, 1]) {
+        forget();
         counting("claude", [...lines, ...end], exit);
         const name = JSON.stringify([exit, ...lines, ...end]);
         await expect(chat(), name).rejects.toMatchObject({ kind: "limit" });
@@ -314,6 +320,7 @@ describe("a limit that only the event tells", () => {
         expect(starts("claude"), name).toBe(++calls);
         expect(starts("codex"), name).toBe(0);
       }
+      forget();
       counting("claude", [...lines, ok()]);
       expect(await chat(), JSON.stringify(lines)).toMatchObject({ reply: "From Claude", routing: { skipped: [] } });
       expect(new LimitLog(db).list().filter((known) => known.reached)).toEqual([]);
@@ -334,9 +341,11 @@ describe("a limit that only the event tells", () => {
     counting("codex", [{ type: "error", message: "You've hit your usage limit. Try again later." }, ...codexOk], 1);
     await expect(chat()).rejects.toMatchObject({ kind: "limit", limits: [{ reached: true }] });
     expect(starts("claude")).toBe(0);
+    forget();
     counting("codex", [{ type: "error", message: "You have hit your usage limit. Try again later." }, { type: "turn.failed", error: { message: "Request failed." } }], 1);
     await expect(chat()).rejects.toMatchObject({ kind: "limit", limits: [{ reached: true }] });
     expect(starts("claude")).toBe(0);
+    forget();
     counting("codex", [{ type: "error", message: "You've hit your usage limit. Try again later." }, ...codexOk]);
     expect((await chat()).modelUsed).toBe("codex");
     expect(new LimitLog(db).list()).toEqual([]);
@@ -345,6 +354,7 @@ describe("a limit that only the event tells", () => {
   it("keeps an answer that came all the same, and another failure what it is", async () => {
     counting("codex", codexOk);
     for (const lines of [[reached, ok()], [ok(), reached]]) {
+      forget();
       counting("claude", lines);
       expect(await chat()).toMatchObject({ reply: "From Claude", modelUsed: "claude", routing: { skipped: [] } });
       expect(new UsageLog(db).list(1)).toMatchObject([{ status: "ok" }]);
@@ -357,7 +367,7 @@ describe("a limit that only the event tells", () => {
   it("keeps what was said about a limit before the program had to be stopped", async () => {
     counting("codex", codexOk);
     counting("claude", [reached], 0, "setInterval(() => {}, 1000);");
-    const waiting = (options: object) => answerChat(db, { message: "Hi", modelId: "auto", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, options);
+    const waiting = (options: object) => answerChat(db, { message: "Hi", modelId: "claude", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, options);
     // Two at once.
     await Promise.all([
       expect(waiting({ timeoutMs: 2000 })).rejects.toMatchObject({ kind: "timeout", limits: [{ ...hit, reached: true }] }),
@@ -368,7 +378,7 @@ describe("a limit that only the event tells", () => {
   });
 });
 
-describe("Auto at a limit", () => {
+describe("Quota at a limit", () => {
   const limited = (reset: Date) => install("claude", [event({ status: "rejected", resetsAt: seconds(reset), rateLimitType: "five_hour", utilization: 1 }), REJECTED], 1);
   beforeEach(() => updateSettings(db, { models: { providerPriority: ["claude", "codex"] } }));
 
@@ -386,22 +396,18 @@ describe("Auto at a limit", () => {
     db = new OneDb({ workspaceDir: dir });
     install("claude", [ok()]);
     rmSync(join(dir, "claude.json"), { force: true });
-    expect((await chat()).routing!.skipped).toEqual([{ model: "claude", reason: expect.stringMatching(/^Its 5-hour limit is used up\. It resets on/), limit: { window: "five_hour", resetsAt: reset.toISOString() } }]);
+    expect(await chat()).toMatchObject({ modelUsed: "codex", routing: { skipped: [] } });
     expect(existsSync(join(dir, "claude.json"))).toBe(false);
-    expect((await chat({}, new Date(reset.getTime() + 1000))).modelUsed).toBe("claude");
+    updateSettings(db, { models: { providersOff: ["codex"] } });
+    expect((await chat({}, new Date(reset.getTime() + 1000))).routing!.skipped).toEqual([]);
+    expect(existsSync(join(dir, "claude.json"))).toBe(true);
   });
 
-  it("goes back to it at once when the user got an answer from it by hand, or wants no other", async () => {
+  it("goes back to it at once when the user got an answer from it by hand", async () => {
     install("codex", codexOk);
     limited(soon(4));
     await chat();
-    install("claude", [ok()]);
-    updateSettings(db, { models: { autoFallbackOnRateLimit: false } });
-    expect((await chat()).modelUsed).toBe("claude");
-    updateSettings(db, { models: { autoFallbackOnRateLimit: true } });
-    limited(soon(4));
-    await chat();
-    install("claude", [ok()]);
+    install("claude", [event({ status: "allowed", rateLimitType: "seven_day", utilization: 0.2, resetsAt: seconds(soon(50)) }), ok()]);
     expect((await chat()).modelUsed).toBe("codex");
     expect((await chat({ modelId: "claude" })).modelUsed).toBe("claude");
     expect((await chat()).modelUsed).toBe("claude");

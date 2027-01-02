@@ -368,11 +368,9 @@ describe("suggestion comparison and change reason (#527 Slice 4)", () => {
     // A default that the checked catalogs do not list (Solum Local, a CLI account model): no facts are borrowed.
     expect(compareWithDefaultModel(suggestion!, manual("solum-local"), catalogs))
       .toEqual({ defaultModel: "solum-local", comparison: null, unavailable: "default-not-in-catalog" });
-    // Auto, Quota and Auto+Quota pick a route, not one model.
-    for (const routingMode of ["auto", "quota", "auto_quota"] as const) {
-      expect(compareWithDefaultModel(suggestion!, { routingMode, defaultProvider: "gpt-5.2" }, catalogs))
-        .toEqual({ defaultModel: routingMode, comparison: null, unavailable: "not-manual" });
-    }
+    // Quota picks a program, not one model.
+    expect(compareWithDefaultModel(suggestion!, { routingMode: "quota", defaultProvider: "gpt-5.2" }, catalogs))
+      .toEqual({ defaultModel: "quota", comparison: null, unavailable: "not-manual" });
     // The suggestion is a new version of the default model itself: nothing else to compare with.
     expect(compareWithDefaultModel(suggestion!, manual("gpt-5.3"), catalogs))
       .toEqual({ defaultModel: "gpt-5.3", comparison: null, unavailable: "same-as-default" });

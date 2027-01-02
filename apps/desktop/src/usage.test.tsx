@@ -16,6 +16,7 @@ import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './comp
 import { formatMoment, initializeI18n, translate } from './i18n'
 import { errorText } from './i18n/said'
 import { initializeTheme } from './theme'
+import { chooseIn, choicesIn, menuButton } from './menuTestFixture'
 
 const total = (model: string, values: Partial<ModelUsageTotal> = {}): ModelUsageTotal =>
   ({ model, calls: 1, failures: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, ...values })
@@ -38,7 +39,7 @@ const report = (): UsageReport => ({
 function fixture(): Bootstrap {
   return {
     settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } }, workspaceDir:'/workspace/solum',workspaceKey:'key', budget:{...budget}, databaseRights:'private', nextRuns:{}, schedulerTimeZone:'UTC',
-    models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Offline'},{id:'claude',name:'Claude',kind:'cli',command:'claude',available:true,note:''},{id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],
+    models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Offline'},{id:'claude',name:'Claude',kind:'cli',command:'claude',available:true,note:''},{id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:''},{id:'quota',name:'Quota',kind:'builtin',available:true,note:''},{id:'auto',name:'Solum chooses',kind:'builtin',available:true,note:''}],
     savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[],agentServices:[],
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
@@ -76,7 +77,7 @@ describe('Usage dashboard',()=>{
     expect(spend.textContent).toContain('$8.00')
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
     expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
-    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Some requests reported no tokens, .*Auto passes over it\.Claude25%/)
+    expect(screen.getByRole('list',{name:'Soft limits for a month'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Some requests reported no tokens, .*Solum passes over it\.Claude25%/)
     expect(screen.getByText('1 request reported no tokens. 3 requests reported no cost.')).toBeTruthy()
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
     expect(card('Claude').textContent).toBe('Claude1,500 tokens6 requests · 0 failed$8.00 reported')
@@ -86,7 +87,7 @@ describe('Usage dashboard',()=>{
     for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
     const feed=screen.getByRole('region',{name:'Recent requests'})
     for(const text of ['Coding','Your choice for coding.','Answered','Limit reached','Codex says that its limit is used up.']) expect(within(feed).getByText(text)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}));expect(openModelSettings).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button',{name:'Model settings'}));expect(openModelSettings).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('radio',{name:'Requests'}));expect(screen.getByRole('radio',{name:'Requests'}).getAttribute('aria-checked')).toBe('true')
     expect(warn).not.toHaveBeenCalled();expect(error).not.toHaveBeenCalled()
   })
@@ -215,8 +216,8 @@ describe('limits that programs report',()=>{
     const resetsAt=at(40*MINUTE), time=formatMoment('en',resetsAt)
     const list=await show([limit({usedPct:29,resetsAt,room:true}),limit({window:'seven_day',usedPct:94,resetsAt:at(50*HOUR),at:at(-30*MINUTE)}),limit({window:'seven_day_sonnet',usedPct:40,resetsAt:at(50*HOUR),at:at(-26*HOUR)})])
     const [five,week]=list.getAllByRole('progressbar') as HTMLProgressElement[]
-    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude CLI, 5-hour limit','71% left',71])
-    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude CLI, weekly limit','6% left'])
+    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude, 5-hour limit','71% left',71])
+    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude, weekly limit','6% left'])
     expect(five!.closest('.limit-window')!.textContent).toBe(`5-hour limit71% leftResets ${time}. Reported 5 minutes ago.Resets soon with 71% left.`)
     expect(week!.closest('.limit-window')!.textContent).toContain('Reported 30 minutes ago.')
     expect(list.getByText('Report is stale',{selector:'.limit-window strong'})).toBeTruthy()
@@ -237,7 +238,7 @@ describe('limits that programs report',()=>{
     expect(list.getAllByText(name)).toHaveLength(1);expect(list.getAllByText(other)).toHaveLength(1)
     const [five,week,distinct]=list.getAllByRole('progressbar') as HTMLProgressElement[]
     expect([five!.value,week!.value,distinct!.value]).toEqual([99.875,0.125,62.375])
-    expect(five!.getAttribute('aria-label')).toBe(`Antigravity CLI, ${name}, 5-hour limit`)
+    expect(five!.getAttribute('aria-label')).toBe(`Gemini, ${name}, 5-hour limit`)
     expect(week!.getAttribute('aria-valuetext')).toBe('0.125% left')
     expect(five!.getAttribute('aria-valuetext')).toBe('99.875% left')
     expect(list.getByText('<1% left',{selector:'.limit-window strong'})).toBeTruthy();expect(list.getByText('>99% left',{selector:'.limit-window strong'})).toBeTruthy();expect(list.getByText('62% left',{selector:'.limit-window strong'})).toBeTruthy()
@@ -328,7 +329,7 @@ describe('limits that programs report',()=>{
     ]}/>)
     const quotas=within(screen.getByRole('list',{name:'Limits of your subscriptions'}))
     expect(quotas.queryAllByRole('progressbar')).toHaveLength(0)
-    expect(quotas.queryByText('Claude CLI')).toBeNull();expect(quotas.getByText('No quota reported')).toBeTruthy()
+    expect(quotas.queryByText('Claude')).toBeNull();expect(quotas.getByText('No quota reported')).toBeTruthy()
     expect(screen.getByRole('button',{name:'Refresh subscription quotas'})).toBeTruthy()
     expect(screen.getByText('Loading usage…')).toBeTruthy()
   })
@@ -350,11 +351,11 @@ describe('limits that programs report',()=>{
       const card=(name:string)=>[...container.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent===name)!.textContent!
       const said=[texts.claude,texts.codex,texts.agy,texts.grok]
       expect(new Set(said).size).toBe(4)
-      expect(container.querySelector('.usage-connections')?.textContent).not.toContain('Codex CLI')
-      for(const [name,expected] of [['Claude CLI',texts.claude],['Antigravity CLI',texts.agy],['Grok CLI',texts.grok]] as const)
+      expect(container.querySelector('.usage-connections')?.textContent).not.toContain('Codex')
+      for(const [name,expected] of [['Claude',texts.claude],['Gemini',texts.agy],['Grok',texts.grok]] as const)
         for (const text of said) expect(card(name).includes(text),name).toBe(text===expected)
       expect(card('Grok Build')).toContain(texts.period);expect(card('Grok Build')).toContain(formatMoment(language as 'en',resetsAt));expect(card('Grok Build')).toContain('37%')
-      expect(card('Grok Build')).toContain(texts.nothing);expect(card('Grok CLI')).toContain(texts.nothing);expect(card('Claude CLI')).not.toContain(texts.nothing)
+      expect(card('Grok Build')).toContain(texts.nothing);expect(card('Grok')).toContain(texts.nothing);expect(card('Claude')).not.toContain(texts.nothing)
       expect(container.textContent).not.toMatch(/(?<!\d)0% /)
       cleanup()
     }
@@ -364,7 +365,7 @@ describe('limits that programs report',()=>{
     cleanup()
     // An account of a program that answers nothing is no model, so it stands here only while there is something to say about it.
     const {container:accounts}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('grok',{readings:[row('grok',10)]}),status('grok@1a2b3c4d',{name:'Work',readings:[row('grok@1a2b3c4d',25)]})]}/>)
-    const work=[...accounts.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent==='Grok CLI (Work)')!
+    const work=[...accounts.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent==='Grok (Work)')!
     expect(work.textContent).toContain('75%');expect(work.textContent).toContain('Solum asks it for nothing but its usage.')
   })
 
@@ -388,7 +389,7 @@ describe('limits that programs report',()=>{
     const {container}=render(<UsageView data={data} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
     await screen.findByText('Reported spend')
     expect(Array.from(container.querySelectorAll('.subscription-quota-card strong:first-of-type')).map(el=>el.textContent))
-      .toEqual(['Codex CLI','Claude CLI','Grok Build'])
+      .toEqual(['Claude','Codex','Grok Build'])
     expect(screen.queryByText('Your own API keys')).toBeNull()
   })
 
@@ -441,13 +442,13 @@ describe('limits that programs report',()=>{
 
   it('has one line under an answer that came from another model, now and when the chat is opened again',async()=>{
     const resetsAt=at(3*HOUR), line=`Claude: 5-hour limit reached · resets ${formatMoment('en',resetsAt)} · Codex answered instead`
-    const routing={task:'chat' as const,reason:'First available in your list for chat.',skipped:[{model:'claude',reason:'…',limit:{window:'five_hour' as const,resetsAt}},{model:'grok',reason:'It is not available.'}]}
+    const routing={task:'chat' as const,reason:'It is its turn.',skipped:[{model:'claude',reason:'…',limit:{window:'five_hour' as const,resetsAt}},{model:'grok',reason:'It is not available.'}]}
     const conversation={id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''}
     const daemon=mockHome(fixture().workspaceKey)
     daemon.ask.mockImplementation(async req=>daemon.accept(req,{conversation,reply:'Answer',modelUsed:'codex',contextSnippets:[],routing}))
-    const home=()=><HomeView data={fixture()} refresh={vi.fn(async()=>{})} visible picked="" defaultModel="auto" selectModel={vi.fn()}/>
+    const home=()=><HomeView data={fixture()} refresh={vi.fn(async()=>{})} visible picked="" defaultModel="quota" selectModel={vi.fn()}/>
     const view=render(home())
-    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    await waitFor(()=>expect(menuButton('Provider').disabled).toBe(false))
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     expect(await screen.findByText(line)).toBeTruthy()
     view.unmount()
@@ -481,7 +482,7 @@ describe('compact usage and chat routing',()=>{
     expect(pane.contains(screen.getByRole('region',{name:'Recent requests'}))).toBe(true)
     const summary=within(pane).getAllByText('View as table')[0]
     expect(summary.closest('details')?.querySelector('.table-wrap')?.getAttribute('tabindex')).toBe('0')
-    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}))
+    fireEvent.click(screen.getByRole('button',{name:'Model settings'}))
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
 
@@ -631,19 +632,18 @@ describe('compact usage and chat routing',()=>{
     expect(compactQuotaState({...base,at:new Date(now+1000).toISOString()},now)).toEqual({kind:'stale'})
   })
 
-  it('offers Auto once and says why it picked a model',async()=>{
+  it('offers Quota first, says why it took a model, and keeps another choice',async()=>{
     const select=vi.fn(), refresh=vi.fn(async()=>{})
     const daemon=mockHome(fixture().workspaceKey)
-    daemon.ask.mockImplementation(async req=>daemon.accept(req,{reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}}))
-    render(<HomeView data={fixture()} refresh={refresh} visible picked="" defaultModel="auto" selectModel={select}/>)
-    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
-    const picker=screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
-    expect([...picker.options].filter(option=>option.value==='auto')).toHaveLength(1)
+    daemon.ask.mockImplementation(async req=>daemon.accept(req,{reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'It is its turn.',skipped:[]}}))
+    render(<HomeView data={fixture()} refresh={refresh} visible picked="" defaultModel="quota" selectModel={select}/>)
+    await waitFor(()=>expect(menuButton('Provider').disabled).toBe(false))
+    expect(choicesIn('Provider')).toEqual(['Quota','Claude','Codex'])
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
     fireEvent.click(screen.getByRole('button',{name:'Send message'}))
-    expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
+    expect(await screen.findByText('It is its turn.')).toBeTruthy()
     expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Hello',attachmentIds:[],onDevice:false,expectedRevision:expect.any(Number)}))
-    fireEvent.change(picker,{target:{value:'claude'}});await waitFor(()=>expect(daemon.read().draft.modelId).toBe('claude'));expect(select).toHaveBeenLastCalledWith('claude')
+    chooseIn('Provider','Claude');await waitFor(()=>expect(daemon.read().draft.modelId).toBe('claude'));expect(select).toHaveBeenLastCalledWith('claude')
   })
 })
 

@@ -17,12 +17,12 @@ import {
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, cliPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, budgetStatus, chatModel, connectedPrograms, defaultModelOf, EFFORTS, programOrder, programRooms, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
-  ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  ChatQueue, checkSignIn, noteSignIn, withSignIns, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
+  agentEndpoint, atAccount, needsNoAccount, jobModel, withAccounts, withoutAccount, programIn, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, grokLoginOffer, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, TASK_AUTHORIZED, TASK_PROPOSED, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveOldChoices, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, TASK_AUTHORIZED, TASK_PROPOSED, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, inPrivatePlace, projectRules, makeMeetingTasks, undoMeetingTasks, type TodoDetails, summarizeMeeting, dayOfMeeting, isWholeDay, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, TOOL_YES, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -61,7 +61,6 @@ import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settle
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
-import { displayModelSignIns, noteModelSignIn } from "./modelSignInDisplay.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { PictureQuestion, type AskPicture, type PictureConsentTo } from "./pictureQuestion.js";
 import { problemReport } from "./problemReport.js";
@@ -402,6 +401,7 @@ export async function createSolumContext(
     // names are moved, while the rows of the whole-section table still have the time the migration gave them.
     moveFirstDayDefaults(db);
     moveOldSettings(db);
+    moveOldChoices(db);
     rememberChoice(db);
     // A new workspace stays empty. The examples are put in only when they are asked for (or by a test fixture).
     if (!storedRecovery && !restoredAtStartup && options.seedDemo === true) seedExamples(db);
@@ -806,28 +806,45 @@ function observeModels(ctx:SolumContext,display=false):Promise<ModelProviderInfo
   void next.finally(()=>{if(active.get(ctx)?.promise===next)active.delete(ctx);}).catch(()=>{});
   return next;
 }
-/** The names of those that are there and that Auto may ask. */
-function autoMayAsk(db: OneDb, models: ModelProviderInfo[]): string {
-  const { models: { providerPriority, taskOverrides, roles, learnsConsent }, memory: { embeddingModel } } = getSettings(db);
-  const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
+/** Those that are there and that Solum may choose. For `work`, what the user has put down for a kind of work counts, too. */
+function mayChoose(db: OneDb, models: ModelProviderInfo[], work = false): ModelProviderInfo[] {
+  const { models: settings, memory: { embeddingModel } } = getSettings(db);
+  const listed = resolveModels([...programOrder(settings, connectedPrograms(models)),
+    ...(work ? [...Object.values(settings.taskOverrides).filter(Boolean), ...Object.values(settings.roles).flatMap(({ order }) => order)] : [])], models);
   return models.filter(model => model.available && isLanguageModel(model, embeddingModel) && listed.includes(model.id)
-    && (!model.learns || hasLearnConsent(learnsConsent, model.id) || hasLearnOnce(db, model.id))).map(model => model.name).join(", ");
+    && (!model.learns || hasLearnConsent(settings.learnsConsent, model.id) || hasLearnOnce(db, model.id)));
 }
+/** In the order of the user, and last the two choices by Solum: "quota" for the chat, and "auto" for workers, jobs and work that is done once. */
 function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
   // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
-  const models = displayModelSignIns(db, [...withAccounts(detected), ...new ApiKeys(db).models()]);
-  const names = autoMayAsk(db, models);
-  const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
-    ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
-  return [...models,
-    choosing(AUTO_MODEL, "Auto", `Picks for each message and says why. It may ask ${names}.`),
-    choosing("quota", "Quota", `Picks by what is left of your subscriptions and when that expires, and says why. It may ask ${names}.`),
-    choosing("auto_quota", "Auto + Quota", `Auto picks how strong a model answers, and Quota picks whose. It may ask ${names}.`),
+  const models = withSignIns(db, [...withAccounts(detected), ...new ApiKeys(db).models()]);
+  const order = programOrder({ ...getSettings(db).models, providersOff: [] }).map(programIn), place = ({ id }: ModelProviderInfo) => order.indexOf(programIn(id)) + 1 || order.length + 1;
+  const choosing = (id: string, name: string, work: boolean, note: string): ModelProviderInfo => {
+    const available = mayChoose(db, models, work).length > 0;
+    return { id, name, kind: "builtin", available, note: available ? note : "No program is connected that Solum may ask." };
+  };
+  return [...models.sort((a, b) => place(a) - place(b)),
+    choosing("quota", "Quota", false, "Uses the program with the most left until its reset."),
+    choosing("auto", "Solum chooses", true, "Goes by the work and by what is left of each plan."),
   ];
 }
 
+/** For the windows: with what is left of each program, and with whom Quota takes now. */
+function withRooms(db:OneDb,choices:ModelProviderInfo[]):ModelProviderInfo[] {
+  const rooms=programRooms(db,connectedPrograms(choices)),takes=rooms.find(({off})=>!off)?.model;
+  return choices.map(row=>{
+    if(row.id==="quota")return {...row,...(takes&&{takes})};
+    const found=row.kind!=="builtin"&&rooms.find(({model})=>model===ledgerOf(row.account?row.id:atAccount(programIn(row.id))));
+    return found?{...row,room:{state:found.state,left:found.left,resetsAt:found.resetsAt}}:row;
+  });
+}
 async function listModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   return modelChoices(ctx.db,await observeModels(ctx));
+}
+/** A model as the user has picked it. Programs can take seconds to say what they have, so what was seen last is enough for a yes, and only a no is looked at again. */
+async function pickedModel(ctx:SolumContext,id:string,fits=({available}:ModelProviderInfo)=>available):Promise<ModelProviderInfo|undefined>{
+  const among=(models:ModelProviderInfo[])=>models.find(model=>model.id===id),seen=among(modelChoices(ctx.db,modelInventory.get(ctx)?.models??[]));
+  return seen&&fits(seen)?seen:among(await listModels(ctx));
 }
 /** For what is read again and again. */
 async function recentModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
@@ -841,10 +858,11 @@ async function homeModelChoices(call:RouteCall){
   if(Object.keys(call.query).length)throw new HttpError(400,"Model choices take no query parameters.");
   const models=await recentModels(ctx);
   const {models:settings}=getSettings(ctx.db);
+  const choices=withRooms(ctx.db,modelChoices(ctx.db,models));
   // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
   // because this window has no way to give one.
-  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns,account})=>({id,name,kind,available,note:"",...(account&&{account}),...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
+  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),defaultEffort:settings.reasoningEffort,
+    models:choices.map(({id,name,kind,available,efforts,provider,model,serviceTier,learns,account,room,takes})=>({id,name,kind,available,note:"",...(room&&{room}),...(takes&&{takes}),...(account&&{account}),...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -864,16 +882,16 @@ const MAX_USAGE_CALLS = 500;
 /** The last provider readings already captured locally; never asks a provider to report its quota. */
 const providerLimitSnapshot = (db: SolumContext['db']) => new LimitLog(db).list().map(({ knownAs: _, ...limit }) => limit);
 
-function usage({ ctx, query }: RouteCall) {
+async function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
   if (days > MAX_USAGE_DAYS) throw new InputError(`days must be at most ${MAX_USAGE_DAYS}.`);
-  const today = new Date();
+  const connected = connectedPrograms(modelChoices(ctx.db, await recentModels(ctx))), today = new Date();
   // Today and the days before it, from midnight, so that totals and days add up.
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: providerLimitSnapshot(ctx.db),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: programRooms(ctx.db, connected, today), limits: providerLimitSnapshot(ctx.db),
   };
 }
 
@@ -1100,7 +1118,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
   const [inventory, memory, schedule] = await Promise.all([
     query.resumeRevision ? recentModels(ctx) : observeModels(ctx,true), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
-  const homeModels=modelChoices(ctx.db,inventory);
+  const homeModels=withRooms(ctx.db,modelChoices(ctx.db,inventory));
   const models=homeModels.filter(model=>!model.provider);
   const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
   // What an older workspace took over from today's defaults, said once (#939).
@@ -1794,7 +1812,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     },signal):undefined;
   // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.
   const jobOffer=home&&asked&&!standsIn&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
-    ?()=>homeJobOffer(ctx.db,ctx.scheduler,{message,modelId:chosen,onDevice:!!onDevice||home.localOnly},()=>{
+    ?()=>homeJobOffer(ctx.db,ctx.scheduler,{message,modelId:jobModel(chosen),onDevice:!!onDevice||home.localOnly},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message);}catch{return false;}
     }):undefined;
   // A widget is only shown, and saved with a yes in the app. So a message that stays on this computer may ask for one, too.
@@ -1807,7 +1825,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const canonicalHome=!!home&&(!!canonicalToken||usedFor==="answer_eval");
   // The facts of this moment in the main conversation (#952): when the user last wrote here, what was finished since. None for a saved case, a question from Quick Ask or when Personal touches are off.
   const moment=canonicalHome&&usedFor!=="answer_eval"&&!quick&&beforeSettings.general.personalTouches?momentFacts(ctx.db,conversationId,new Date()):undefined;
-  // How much of the conversation goes along follows the model that was chosen. Auto on this computer can only mean a local one.
+  // How much of the conversation goes along follows the model that was chosen. A choice by Solum on this computer can only mean a local one.
   const window=canonicalHome?isChoosing(chosen)?onDevice?LOCAL_WINDOW:undefined:await modelWindow(chosen):undefined;
   requireCurrent();
   const continuity=canonicalHome&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice&&!standsIn,window):undefined;
@@ -1832,7 +1850,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,unseen,directReply:true,situation,allow,fromEarlierDay:earlierDay,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
-  // Auto has found nobody elsewhere, or nobody could be reached.
+  // Nobody elsewhere was found, or nobody could be reached.
   const late=canonicalHome&&(!run||run.note===undefined&&(run.modelId===LOCAL_MODEL||run.onDevice))?ownNote(run?.modelId??LOCAL_MODEL,run?.routing):undefined;
   if(late)return late;
   // Before anything is taken from it, because a page that has changed is read again here. An answer that is there already was checked with it.
@@ -2049,15 +2067,17 @@ function homeRevision(body:Input):number {
   if(revision===undefined)throw new InputError("expectedRevision is required.");
   return revision;
 }
+/** Whom the user has picked. Without a name it is the default. */
+const pickedIn=(body:Input)=>{const id=optString(body,"modelId");return id===undefined?undefined:chatModel(id);};
 async function homeDraft(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),{body}=call;
   const selection=body.modelId===undefined&&body.effort===undefined?undefined:{
-    ...(body.modelId!==undefined&&{modelId:body.modelId===null?undefined:optString(body,"modelId")}),
+    ...(body.modelId!==undefined&&{modelId:pickedIn(body)}),
     ...(body.effort!==undefined&&{effort:body.effort===null?undefined:optEnum(body,"effort",EFFORTS)}),
   };
   if(selection?.modelId!==undefined&&selection.modelId!==owner.store.draft().modelId){
-    const picked=(await listModels(call.ctx)).find(model=>model.id===selection.modelId);
+    const picked=await pickedModel(call.ctx,selection.modelId);
     if(!picked)throw new InputError("Unknown model for the shared draft.");
     if(namedChoice(selection.modelId)&&!picked.available)throw new InputError("The selected model is unavailable.");
     if((selection.modelId==="grok"||selection.modelId==="cursor-agent")&&!picked.available&&owner.store.draft().modelId!==selection.modelId){
@@ -2180,9 +2200,9 @@ const whoNow=(ctx:SolumContext,modelId:string|undefined)=>atAccount(chosenNow(ct
 async function mayAskHome(ctx:SolumContext,home:HomePolicy,{modelId,effort,onDevice,files}:{modelId?:string;effort?:Effort;onDevice:boolean;files:string[]}):Promise<AttachmentMeta[]> {
   requireHomePolicy(ctx.db,home);
   if(modelId!==undefined){
-    const picked=(await listModels(ctx)).find(model=>model.id===modelId);
+    const fits=({available,efforts}:ModelProviderInfo)=>available&&!(effort&&!efforts?.includes(effort)),picked=await pickedModel(ctx,modelId,fits);
     if(!picked)throw new InputError("Unknown model for the shared draft.");
-    if(namedChoice(modelId)&&(!picked.available||onDevice||effort&&!picked.efforts?.includes(effort)))throw new InputError("The selected model, mode or thinking level is unavailable for this shared turn.");
+    if(namedChoice(modelId)&&(onDevice||!fits(picked)))throw new InputError("The selected model, mode or thinking level is unavailable for this shared turn.");
   }
   requireHomePolicy(ctx.db,home);
   return attachmentsOf(ctx,files); // Validate references before claiming a turn.
@@ -2316,7 +2336,7 @@ const waitsAs=({ctx}:RouteCall,{message,modelId,onDevice,help}:Pick<NextRow,"mes
 async function changeNext(call:RouteCall) {
   const owner=nextOwner(call),id=call.params[0]!,message=reqString(call.body,"message"),row=owner.store.next.get(id);
   if(message.length>200_000)throw new HttpError(400,"The home draft is too large or invalid.");
-  // Who gets it with Auto can depend on the words.
+  // What goes along with it can depend on the words.
   const waits=row&&await waitsAs(call,{...row,message},row.waits&&row.waits!=="here"?row.waits.consent:"");
   assertNotIncognito(call.ctx.db);
   owner.store.next.change(id,message,homeRevision(call.body),waits);
@@ -2345,7 +2365,7 @@ async function homeAsk(call:RouteCall) {
   const owner=canonicalOwner(call),{ctx,body}=call;
   // A lookup snapshot is not implicitly sent to a model. The shared assistant chooses its actual read tools.
   if(body.localSearchSessionId!==undefined)throw new HttpError(409,"Use the shared assistant to ask about the query without an old lookup attachment.");
-  const message=reqString(body,"message"),modelId=optString(body,"modelId"),effort=optEnum(body,"effort",EFFORTS),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
+  const message=reqString(body,"message"),modelId=pickedIn(body),effort=optEnum(body,"effort",EFFORTS),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
   if(body.conversationId!==undefined)throw new InputError("The shared conversation chooses its own identity.");
   const attached=await mayAskHome(ctx,call.home,{modelId,effort,onDevice,files}),chosen=chosenNow(ctx.db,modelId);
   const help:NextHelp={web:optString(body,"web"),tools:optString(body,"tools"),toolsGrant:optString(body,"toolsGrant"),widget:optString(body,"widget"),...((optBoolean(body,"privateMode")||owner.store.wantsPrivate(message))&&{privateMode:true}),...(optBoolean(body,"quick")&&{quick:true as const})};
@@ -2438,7 +2458,7 @@ function homeHands(ctx: SolumContext): HomeHands {
     models: async () => {
       const models = modelChoices(ctx.db, await recentModels(ctx)), name = (id: string) => (models.find((model) => model.id === id) ?? models.find((model) => model.id === withoutAccount(id)))?.name ?? withoutAccount(id);
       return { name, who: (modelId) => {
-        const chosen = chosenNow(ctx.db, modelId), id = atAccount(chosen), may = isChoosing(chosen) ? autoMayAsk(ctx.db, models) : "";
+        const chosen = chosenNow(ctx.db, modelId), id = atAccount(chosen), may = isChoosing(chosen) ? mayChoose(ctx.db, models).map((model) => model.name).join(", ") : "";
         return { id, name: name(id), ...(may && { may }), available: chosen !== LOCAL_MODEL && !!models.find((model) => model.id === chosen)?.available };
       } };
     },
@@ -3513,7 +3533,7 @@ async function modelSignIn({ ctx, params, signal }: RouteCall) {
   const id = params[0]!;
   const result = found(await checkSignIn(id, { signal }), "Model with a sign-in");
   if (!signal.aborted) {
-    noteModelSignIn(ctx.db, [{ id, signedIn: result.signedIn }]);
+    noteSignIn(ctx.db, [{ id, signedIn: result.signedIn }]);
     modelInventory.delete(ctx);
   }
   return result;
@@ -3581,7 +3601,7 @@ async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignI
     signal,
   });
   if (checkSignIn && !signal.aborted) {
-    noteModelSignIn(ctx.db, connections.clis);
+    noteSignIn(ctx.db, connections.clis);
     modelInventory.delete(ctx);
   }
   return { connections };
@@ -4585,7 +4605,10 @@ const ROUTES: Route[] = [
     if(automatic&&!getSettings(ctx.db).general.onboardingCompleted)throw new HttpError(409,"Finish setup before checking subscription quotas automatically.");
     const found=await refreshQuotaStatus(signal);
     // What they said can end a limit before the time that came with it.
-    if(!signal.aborted)new LimitChecks(ctx.db).read(found);
+    if(!signal.aborted){
+      new LimitChecks(ctx.db).read(found);
+      noteSignIn(ctx.db,found.map(({model,signedIn})=>({id:model,signedIn})));
+    }
     return found;
   })),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),

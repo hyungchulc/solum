@@ -6,7 +6,7 @@ import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { SettingsPatch } from "../types.js";
 import {
-  DEFAULT_SOLUM_SETTINGS as defaults, getSettings, isAgentWritable, mergeSettings, moveOldSettings, resetSettings, settingPaths,
+  DEFAULT_SOLUM_SETTINGS as defaults, defaultModelOf, getSettings, isAgentWritable, mergeSettings, moveOldSettings, resetSettings, settingPaths,
   settingsToExclusionRules, STAGED_SETTINGS, updateSettings, validateSettingsPatch,
 } from "./settings.js";
 
@@ -65,6 +65,42 @@ describe("settings", () => {
     expect(getSettings(other)).toEqual(changed);
     expect(storedKeys()).toEqual(["appearance.theme", "models.defaultProvider", "privacy.excludeApps"]);
     other.close();
+  });
+
+  describe("from before Quota was the only choice by Solum in the chat", () => {
+    const store = (key: string, value: unknown) => db.sqlite.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, '')").run(key, JSON.stringify(value));
+
+    it("reads Auto and Auto + Quota as Quota, without a question, and as the choice by the work for the brief", () => {
+      for (const before of ["auto", "auto_quota", "quota"]) {
+        store("models.routingMode", before); store("models.defaultProvider", before); store("scheduler.briefModel", before);
+        expect(getSettings(db)).toMatchObject({ models: { routingMode: "quota", defaultProvider: "quota" }, scheduler: { briefModel: "auto" } });
+        expect(defaultModelOf(getSettings(db).models)).toBe("quota");
+      }
+      // An older app or a program of the user still saves it under that name.
+      expect(updateSettings(db, { models: { routingMode: "auto_quota" } } as unknown as SettingsPatch).models.routingMode).toBe("quota");
+      expect(() => updateSettings(db, { models: { routingMode: "best" } } as unknown as SettingsPatch)).toThrow("models.routingMode");
+    });
+
+    it("leaves a setting out that is gone, and keeps the rest", () => {
+      store("models.autoDifficulty", true); store("models.quotaTurns", true);
+      expect(getSettings(db).models).toEqual({ ...defaults.models, quotaTurns: true });
+    });
+
+    it("keeps whoever was taken off the list switched off, and asks the others that came later", () => {
+      expect(getSettings(db).models.providersOff).toEqual([]);
+      for (const [list, off] of [
+        [["claude", "codex"], ["ollama"]], [["claude@1a2b3c4d", "ollama"], ["codex"]], [["agy", "claude", "codex", "ollama"], []],
+        // Nothing but this computer was allowed.
+        [["ollama"], ["codex", "claude", "agy", "grok", "cursor-agent", "opencode"]], [[], ["codex", "claude", "agy", "grok", "cursor-agent", "opencode", "ollama"]],
+      ] as const) {
+        store("models.providerPriority", list);
+        expect(getSettings(db).models).toMatchObject({ providerPriority: list, providersOff: off });
+      }
+      // Once the user has said whom they have switched off, that counts.
+      updateSettings(db, { models: { providersOff: [] } });
+      expect(getSettings(db).models.providersOff).toEqual([]);
+      expect(storedKeys()).toContain("models.providersOff");
+    });
   });
 
   it("validates, canonicalizes, persists and resets custom accents without changing preset preferences",()=>{

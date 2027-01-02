@@ -12,7 +12,7 @@ import { replaceFileSync } from "../replaceFile.js";
  *
  * This module is pure: it compares free metadata lists that the caller already fetched (API model list, installed CLI
  * models, local Ollama tags) with the snapshot seen last time. It makes no network call, no paid or prompted model
- * request, and it never changes `models.defaultProvider`, a role model or Auto/Quota routing. What it returns is a
+ * request, and it never changes `models.defaultProvider`, a role model or Quota. What it returns is a
  * structured "new model available" suggestion; only the user's explicit action applies a switch.
  */
 
@@ -149,7 +149,7 @@ export interface ModelUpdateSuggestion {
   facts: ModelFacts;
   /** Only verified capabilities are offered (#481); an unsupported reasoning/Fast option is never offered. */
   options: { reasoning: boolean; fast: boolean };
-  /** Always false: Solum never switches a default, role or Auto route on its own. */
+  /** Always false: Solum never switches a default or a role on its own. */
   autoSwitched: false;
   /** True when the model learns/trains; the #302 terms consent applies before switching or using it. */
   requiresConsent: boolean;
@@ -485,7 +485,7 @@ export interface ModelDefaultComparison {
 /**
  * Compares one suggestion with the current default model, using only the verified facts read in this check.
  *
- * Only a manually chosen default is a single model: in Auto/Quota the default is a routing mode, so nothing is
+ * Only a manually chosen default is a single model: with Quota it is whoever has the most left, so nothing is
  * compared ("not-manual"). The default model's facts come only from the catalogs read now; when it is not listed
  * there (Solum Local, or a CLI account model without listed ids) no facts are borrowed from the snapshot or
  * anywhere else ("default-not-in-catalog"), and two different facts under the same id are not resolved by guessing

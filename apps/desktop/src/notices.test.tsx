@@ -286,7 +286,7 @@ it('warns of a limit with its window and its reset, and leads to the usage',asyn
   vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
   render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
   fireEvent.click(button('Notices, 2 new'))
-  expect(screen.getByText('Claude: weekly limit almost used up').nextSibling!.textContent).toBe(`81% used · resets ${formatMoment('en',resetsAt)}`)
+  expect(screen.getByText('Claude Code: weekly limit almost used up').nextSibling!.textContent).toBe(`81% used · resets ${formatMoment('en',resetsAt)}`)
   expect(screen.getByText('Codex: limit reached').nextSibling!.textContent).toBe(`resets ${formatMoment('en',resetsAt)}`)
   fireEvent.click(screen.getAllByRole('button',{name:'Open Usage'})[0]!)
   expect(go).toHaveBeenLastCalledWith('Usage')

@@ -219,7 +219,7 @@ export function ContextMenuArea<T extends keyof JSX.IntrinsicElements = 'div'>({
 }
 
 /** Where the menu goes: inside the dialog that is in front, so that a menu in a dialog can be used and read; otherwise the page. */
-function menuHost(): HTMLElement {
+export function menuHost(): HTMLElement {
   const dialogs = document.querySelectorAll<HTMLElement>('dialog[open]')
   return dialogs.length ? dialogs[dialogs.length - 1]! : document.body
 }

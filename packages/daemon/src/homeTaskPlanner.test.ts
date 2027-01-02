@@ -4,7 +4,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { updateSettings,Conversations,Harness,setProjectRules,taskModelPayload } from "@solum/core";
+import { getSettings,updateSettings,Conversations,Harness,setProjectRules,taskModelPayload } from "@solum/core";
 import { createSolumContext,createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -18,6 +18,7 @@ const splitQuestion="아래 표의 요금을 뽑고 의견을 비교하는 일�
 const install=(more=false)=>{
   writeFileSync(join(bin,"claude"),`#!${process.execPath}
 if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'${more?" 'haiku' 'opus'":""}\\n--effort <level>  low medium high xhigh max");process.exit(0);}
+if(process.argv[2]==="auth")process.exit(0);
 const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={answerInput:text}};
 const system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
@@ -189,9 +190,9 @@ it.each([true,false])("after declining a text Task, only an enabled Home search 
     expect(logs()).toHaveLength(2);
   }
 },15000);
-it.each(["auto","auto_quota"] as const)("explains an unavailable search in Korean without asking %s for an offline guess",async mode=>{
-  updateSettings(ctx.db,{models:{providerPriority:["claude"],routingMode:mode},general:{language:"en"}});
-  const result=await call("POST","/api/home/ask",await draft("최신 자료가 필요해.",mode));
+it("explains an unavailable search in Korean without asking anybody that Quota may choose for an offline guess",async()=>{
+  updateSettings(ctx.db,{models:{providerPriority:["claude"],routingMode:"quota"},general:{language:"en"}});
+  const result=await call("POST","/api/home/ask",await draft("최신 자료가 필요해.","quota"));
   expect(result.status,result.data.error).toBe(200);
   expect(result.data.reply).toContain("웹 검색이 필요해");
   expect(logs()).toHaveLength(1);
@@ -350,7 +351,8 @@ async function makeNamedTask(){
   return {id:receipt.runId,inspect:inspect.data,conversationId:result.data.conversation.id,body:{payloadDigests:inspect.data.payloads.map((p:{digest:string})=>p.digest),acceptsSoftBudget:true}};
 }
 it("runs exact named Claude and Codex workers concurrently through Home's durable Task and records actual result receipts",async()=>{
-  updateSettings(ctx.db,{models:{reasoningEffort:"high"}});
+  const {roles}=getSettings(ctx.db).models;
+  updateSettings(ctx.db,{models:{roles:Object.fromEntries(Object.keys(roles).map(role=>[role,{effort:"high"}]))}});
   const {id,inspect,conversationId,body}=await makeNamedTask();
   expect(inspect.run.plan).toMatchObject({main:{thinking:"default"},workers:[{thinking:"high"},{thinking:"low"}]});
   installNamedWorkers("success");

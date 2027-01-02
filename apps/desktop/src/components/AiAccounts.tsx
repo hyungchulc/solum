@@ -96,7 +96,7 @@ export function AiAccounts({ changed }: { changed?: () => void | Promise<void> }
   }
   const shown = programs?.filter(({ installed, accounts }) => installed || accounts.length)
   if (programs && !shown?.length && !oneLogin.length) return null
-  return <Group title={t('Several accounts')} hint={t('Each account that you add has a folder of its own on this computer, where its program signs in and keeps its login. Solum never reads that, and no backup, export or sync has it. Limits and usage are counted for each account. Auto goes on to another account only when you put it into its order below.')}>
+  return <Group title={t('Several accounts')} hint={t('Each account that you add has a folder of its own on this computer, where its program signs in and keeps its login. Solum never reads that, and no backup, export or sync has it. Limits and usage are counted for each account. Solum chooses another account by itself only when you add it under “Programs that Solum may choose”.')}>
     {shown?.map(of => <article key={of.program} className="settings-list space-y-3" aria-label={t('Accounts of {product}', { product: of.product })}>
       <h4>{of.product}</h4>
       {!of.asked && <p className="muted">{t('Solum sends nothing to {product} yet, so none of its accounts answers. You can already sign in to them here.', { product: of.product })}</p>}
