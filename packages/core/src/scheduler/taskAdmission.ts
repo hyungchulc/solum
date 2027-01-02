@@ -144,6 +144,8 @@ export interface TaskAdmissionRequest {
   submissionId: string; conversationId?: string; title: string;
   /** Direct request text only, not retrieved notes/history/model output. Stored once in the Task projection. */
   request: string;
+  /** A day or a moment that the user named for it. */
+  dueAt?: string;
   plan: TaskPlan;
 }
 export type TaskAdmissionState = "admitted" | "held" | "cancelled";
@@ -184,6 +186,12 @@ const plannedUse = (value: unknown): { budget?: PlannedUse } => {
   if (value === undefined) return {};
   const use = object(value, ["maxTokens", "maxCostMicros"]);
   return { budget: { maxTokens: bounded(use.maxTokens, 1_000_000_000_000), maxCostMicros: bounded(use.maxCostMicros, 1_000_000_000_000) } };
+};
+const due = (value: unknown): { dueAt?: string } => {
+  if (value === undefined) return {};
+  const dueAt = string(value, 40), at = new Date(dueAt);
+  if (!/^\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z)?$/.test(dueAt) || Number.isNaN(at.getTime()) || !at.toISOString().startsWith(dueAt.slice(0, 10))) throw new TypeError("Invalid task due time.");
+  return { dueAt };
 };
 const inputKey = (ref: TaskInputRef) => JSON.stringify(ref);
 const recipientKey = (to: Destination) => JSON.stringify(to);
@@ -264,10 +272,10 @@ function fromRow(row: Record<string, unknown>): TaskAdmission {
 
 /** Pure canonical proposal parsing for a trusted direct-user admission boundary. It grants nothing and does not write. */
 export function taskAdmissionProposal(raw: unknown): TaskAdmissionRequest {
-  const row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId"]);
+  const row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId", "dueAt"]);
   return {
     submissionId: id(row.submissionId), title: string(row.title, TASK_ADMISSION_LIMITS.title),
-    request: string(row.request, TASK_ADMISSION_LIMITS.text), plan: planOf(row.plan),
+    request: string(row.request, TASK_ADMISSION_LIMITS.text), ...due(row.dueAt), plan: planOf(row.plan),
     ...(row.conversationId !== undefined && { conversationId: id(row.conversationId) }),
   };
 }
@@ -286,7 +294,7 @@ export class TaskAdmissions {
   }
   /** Trusted local transaction continuation; Task and chat receipt commit or roll back together. */
   admitAnd<T>(raw:TaskAdmissionRequest,approved:TaskAdmissionAuthority,current:()=>boolean,use:(run:TaskAdmission,created:boolean)=>T):T {
-    const authority = authorityOf(approved), row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId"]);
+    const authority = authorityOf(approved), row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId", "dueAt"]);
     const submission = id(row.submissionId), title = string(row.title, TASK_ADMISSION_LIMITS.title), request = string(row.request, TASK_ADMISSION_LIMITS.text);
     const conversation = row.conversationId === undefined ? undefined : id(row.conversationId), plan = planOf(row.plan);
     const digest = hash(JSON.stringify([conversation ?? null, title, request, plan]));
@@ -309,7 +317,7 @@ export class TaskAdmissions {
       // A supplied conversation ID must belong to this workspace. A new Home request may legitimately have no ID yet.
       if (conversation && (!this.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name='conversations'").get() || !this.db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(conversation)))
         throw new TypeError("Task conversation is not in this workspace.");
-      const run = randomUUID(), record = this.db.createRecord({ type: "task", title, body: request, status: "todo", provenance: "user_direct", properties: { taskAdmissionId: run } });
+      const run = randomUUID(), record = this.db.createRecord({ type: "task", title, body: request, status: "todo", ...due(row.dueAt), provenance: "user_direct", properties: { taskAdmissionId: run } });
       const at = this.at();
       this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,created_at,updated_at,private_mode) VALUES(?,?,?,?,?,?,?,?, 'admitted',?,?,?)`)
         .run(run,submission,workspace,digest,record.id,conversation??null,authority.policyRevision,JSON.stringify(plan),at,at,Number(isPrivatePlace()));

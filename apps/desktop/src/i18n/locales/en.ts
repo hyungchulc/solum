@@ -827,7 +827,7 @@ export const en = {
   "What this project may use": "What this project may use",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.",
   "Programs that may work on its Tasks": "Programs that may work on its Tasks",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   "Every hour at :{minute}": "Every hour at :{minute}",
   "Every day at {time}": "Every day at {time}",

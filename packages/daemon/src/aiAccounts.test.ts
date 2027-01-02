@@ -159,7 +159,7 @@ describe("the accounts of AI programs", () => {
     updateSettings(ctx.db, { models: { providerPriority: ["claude"], tokenLimits: { claude: 1 } } });
     new UsageLog(ctx.db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
     const recipients = async () => {
-      const offer = await homeTaskOffer(ctx.db, { workspace: ctx.workspaceKey, conversationId: "c", turnId: "t", message: "Do it", localOnly: false }, () => true, signal());
+      const offer = await homeTaskOffer(ctx.db, { workspace: ctx.workspaceKey, conversationId: "c", turnId: "t", message: "Do it", localOnly: false }, { at: new Date(), zone: "UTC" }, () => true, signal());
       return (offer!.offer as unknown as { recipients: { id: string; destination: Destination }[] }).recipients.map(({ destination }) => destination);
     };
     expect((await recipients())[0]).toEqual({ model: "claude", place: { at: "provider", name: "Claude" } });

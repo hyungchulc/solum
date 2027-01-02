@@ -46,8 +46,8 @@ In the record of the project, **What this project may use** takes away from what
   Task is looked at, when it starts, and right before each worker and the last step are asked. A Task with another program cannot
   start and says why. The model that puts the results together counts too. For a Task in more than one project, all of them have to agree.
 
-There is no choice of tools or sources, because a worker has none: it gets the message and its instructions, and no tools, records,
-memory or files. The review of a Task shows what the project has set, before the yes. It does not touch what Home itself does with a message.
+There is no choice of tools or sources: a worker gets the message and its instructions, and no records, memory or files. It can look
+things up on the web while the settings let Home do that. The review of a Task shows what the project has set, before the yes. It does not touch what Home itself does with a message.
 
 It is kept as the [profile](profiles.md) with the id of the project, on this device: a sync does not take it along. It goes with the project
 when that is deleted for good. `PUT /api/projects/:id/rules` with `privateMode` and `programs` (left out: every one of the settings) sets all of it at once. With `seen`,

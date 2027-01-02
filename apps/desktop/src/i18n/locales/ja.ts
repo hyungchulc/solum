@@ -793,7 +793,7 @@ export const ja = {
   "What this project may use": "このプロジェクトが使えるもの",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "このプロジェクトのタスクと、プロジェクト名が入ったメッセージに適用されます。モデルが自分でここに入れたメッセージは、その前にすでに送られているため、それ以降から隠されます。",
   "Programs that may work on its Tasks": "このプロジェクトのタスクを行えるプログラム",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "設定で許可したものを減らすだけです。ワーカーが受け取るのはメッセージと指示だけで、ツール、レコード、ファイルは受け取らないため、これ以上減らすものはありません。",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "設定で許可したものを減らすだけです。ワーカーが受け取るのはメッセージと指示だけで、レコードやファイルは受け取りません。ウェブ検索は、ホームで許可されている間だけ行います。",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "以前の非公開メッセージにあった内容を取り除いたため、今回は手動で実行しました。",
   "Every hour at :{minute}": "毎時 {minute} 分",
   "Every day at {time}": "毎日 {time}",

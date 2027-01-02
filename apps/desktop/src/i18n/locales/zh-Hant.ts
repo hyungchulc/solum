@@ -871,7 +871,7 @@ export const zhHant: LoadedTexts = {
   "What this project may use": "這個專案可以使用的程式",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "適用於它的任務，以及提到專案名稱的訊息。由模型自行放到這裡的訊息在那之前已經送出，從那時起才受此限制。",
   "Programs that may work on its Tasks": "可以參與其任務的程式",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "這裡只能在「設定」允許的範圍內再縮減。任務的執行者會收到你的訊息和指示，不會收到工具、紀錄或檔案，因此沒有其他可以縮減的內容。",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "這裡只能在「設定」允許的範圍內再縮減。任務的執行者會收到你的訊息和指示，不會收到紀錄或檔案。只有在首頁可以搜尋網頁時，它才能搜尋。",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "這次以「手動」執行，因為從中移除了先前某則私密訊息的內容。",
   "Every hour at :{minute}": "每小時的 {minute} 分",
   "Every day at {time}": "每天 {time}",

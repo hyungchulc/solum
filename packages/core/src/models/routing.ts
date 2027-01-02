@@ -490,7 +490,7 @@ export async function runRouted(
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
         went += rules + prompt;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: !!request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {

@@ -871,7 +871,7 @@ export const ptBR: LoadedTexts = {
   "What this project may use": "O que este projeto pode usar",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "Para as tarefas dele e para uma mensagem que tenha o nome do projeto. Uma mensagem que um modelo coloca aqui por conta própria já saiu antes disso e passa a ser coberta a partir daí.",
   "Programs that may work on its Tasks": "Programas que podem trabalhar nas tarefas dele",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "Isto só restringe o que os ajustes permitem. Um executor de uma tarefa recebe a sua mensagem e as instruções dele, e nenhuma ferramenta, registro ou arquivo, então não há mais nada a restringir.",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "Isto só restringe o que os ajustes permitem. Um executor de uma tarefa recebe a sua mensagem e as instruções dele, e nenhum registro ou arquivo. Ele pode pesquisar na web enquanto o Início puder.",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "Desta vez foi executado em Manual, porque algo de uma mensagem privada anterior foi retirado dele.",
   "Every hour at :{minute}": "A cada hora, aos {minute} minutos",
   "Every day at {time}": "Todos os dias às {time}",

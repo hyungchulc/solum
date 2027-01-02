@@ -169,11 +169,25 @@ the available effort controls and reported quota windows. Familiar model familie
 an estimate when a tier is unset. An unfamiliar name alone establishes no strength or
 price. A bare command leaves the actual model choice to the program.
 
-Workers and the final answer have no web search, files or other tools. A dependency
-sets the order without sharing a worker's output. When the isolated planner replies
-`{"needsWeb":true}`, only the ordinary Home read flow can request an enabled search.
-Without a search, Home explains in the language of the request that it needs a current
-source. The planner cannot supply a search query or turn on web access.
+A worker can look things up as the chat does: while **Automatic web search** of Home is
+on, and when its program has a search of its own (`taskWorkerLooksUp`). It can then
+search and open public pages, and nothing else; an answer that came with any other tool
+is thrown away. It puts the address of the page behind each statement, and the model
+that puts the results together keeps them there. The words of its searches and the
+addresses that it opened are in **What leaves your computer**. No worker has files,
+records, memory or other tools, and neither has the final answer. A dependency sets the
+order without sharing a worker's output.
+
+The planner is told whether workers can search (`offer.web`), so research on several
+things becomes work in the background. Without the web it replies `{"needsWeb":true}`,
+and Home explains in the language of the request that it needs a current source. The
+planner cannot supply a search query or turn on web access.
+
+It also gets the time on the user's clock, that of the phone when the message came from
+there. A time that the message names stays in the title and in the instructions, and
+`due` becomes the due time of the record (`TaskAdmissionRequest.dueAt`). One that is over
+is left out. How long a worker has (30 minutes, 45 on this computer) and how many work
+side by side is set by Solum and not by the planner.
 
 Each new plan records a thinking setting for each known route separately. A named model uses the closest supported level to the
 configured choice for its task. A bare command or an automatic choice with no difficulty estimate leaves the level to the provider.

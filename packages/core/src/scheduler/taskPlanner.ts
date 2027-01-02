@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Effort } from "../types.js";
 import type { Destination } from "../models/providers.js";
-import { taskWorkerProvider } from "./taskWorkerRoute.js";
+import { taskDeadline, taskWorkerProvider } from "./taskWorkerRoute.js";
 import { taskAdmissionProposal, type TaskAdmissionRequest, type TaskModelPlan } from "./taskAdmission.js";
 
 /** A capability built by the trusted direct-chat boundary, not by the LLM or an inbound tool.
@@ -26,8 +26,8 @@ export interface TaskPlannerScope {
 }
 export type CurrentPlannerScope = (scope:Readonly<TaskPlannerScope>)=>boolean;
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
-const object=(value:unknown,keys:string[])=>{
-  if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).length!==keys.length||keys.some(key=>!Object.hasOwn(value,key)))
+const object=(value:unknown,keys:string[],optional:string[]=[])=>{
+  if(!value||typeof value!=="object"||Array.isArray(value)||keys.some(key=>!Object.hasOwn(value,key))||Object.keys(value).some(key=>!keys.includes(key)&&!optional.includes(key)))
     throw new TypeError("Invalid Task planner fields.");
   return value as Record<string,unknown>;
 };
@@ -65,9 +65,9 @@ export function taskPlannerOffer(scope:TaskPlannerScope,current:CurrentPlannerSc
   const valid=checkedScope(scope,current);
   return {
     tool:"plan_task",description:"Create a local inert Task proposal for work the user asks to delegate. Select only listed recipients. This does not run workers or send data. Do not claim work has started.",
-    input:{tool:"plan_task",title:"nonempty title",maxConcurrent:"integer",workers:[{id:"unique worker id",recipient:"one allowed recipient id",role:"role",instruction:"bounded task instructions based only on current direct request",dependsOn:["worker id"],deadlineMs:"integer"}]},
+    input:{tool:"plan_task",title:"nonempty title",due:"only for a time that the user named: YYYY-MM-DD or YYYY-MM-DDTHH:MM",workers:[{id:"unique worker id",recipient:"one allowed recipient id",role:"role",instruction:"bounded task instructions based only on current direct request",dependsOn:["worker id"]}]},
     recipients:valid.recipients.map(({id,destination,maxWorkers})=>({id,destination,maxWorkers})),
-    maxWorkers:valid.maxWorkers,maxConcurrent:valid.maxConcurrent,
+    maxWorkers:valid.maxWorkers,
   } as const;
 }
 
@@ -75,7 +75,7 @@ export function taskPlannerOffer(scope:TaskPlannerScope,current:CurrentPlannerSc
  * submission id, main route, fallback, extra input refs, execution approval or actual dispatch.
  * One direct turn yields at most one immutable Task admission; changed model plan replay does not create another. */
 export function taskPlannerProposal(raw:unknown,rawScope:TaskPlannerScope,current:CurrentPlannerScope):TaskAdmissionRequest {
-  const scope=checkedScope(rawScope,current),row=object(raw,["tool","title","maxConcurrent","workers"]);
+  const scope=checkedScope(rawScope,current),row=object(raw,["tool","title","workers"],["due"]);
   if(row.tool!=="plan_task"||!Array.isArray(row.workers)||!row.workers.length||row.workers.length>scope.maxWorkers)throw new TypeError("Invalid Task planner decision.");
   const submissionId="planner:"+hash(JSON.stringify([scope.workspace,scope.conversationId,scope.turnId]));
   const ref={kind:"direct_request" as const,id:submissionId,digest:hash(scope.directMessage)};
@@ -84,7 +84,7 @@ export function taskPlannerProposal(raw:unknown,rawScope:TaskPlannerScope,curren
   const main:TaskModelPlan={destination:scope.main.destination,fallback:[],inputs:[ref]};
   const counts=new Map<string,number>(),providers=new Map<string,number>();
   const workers=row.workers.map(raw=>{
-    const worker=object(raw,["id","recipient","role","instruction","dependsOn","deadlineMs"]);
+    const worker=object(raw,["id","recipient","role","instruction","dependsOn"]);
     const recipient=scope.recipients.find(item=>item.id===worker.recipient);
     if(!recipient)throw new TypeError("Unapproved Task worker recipient.");
     const count=(counts.get(recipient.id)??0)+1;
@@ -94,9 +94,9 @@ export function taskPlannerProposal(raw:unknown,rawScope:TaskPlannerScope,curren
     const totalProvider=(providers.get(provider)??0)+1;
     if(totalProvider>2)throw new TypeError("Too many workers for approved provider.");
     providers.set(provider,totalProvider);
-    return {id:worker.id,role:worker.role,instruction:worker.instruction,dependsOn:worker.dependsOn,deadlineMs:worker.deadlineMs,
+    return {id:worker.id,role:worker.role,instruction:worker.instruction,dependsOn:worker.dependsOn,deadlineMs:taskDeadline(recipient.destination),
       destination:recipient.destination,inputs:[ref],fallback:[]};
   });
-  return taskAdmissionProposal({submissionId,conversationId:scope.conversationId,title:row.title,request:scope.directMessage,
-    plan:{main,workers,maxConcurrent:integer(row.maxConcurrent,scope.maxConcurrent,1),localOnly:scope.localOnly,...(answer&&{answer:{deadlineMs:answer.deadlineMs}})}});
+  return taskAdmissionProposal({submissionId,conversationId:scope.conversationId,title:row.title,request:scope.directMessage,...(row.due!==undefined&&{dueAt:row.due}),
+    plan:{main,workers,maxConcurrent:Math.min(workers.length,scope.maxConcurrent),localOnly:scope.localOnly,...(answer&&{answer:{deadlineMs:answer.deadlineMs}})}});
 }

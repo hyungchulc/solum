@@ -871,7 +871,7 @@ export const fr: LoadedTexts = {
   "What this project may use": "Ce que ce projet peut utiliser",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "Pour ses tâches, et pour un message qui contient le nom du projet. Un message qu’un modèle range ici de lui-même est déjà parti avant ; il n’est protégé qu’à partir de là.",
   "Programs that may work on its Tasks": "Programmes autorisés à travailler sur ses tâches",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "Ceci ne fait que restreindre ce que permettent les réglages. L’exécutant d’une tâche reçoit votre message et ses instructions, mais aucun outil, fiche ou fichier ; il n’y a donc rien d’autre à restreindre.",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "Ceci ne fait que restreindre ce que permettent les réglages. L’exécutant d’une tâche reçoit votre message et ses instructions, mais aucune fiche ni aucun fichier. Il peut chercher sur le web tant que l’Accueil le peut.",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "L’exécution s’est faite en Manuel cette fois, car un élément d’un message privé précédent en a été retiré.",
   "Every hour at :{minute}": "Toutes les heures à :{minute}",
   "Every day at {time}": "Tous les jours à {time}",

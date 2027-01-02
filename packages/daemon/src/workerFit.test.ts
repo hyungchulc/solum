@@ -27,10 +27,10 @@ const scope = (recipients: TaskPlannerScope["recipients"], directMessage = "이 
 });
 const worker = (model: string, work?: string, id = "left") => ({
   id, recipient: route(model).id, role: "부분 작업", instruction: "제공한 글에서 해당 항목을 찾아 줘.", ...(work && { work }),
-  deadlineMs: 10_000, dependsOn: [],
+  dependsOn: [],
 });
 const plan = (s: TaskPlannerScope, ...workers: object[]) =>
-  plannedTask(db, { tool: "plan_task", title: "작업", maxConcurrent: 2, workers }, s, () => true).plan;
+  plannedTask(db, { tool: "plan_task", title: "작업", workers }, s, () => true).plan;
 const selected = (s: TaskPlannerScope, model: string, work?: string) => plan(s, worker(model, work)).workers[0]!;
 
 it("sizes each part independently and preserves original roles, inputs and instructions", () => {

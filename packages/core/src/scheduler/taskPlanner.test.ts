@@ -6,7 +6,7 @@ const scope:TaskPlannerScope={
   recipients:[{id:"a",destination:{model:"claude",place:{at:"provider",name:"Claude"}},maxWorkers:1},{id:"b",destination:{model:"codex",place:{at:"provider",name:"Codex"}},maxWorkers:2}],
   maxWorkers:2,maxConcurrent:2
 };
-const decision={tool:"plan_task",title:"Compare",maxConcurrent:2,workers:[{id:"left",recipient:"a",role:"compare",instruction:"Evaluate option A",dependsOn:[],deadlineMs:5000},{id:"right",recipient:"b",role:"compare",instruction:"Evaluate option B",dependsOn:[],deadlineMs:5000}]};
+const decision={tool:"plan_task",title:"Compare",workers:[{id:"left",recipient:"a",role:"compare",instruction:"Evaluate option A",dependsOn:[]},{id:"right",recipient:"b",role:"compare",instruction:"Evaluate option B",dependsOn:[]}]};
 it("only exposes the approved tool options and binds the host-owned user request, selected main and conversation",()=>{
   const current=()=>true,offer=taskPlannerOffer(scope,current),proposal=taskPlannerProposal(decision,scope,current);
   expect(offer.recipients.map(r=>r.id)).toEqual(["a","b"]);
@@ -18,7 +18,8 @@ it("only exposes the approved tool options and binds the host-owned user request
 });
 it("rejects any model-added authority, raw request, start grant, extra input, recipient, limit or invalid graph",()=>{
   const current=()=>true;
-  for(const bad of [{...decision,request:"private"}, {...decision,approval:true},{...decision,payloadDigests:["fake"]},{...decision,tool:"start_task"},{...decision,maxConcurrent:3},
+  for(const bad of [{...decision,request:"private"}, {...decision,approval:true},{...decision,payloadDigests:["fake"]},{...decision,tool:"start_task"},{...decision,maxConcurrent:3},{...decision,due:"at five"},{...decision,due:"2027-02-30"},
+    {...decision,workers:[{...decision.workers[0],deadlineMs:1}]},
     {...decision,workers:[{...decision.workers[0],recipient:"unknown"}]},
     {...decision,workers:[{...decision.workers[0],thinking:"max"}]},
     {...decision,workers:[{...decision.workers[0],inputs:[{kind:"record",id:"other"}]}]},
@@ -39,11 +40,19 @@ it("named aliases do not multiply a provider's allowed worker capacity and Fast 
     {id:"opus",destination:{model:"claude/opus",place:{at:"provider" as const,name:"Claude"}},maxWorkers:2},
     {id:"codex",destination:{model:"codex/fixture",place:{at:"provider" as const,name:"Codex"}},maxWorkers:2},
   ]};
-  const worker=(id:string,recipient:string)=>({id,recipient,role:"test",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:1000});
-  const valid=taskPlannerProposal({...decision,maxConcurrent:2,workers:[worker("a","sonnet"),worker("b","codex")]},named,()=>true);
+  const worker=(id:string,recipient:string)=>({id,recipient,role:"test",instruction:"Synthetic instruction",dependsOn:[]});
+  const valid=taskPlannerProposal({...decision,workers:[worker("a","sonnet"),worker("b","codex")]},named,()=>true);
   expect(valid.plan.workers.map(w=>w.destination.model)).toEqual(["claude/sonnet","codex/fixture"]);
-  expect(()=>taskPlannerProposal({...decision,maxConcurrent:3,workers:[worker("a","default"),worker("b","sonnet"),worker("c","opus")]},named,()=>true)).toThrow("provider");
+  expect(()=>taskPlannerProposal({...decision,workers:[worker("a","default"),worker("b","sonnet"),worker("c","opus")]},named,()=>true)).toThrow("provider");
   expect(()=>taskPlannerOffer({...named,recipients:[...named.recipients,{id:"fast",destination:{model:"codex/fixture/fast",place:{at:"provider",name:"Codex"}},maxWorkers:1}]},()=>true)).toThrow("recipient");
+});
+
+it("takes a named time along, and sets how many work at once and how long they have by itself",()=>{
+  const current=()=>true,proposal=taskPlannerProposal({...decision,due:"2027-01-05T17:00:00.000Z"},scope,current);
+  expect(proposal.dueAt).toBe("2027-01-05T17:00:00.000Z");
+  expect(taskPlannerProposal({...decision,due:"2027-01-05"},scope,current).dueAt).toBe("2027-01-05");
+  expect(taskPlannerProposal(decision,scope,current)).not.toHaveProperty("dueAt");
+  expect([proposal.plan.maxConcurrent,proposal.plan.workers.map(({deadlineMs})=>deadlineMs)]).toEqual([2,[1_800_000,1_800_000]]);
 });
 
 it("gives a plan of several workers the last step of the host, and one worker none",()=>{

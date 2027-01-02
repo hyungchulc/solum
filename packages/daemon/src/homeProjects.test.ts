@@ -17,8 +17,8 @@ const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={plain:text}}
 fs.appendFileSync(${JSON.stringify(join(dir, "prompts.jsonl"))},JSON.stringify(data)+"\\n");
 const say=(result)=>console.log(JSON.stringify({type:"result",is_error:false,result:typeof result==="string"?result:JSON.stringify(result),usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
-const q=data.question??"",worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id,dependsOn:[],deadlineMs:10000});
-const plan={tool:"plan_task",title:"Synthetic work",maxConcurrent:1,workers:[worker("a","claude")]};
+const q=data.question??"",worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id,dependsOn:[]});
+const plan={tool:"plan_task",title:"Synthetic work",workers:[worker("a","claude")]};
 const [word,...more]=q.split(": "),name=more.join(": ");
 if(data.offer?.tool==="plan_task"){
   const one=data.projects.find(p=>p.title===name);

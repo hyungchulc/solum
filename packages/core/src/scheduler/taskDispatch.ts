@@ -88,11 +88,13 @@ const same = (a: Destination,b: Destination) => a.model===b.model && a.place.at=
 const live = (state: unknown) => state === "claimed" || state === "sending";
 /** A worker only returns text, so one whose end Solum has not seen did nothing that could matter. It was interrupted. */
 const reasonOf = ({ state, reason, uncertain }: Record<string, unknown>) => (state === "held" && uncertain === 1 ? "interrupted" : reason) as string | null;
+/** What is beyond it of a result is not kept. */
+const RESULT_MAX = 100_000;
 const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 function resultOf(value: WorkerResult): WorkerResult {
-  if (!value || (value.status !== "succeeded" && value.status !== "failed") || typeof value.text !== "string" || value.text.length > 20_000 || value.text.includes("\0")) throw new TypeError("Invalid worker receipt.");
+  if (!value || (value.status !== "succeeded" && value.status !== "failed") || typeof value.text !== "string" || value.text.includes("\0")) throw new TypeError("Invalid worker receipt.");
   if (value.usage !== undefined && (!value.usage || (value.usage.tokens===undefined&&value.usage.costMicros===undefined) || (value.usage.tokens!==undefined&&!integer(value.usage.tokens)) || (value.usage.costMicros!==undefined&&!integer(value.usage.costMicros)))) throw new TypeError("Invalid worker usage.");
-  return { text: value.text, status: value.status, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
+  return { text: value.text.slice(0, RESULT_MAX), status: value.status, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
 }
 function receipt(row: Record<string, unknown>,destination?:Destination): WorkerReceipt {
   return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(reasonOf(row) !== null && { reason: reasonOf(row)! }),

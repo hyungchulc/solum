@@ -402,7 +402,7 @@ describe("what Solum asks", () => {
     const held = new Promise<void>((resolve) => { go = resolve; });
     // In the place of the programs.
     ctx!.taskLifecycle = new TaskLifecycle(db, () => ({ run: async (worker, { check }) => { check(worker.destination); got.push(worker); await held; return { text: "Read.", status: "succeeded" }; } }));
-    const plan = (title: string) => ({ tool: "plan_task", title, maxConcurrent: 1, workers: [{ id: "a", recipient: "claude", role: "reader", instruction: `Read about ${title}`, dependsOn: [], deadlineMs: 10_000 }] });
+    const plan = (title: string) => ({ tool: "plan_task", title, workers: [{ id: "a", recipient: "claude", role: "reader", instruction: `Read about ${title}`, dependsOn: [] }] });
     desk.play(["Herons", "Storks"].map((title) => ({ when: title, raw: '{"tool":"consider_task"}', task: plan(title) })));
     for (const title of ["Herons", "Storks"]) await is(phone, (await phone.ask(`Look into ${title}`)).data.id, "done");
     const asks = (await phone.chat()).asks;

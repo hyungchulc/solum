@@ -871,7 +871,7 @@ export const zhHans: LoadedTexts = {
   "What this project may use": "此项目可以使用的程序",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "适用于它的任务，以及提到项目名称的消息。由模型自行放到这里的消息在那之前已经发出，从那时起才受此限制。",
   "Programs that may work on its Tasks": "可以参与其任务的程序",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "这里只能在“设置”允许的范围内进一步收紧。任务的执行者会收到你的消息和指示，不会收到工具、记录或文件，因此没有其他可以收紧的。",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "这里只能在“设置”允许的范围内进一步收紧。任务的执行者会收到你的消息和指示，不会收到记录或文件。只有在首页可以搜索网页时，它才能搜索。",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "这次以“手动”运行，因为从中去除了之前某条私密消息里的内容。",
   "Every hour at :{minute}": "每小时的第 {minute} 分",
   "Every day at {time}": "每天 {time}",

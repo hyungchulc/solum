@@ -828,7 +828,7 @@ export const ko = {
   "What this project may use": "이 프로젝트가 쓸 수 있는 것",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "이 프로젝트의 작업과, 프로젝트 이름이 들어간 메시지에 적용됩니다. 모델이 스스로 여기에 넣은 메시지는 그 전에 이미 나갔으므로 그 뒤부터 가립니다.",
   "Programs that may work on its Tasks": "이 프로젝트의 작업을 할 수 있는 프로그램",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "설정에서 허용한 것을 줄이기만 합니다. 작업자는 보내신 메시지와 지시만 받고 도구, 기록, 파일은 받지 않으므로 더 줄일 것이 없습니다.",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "설정에서 허용한 것을 줄이기만 합니다. 작업자는 보내신 메시지와 지시만 받고 기록과 파일은 받지 않습니다. 웹 검색은 홈에서 허용된 동안에만 합니다.",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "이전의 비공개 메시지에 있던 내용을 뺐기 때문에 이번에는 수동으로 실행했습니다.",
   "Every hour at :{minute}": "매시 {minute}분",
   "Every day at {time}": "매일 {time}",

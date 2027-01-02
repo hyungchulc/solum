@@ -124,7 +124,7 @@ it("selected LLM tool creates only one inert Task in its direct conversation; tr
   const scope:TaskPlannerScope={source:"direct_user_turn",workspace:workspaceKey(db),conversationId,turnId:"user-turn",directMessage:"Synthetic direct task",allowCreate:true,localOnly:false,
     main:{destination:claude},recipients:[claude,codex].map((destination,i)=>({id:String(i),destination,maxWorkers:1})),
     maxWorkers:2,maxConcurrent:2};
-  const raw={tool:"plan_task",title:"LLM proposed task",maxConcurrent:2,workers:["0","1"].map(id=>({id,recipient:id,role:"fixture",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15000}))};
+  const raw={tool:"plan_task",title:"LLM proposed task",workers:["0","1"].map(id=>({id,recipient:id,role:"fixture",instruction:"Synthetic instruction",dependsOn:[]}))};
   let live=true;const current=()=>live;
   const run=api.admitPlanned(raw,scope,current);
   expect(api.admitPlanned(raw,scope,current).id).toBe(run.id);

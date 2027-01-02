@@ -875,7 +875,7 @@ export const sv: LoadedTexts = {
   "What this project may use": "Vad projektet får använda",
   "For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.": "För projektets uppgifter och för ett meddelande som nämner projektets namn. Ett meddelande som en modell själv lägger här har redan skickats innan dess och omfattas från och med nu.",
   "Programs that may work on its Tasks": "Program som får arbeta med projektets uppgifter",
-  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.": "Detta tar bara bort från det som inställningarna tillåter. En utförare får ditt meddelande och sina instruktioner för uppgiften, men inga verktyg, poster eller filer, så det finns inget mer att ta bort.",
+  "This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.": "Detta tar bara bort från det som inställningarna tillåter. En utförare får ditt meddelande och sina instruktioner för uppgiften, men inga poster eller filer. Den kan söka på webben så länge Hem får göra det.",
   "It ran in Manual this time, because something from an earlier private message was taken out of it.": "Den kördes manuellt den här gången, eftersom något från ett tidigare privat meddelande togs bort ur den.",
   "Every hour at :{minute}": "Varje timme, minut {minute}",
   "Every day at {time}": "Varje dag kl. {time}",

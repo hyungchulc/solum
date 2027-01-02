@@ -45,7 +45,7 @@ import { attachedFiles, type AttachedFiles } from "./attachedText.js";
 import { noteAsked } from "./noteAsked.js";
 import { momentFacts, sourceRules, type SourceFilter } from "./homeSources.js";
 import { appleHomeLooks, changeAppleHomeLook, changePluginHomeLook, HomeConnected } from "./homeConnected.js";
-import { homeTaskOffer,previewHomeTaskAccess,type HomeTaskAccess,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { homeTaskOffer,previewHomeTaskAccess,type HomeTaskAccess,type HomeTaskProposal,type TaskClock } from "./homeTaskPlanner.js";
 import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { ownJobReach } from "./ownJobReach.js";
@@ -1789,7 +1789,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
   const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!needsNoAccount(chosen)&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
-    ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice,access:direct&&!fromDevice&&!quick&&!widgetId&&!check?taskAccess:undefined},()=>{
+    ?(clock:TaskClock)=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice,access:direct&&!fromDevice&&!quick&&!widgetId&&!check?taskAccess:undefined},clock,()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
   // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.

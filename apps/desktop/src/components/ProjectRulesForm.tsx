@@ -30,7 +30,7 @@ export function ProjectRulesForm({ id, rules, changed, others = [] }: { id: stri
         <span>{t('Private mode')} <span className="muted block">{t('For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.')}</span></span></label>
       <fieldset disabled={!!busy}><legend>{t('Programs that may work on its Tasks')}</legend>
         {TASK_PROGRAMS.map(program => <label key={program} className="flex items-center gap-2"><input type="checkbox" checked={may(program)} onChange={event => programs(program, event.target.checked)}/> {NAMES[program]}</label>)}</fieldset>
-      <p className="muted">{t('This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.')}</p>
+      <p className="muted">{t('This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.')}</p>
       {error && <p role="alert">{error}</p>}
       <TakeOver id={id} rules={rules} changed={changed} others={others}/>
     </div>

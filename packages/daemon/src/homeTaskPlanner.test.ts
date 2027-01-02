@@ -28,15 +28,17 @@ if(process.argv.includes("WebSearch")){
  console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"WebSearch",input:{query:"공개 요금"}}]}}));
  say(JSON.stringify({answer:"현재 요금은 10입니다.",pages:[{title:"공개 자료",url:"https://example.invalid/fixture"}]}));
 }else if(data.offer?.tool==="plan_task"){
- const q=data.question,worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id+" instruction",dependsOn:[],deadlineMs:10000});
+ const q=data.question,worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id+" instruction",dependsOn:[]});
  const named=q.startsWith("Named parallel");
- const plan={tool:"plan_task",title:"Synthetic work",maxConcurrent:2,workers:[worker("a",named?"claude/sonnet":"claude"),worker("b",q==="UNAPPROVED real work"?"grok":named?"codex/fixture-codex":"codex")]};
+ const plan={tool:"plan_task",title:"Synthetic work",workers:[worker("a",named?"claude/sonnet":"claude"),worker("b",q==="UNAPPROVED real work"?"grok":named?"codex/fixture-codex":"codex")]};
  if(q===${JSON.stringify(freshQuestion)}){say('{"needsWeb":true}');process.exit(0);}
  if(q===${JSON.stringify(splitQuestion)}){
    plan.workers=[{...worker("a","claude/opus"),work:"analysis",role:"비교",instruction:"의견을 비교해 줘."},
      {...worker("b","codex/gpt-6.3-astra"),work:"quick_lookup",role:"자료 추출",instruction:"표에 있는 요금을 추출해 줘."}];
    say(JSON.stringify(plan));process.exit(0);
  }
+ if(q==="Timed real work")plan.due=Number(data.offer.now.slice(0,4))+1+"-03-04T17:00";
+ if(q==="Late real work")plan.due="2020-01-01";
  if(data.projects?.length){
    plan.project={id:data.projects[0].id};
    plan.workers[0].instruction=data.projects[0].goal;
@@ -44,10 +46,10 @@ if(process.argv.includes("WebSearch")){
  if(q==="SLOW real work"){
    fs.writeFileSync(${JSON.stringify(join(dir,"waiting"))},"waiting");
    const deadline=Date.now()+12000,timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,"release"))})||Date.now()>deadline){clearInterval(timer);say(JSON.stringify(plan))}},20);
- }else if(q==="Explicit real work"||q==="작업을 나눠서 해 줘"||q==="UNAPPROVED real work"||named)say(JSON.stringify(plan));
+ }else if(q==="Explicit real work"||q==="작업을 나눠서 해 줘"||q==="UNAPPROVED real work"||q==="Timed real work"||q==="Late real work"||named)say(JSON.stringify(plan));
  else say('{"done":true}');
 }else if(data.instruction&&data.inputs)say("Claude synthetic worker result");
-else if(data.question&&data.capabilities?.considerTask&&([${JSON.stringify(splitQuestion)},${JSON.stringify(freshQuestion)},"Explicit real work","작업을 나눠서 해 줘","UNAPPROVED real work","SLOW real work","Quoted request only"].includes(data.question)||data.question.startsWith("Named parallel")))say('{"tool":"consider_task"}');
+else if(data.question&&data.capabilities?.considerTask&&([${JSON.stringify(splitQuestion)},${JSON.stringify(freshQuestion)},"Explicit real work","작업을 나눠서 해 줘","UNAPPROVED real work","SLOW real work","Timed real work","Late real work","Quoted request only"].includes(data.question)||data.question.startsWith("Named parallel")))say('{"tool":"consider_task"}');
 else if(data.question===${JSON.stringify(freshQuestion)})say(data.capabilities.web?'{"tool":"search_web"}':'{"done":true}');
 else if(text.includes("https://example.invalid/fixture"))say("현재 요금은 10입니다 [1].");
 else if(data.question==="최신 자료가 필요해.")say('{"needsWeb":true}');
@@ -60,7 +62,7 @@ else say("Fixture answer");
 const fs=require("node:fs"),raw=fs.readFileSync(0,"utf8");
 fs.appendFileSync(${JSON.stringify(join(dir,"codex-called"))},raw);
 fs.writeFileSync(${JSON.stringify(join(dir,"codex-args"))},JSON.stringify(process.argv.slice(2)));
-if(!raw.includes("You are a worker answering a bounded task."))process.exit(9);
+if(!raw.includes("You do one part of a task"))process.exit(9);
 console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Codex synthetic worker result"}}));
 console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:2}}));`);
 };
@@ -136,6 +138,20 @@ it("answers a Korean request in Korean on an English desktop and binds One DB to
   expect((await call("POST","/api/task-runs/"+runId+"/cancel",{})).status).toBe(200);
   expect((await call("GET",route)).data.work).toEqual({chat:{runId,pending:false}});
 });
+it("tells the planner the time and whether workers can look things up, and keeps a named time in the Task",async()=>{
+  const plan=async(message:string)=>{
+    const {recordId,runId}=(await call("POST","/api/home/ask",await draft(message))).data.taskProposal;
+    return {due:ctx.db.getRecord(recordId)!.dueAt,offer:decisions().at(-1).offer,system:taskModelPayload(ctx.db,runId,"a").system};
+  };
+  const timed=await plan("Timed real work");
+  expect(timed.due).toBe(new Date(new Date().getFullYear()+1,2,4,17).toISOString());
+  expect(timed.offer).toMatchObject({web:true,now:expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),weekday:expect.stringMatching(/day$/)});
+  expect(timed.system).toContain("You can search the web");
+  updateSettings(ctx.db,{privacy:{homeWebSearch:false}});
+  // One that is over is no due time.
+  const late=await plan("Late real work");
+  expect(late.due).toBeUndefined();expect(late.offer.web).toBe(false);expect(late.system).toContain("You cannot browse");
+});
 async function access() {
   const preview=await call("GET","/api/task-runs/access");
   expect(preview.status).toBe(200);
@@ -164,7 +180,7 @@ it("keeps an automatic pick from planning through consent and exact CLI dispatch
   expect(["a","b"].map(id=>taskModelPayload(ctx.db,receipt.runId,id).digest)).toEqual(receipt.authorization.payloadDigests.slice(0,2));
   const claude=logs().find(row=>row.inputs&&row.instruction);
   expect(claude.__args).toContain("sonnet");expect(claude.__args).toContain("medium");
-  expect(claude.__system).toContain("You cannot browse");
+  expect(claude.__system).toContain("You can search the web");
   expect(claude.__system).toContain("language of the user's original request");
   expect(JSON.parse(readFileSync(join(dir,"codex-args"),"utf8"))).toEqual(expect.arrayContaining(["gpt-6-mini",'model_reasoning_effort="low"']));
   expect(readFileSync(join(dir,"codex-called"),"utf8")).toContain(splitQuestion);
@@ -366,8 +382,9 @@ it("runs exact named Claude and Codex workers concurrently through Home's durabl
   expect(ca.args).toContain("sonnet");expect(co.args).toContain("fixture-codex");
   expect(ca.args[ca.args.indexOf("--effort")+1]).toBe("high");
   expect(co.args).toContain('model_reasoning_effort="low"');
-  expect(ca.raw).toBe(inspect.payloads[0].prompt);expect(ca.system).toBe(inspect.payloads[0].system);
-  expect(co.raw).toBe(inspect.payloads[1].system+"\n\n"+inspect.payloads[1].prompt);
+  const now=/\nNow: [^\n]+/;
+  expect(ca.raw).toBe(inspect.payloads[0].prompt);expect(ca.system.replace(now,"")).toBe(inspect.payloads[0].system);
+  expect(co.raw.replace(now,"")).toBe(inspect.payloads[1].system+"\n\n"+inspect.payloads[1].prompt);
   writeFileSync(join(dir,"workers-release"),"go");
   const done=await pending;expect(done.status,JSON.stringify(done.data)).toBe(200);
   expect(done.data).toMatchObject({start:"finished",workerSummary:{planned:2,succeeded:2,sending:0},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"succeeded",result:"Codex synthetic worker result"}]}});

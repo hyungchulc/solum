@@ -33,7 +33,7 @@ let data = {}; try { data = JSON.parse(text.slice(text.indexOf('{"'))); } catch 
 const kind = data.offer ? "plan" : data.capabilities ? "chat" : data.instruction ? "worker" : Array.isArray(data.workers) ? "answer" : "other";
 fs.appendFileSync(dir + "/asked.jsonl", JSON.stringify({ by: name, kind, system: system || text.slice(0, Math.max(0, text.indexOf('{"'))), at: Date.now(), data }) + "\\n");
 const act = kind === "worker" ? acts[data.instruction] ?? {} : kind === "answer" ? acts["answer " + name] ?? acts.answer ?? {} : kind === "chat" && data.results?.length ? acts.read ?? {} : {};
-const says = kind === "plan" ? JSON.stringify(data.question === "작업을 나눠서 해 줘" ? { tool: "plan_task", title: "Fixture work", maxConcurrent: Math.min(4, data.offer.maxConcurrent), workers: workers.map(({ id, by, dependsOn = [] }) => ({ id, recipient: by, role: "Part " + id, instruction: id, dependsOn, deadlineMs: 20000 })) } : { done: true })
+const says = kind === "plan" ? JSON.stringify(data.question === "작업을 나눠서 해 줘" ? { tool: "plan_task", title: "Fixture work", workers: workers.map(({ id, by, dependsOn = [] }) => ({ id, recipient: by, role: "Part " + id, instruction: id, dependsOn })) } : { done: true })
   : kind === "chat" && data.capabilities.considerTask && data.question === "작업을 나눠서 해 줘" ? '{"tool":"consider_task"}'
   : kind === "chat" && data.question.includes("두 번째") && !data.results.length ? '{"tool":"search_records","query":"Fixture","type":"task"}'
   : kind === "chat" ? JSON.stringify({ answer: act.says ?? "Fixture answer" }) : act.says ?? "Fixture result";

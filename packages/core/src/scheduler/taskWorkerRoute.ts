@@ -21,5 +21,8 @@ export function taskWorkerProvider(to:Destination):"claude"|"codex"|undefined {
 /** A model of Ollama on this very computer. That it still is one is checked on its exact address right before anything is sent, see `askModel`. */
 export const taskWorkerHere=(to:Destination)=>to?.place?.at==="here"&&to.model.startsWith("ollama/");
 
+/** How long a worker has: to look things up takes many minutes, and a model on this computer can be slow. It is working time, so sleep does not count. */
+export const taskDeadline = ({ place }: Destination) => (place.at === "here" ? 45 : 30) * 60_000;
+
 /** Undefined preserves the routing of older plans. A recorded default must not pick up a new level at dispatch. */
 export const taskEffort = (thinking?: TaskThinking) => thinking === "default" || thinking === "unsupported" ? null : thinking;
