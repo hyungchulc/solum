@@ -2618,7 +2618,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
         ()=>homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&current(scope));
       if(!conversation)throw new HttpError(409,"Task receipt turn changed. Nothing was created.");
       return {reply,modelUsed:answer.modelUsed,routing:answer.routing,tools,contextSnippets:[],conversation,taskProposal:receipt};
-    },access);
+    },{access,...(answer.project&&"id" in answer.project&&{programs:projectRules(ctx.db,answer.project.id).programs})});
     bringToForest(ctx);
     return result;
   }

@@ -18,7 +18,7 @@ const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={plain:text}}
 fs.appendFileSync(${JSON.stringify(join(dir, "prompts"))},text+"\\n"+process.argv.join(" ")+"\\n");
 const say=(result)=>console.log(JSON.stringify({type:"result",is_error:false,result:typeof result==="string"?result:JSON.stringify(result),usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
-const q=data.question??"",worker={id:"a",recipient:"claude",role:"fixture",instruction:"Synthetic a: "+q.slice(0,200),dependsOn:[]};
+const q=data.question??"",worker={id:"a",role:"fixture",instruction:"Synthetic a: "+q.slice(0,200),dependsOn:[]};
 if(data.offer?.tool==="plan_task"){
   const one=data.projects.find(p=>q.includes("in "+p.title));
   fs.writeFileSync(${JSON.stringify(join(dir, "projects"))},JSON.stringify(data.projects));
@@ -125,7 +125,7 @@ it("makes a message private that names a private project, and one that a model p
   await send("And then?"); expect(sent()).not.toContain("1234");
   // Of the project, a model learns the name alone.
   expect(JSON.parse(readFileSync(join(dir, "projects"), "utf8"))).toEqual([{ id, title: "Garden app", goal: "" }]);
-  expect((await rules(id, { privateMode: true, programs: ["grok"] })).status).toBe(400); expect((await rules("none", { privateMode: true })).status).toBe(404);
+  expect((await rules(id, { privateMode: true, programs: ["cursor"] })).status).toBe(400); expect((await rules("none", { privateMode: true })).status).toBe(404);
   expect((await call("PUT", `/api/projects/${id}/rules`, { privateMode: false }, {})).status).toBe(403);
 });
 
@@ -179,8 +179,7 @@ it("starts nothing on a yes to a text that would now go out in another way", asy
 it("lets only the programs of the project work on its Tasks, and says so before the yes", async () => {
   const garden = project("Garden app"); await rules(garden, { privateMode: false, programs: ["codex"] });
   const id = proposal(await send("WORK in Garden app")); sent();
-  expect(JSON.parse(readFileSync(join(dir, "projects"), "utf8"))[0]).toMatchObject({ onlyWorkers: ["codex"] });
-  const task = await inspect(id); expect(task).toMatchObject({ startBlocker: { key: expect.stringContaining("A project of this Task does not let") }, limits: { projects: ["Garden app"], programs: ["codex"] } });
+  const task = await inspect(id); expect(task).toMatchObject({ startBlocker: { key: expect.stringContaining("A project of this task does not let") }, limits: { projects: ["Garden app"], programs: ["codex"] } });
   expect((await start(id, task)).status).toBe(409); expect(sent()).toBe("");
   await rules(garden, { privateMode: false, programs: ["claude"] });
   const now = await inspect(id); expect(now.startBlocker).toBeUndefined(); expect((await start(id, now)).status).toBe(200);

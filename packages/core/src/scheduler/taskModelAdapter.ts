@@ -35,7 +35,7 @@ export function taskModelPayload(db:OneDb,runId:string,workerId:string):TaskMode
   const run=new TaskAdmissions(db).read(runId),worker=run?.plan?.workers.find(worker=>worker.id===workerId),record=run&&db.getRecord(run.recordId);
   if(!run||run.state!=="admitted"||!worker||!record||record.type!=="task")throw new TaskWorkerNotSent();
   const destination=worker.destination;
-  if(run.plan!.localOnly?!taskWorkerHere(destination):!taskWorkerProvider(destination))throw new TaskWorkerNotSent();
+  if(!taskWorkerHere(destination)&&(run.plan!.localOnly||!taskWorkerProvider(destination)))throw new TaskWorkerNotSent();
   const inputs=[] as ({kind:"direct_request";text:string}|{kind:"record";title:string;text:string})[],{title,text}=run.plan!.order??{title:record.title,text:record.body};
   for(const ref of worker.inputs){
     if(ref.kind==="record"&&run.ownTask&&ref.id===record.id&&ref.digest===recordInputDigest({title,body:text})){inputs.push({kind:ref.kind,title,text});continue;}
@@ -50,7 +50,7 @@ export interface TaskModelApproval {
   /** Caller-owned current exact payload grant, checked again immediately before CLI start. Never supplied by a model. */
   permits(payload:TaskPayloadIdentity):boolean;
 }
-/** Trusted core adapter, only for bounded Codex/Claude default and verified named CLI routes.
+/** Trusted core adapter, only for the routes of `taskWorkerProvider` and models on this computer.
  * No automatic fallback, even on known-unsent failure; #365 holds the receipt. This adapter is not exposed to Home or MCP. */
 export function taskModelAdapter(db:OneDb,runId:string,approval:TaskModelApproval):WorkerAdapter {
   return {run:async(worker:TaskWorkerPlan,{signal,check})=>{

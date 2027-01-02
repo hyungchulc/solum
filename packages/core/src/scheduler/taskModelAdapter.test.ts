@@ -15,13 +15,13 @@ import { taskModelAdapter,taskModelPayload,type TaskPayloadIdentity } from "./ta
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const direct="Only synthetic direct request",digest=createHash("sha256").update(direct).digest("hex"),ref={kind:"direct_request" as const,id:"fixture",digest};
-const claude:Destination={model:"claude",place:{at:"provider",name:"Claude"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}},ollama:Destination={model:"ollama/small",place:{at:"here"}};
+const claude:Destination={model:"claude",place:{at:"provider",name:"Claude"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}},elsewhere:Destination={model:"ollama/small",place:{at:"provider",name:"Ollama"}};
 const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref]});
 const child=(id:string,destination:Destination):TaskWorkerPlan=>({id,role:"fixture",instruction:`Synthetic ${id} instruction`,dependsOn:[],deadlineMs:10_000,...route(destination)});
 let dir:string,bin:string,db:OneDb,admissions:TaskAdmissions,dispatch:TaskDispatch;
 beforeEach(()=>{dir=mkdtempSync(join(tmpdir(),"solum-task-model-fixture-"));bin=join(dir,"bin");mkdirSync(bin);db=new OneDb({workspaceDir:join(dir,"workspace")});admissions=new TaskAdmissions(db);dispatch=new TaskDispatch(db);vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");});
 afterEach(()=>{vi.unstubAllEnvs();db.close();rmSync(dir,{recursive:true,force:true, maxRetries: 10});});
-const authority=():TaskAdmissionAuthority=>({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"v1",localOnly:false,recipients:[claude,codex,ollama].map(destination=>({destination,inputs:[ref]})),maxWorkers:2,maxConcurrent:2});
+const authority=():TaskAdmissionAuthority=>({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"v1",localOnly:false,recipients:[claude,codex,elsewhere].map(destination=>({destination,inputs:[ref]})),maxWorkers:2,maxConcurrent:2});
 const request=(workers=[child("a",claude),child("b",codex)]):TaskAdmissionRequest=>({submissionId:ref.id,title:"Synthetic Task",request:direct,plan:{main:route(claude),workers,maxConcurrent:2,localOnly:false}});
 const install=(name:string,body:string)=>{writeFileSync(join(bin,name),`#!${process.execPath}\nconst fs=require('node:fs'); const input=fs.readFileSync(0,'utf8'); const system=fs.existsSync('instructions.txt')?fs.readFileSync('instructions.txt','utf8'):''; const log=${JSON.stringify(join(dir,name+".json"))}; fs.writeFileSync(log,JSON.stringify({args:process.argv.slice(2),input,system,retries:process.env.CLAUDE_CODE_MAX_RETRIES})); ${body}`);runnable(join(bin,name));};
 const read=(name:string)=>JSON.parse(readFileSync(join(dir,name+".json"),"utf8"));
@@ -85,8 +85,8 @@ describe("trusted worker CLI adapter with isolated fake executables",()=>{
   expect(new SentLog(db).list({usedFor:"agent_task"}).entries.map(x=>[x.name,x.status]).sort()).toEqual([["claude","unsent"],["codex","error"]]);
   const before=read("claude");await dispatch.drive(run.id,()=>approved,adapter);expect(read("claude")).toEqual(before);
  });
- it("does not route an unsupported local destination or unapproved data reference through a CLI",async()=>{
-  const approved=authority(),local=request([child("a",ollama)]),run=admissions.admit(local,approved);install("claude",output(claudeAnswer));
+ it("does not route an unsupported destination or unapproved data reference through a CLI",async()=>{
+  const approved=authority(),local=request([child("a",elsewhere)]),run=admissions.admit(local,approved);install("claude",output(claudeAnswer));
   const result=await dispatch.drive(run.id,()=>approved,taskModelAdapter(db,run.id,{permits:()=>true}));
   expect(result.workers[0]).toMatchObject({state:"held",reason:"unsent"});expect(existsSync(join(dir,"claude.json"))).toBe(false);
  });

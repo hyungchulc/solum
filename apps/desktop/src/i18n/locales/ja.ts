@@ -785,7 +785,7 @@ export const ja = {
   "Switch it off for this conversation": "この会話ではオフにする",
   "The same is taken out of what goes along with it, such as earlier messages and notes.": "前のメッセージやノートなど、一緒に送られる内容からも同じように取り除きます。",
   "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.": "プライベートモードではモデルに隠しますが、ツールにはそのまま必要な内容があります: {kinds}。そのため、確認なしで使えるようにしたツールでも毎回確認します。",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.": "このタスクのプロジェクトでは、これらのプログラムの一部を使えません。タスクをもう一度頼むか、プロジェクトで使えるものを変えてください。結果をまとめるモデルも含まれます。",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.": "このタスクのプロジェクトでは {names} を使えません。プロジェクトで使えるものを変えるか、タスクをもう一度頼んでください。",
   "Private mode. Taken out of this text, and put back into the answer here:": "プライベートモードです。この文から取り除いたもの(答えにはこのコンピュータで戻します):",
   "Private mode. Nothing in this text was recognized, so it goes out as it is.": "プライベートモードです。この文で認識されたものはないので、そのまま送られます。",
   "This Task runs in private mode.": "このタスクはプライベートモードで実行されます。",

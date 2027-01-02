@@ -863,7 +863,7 @@ export const ptBR: LoadedTexts = {
   "Switch it off for this conversation": "Desativar nesta conversa",
   "The same is taken out of what goes along with it, such as earlier messages and notes.": "O mesmo é retirado do que vai junto, como mensagens anteriores e notas.",
   "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.": "O modo privado oculta isto de um modelo, mas a ferramenta precisa do dado como ele é: {kinds}. Por isso, o Solum pergunta toda vez, mesmo quando você deixa a ferramenta rodar sem perguntar.",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.": "Um projeto desta tarefa não permite que todos estes programas trabalhem nela. Peça a tarefa de novo ou altere o que o projeto pode usar. O modelo que reúne os resultados também conta.",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.": "Um projeto desta tarefa não permite que {names} trabalhe nela. Altere o que o projeto pode usar ou peça a tarefa de novo.",
   "Private mode. Taken out of this text, and put back into the answer here:": "Modo privado. Retirado deste texto e recolocado na resposta aqui:",
   "Private mode. Nothing in this text was recognized, so it goes out as it is.": "Modo privado. Nada neste texto foi reconhecido, então ele sai como está.",
   "This Task runs in private mode.": "Esta tarefa é executada no modo privado.",

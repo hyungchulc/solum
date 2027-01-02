@@ -8,7 +8,7 @@ import { setPartOf } from "./recordLinks.js";
 import { RecordTrash } from "./recordTrash.js";
 
 /** What a model gets to know of a project that is there, and nothing else of it. */
-export interface ProjectChoice { id: string; title: string; goal: string; /** The only programs that may work on its Tasks, when the user has set that. */ onlyWorkers?: string[] }
+export interface ProjectChoice { id: string; title: string; goal: string }
 export interface ProjectChoices {
   projects: ProjectChoice[];
   /** There are others that are not in the list, so a model that misses one must not take its place for free. */

@@ -867,7 +867,7 @@ export const sv: LoadedTexts = {
   "Switch it off for this conversation": "Stäng av det för den här konversationen",
   "The same is taken out of what goes along with it, such as earlier messages and notes.": "Samma sak tas bort ur det som följer med, till exempel tidigare meddelanden och anteckningar.",
   "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.": "Privat läge döljer detta för en modell, men verktyget behöver det som det är: {kinds}. Därför frågar Solum varje gång, även när du låter verktyget köra utan att fråga.",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.": "Ett projekt i den här uppgiften låter inte alla de här programmen arbeta med den. Begär uppgiften igen eller ändra vad projektet får använda. Modellen som sammanställer resultaten räknas också.",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.": "Ett projekt i den här uppgiften låter inte {names} arbeta med den. Ändra vad projektet får använda eller begär uppgiften igen.",
   "Private mode. Taken out of this text, and put back into the answer here:": "Privat läge. Borttaget ur texten och tillbakasatt i svaret här:",
   "Private mode. Nothing in this text was recognized, so it goes out as it is.": "Privat läge. Inget i texten kändes igen, så den skickas som den är.",
   "This Task runs in private mode.": "Uppgiften körs i privat läge.",

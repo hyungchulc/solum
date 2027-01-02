@@ -14,6 +14,7 @@ export * from "./workTime.js";
 export { KeepAwake, type KeepAwakeOptions } from "./keepAwake.js";
 export * from "./taskModelAdapter.js";
 export * from "./taskWorkerRoute.js";
+export { placesOf, taskLane } from "./lanes.js";
 export * from "./taskPlanner.js";
 export * from "./taskLifecycleSchema.js";
 export { briefNow, dropFromBrief, type Brief, type BriefItem, type BriefPart } from "./brief.js";

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { accountPlace, atAccount, homePolicy, privateMode, providerOfChoice, taskWorkerProvider, told, type Destination, type OwnJob, type OwnJobReach } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { SUPPORTED } from "./homeTaskPlanner.js";
 
+const COMPANIES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex" };
 /** Only one that the user has named, as it would answer now. Auto is no worker. */
 function workerOf(modelId: string): Destination | undefined {
-  const company = SUPPORTED[providerOfChoice(modelId)];
+  const company = COMPANIES[providerOfChoice(modelId)];
   if (!company) return undefined;
   const model = atAccount(modelId), to: Destination = { model, place: { at: "provider", name: accountPlace(model, company) } };
   return taskWorkerProvider(to) ? to : undefined;

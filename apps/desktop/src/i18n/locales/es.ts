@@ -863,7 +863,7 @@ export const es: LoadedTexts = {
   "Switch it off for this conversation": "Desactivarlo en esta conversación",
   "The same is taken out of what goes along with it, such as earlier messages and notes.": "Lo mismo se quita de lo que va con él, como mensajes anteriores y notas.",
   "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.": "El modo privado oculta esto a un modelo, pero la herramienta lo necesita tal cual: {kinds}. Por eso Solum pregunta cada vez, también cuando dejas que la herramienta se ejecute sin preguntar.",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.": "Un proyecto de esta tarea no deja que todos estos programas trabajen en ella. Pide la tarea de nuevo o cambia lo que puede usar el proyecto. El modelo que reúne los resultados también cuenta.",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.": "Un proyecto de esta tarea no deja que {names} trabaje en ella. Cambia lo que puede usar el proyecto o pide la tarea de nuevo.",
   "Private mode. Taken out of this text, and put back into the answer here:": "Modo privado. Se quitó de este texto y se vuelve a poner en la respuesta aquí:",
   "Private mode. Nothing in this text was recognized, so it goes out as it is.": "Modo privado. No se reconoció nada en este texto, así que sale tal cual.",
   "This Task runs in private mode.": "Esta tarea se ejecuta en modo privado.",

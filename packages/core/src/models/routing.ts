@@ -88,8 +88,8 @@ export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [
 }))];
 
 /** Of the models in Ollama that run on this computer and the one of a Mac, the ones that the user has named first. Not Solum Local, which only quotes notes. */
-export async function modelsHere(db: OneDb): Promise<string[]> {
-  const models = await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = getSettings(db);
+export async function modelsHere(db: OneDb, found?: ModelProviderInfo[]): Promise<string[]> {
+  const models = found ?? await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = getSettings(db);
   const here = models.filter(({ kind, available, model }) => kind === "local" && available && !(model && [embeddingModel, `${embeddingModel}:latest`].includes(model))).map(({ id }) => id);
   return [...new Set([...resolveModels([taskOverrides.local_private, ...providerPriority], models).filter((id) => here.includes(id)), ...here])];
 }

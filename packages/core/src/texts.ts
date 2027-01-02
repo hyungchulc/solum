@@ -1052,7 +1052,7 @@ export const ERROR_TEXTS = [
   "This model cannot take the task now. Look at the plan again.",
   "Solum is in safe mode, so no task starts.",
   "Task permissions or model settings changed. Ask again to create a fresh proposal.",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.",
   // adapters/agentInbox.ts
   "Give the agent a name of at most {count} characters.",
   "There is an agent with this name already. Choose another name.",

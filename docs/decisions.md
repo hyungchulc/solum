@@ -258,5 +258,9 @@ Decided by the owner after using the packaged app.
   or nothing. What counts is a limit that the user has set and what is left of their plan, and both are looked at before a start.
 - **Workers look things up themselves**, with the search of their own program and under the same switch as the chat. Work in the background
   that may not look anything up is of little use, and most of what people hand over is research.
+- **Every connected program can work on a Task**, and Solum picks for each part: of all who can do it the one with the most left of its plan, and
+  what the user keeps of a plan only after everybody else. Free models and those on this computer are small, so they get light work, and harder
+  work only when no plan has anything left. Only a program that the user names is fixed. Models behind an API key are left out, because each
+  call costs money of its own, and so is Apple Intelligence, because its window is too small for a part of a Task.
 - **The results are always put together**, by another program when the one of the chat cannot, and after the next start when Solum ended
   before. Asking twice after a crash costs a little of the plan. A list of parts that nobody put together is not what was ordered.

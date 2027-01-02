@@ -863,7 +863,7 @@ export const zhHant: LoadedTexts = {
   "Switch it off for this conversation": "在這個對話中關閉",
   "The same is taken out of what goes along with it, such as earlier messages and notes.": "一併傳送的內容也會移除相同的資料，例如先前的訊息和筆記。",
   "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.": "對模型來說，私密模式會遮蓋這些內容，但工具需要原始內容：{kinds}。因此 Solum 每次都會詢問，即使你已允許這個工具不經詢問直接執行。",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.": "這項任務所屬的某個專案不允許這些程式全部參與。請重新提出任務，或更改該專案可以使用的程式。彙整結果的模型也算在內。",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.": "這項任務所屬的專案不允許 {names} 參與。請更改該專案可以使用的程式，或重新提出任務。",
   "Private mode. Taken out of this text, and put back into the answer here:": "私密模式。已從這段文字中移除，並在這裡的回答中放回：",
   "Private mode. Nothing in this text was recognized, so it goes out as it is.": "私密模式。這段文字中沒有辨識到相關內容，因此照原樣傳送。",
   "This Task runs in private mode.": "這項任務以私密模式執行。",

@@ -820,7 +820,7 @@ export const ko = {
   "Switch it off for this conversation": "이 대화에서 끄기",
   "The same is taken out of what goes along with it, such as earlier messages and notes.": "이전 메시지나 메모처럼 함께 나가는 내용에서도 똑같이 뺍니다.",
   "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.": "개인정보 보호 모드에서 모델에는 가리지만 도구에는 그대로 필요한 내용이 있습니다: {kinds}. 그래서 묻지 않고 쓰도록 허용한 도구라도 매번 여쭤봅니다.",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.": "이 작업이 속한 프로젝트에서 이 프로그램 중 일부를 쓰지 못하게 되어 있습니다. 작업을 다시 요청하거나 프로젝트에서 쓸 수 있는 것을 바꾸세요. 결과를 정리하는 모델도 포함됩니다.",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.": "이 작업이 속한 프로젝트에서 쓸 수 없는 프로그램입니다: {names}. 프로젝트에서 쓸 수 있는 것을 바꾸거나 작업을 다시 요청하세요.",
   "Private mode. Taken out of this text, and put back into the answer here:": "개인정보 보호 모드입니다. 이 글에서 뺀 것(답에는 이 컴퓨터에서 다시 넣습니다):",
   "Private mode. Nothing in this text was recognized, so it goes out as it is.": "개인정보 보호 모드입니다. 이 글에서는 알아본 것이 없어 그대로 나갑니다.",
   "This Task runs in private mode.": "이 작업은 개인정보 보호 모드로 실행됩니다.",

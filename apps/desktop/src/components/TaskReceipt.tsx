@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import type {Api,ToolStep} from '../api'
 import {formatMoment,useI18n,type MessageKey} from '../i18n'
 import {inLocale} from '../i18n/said'
+import {taskProgramName} from '../taskPrograms'
 import {useApi} from '../workspace'
 import {errorMessage} from './ui'
 import {TaskThinking} from './TaskAnswerReceipt'
@@ -52,7 +53,6 @@ function requestSummary(payload:Inspection['payloads'][number]|undefined) {
   }catch{return}
 }
 
-const PROGRAMS:Record<string,string>={claude:'Claude',codex:'Codex'}
 const TakenOut=({hidden}:{hidden:Parameters<typeof HiddenKinds>[0]['kinds']})=>{
   const {t}=useI18n()
   return <p className="muted">{Object.keys(hidden).length?<>{t('Private mode. Taken out of this text, and put back into the answer here:')} <HiddenKinds kinds={hidden}/></>:t('Private mode. Nothing in this text was recognized, so it goes out as it is.')}</p>
@@ -61,7 +61,7 @@ const TakenOut=({hidden}:{hidden:Parameters<typeof HiddenKinds>[0]['kinds']})=>{
 function TaskLimits({limits:{privateMode,programs,projects}}:{limits:NonNullable<Inspection['limits']>}) {
   const {t}=useI18n()
   if(!privateMode&&!programs)return null
-  return <p className="muted">{privateMode&&t('This Task runs in private mode.')} {programs&&t('Set in the project {projects}: only {programs} may work on it.',{projects:projects.join(', '),programs:programs.map(id=>PROGRAMS[id]??id).join(', ')||'–'})}</p>
+  return <p className="muted">{privateMode&&t('This Task runs in private mode.')} {programs&&t('Set in the project {projects}: only {programs} may work on it.',{projects:projects.join(', '),programs:programs.map(taskProgramName).join(', ')||'–'})}</p>
 }
 
 export function TaskReceiptList({steps,visible=true,onOpenRecord,onReviewHome,onOpenModelSettings}:{steps?:readonly ToolStep[];visible?:boolean;onOpenRecord?:(id:string)=>Promise<unknown>|void;onReviewHome?:()=>Promise<void>|void;onOpenModelSettings?:()=>void}) {

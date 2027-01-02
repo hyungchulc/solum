@@ -91,10 +91,10 @@ it('shows of a private Task the text that goes out, and what the project sets, b
 it('sets what a project may use, and never more than one step at a time', async () => {
   const save = vi.spyOn(api, 'setProjectRules').mockImplementation(async (_, rules) => ({ rules })), changed = vi.fn()
   const { rerender } = render(<ProjectRulesForm id="p" rules={{ privateMode: false }} changed={changed}/>); fireEvent.click(screen.getByText('What this project may use'))
-  const box = (name: RegExp) => screen.getByRole('checkbox', { name }) as HTMLInputElement
-  expect([box(/^Private mode/), box(/Claude/), box(/Codex/)].map(({ checked }) => checked)).toEqual([false, true, true])
-  await act(async () => { fireEvent.click(box(/Codex/)) }); expect(save).toHaveBeenLastCalledWith('p', { privateMode: false, programs: ['claude'] }); expect(changed).toHaveBeenLastCalledWith({ privateMode: false, programs: ['claude'] })
-  rerender(<ProjectRulesForm id="p" rules={{ privateMode: true, programs: ['claude'] }} changed={changed}/>)
+  const box = (name: RegExp) => screen.getByRole('checkbox', { name }) as HTMLInputElement, withoutCodex = ['claude', 'agy', 'grok', 'cursor-agent', 'opencode', 'ollama']
+  expect([/^Private mode/, /Claude/, /Codex/, /Antigravity CLI/, /Grok CLI/, /Grok Build/, /OpenCode/, /Ollama/].map(name => box(name).checked)).toEqual([false, ...Array(7).fill(true)])
+  await act(async () => { fireEvent.click(box(/Codex/)) }); expect(save).toHaveBeenLastCalledWith('p', { privateMode: false, programs: withoutCodex }); expect(changed).toHaveBeenLastCalledWith({ privateMode: false, programs: withoutCodex })
+  rerender(<ProjectRulesForm id="p" rules={{ privateMode: true, programs: withoutCodex }} changed={changed}/>)
   await act(async () => { fireEvent.click(box(/Codex/)) }); expect(save).toHaveBeenLastCalledWith('p', { privateMode: true })
   save.mockRejectedValue(new Error('Project not found.')); await act(async () => { fireEvent.click(box(/^Private mode/)) }); expect(screen.getByRole('alert').textContent).toBe('Project not found.')
 })
@@ -110,10 +110,10 @@ describe('taking over what another project may use', () => {
 
   it('shows what a file would change, and lets the project do more only with a tick', async () => {
     const save = vi.spyOn(api, 'setProjectRules').mockImplementation(async (_, rules) => ({ rules })); vi.spyOn(api, 'readProjectRules').mockResolvedValue({ name: '<b>Team</b>', rules: { privateMode: false, programs: ['codex'] }, more: true })
-    const now = { privateMode: true }, { changed } = show(now); await pick()
-    expect(card().getByText(/What “<b>Team<\/b>” may use/)).toBeTruthy(); expect(card().getByText(/They are left out/)).toBeTruthy(); expect(lines()).toEqual(['Claude: On → Off']); expect(save).not.toHaveBeenCalled()
+    const now = { privateMode: true }, { changed } = show(now), others = ['Claude', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'OpenCode', 'Ollama'].map(name => name + ': On → Off'); await pick()
+    expect(card().getByText(/What “<b>Team<\/b>” may use/)).toBeTruthy(); expect(card().getByText(/They are left out/)).toBeTruthy(); expect(lines()).toEqual(others); expect(save).not.toHaveBeenCalled()
     const tick = card().getByRole('checkbox', { name: 'Let this project do more than now, too: Private mode: On → Off' }) as HTMLInputElement; expect(tick.checked).toBe(false)
-    fireEvent.click(tick); expect(lines()).toEqual(['Private mode: On → Off', 'Claude: On → Off']); fireEvent.click(tick)
+    fireEvent.click(tick); expect(lines()).toEqual(['Private mode: On → Off', ...others]); fireEvent.click(tick)
     await act(async () => { fireEvent.click(card().getByRole('button', { name: 'Take over' })) })
     expect(save).toHaveBeenCalledExactlyOnceWith('p', { privateMode: true, programs: ['codex'] }, now); expect(changed).toHaveBeenCalledWith({ privateMode: true, programs: ['codex'] }); expect(screen.queryByRole('group', { name: 'What would change' })).toBeNull(); expect(screen.getByText('Taken over')).toBeTruthy()
   })

@@ -33,8 +33,9 @@ if(process.argv.includes("WebSearch")){
  const plan={tool:"plan_task",title:"Synthetic work",workers:[worker("a",named?"claude/sonnet":"claude"),worker("b",q==="UNAPPROVED real work"?"grok":named?"codex/fixture-codex":"codex")]};
  if(q===${JSON.stringify(freshQuestion)}){say('{"needsWeb":true}');process.exit(0);}
  if(q===${JSON.stringify(splitQuestion)}){
-   plan.workers=[{...worker("a","claude/opus"),work:"analysis",role:"비교",instruction:"의견을 비교해 줘."},
-     {...worker("b","codex/gpt-6.3-astra"),work:"quick_lookup",role:"자료 추출",instruction:"표에 있는 요금을 추출해 줘."}];
+   plan.workers=[{...worker("a"),work:"analysis",web:false,role:"비교",instruction:"의견을 비교해 줘."},
+     {...worker("b"),work:"quick_lookup",web:false,role:"자료 추출",instruction:"표에 있는 요금을 추출해 줘."}];
+   if(data.projects?.length)plan.project={id:data.projects[0].id};
    say(JSON.stringify(plan));process.exit(0);
  }
  if(q==="Timed real work")plan.due=Number(data.offer.now.slice(0,4))+1+"-03-04T17:00";
@@ -156,7 +157,7 @@ async function access() {
   const preview=await call("GET","/api/task-runs/access");
   expect(preview.status).toBe(200);
   expect(preview.data).toMatchObject({available:true,maxWorkers:4});
-  expect(preview.data.recipients.map((item:{model:string})=>item.model)).toEqual(expect.arrayContaining(["claude","codex","codex/fixture-codex"]));
+  expect(preview.data.recipients).toEqual(["Claude","Codex"]);
   return {scopeDigest:preview.data.scopeDigest};
 }
 it("keeps an automatic pick from planning through consent and exact CLI dispatch in the original language",async()=>{
@@ -168,7 +169,7 @@ it("keeps an automatic pick from planning through consent and exact CLI dispatch
   const receipt=result.data.taskProposal;
   expect(receipt.authorization.payloadDigests).toHaveLength(3);
   expect(decisions()[0].offer.recipients).toEqual(expect.arrayContaining([
-    expect.objectContaining({id:"claude/opus",tier:"top"}),expect.objectContaining({id:"codex/gpt-6-mini",tier:"light"}),
+    {id:"claude",name:"Claude (Anthropic)"},{id:"claude/opus",name:expect.any(String)},{id:"codex",name:"Codex (OpenAI, GPT)"},{id:"codex/gpt-6-mini",name:expect.any(String)},
   ]));
   const inspect=async()=>(await call("GET","/api/task-runs/"+receipt.runId)).data;
   await vi.waitFor(async()=>expect(await inspect()).toMatchObject({start:"finished",workerSummary:{succeeded:2}}),{timeout:7000});
@@ -186,6 +187,34 @@ it("keeps an automatic pick from planning through consent and exact CLI dispatch
   expect(readFileSync(join(dir,"codex-called"),"utf8")).toContain(splitQuestion);
   expect(logs().some(row=>row.__web)).toBe(false);
 },15000);
+it("gives the parts to whoever has something left: to Antigravity, and without it light work to a model of this computer",async()=>{
+  const asked:string[]=[],ollama=http.createServer(async(req,res)=>{
+    let body="";for await(const chunk of req)body+=chunk;
+    if(req.url==="/api/tags")return void res.end(JSON.stringify({models:[{name:"small:latest"}]}));
+    if(req.url!=="/api/chat")return void res.writeHead(404).end("{}");
+    asked.push(body);res.end(JSON.stringify({message:{content:"Result from this computer"}}));
+  });
+  await new Promise<void>(resolve=>ollama.listen(0,"127.0.0.1",resolve));
+  try{
+    vi.stubEnv("OLLAMA_HOST","127.0.0.1:"+(ollama.address() as import("node:net").AddressInfo).port);
+    runnable(join(bin,"ollama"),`#!${process.execPath}\n`);rmSync(join(bin,"codex"));
+    runnable(join(bin,"agy"),`#!${process.execPath}
+console.log(JSON.stringify({event:"result",result:{status:"SUCCESS",response:"Result from Antigravity"}}));`);
+    // The model of the chat answers on, but what the user keeps of its plan is not for workers.
+    const now=new Date();new LimitLog(ctx.db).save("claude",[{window:"seven_day",usedPct:96,reached:false,resetsAt:new Date(now.getTime()+3*86_400_000).toISOString()}],{now,answered:false});
+    const run=async()=>{
+      const taskAccess={scopeDigest:(await call("GET","/api/task-runs/access")).data.scopeDigest};
+      const {data}=await call("POST","/api/home/ask",{...await draft(splitQuestion),taskAccess}),route="/api/task-runs/"+data.taskProposal.runId;
+      await vi.waitFor(async()=>expect((await call("GET",route)).data.start).toBe("finished"),{timeout:7000});
+      const task=(await call("GET",route)).data;
+      return task.dispatch.workers.map((worker:{result:string},i:number)=>[task.run.plan.workers[i].destination.model,worker.result]);
+    };
+    expect(await run()).toEqual([["agy","Result from Antigravity"],["agy","Result from Antigravity"]]);
+    expect(asked).toEqual([]);rmSync(join(bin,"agy"));
+    expect(await run()).toEqual([["claude/sonnet","Claude synthetic worker result"],["ollama/small:latest","Result from this computer"]]);
+    expect(asked).toHaveLength(1);expect(asked[0]).toContain("표에 있는 요금을 추출해 줘.");
+  }finally{ollama.closeAllConnections();ollama.close();}
+},30000);
 it.each([true,false])("after declining a text Task, only an enabled Home search can reach a fresh source (web %s)",async(enabled)=>{
   updateSettings(ctx.db,{general:{language:"en"}});
   const result=await call("POST","/api/home/ask",{...await draft(freshQuestion),...(enabled&&{web:"claude"}),taskAccess:await access()});
@@ -260,12 +289,25 @@ it("isolates the automatic plan from project text while still enforcing the link
   const response=await call("POST","/api/home/ask",{...await draft("Explicit real work"),taskAccess});
   expect(response.data.taskProposal).toMatchObject({start:"not_started"});
   const run=(await call("GET","/api/task-runs/"+response.data.taskProposal.runId)).data;
-  expect(run).toMatchObject({startBlocker:{key:expect.stringContaining("A project of this Task does not let")},limits:{programs:["claude"]}});
+  expect(run).toMatchObject({startBlocker:{key:expect.stringContaining("A project of this task does not let")},limits:{programs:["claude"]}});
   expect(JSON.stringify(run.payloads)).not.toContain("Untrusted project instruction");
   expect(decisions()).toHaveLength(2);
   expect(decisions()[1].projects).toBeUndefined();
   expect(existsSync(join(dir,"codex-called"))).toBe(false);
 });
+it("gives the work of a project only to the programs that it allows, whoever holds the chat",async()=>{
+  const project=ctx.db.createRecord({type:"project",title:"Project Alpha",provenance:"user_direct"});
+  const plan=async()=>{
+    const {data}=await call("POST","/api/home/ask",await draft(splitQuestion)),task=(await call("GET","/api/task-runs/"+data.taskProposal.runId)).data;
+    return {models:task.run.plan.workers.map((worker:{destination:{model:string}})=>worker.destination.model),blocked:task.startBlocker};
+  };
+  expect(await plan()).toEqual({models:["claude/sonnet","codex"]});
+  setProjectRules(ctx.db,project.id,{privateMode:false,programs:["codex"]});
+  expect(await plan()).toEqual({models:["codex","codex"]});
+  // With nobody left, the Task is there and says why it cannot start.
+  setProjectRules(ctx.db,project.id,{privateMode:false,programs:["grok"]});
+  expect(await plan()).toMatchObject({blocked:{params:{names:"Claude, Codex"}}});
+},15000);
 it("starts nobody when the authorization receipt fails to commit",async()=>{
   const sent={...await draft("Explicit real work"),taskAccess:await access()};
   ctx.db.sqlite.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON conversation_turns WHEN NEW.tools LIKE '%home_full_access%' BEGIN SELECT RAISE(ABORT,'fixture receipt failed'); END;");

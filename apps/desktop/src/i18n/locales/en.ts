@@ -819,7 +819,7 @@ export const en = {
   "Switch it off for this conversation": "Switch it off for this conversation",
   "The same is taken out of what goes along with it, such as earlier messages and notes.": "The same is taken out of what goes along with it, such as earlier messages and notes.",
   "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.": "Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.",
-  "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.": "A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.": "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.",
   "Private mode. Taken out of this text, and put back into the answer here:": "Private mode. Taken out of this text, and put back into the answer here:",
   "Private mode. Nothing in this text was recognized, so it goes out as it is.": "Private mode. Nothing in this text was recognized, so it goes out as it is.",
   "This Task runs in private mode.": "This Task runs in private mode.",

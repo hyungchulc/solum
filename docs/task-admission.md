@@ -26,7 +26,7 @@ The injected coordinator starts all independent ready workers up to capacity and
 
 ## Trusted provider-default CLI adapter (third slice)
 
-`taskModelAdapter` exercises the existing `runRouted` path with a single explicitly pinned **provider-default CLI route** (Codex or Claude only in this slice), not a model-version guarantee. The approved direct request and canonical worker instruction are the only payload; the preview digest binds the exact system, prompt, worker/run identity and model/destination. A trusted caller must grant that exact digest; the adapter rechecks it at the final pre-start callback, and the dispatcher rechecks the admission authority and exact destination. No implicit history, workspace search, tool results, standing rules, other worker results, record/attachment contents, or web/tools are added. Scoped record/attachment/result resolvers, positively verified local Ollama (#353), Grok/other CLI routes and independent named model/effort choice (#303) are not implemented in this adapter.
+`taskModelAdapter` exercises the existing `runRouted` path with a single explicitly pinned model of a connected program or of Ollama on this computer (`TASK_PROGRAMS`), each without tools. The approved direct request and canonical worker instruction are the only payload; the preview digest binds the exact system, prompt, worker/run identity and model/destination. A trusted caller must grant that exact digest; the adapter rechecks it at the final pre-start callback, and the dispatcher rechecks the admission authority and exact destination. No implicit history, workspace search, tool results, standing rules, other worker results, record/attachment contents, or web/tools are added. Scoped record/attachment/result resolvers are not implemented in this adapter.
 
 The one invocation uses the existing SentLog/UsageLog and passes `once` for durable agent tasks. Claude's runner disables its documented internal retries; Codex has no verified equivalent, and a failure after the request went out is a failure. The adapter preserves a proven `ModelError.unsent` as a held-unsent receipt, not permission to retry. Measured token and cost receipts are independently optional; unknown cost is not reported as zero. There is no automatic fallback. This is still core-only and not wired to Home; reviewed named model/effort integration remains necessary before automatic production fan-out.
 
@@ -63,11 +63,17 @@ supply that consent.
 
 For this initial conservative API, one active run per workspace is admitted
 for execution across processes using a SQLite write lock, while up to four
-workers (at most two per supported provider) can run concurrently within it.
-Only existing provider-default Claude/Codex CLI worker destinations with direct
-request inputs are supported; the main model runs only for the last step, see
-[One answer from several workers](#one-answer-from-several-workers). Local-only/unknown routes,
+workers can run concurrently within it. Two of them can be of one program, and
+further ones of it wait for a place. A worker is a connected program or an
+Ollama model on this computer, with the direct request as its only input; the
+main model runs only for the last step, see
+[One answer from several workers](#one-answer-from-several-workers). Unknown routes,
 fallback, retrieved data and attachments are not silently sent elsewhere.
+
+Who does a part is decided in `workerFit.ts` when the plan is made. The model that plans says what kind of work a part is and whether something has to be
+looked up; it names a program only when the user's message does. Of everybody in `taskRecipients` who can do the part, the one comes first that has the
+most left of its plan a day (`roomOf`), what the user keeps of a plan comes after everybody else, and a program whose places are taken by this very plan after
+one that is free.
 
 A Task has no budget of its own, and nothing is set aside for it. Before a start
 Solum looks at two things for each worker (`whyFull` in `models/routing.ts`): whether

@@ -2,22 +2,23 @@ import { createHash } from "node:crypto";
 import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerHere,taskWorkerProvider,wasCutOff,workspaceKey,whyFull,
   taskAnswerPayload, assertNotIncognito, isIncognito, isSafeMode,
-  type ToolStep,type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
+  type ToolStep,type OneDb,type Destination,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,type DispatchTimes,type SolumText,taskPolicyRevision,
 } from "@solum/core";
-import { approvedHomeTaskScope,plannedTask,type HomeTaskAccess } from "./homeTaskPlanner.js";
+import { approvedHomeTaskScope,type HomeTaskAccess } from "./homeTaskPlanner.js";
 import { HttpError,refuse } from "./refuse.js";
 import { TaskAnswers,type TaskAnswerState } from "./taskAnswers.js";
+import { plannedTask } from "./workerFit.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const MAX_CONCURRENT = 4;
-const MAX_PROVIDER_WORKERS = 2;
 // Tasks run beside each other, and their workers wait for a place in `TaskDispatch`. Only what came of the same record waits for its end:
 // it would do the same work twice.
 const SAME_RUNS="SELECT 1 FROM task_api_starts s JOIN task_admissions a ON a.id=s.run_id WHERE s.state='running' AND a.record_id=?";
 const open=(state:string)=>state==="queued"||state==="claimed"||state==="sending";
 const CHANGED:SolumText={key:"Task permissions or model settings changed. Ask again to create a fresh proposal."};
 
+const nameOf=({model,place}:Destination)=>"name" in place?place.name:model.replace(/^ollama\//,"");
 const strings = (raw: unknown): string[] => {
   if (!Array.isArray(raw) || raw.length > 16 || raw.some(v => typeof v !== "string" || !/^[a-f0-9]{64}$/.test(v)) || new Set(raw).size !== raw.length)
     throw new HttpError(400, "Invalid exact payload approval.");
@@ -35,18 +36,10 @@ const allowed = (plan:TaskPlan,own=false) => {
       throw new HttpError(400,"This task worker route or input is not supported.");
     return;
   }
-  // Only the reviewed existing bounded Claude/Codex worker adapter (default or named). No fallback, local/unknown
-  // route, implicit source or unsupported grant is silently substituted.
-  const counts = new Map<string,number>();
-  for (const worker of plan.workers) {
-    const {destination} = worker;
-    const provider=taskWorkerProvider(destination);
-    if (worker.fallback.length || !provider ||
-        worker.inputs.some(ref => ref.kind !== (own ? "record" : "direct_request")))
+  for (const {destination,fallback,inputs} of plan.workers)
+    if (fallback.length || !taskWorkerProvider(destination) && !taskWorkerHere(destination) || inputs.some(ref => ref.kind !== (own ? "record" : "direct_request")))
       throw new HttpError(400, "This task worker route or input is not supported.");
-    counts.set(provider, (counts.get(provider) ?? 0) + 1);
-  }
-  if (plan.localOnly || plan.maxConcurrent > MAX_CONCURRENT || [...counts.values()].some(n=>n>MAX_PROVIDER_WORKERS))
+  if (plan.localOnly || plan.maxConcurrent > MAX_CONCURRENT)
     throw new HttpError(400, "Task capacity or local-only restriction is not supported.");
   // The last step goes to the model that the user talks to, which only has to be one exact model of a provider.
   if (plan.answer && plan.main.destination.place.at !== "provider") throw new HttpError(400, "This task worker route or input is not supported.");
@@ -184,10 +177,10 @@ export class TaskLifecycle {
   /** The chat host first links any project, then reserves only a newly admitted plan. The receipt,
    * admission and optional start commit together. No CLI may see the request before that commit. */
   commitPlanned<T>(raw:unknown,scope:TaskPlannerScope,current:CurrentPlannerScope,
-    use:(run:TaskAdmission,authorize:()=>NonNullable<ToolStep["taskProposal"]>["authorization"])=>T,access?:HomeTaskAccess):T {
+    use:(run:TaskAdmission,authorize:()=>NonNullable<ToolStep["taskProposal"]>["authorization"])=>T,{access,programs}:{access?:HomeTaskAccess;/** The only ones that may work on it, by its project. */programs?:readonly string[]}={}):T {
     assertNotIncognito(this.db);
     this.requireOpen();
-    const bound=structuredClone(scope),proposal=plannedTask(this.db,raw,bound,current);
+    const bound=structuredClone(scope),proposal=plannedTask(this.db,raw,bound,current,programs);
     allowed(proposal.plan);
     const authority=this.authority(proposal.plan);
     const valid=()=>bound.workspace===workspaceKey(this.db)&&current(bound)&&authority.policyRevision===this.authority(proposal.plan).policyRevision;
@@ -229,16 +222,12 @@ export class TaskLifecycle {
     if(isSafeMode(this.db.workspaceDir))return {key:"Solum is in safe mode, so no task starts."};
     if(this.barred(plan))return CHANGED;
     if(this.db.sqlite.prepare(SAME_RUNS).get(recordId))return {key:"This task is being worked on already."};
-    if(!this.withinProjects(recordId,plan))return {key:"A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too."};
-    for(const {destination:{model,place}} of workers){
-      const reason=whyFull(this.db,model,place.at==="here");
-      if(reason)return {key:"{name}: {reason}",params:{name:"name" in place?place.name:model,reason}};
+    const rules=rulesForTask(this.db,recordId),names=new Set(workers.filter(({destination})=>!mayWork(rules,destination)).map(({destination})=>nameOf(destination)));
+    if(names.size)return {key:"A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.",params:{names:[...names].join(", ")}};
+    for(const {destination} of workers){
+      const reason=whyFull(this.db,destination.model,destination.place.at==="here");
+      if(reason)return {key:"{name}: {reason}",params:{name:nameOf(destination),reason}};
     }
-  }
-  /** Whether a project of this Task lets all of it work. The model that puts the results together works on it too. */
-  private withinProjects(recordId:string,plan:TaskPlan):boolean {
-    const rules=rulesForTask(this.db,recordId);
-    return [...plan.workers,...(plan.answer?[plan.main]:[])].every(({destination})=>mayWork(rules,destination));
   }
   inspect(runId:string) {
     const run=this.admissions.read(runId);

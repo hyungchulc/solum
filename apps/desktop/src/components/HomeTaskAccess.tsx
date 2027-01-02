@@ -27,7 +27,7 @@ function ConfirmAccess({ close, allow }: { close: () => void; allow: (grant: Tas
         <p>{t('Start up to {count} workers per Task without asking again when you request research, analysis or writing in this Home window.', { count: preview.maxWorkers })}</p>
         <p>{t('Each worker gets your new message and its instructions. The chat model can combine their results. Only these models and accounts may receive them.')}</p>
         <ul className="max-h-32 overflow-auto break-words rounded-lg border p-2 text-sm" tabIndex={0}>
-          {preview.recipients.map(({ model, place }) => <li key={model}>{place.name} · {model}</li>)}
+          {preview.recipients.map(name => <li key={name}>{name}</li>)}
         </ul>
         <p>{t('Text only. Tool and app permissions stay the same. Private messages, attachments, queued messages and existing proposals are excluded. Turn it off here or close this window to stop approving new Tasks.')}</p>
         <div className="flex flex-wrap justify-end gap-2">
