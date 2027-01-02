@@ -1,19 +1,10 @@
-/**
- * The screen as it stands now, for a person who draws on it and asks about the marked part (#954).
- *
- * What `POST /api/capture/freeze` is asked and answers. Nothing here captures, stores, uploads or calls a model.
- * The desktop app imports this file too, so nothing here may need Node at run time.
- */
+/** What `POST /api/capture/freeze` is asked and answers: the screen as it stands now, for a person who draws on it and asks about a part of it (#954). */
 
 /** A point on the screens, in the coordinates of macOS: points from the top left corner of the main display. */
 export interface ScreenPoint { x: number; y: number }
 
-/**
- * Why there is no picture. The closed list the daemon answers with, so the overlay can say what happened
- * instead of failing silently. Every one of them refuses the picture.
- */
-export const FREEZE_REFUSALS = ["unsupported", "incognito", "disk", "permission", "secure", "excluded", "helper"] as const;
-export type FreezeRefusal = (typeof FREEZE_REFUSALS)[number];
+/** Why there is no picture. The overlay has a sentence for each. */
+export type FreezeRefusal = "unsupported" | "incognito" | "disk" | "permission" | "secure" | "excluded" | "helper";
 
 /** The screen of a moment ago, handed over as soon as its picture is there. Its text is still being read then and stays with the daemon. */
 export interface FrozenScreen {
@@ -39,15 +30,3 @@ export interface FreezeRefused {
 
 /** What `POST /api/capture/freeze` answers: the screen, or why there is none. */
 export type FreezeAnswer = FrozenScreen | FreezeRefused;
-
-/** Whether an answer of `POST /api/capture/freeze` has a picture that can be drawn on. */
-export function isFrozenScreen(answer: unknown): answer is FrozenScreen {
-  if (!answer || typeof answer !== "object" || Array.isArray(answer)) return false;
-  const value = answer as Partial<FrozenScreen>;
-  return value.state === "frozen"
-    && typeof value.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.id)
-    && typeof value.at === "string" && Number.isFinite(Date.parse(value.at))
-    && typeof value.app === "string" && typeof value.title === "string"
-    && typeof value.picture === "string" && value.picture.length > 0 && value.picture.length <= 8 * 1024 * 1024
-    && /^[A-Za-z0-9+/]+={0,2}$/.test(value.picture);
-}
