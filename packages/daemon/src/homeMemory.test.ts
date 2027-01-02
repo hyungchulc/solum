@@ -11,14 +11,15 @@ import { MEMORY_WAIT } from "./homeSources.js";
 /** What Home gets from the memory, over HTTP, with a stand-in for the model that says what it is told to and keeps what it was sent. */
 let dir: string, ctx: SolumContext, server: Server, ollama: Server, embedded: string[], waited: number;
 type Sent = { system: string; prompt: string };
-const sent = (): Sent[] => existsSync(join(dir, "log")) ? JSON.parse(readFileSync(join(dir, "log"), "utf8")) : [];
+/** A line for each. They are only added, because Windows puts no other file in the place of one that is being read at the moment. */
+const sent = (): Sent[] => existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line) as Sent) : [];
 const answer = (text: string, wait?: true) => ({ answer: text, ...(wait && { wait }) });
 /** Says these one after another. One with `wait` comes only after `go()`. */
 function script(...replies: Record<string, unknown>[]) {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(join(dir, "log"))},replies=${JSON.stringify(replies)};
-const calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[],n=calls.length;
-calls.push({prompt:fs.readFileSync(0,"utf8"),system:fs.readFileSync("instructions.txt","utf8")});fs.writeFileSync(log+".new",JSON.stringify(calls));fs.renameSync(log+".new",log);
+const n=fs.existsSync(log)?fs.readFileSync(log,"utf8").split("\\n").length-1:0;
+fs.appendFileSync(log,JSON.stringify({prompt:fs.readFileSync(0,"utf8"),system:fs.readFileSync("instructions.txt","utf8")})+"\\n");
 const {wait,...reply}=replies[n]??{answer:"UNEXPECTED"};
 const say=()=>console.log(JSON.stringify({type:"result",is_error:false,result:reply.plain??JSON.stringify(reply)}));
 if(!wait)say();else{const look=()=>fs.existsSync(${JSON.stringify(join(dir, "go"))}+n)?say():setTimeout(look,10);look()}
