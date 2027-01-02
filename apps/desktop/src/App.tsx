@@ -928,7 +928,7 @@ export default function App() {
           <button className="icon" aria-label={t('Quick note')} aria-haspopup="dialog" title={t('Quick note')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
-          <NoticeCenter key={data.workspaceKey} fresh={data} ended={activity.recent.map(({id,finishedAt})=>id+finishedAt).join()} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId,jobId)=>{
+          <NoticeCenter key={data.workspaceKey} fresh={data} ended={activity.recent.map(({id,finishedAt})=>id+finishedAt).join()} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} assistant={identity.assistantName} go={(next,recordId,jobId)=>{
             if(next==='Stop'){setStopAsked(count=>count+1);return}
             if(next==='Log'){openLog();return}
             if(next==='Models'){setSettingsTab('models');return}
@@ -1000,7 +1000,7 @@ export default function App() {
           <SearchView {...props} visible={page==='Search'} words={searchWords} back={()=>showView(beforeSearch,true)} openCapture={hit=>showMoment(momentOf(hit))} openMemory={(hit,instance)=>{ showView('Memory',true);setMemoryPage({path:hit.path,instance,line:hit.line,found:true}) }}/>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer} openMoment={openMomentRecord}/>}
-          {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
+          {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')} chooseMemory={()=>{openedConnection.set({source:'memory',account:''});showView('Connections')}}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={name=>recordMeeting(name)} place={meetingPlace} openMoment={openMomentRecord}/>
           {page==='Scheduler' ? <SchedulerView {...props} opened={shownRun} closeOpened={()=>setShownRun(undefined)}/> : View && <View {...props}/>}
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>

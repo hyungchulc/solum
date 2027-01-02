@@ -164,7 +164,7 @@ All adapters implement `MemoryAdapter`:
 - `read(path, lineStart?, lineEnd?)`
 - `timeline(options)`: with `author`, only what that one wrote. `onAuthors` hears of all of them.
 - `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`; an agent also gives `agent` and `session`)
-- `commitWrite(proposalId, actor, provenance, approval?)` (trusted STM/Daily writes commit on proposal; everything else waits for the owner). Passes through the Provenance Execution Gate with the proposal id as target, so `approved_plan` needs an approval for that exact proposal. A proposal goes stale when its own page changes, not when another page does.
+- `commitWrite(proposalId, actor, provenance, approval?)` (trusted STM/Daily writes commit on proposal; everything else waits for the owner, and what the owner writes in the app is committed in the same request). Passes through the Provenance Execution Gate with the proposal id as target, so `approved_plan` needs an approval for that exact proposal. A proposal goes stale when its own page changes, not when another page does.
 - `rejectWrite(proposalId, provenance)` (`user_direct` only)
 - `rollback(revisionId, actor, provenance, seen?)` (`user_direct` only): the page gets the text from before that change, as a change of its own. Without `seen`, only a page that is as the change left it. With it, the page that the user has looked at beside the earlier text, compared inside the lock.
 - `versions` (`memory/versions.ts`, only where Solum keeps the pages): the history of a page, its texts, deleting with a way back, and `forgetting` / `forget`, which remove earlier texts for good, exactly what was listed under a digest. A deleted page is no copy anywhere: it is one whose last revision is its deletion, so the trash is read from the revisions.
@@ -179,7 +179,7 @@ Implementations in v1:
 4. **PluginAdapter**: Runs a user's [memory plugin](memory-plugins.md), which only stores pages. Its kind is `custom:` and the plugin's id.
 
 ### 3.4.1 Memory search (`packages/core/src/memory/retrieval.ts`)
-The `memory` settings choose how the active memory is searched, for chat, the Memory view and agents alike.
+The `memory` settings choose how the active memory is searched, for chat, the search and agents alike. The field above the pages of the Memory view goes by words only, because it asks while somebody types.
 - **Keyword** ranks pages by the words of the query (BM25).
 - **Vector** compares pages with the query by meaning. It needs an embedding model in Ollama on this computer, named in `embeddingModel`. One that runs anywhere else is refused, because it would get every page. For Korean and English together, `bge-m3` is a good choice.
 - **Hierarchy** finds pages by their names, folders and headings, then follows the links on them, two steps far.

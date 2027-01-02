@@ -95,7 +95,7 @@ import { HeldDownload } from "./heldDownload.js";
 import { answerAsk, askForConnection, clearAsk, listAsks } from "./agentChanges.js";
 import { addLocalAgent, applyAgentEntry, MCP_PROGRAM, previewAgentEntry, removeLocalAgent } from "./localAgents.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
-import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
+import { addPage, deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
 import { forgetMem0Server, mem0Connection } from "@solum/core";
 import { candidate, chosen, connectedStatus, copyHub, disconnected, followMemory, openChoice, options as memoryOptions, prepareChoice, rememberChoice, storedPlugins } from "./memoryConnection.js";
 import { connectMem0 } from "./mem0.js";
@@ -3170,16 +3170,18 @@ async function previewMigration(call: RouteCall) {
   return { preview: await hub.previewMigration(from, to) };
 }
 
-/** With `instance`, the answer is from that connection only, not from another one after a switch. */
+/** With `instance`, the answer is from that connection only, not from another one after a switch. With `words`, only from what the pages say, for a list that is asked with each letter. */
 async function searchMemory({ ctx, query }: RouteCall) {
-  const { memoryHub } = ctx, instance = optString(query, "instance");
+  const { memoryHub } = ctx, instance = optString(query, "instance"), words = query.words === "true";
   requireInstance(memoryHub, instance);
-  ctx.meaning.wake();
+  if (!words) ctx.meaning.wake();
   const hits = await memoryHub.search(optString(query, "q") ?? "", {
     limit: optCount(query, "limit"),
     layer: optEnum(query, "layer", MEMORY_LAYERS),
+    words,
   });
   requireInstance(memoryHub, instance);
+  if (words) return { hits };
   const meaningProblem = ctx.meaning.fallbackCode();
   return { hits, ...(meaningProblem && { meaningProblem }) };
 }
@@ -3238,6 +3240,11 @@ async function commitMemory({ ctx, body }: RouteCall) {
   const proposal = found((await ctx.memoryHub.listProposals()).find((item) => item.id === id), "Proposal");
   authorizeUserAction(ctx, "memory_commit_upper", proposal.path);
   return ctx.memoryHub.commitWrite(id, UI_ACTOR, "user_direct");
+}
+
+/** Without a path it is a new page. */
+function saveMemoryPage({ ctx, body }: RouteCall) {
+  return (body.path === undefined ? addPage : savePage)(ctx.memoryHub, body, (path) => authorizeUserAction(ctx, "memory_commit_upper", path));
 }
 
 function putPageBack({ ctx, body }: RouteCall) {
@@ -4569,7 +4576,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/reject", rejectMemory),
   route("GET", "/api/memory/pages", startsPrograms(({ ctx, query }) => listPages(ctx.memoryHub, reqString(query, "instance"), query.soon === "true"))),
   route("GET", "/api/memory/page", startsPrograms(({ ctx, query }) => readPage(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path")))),
-  route("POST", "/api/memory/page", ({ ctx, body }) => savePage(ctx.memoryHub, body)),
+  route("POST", "/api/memory/page", saveMemoryPage),
   // Only the user puts a page back, deletes it or removes earlier versions. No tool of an agent leads here, see `memory_rollback` in mcp.ts.
   route("GET", "/api/memory/versions", startsPrograms(({ ctx, query }) => listVersions(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), optCount(query, "limit")))),
   route("GET", "/api/memory/versions/one", startsPrograms(({ ctx, query }) => readVersion(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), reqString(query, "revision")))),

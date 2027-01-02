@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { CalendarDays, MoreHorizontal, Plus, Undo2, X } from 'lucide-react'
 import { DASHBOARD_CARD_DEFAULT_SPANS, moveDashboardCard, orderedDashboardCards, setDashboardCardHidden, setDashboardCardSpan, withWidgetCards, type DashboardCard, type DashboardCardKind, type DashboardLayout, type DashboardWidth } from '../../../../packages/core/src/settings/dashboardLayout'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import type { Bootstrap, Notice, OneDbRecord, SavedWidget } from '../api'
@@ -132,7 +133,7 @@ function Tasks({ data, card, open, go, newRecord }: { data: Bootstrap; card: Das
 }
 
 function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string) => void; go: (place: Place, recordId?: string) => void }) {
-  const { t } = useI18n(), api = useApi(), words = useWords(data.activeMemorySystem)
+  const { t } = useI18n(), api = useApi(), words = useWords(data.activeMemorySystem, assistantIdentity(data.settings.general).assistantName)
   const [notices, setNotices] = useState<Notice[]>(), [failed, setFailed] = useState(false)
   useEffect(() => {
     let live = true

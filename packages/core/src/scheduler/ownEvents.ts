@@ -82,10 +82,10 @@ export async function lookAtPages(hub: MemoryHub, about: string, seen: Seen | un
   const { active } = hub, of = `${active.kind} ${keyOf(active.rootDir)}`, before = seen?.of === of ? seen.items : undefined;
   const happened: Happened[] = [], items = { ...before };
   let news = !before;
-  for (const { path, title, updatedAt } of await active.outlines!()) {
+  for (const { path, title, updatedAt = "" } of await active.outlines!()) {
     if (CAPTURED.test(path)) continue;
     const key = keyOf(path), old = before?.[key];
-    if (old?.[0] === updatedAt) continue;
+    if (updatedAt && old?.[0] === updatedAt) continue;
     const age = now.getTime() - Date.parse(updatedAt);
     if (before && age >= 0 && age < QUIET_MS) continue;
     const mark: PageMark | null = await active.markOf!(path);

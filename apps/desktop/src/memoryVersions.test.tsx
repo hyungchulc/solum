@@ -4,26 +4,28 @@ import axe from 'axe-core'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { lineDiff } from '../../../packages/core/src/memory/lineDiff'
 import { api, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList, type PageVersion } from './api'
-import { MemoryPages, memoryDrafts } from './components/MemoryPages'
+import { memoryDrafts } from './components/memoryDrafts'
+import { MemoryPages } from './components/MemoryPages'
+import { ChangedText } from './components/ui'
 import { initializeI18n } from './i18n'
 
 const path = '02-ltm/plan.md'
 type Change = Partial<PageVersion>&{before:string|null;after:string|null}
 /** A small solumd: the page, what happened to it, and the rule that nothing goes over a text that nobody has seen. */
-let now: string|null, changes: Change[], versions: MemoryPageList['versions'], more: Partial<MemoryPage>, holds: string[]
+let now: string|null, changes: Change[], versions: MemoryPageList['versions'], others: MemoryPageList['pages'], holds: string[]
 const seenOf = (text: string|null) => text===null?null:'hash of '+text
 const change = (after: string|null, extra: Partial<PageVersion> = {}) => { changes.push({ before: now, after, revision: 'r'+changes.length, at: '2098-05-14T10:00:00Z', action: 'changed', by: 'user', ...extra }); now = after }
 const conflict = (text: string) => { throw Object.assign(new Error(text), { status: 409, page: { content: now, seen: seenOf(now) } }) }
-const pageNow = (): MemoryPage => ({ instance: 'one', path, title: 'Plan', layer: 'ltm', content: now!, seen: seenOf(now)!, readOnly: false, listed: true, mayDelete: versions==='kept', links: [], backlinks: [], backlinkCount: 0, ...more })
+const pageNow = (): MemoryPage => ({ instance: 'one', path, title: 'Plan', layer: 'ltm', content: now!, seen: seenOf(now)!, readOnly: false, listed: true, mayDelete: versions==='kept', links: [], backlinks: [], backlinkCount: 0 })
 const plan = (one: boolean) => ({ instance: 'one', versions: changes.length, proposals: 2, pages: one?1:3, deletedPages: one?0:1, damagedLists: 0, otherFiles: 0, waiting: 1, oldest: '2098-05-01T10:00:00Z', digest: 'd1', setAside: ['before-restore-20300101-000000'] })
 
 beforeEach(() => {
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
   localStorage.clear(); act(() => initializeI18n().setPreference('en'))
-  now = null; changes = []; versions = 'kept'; more = {}; holds = []
+  now = null; changes = []; versions = 'kept'; others = []; holds = []
   change('# Plan\n\nMonday\n', { action: 'created' }); change('# Plan\n\nFriday\n', { by: 'agent', name: 'codex', approved: true })
-  vi.spyOn(api, 'memoryPages').mockImplementation(async () => ({ instance: 'one', readOnly: versions==='elsewhere', listed: true, versions, dailyFolder: '05-daily', dailyNotes: [], pages: now===null?[]:[{ path, title: 'Plan', layer: 'ltm', updatedAt: '' }] }))
-  vi.spyOn(api, 'memoryPage').mockImplementation(async () => { if (now===null) throw Object.assign(new Error('Not found.'), { status: 404 }); return pageNow() })
+  vi.spyOn(api, 'memoryPages').mockImplementation(async () => ({ instance: 'one', readOnly: versions==='elsewhere', listed: true, versions, dailyFolder: '05-daily', dailyNotes: [], pages: [...(now===null?[]:[{ path, title: 'Plan', layer: 'ltm' as const, updatedAt: '' }]), ...others] }))
+  vi.spyOn(api, 'memoryPage').mockImplementation(async (_, asked) => { if (asked!==path) return { ...pageNow(), path: asked, title: 'Tea', content: '# Tea\n\nGreen.\n' }; if (now===null) throw Object.assign(new Error('Not found.'), { status: 404 }); return pageNow() })
   vi.spyOn(api, 'pageVersions').mockImplementation(async () => ({ instance: 'one', total: changes.length, versions: changes.map((one, i) => ({
     there: one.before!==null, isNow: one.after===now, sameAsNow: one.before===now, changedOutside: (changes[i+1]?.before??now)!==one.after, ...one } as PageVersion)).reverse() }))
   vi.spyOn(api, 'pageVersion').mockImplementation(async (_, __, revision) => { const one = changes.find(item => item.revision===revision)!; return { instance: 'one', path, revision, before: one.before, now, seen: seenOf(now), isNow: one.after===now, diff: lineDiff(one.before ?? '', one.after ?? '') } })
@@ -43,31 +45,45 @@ const memory = (): MemoryAdapterStatus => ({ kind: 'memory-forest', rootDir: '/m
 /** Reading the workspace again gives the view another memory object, as in the app. */
 async function open() {
   let view: ReturnType<typeof render>
-  const refresh = vi.fn(async () => { view.rerender(<MemoryPages workspace="/a" memory={memory()} requested={requested} refresh={refresh}/>) }), requested = { path }
-  view = render(<MemoryPages workspace="/a" memory={memory()} requested={requested} refresh={refresh}/>)
-  await screen.findByText(now===null?/does not exist yet/:/Monday|Friday|Sunday/)
+  const requested = { path }, refresh = vi.fn(async () => { view.rerender(pages()) })
+  const pages = () => <MemoryPages workspace="/a" memory={memory()} requested={requested} refresh={refresh} days={14} waiting={[]} assistant="Solum" warn/>
+  view = render(pages())
+  await screen.findByText(/Monday|Friday|Sunday/)
   return { ...view, refresh }
 }
 const article = () => screen.getByRole('article').textContent
 const press = (name: string|RegExp) => fireEvent.click(screen.getByRole('button', { name }))
-const history = async () => { fireEvent.click(screen.getByText('Earlier versions')); return within(await screen.findByRole('list', { name: 'Changes of this page' })) }
+const history = async () => { press('History'); return within(await screen.findByRole('list', { name: 'Changes of this page' })) }
 
 it('puts a page back at once when nothing has changed it since, and takes that back', async () => {
   const { container } = await open()
   const list = await history()
-  expect(list.getAllByRole('listitem').map(item => item.querySelector('p')!.textContent!.replace(/ · [^·]*$/, ''))).toEqual(['Changed · codex, approved by you', 'Created · You'])
+  expect(list.getAllByRole('listitem').map(item => item.querySelector('p')!.textContent!.replace(/ · [^·]*$/, ''))).toEqual(['Changed · Codex, approved by you', 'Created · You'])
   fireEvent.click(list.getAllByRole('button', { name: 'What was different' })[0]!)
-  expect([...(await screen.findByLabelText('What was different')).children].map(line => [line.getAttribute('data-mark'), line.textContent])).toEqual([['@', 'Line 1\n'], [' ', '# Plan\n'], [' ', '\n'], ['-', 'Monday\n'], ['+', 'Friday\n']])
+  const different = await screen.findByRole('group', { name: 'What was different' })
+  expect([different.textContent, different.querySelector('del')!.textContent, different.querySelector('ins')!.textContent]).toEqual(['Monday\nFriday', 'Monday', 'Friday'])
   expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([])
   fireEvent.click(list.getByRole('button', { name: 'Put back the text from before this' }))
-  await screen.findByText(path+' is as it was before that change.')
+  // The page is there again as it reads now.
+  await screen.findByText('The page is as it was before that.')
   expect(article()).toContain('Monday')
   expect(api.putPageBack).toHaveBeenLastCalledWith({ instance: 'one', path, revision: 'r1' })
-  // The list stays open, and has the new step in it.
-  await waitFor(() => expect(screen.getByRole('list', { name: 'Changes of this page' }).children).toHaveLength(3))
   press('Undo')
   await waitFor(() => expect(article()).toContain('Friday'))
   expect(changes.map(({ action }) => action)).toEqual(['created', 'changed', 'restored', 'restored'])
+  expect((await history()).getAllByRole('listitem')).toHaveLength(4)
+  press('Done')
+  expect(article()).toContain('Friday')
+})
+
+it('shows what is different as it reads, and of a long text only what is next to it', () => {
+  const long = (words: string) => Array.from({ length: 40 }, (_, i) => words + i).join(' '), page = (drink: string, more = '') => `# Plan\n\n${long('before')} ${drink} ${long('after')}\n\n## Later\n\n- [[Lisbon]] in **March**\n${more}\n${'\n'.repeat(6)}Last\n`
+  const { container } = render(<ChangedText diff={lineDiff(page('tea'), page('coffee', '- Home in April\n').replace('Last', '**Last**'))}/>)
+  const shown = [...container.querySelectorAll('p')].map(({ innerHTML }) => innerHTML)
+  expect(shown[0]).toMatch(/^…before3\d .* before39 <del>tea<\/del><ins>coffee<\/ins> after0 .* after\d+…$/)
+  expect(shown.slice(1)).toEqual(['Later\n• Lisbon in March', '<ins>• Home in April</ins>', '…', '<ins>**</ins>Last<ins>**</ins>'])
+  cleanup()
+  expect(render(<ChangedText diff={lineDiff('', '# Plan\n\nFriday\n')}/>).container.querySelector('p')!.innerHTML).toBe('Plan\nFriday')
 })
 
 it('shows both texts first when the page has changed since, also when that happens in between', async () => {
@@ -105,32 +121,46 @@ it('undo from the message shows both texts, too, once somebody has changed the p
   expect(now).toContain('Sunday')
 })
 
-it('names the pages that link here before it deletes, and brings the page back', async () => {
-  more = { backlinks: [{ path: '04-stm/a.md', title: 'Today', layer: 'stm', line: 3, excerpt: '' }, { path: '04-stm/a.md', title: 'Today', layer: 'stm', line: 5, excerpt: '' }], backlinkCount: 2 }
+it('deletes with one press, and brings the page back from the message and from the history', async () => {
+  others = [{ path: '02-ltm/tea.md', title: 'Tea', layer: 'ltm' }]
   await open()
   press('Delete')
-  const asked = within(screen.getByRole('group', { name: 'Delete this page' }))
-  expect(asked.getByText('These pages link to it, and their links will lead nowhere: 1')).toBeTruthy()
-  expect(asked.getByRole('listitem').textContent).toBe('Today 04-stm/a.md')
-  expect(api.deleteMemoryPage).not.toHaveBeenCalled()
-  fireEvent.click(asked.getByRole('button', { name: 'Delete' }))
   await screen.findByText('“Plan” is deleted.')
-  fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
+  expect(api.deleteMemoryPage).toHaveBeenCalledExactlyOnceWith({ instance: 'one', path, seen: seenOf('# Plan\n\nFriday\n') })
+  // The next page takes its place, and the second press of a double click is not meant for that.
+  await screen.findByText('Green.')
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }), { detail: 2 })
+  expect(api.deleteMemoryPage).toHaveBeenCalledOnce()
+  press('Undo')
+  await waitFor(() => expect(article()).toContain('Friday'))
+  press('Delete')
+  await screen.findByText('Green.')
+  // The message goes with the next press, and what was deleted is still to be had.
+  press('Tea')
+  expect(screen.queryByText('“Plan” is deleted.')).toBeNull()
+  press('History')
   const trash = within(await screen.findByRole('list', { name: 'Deleted pages' }))
   expect(trash.getByText('Plan')).toBeTruthy()
   fireEvent.click(trash.getByRole('button', { name: 'Restore Plan' }))
   await waitFor(() => expect(article()).toContain('Friday'))
-  await screen.findByText('No deleted pages.')
+})
+
+it('reaches the deleted pages of a memory that has no others', async () => {
+  change(null, { action: 'deleted' })
+  render(<MemoryPages workspace="/a" memory={memory()} refresh={async () => {}} days={14} waiting={[]} assistant="Solum" warn/>)
+  await screen.findByRole('heading', { name: 'Nothing is remembered yet' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Deleted pages' }))
+  fireEvent.click(within(await screen.findByRole('list', { name: 'Deleted pages' })).getByRole('button', { name: 'Restore Plan' }))
+  await waitFor(() => expect(article()).toContain('Friday'))
 })
 
 it('deletes only the text that was on the screen', async () => {
   await open()
-  press('Delete')
   change('# Plan\n\nSunday\n')
-  fireEvent.click(within(screen.getByRole('group', { name: 'Delete this page' })).getByRole('button', { name: 'Delete' }))
+  press('Delete')
   await screen.findByText('Changed. Nothing was deleted.')
   await waitFor(() => expect(article()).toContain('Sunday'))
-  expect(within(screen.getByRole('group', { name: 'Delete this page' })).queryByRole('button', { name: 'Delete' })).toBeNull()
+  expect(now).toContain('Sunday')
 })
 
 it('shows no cleanup actions for an empty page history and an empty memory', async () => {
@@ -138,9 +168,8 @@ it('shows no cleanup actions for an empty page history and an empty memory', asy
   vi.mocked(api.planForget).mockResolvedValue({ ...plan(false), versions: 0, proposals: 0, deletedPages: 0, pages: 0 })
   await open()
   expect(api.planForget).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByText('Earlier versions'))
+  press('History')
   await screen.findByText('No earlier versions.')
-  fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
   await screen.findByText('No deleted pages.')
   expect(api.planForget).toHaveBeenCalledWith('one')
   expect(screen.queryByRole('button', { name: /Clear .*history|Delete permanently/ })).toBeNull()
@@ -149,7 +178,7 @@ it('shows no cleanup actions for an empty page history and an empty memory', asy
 
 it('keeps the all-pages action for live pages with history, and refreshes the plan before confirmation', async () => {
   await open()
-  fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
+  press('History')
   await screen.findByText('No deleted pages.')
   const button = await screen.findByRole('button', { name: 'Clear all page history…' })
   vi.mocked(api.planForget).mockResolvedValue({ ...plan(false), versions: 8 })
@@ -171,7 +200,6 @@ it('says what goes and what it cannot reach before anything is removed for good'
   expect(api.forgetPageVersions).toHaveBeenCalledWith({ instance: 'one', path, digest: 'd1' })
   await screen.findByText('No earlier versions.')
 
-  fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
   fireEvent.click(await screen.findByRole('button', { name: 'Clear all page history…' }))
   await waitFor(() => expect(text()).toContain('Deleted pages, which cannot come back after this: 1'))
   expect(text()).toContain('all pages in this memory')
@@ -179,23 +207,20 @@ it('says what goes and what it cannot reach before anything is removed for good'
   await waitFor(() => expect(api.forgetPageVersions).toHaveBeenLastCalledWith({ instance: 'one', path: undefined, digest: 'd1' }))
 })
 
-it.each([['elsewhere', /looked after outside Solum/], ['plugin', /A plugin keeps these pages/]] as const)('offers none of it for a memory that is looked after %s, and says why', async (who, why) => {
+it.each([['elsewhere', /^This memory is looked after outside Solum/], ['plugin', /^A plugin keeps the pages of this memory/]] as const)('offers none of it for a memory that is looked after %s, and says why in one line', async (who, why) => {
   versions = who
   await open()
   await screen.findByText(why)
-  for (const name of ['Earlier versions', 'Deleted pages and earlier versions']) expect(screen.queryByText(name)).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+  for (const name of ['History', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
   expect(api.pageVersions).not.toHaveBeenCalled()
+  expect(api.deletedMemoryPages).not.toHaveBeenCalled()
 })
 
 it('keeps a text that is not saved away from all of this', async () => {
   await open()
-  await history()
-  fireEvent.click(screen.getByText('Deleted pages and earlier versions'))
   press('Edit')
-  fireEvent.change(screen.getByRole('textbox', { name: /^Markdown source of/ }), { target: { value: 'mine' } })
-  expect(screen.queryByText('Earlier versions')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Text of the page' }), { target: { value: 'mine' } })
+  for (const name of ['History', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
 })
 
 it('speaks of versions and not of captures, also in Korean and when nothing is there to remove', async () => {

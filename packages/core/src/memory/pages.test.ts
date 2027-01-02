@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { linksIn, outlinedLinks, type MemoryPageOutline } from "./links.js";
-import { backlinksOf, checkReaderPath, dailyFolder, dailyNotes, layerOfPath, pageIndex, resolveLinks, suggestedPathFor } from "./pages.js";
+import { backlinksOf, checkReaderPath, dailyFolder, dailyNotes, layerOfPath, newPagePath, pageIndex, resolveLinks, suggestedPathFor } from "./pages.js";
 
 const page = (path: string, content: string, title?: string, layer: MemoryPageOutline["layer"] = "mtm"): MemoryPageOutline =>
-  ({ path, title: title ?? content.match(/^# (.+)$/m)?.[1] ?? path.split("/").pop()!.replace(/\.md$/, ""), layer, updatedAt: "", links: outlinedLinks(content) });
+  ({ path, title: title ?? content.match(/^# (.+)$/m)?.[1] ?? path.split("/").pop()!.replace(/\.md$/, ""), layer, first: "", links: outlinedLinks(content) });
 
 describe("memory page links", () => {
   it("reads [[name]], [[name|alias]], headings and relative Markdown links", () => {
@@ -29,6 +29,14 @@ describe("memory page links", () => {
     expect(resolved.map(l => l.path)).toEqual(["03-mtm/여행 계획.md", "03-mtm/여행 계획.md", "02-ltm/notes.md", null, null]);
     expect(resolved[3]!.suggestedPath).toBe("03-mtm/sub/missing.md");
     expect(resolved[4]!.suggestedPath).toBe("03-mtm/sub/없는 페이지.md");
+  });
+
+  it("gives a new page a place of its own, by its heading or by what it says first", () => {
+    expect(newPagePath("memory-forest", "ltm", "# 여행: 봄/가을?\n\nText\n", [])).toBe("02-ltm/여행 봄 가을.md");
+    expect(newPagePath("memory-forest", "xltm", "Tea without sugar. Always.", [])).toBe("01-xltm/Tea without sugar.md");
+    expect(newPagePath("memory-forest", "ltm", "# Travel\n", ["02-ltm/travel.md", "02-ltm/Travel 2.md", "04-stm/Travel 3.md"])).toBe("02-ltm/Travel 3.md");
+    expect(newPagePath("llm-wiki", "wiki", "# ...\n", [])).toBe("topics/Untitled.md");
+    expect(newPagePath("custom:mine", "wiki", `# ${"🧭".repeat(200)}\n`, [])).toBe("🧭".repeat(60) + ".md");
   });
 
   it("reads a link in a table, where the | before its alias is escaped", () => {

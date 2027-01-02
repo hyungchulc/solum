@@ -12,7 +12,9 @@ import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { workspaceKey } from "./db/workspaceKey.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
+import { titleOf } from "./memory/memoryForest.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
+import { proposedChange, proposedText, type ProposedChange } from "./memory/proposedChange.js";
 import { stopNotice, stoppedRuns, type StopNotice } from "./recovery/stopped.js";
 import { DueReminders, type DueNotice } from "./reminders/due.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
@@ -28,7 +30,7 @@ import { AGENT_ASK_LIMITS, AgentAsks } from "./security/agentAsks.js";
 import { outages, type JobState, type Outage as JobOutage } from "./scheduler/outages.js";
 import { passwordGate } from "./security/passwordGate.js";
 import { getSettings } from "./settings/settings.js";
-import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
+import type { MemoryAdapter, MemoryProposal, MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
 const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, over_since TEXT) WITHOUT ROWID;";
 /** A seen notice is forgotten when it has been over for this long. Until then it cannot come back as new. */
@@ -75,7 +77,8 @@ export type Notice = {
   | { kind: "channel_paused"; name: string }
   /** The user lets devices in from the network at home, and this computer is in another one, so nobody comes in there. One for each such network. */
   | { kind: "devices_elsewhere" }
-  | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
+  /** Somebody else wants to write into a page of the memory. */
+  | { kind: "proposal"; system: MemorySystemKind } & ProposedPage & Pick<MemoryProposal, "agent" | "authorModel">
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   /** A connection that has stopped (#721): refused at once, and out of reach after a while. `of` is what stops with it. */
   | { kind: "connection_stopped"; of: Outage["kind"] } & Omit<Outage, "id" | "kind">
@@ -90,6 +93,7 @@ export type Notice = {
   | { kind: "new_models"; models: FoundModels["models"] }
 );
 type JobName = Pick<SchedulerJob, "id" | "type" | "name">;
+type ProposedPage = { title: string; change: ProposedChange };
 export type LateJob = JobName & Pick<RunLate, "due" | "missed"> & { run: string };
 export interface NoticeList {
   /** Newest first. */
@@ -103,12 +107,21 @@ type Fresh<T = Notice> = T extends unknown ? Omit<T, "seen"> : never;
 
 const SCORES: Partial<Record<SchedulerJob["type"], string>> = { retrieval_eval: "top1Pct", answer_eval: "groundedPct" };
 
+/** What a proposal would do to which page. Nothing when that page cannot be read at the moment. */
+async function proposedPage(memory: MemoryAdapter, proposal: MemoryProposal): Promise<ProposedPage | undefined> {
+  const before = await memory.read(proposal.path).then(({ content }) => content, (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : undefined));
+  return before === undefined ? undefined : { title: titleOf(proposal.path, before ?? proposal.content), change: proposedChange(before, proposedText(proposal, before)) };
+}
+
 /**
  * What the user should know about, worked out from how things are now. Nothing is written when something happens, so there is
  * one notice for one thing, and it goes away by itself when the job works again or the proposal is decided. Only which ones the
  * user has seen is stored.
  */
 export class Notices {
+  /** By the id of the proposal, as the last look has found them. */
+  private pages = new Map<string, ProposedPage>();
+
   constructor(private readonly db: OneDb, private readonly hub: MemoryHub) {
     db.sqlite.exec(SCHEMA);
     // The scheduler adds them as well, and may not have been here yet.
@@ -345,16 +358,20 @@ export class Notices {
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */
   private async proposals(): Promise<{ found: Fresh[]; unchecked: MemorySystemKind[] }> {
-    const found: Fresh[] = [], unchecked: MemorySystemKind[] = [];
+    const found: Fresh[] = [], unchecked: MemorySystemKind[] = [], read = this.pages;
+    this.pages = new Map();
     for (const kind of this.hub.kinds) {
       // While a connected folder is away, the hub answers with its built-in one, which is another memory.
-      const proposals = this.hub.unavailableDir(kind) ? null : await this.hub.getAdapter(kind).listProposals().catch(() => null);
-      if (!proposals) { unchecked.push(kind); continue; }
-      for (const { id, path, authorModel, createdAt, status, provenance } of proposals) {
+      const memory = this.hub.unavailableDir(kind) ? undefined : this.hub.getAdapter(kind), proposals = await memory?.listProposals().catch(() => null);
+      if (!memory || !proposals) { unchecked.push(kind); continue; }
+      for (const proposal of proposals) {
+        const { id, path, agent, authorModel, createdAt, status, provenance } = proposal;
         // The user knows of the ones that they wrote themselves.
-        if (status === "pending" && provenance !== "user_direct") {
-          found.push({ id: `proposal:${kind}:${id}`, kind: "proposal", system: kind, at: createdAt, title: path, author: authorModel });
-        }
+        if (status !== "pending" || provenance === "user_direct") continue;
+        // When its page is another one by now, a proposal does not hold any more. So that is read only once.
+        const page = read.get(id) ?? await proposedPage(memory, proposal);
+        if (page) this.pages.set(id, page);
+        found.push({ id: `proposal:${kind}:${id}`, kind: "proposal", system: kind, at: createdAt, ...page ?? { title: titleOf(path, ""), change: "change" }, ...(agent && { agent }), authorModel });
       }
     }
     return { found, unchecked };

@@ -3,10 +3,18 @@ import { folders, headingOf, MarkdownAdapter } from "./memoryForest.js";
 
 const start = "<!-- solum:pages -->";
 const end = "<!-- /solum:pages -->";
+const LOG = "# Wiki log\n", INDEX = "# LLM Wiki\n";
+
+/** The index with these links in the part that Solum keeps, and the rest as it was. */
+function indexWith(index: string, links: string[]) {
+  const section = [start, ...links, end].join("\n"), left = index.indexOf(start), right = index.indexOf(end, left);
+  return left >= 0 && right > left ? index.slice(0, left) + section + index.slice(right + end.length) : index.trimEnd() + "\n\n" + section + "\n";
+}
 
 export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
   readonly kind = "llm-wiki";
   protected readonly directories = ["entities", "topics"];
+  protected override readonly starters = [LOG, indexWith(INDEX, [])];
 
   protected layerOf(path: string): MemoryLayer | undefined {
     if (path === "index.md" || path === "log.md" || path.startsWith("entities/")) return "wiki";
@@ -19,7 +27,7 @@ export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
   protected override upkept(path: string) { return path === "index.md" || path === "log.md"; }
 
   protected async seed(paths: string[]) {
-    if (!paths.includes("log.md")) await this.save("log.md", "# Wiki log\n");
+    if (!paths.includes("log.md")) await this.save("log.md", LOG);
     if (!paths.includes("index.md")) await this.updateIndex(paths);
   }
 
@@ -38,18 +46,11 @@ export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
       const href = path.split("/").map(part => encodeURIComponent(part).replaceAll(")", "%29")).join("/");
       links.push("- [" + title.replace(/[\[\]\\]/g, "\\$&") + "](" + href + ")");
     }
-    const index = (await this.load("index.md")) ?? "# LLM Wiki\n";
-    const section = [start, ...links, end].join("\n");
-    const left = index.indexOf(start);
-    const right = index.indexOf(end, left);
-    const content = left >= 0 && right > left
-      ? index.slice(0, left) + section + index.slice(right + end.length)
-      : index.trimEnd() + "\n\n" + section + "\n";
-    await this.save("index.md", content);
+    await this.save("index.md", indexWith((await this.load("index.md")) ?? INDEX, links));
   }
 
   protected async onChange(paths: string[], action: string) {
-    const log = (await this.load("log.md")) ?? "# Wiki log\n";
+    const log = (await this.load("log.md")) ?? LOG;
     const timestamp = new Date().toISOString();
     const lines = paths.map(path => "- " + timestamp + " " + action + " " + path);
     const missed = new Set<string>(), pages = await this.pages(missed);

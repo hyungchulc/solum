@@ -223,7 +223,7 @@ export class PluginAdapter extends MarkdownAdapter {
     return Number.isNaN(date.getTime()) ? new Date() : date;
   }
 
-  protected override async changedOn(path: string) { return this.store.updatedAt && super.changedOn(path); }
+  protected override async knownChange(path: string) { return this.store.updatedAt && this.changedAt(path); }
 
   protected override async setChangedAt() {}
 

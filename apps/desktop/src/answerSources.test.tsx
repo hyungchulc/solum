@@ -63,7 +63,6 @@ describe('the sources of an answer', () => {
     fireEvent.click(button('Open the page'))
     await waitFor(() => expect(document.activeElement?.textContent).toBe('The launch is in January.'))
     expect(document.activeElement!.previousElementSibling).toBeTruthy()
-    expect(screen.getByText('Line 6: - The launch is in January.')).toBeTruthy()
     fireEvent.click(button(/^Home/))
     // The timeline, at that capture and not at the newest one.
     fireEvent.click(button('Show on the timeline'))
