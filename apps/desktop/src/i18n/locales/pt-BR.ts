@@ -7124,4 +7124,5 @@ export const ptBR: LoadedTexts = {
   "The whole screen": "A tela inteira",
   "The part that you marked": "A parte que você marcou",
   "The picture of the whole screen cannot be used.": "Não é possível usar a imagem da tela inteira.",
+  "Keep captures under (GB)": "Manter capturas abaixo de (GB)",
 }

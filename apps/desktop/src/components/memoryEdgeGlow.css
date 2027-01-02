@@ -1,0 +1,72 @@
+/* Reprise's MemoryEdgeGlow: four narrow edges of color with a 2px line and three softer strokes, cycling over 8s. */
+.memory-edge-glow {
+  /* Semantic colors only: the accent, then success, destructive and warning, which follow the theme. */
+  --glow-0: var(--accent);
+  --glow-1: var(--success);
+  --glow-2: var(--destructive);
+  --glow-3: var(--warning);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: var(--glow-radius, 0px);
+  color: var(--label-primary);
+}
+
+.memory-edge-glow-edge {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* The top and bottom run the whole width; the sides fit between them, as the stroke frames in Reprise do. */
+.memory-edge-glow-edge[data-edge="top"] { --glow-fade: to bottom; inset-block-start: 0; inset-inline: 0; block-size: 16px; }
+.memory-edge-glow-edge[data-edge="bottom"] { --glow-fade: to top; inset-block-end: 0; inset-inline: 0; block-size: 16px; }
+.memory-edge-glow-edge[data-edge="right"] { --glow-fade: to left; inset-block: 16px; inset-inline-end: 0; inline-size: 16px; }
+.memory-edge-glow-edge[data-edge="left"] { --glow-fade: to right; inset-block: 16px; inset-inline-start: 0; inline-size: 16px; }
+
+.memory-edge-glow-band {
+  --glow-from: var(--glow-0);
+  --glow-to: var(--glow-1);
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  animation: memory-edge-glow-fade 8s linear infinite;
+  /* A mask keeps the glow to the thickness of the strokes: full for 2px, then 26%, 14% and 8%. */
+  -webkit-mask-image: linear-gradient(var(--glow-fade), currentColor 0 2px, color-mix(in srgb, currentColor 26%, transparent) 2px 6px, color-mix(in srgb, currentColor 14%, transparent) 6px 10px, color-mix(in srgb, currentColor 8%, transparent) 10px 16px, transparent 16px);
+  mask-image: linear-gradient(var(--glow-fade), currentColor 0 2px, color-mix(in srgb, currentColor 26%, transparent) 2px 6px, color-mix(in srgb, currentColor 14%, transparent) 6px 10px, color-mix(in srgb, currentColor 8%, transparent) 10px 16px, transparent 16px);
+}
+
+/* Each edge's gradient runs the way Reprise's does: across the top, down the right, back along the bottom, up the left. */
+.memory-edge-glow-band[data-edge="top"] { background-image: linear-gradient(to right, var(--glow-from), var(--glow-to)); }
+.memory-edge-glow-band[data-edge="right"] { background-image: linear-gradient(to bottom, var(--glow-from), var(--glow-to)); }
+.memory-edge-glow-band[data-edge="bottom"] { background-image: linear-gradient(to left, var(--glow-from), var(--glow-to)); }
+.memory-edge-glow-band[data-edge="left"] { background-image: linear-gradient(to top, var(--glow-from), var(--glow-to)); }
+
+.memory-edge-glow-band[data-from="0"] { --glow-from: var(--glow-0); }
+.memory-edge-glow-band[data-from="1"] { --glow-from: var(--glow-1); }
+.memory-edge-glow-band[data-from="2"] { --glow-from: var(--glow-2); }
+.memory-edge-glow-band[data-from="3"] { --glow-from: var(--glow-3); }
+.memory-edge-glow-band[data-to="0"] { --glow-to: var(--glow-0); }
+.memory-edge-glow-band[data-to="1"] { --glow-to: var(--glow-1); }
+.memory-edge-glow-band[data-to="2"] { --glow-to: var(--glow-2); }
+.memory-edge-glow-band[data-to="3"] { --glow-to: var(--glow-3); }
+
+/* Each band holds its color for a moment at its slot and fades into the next; the slots are two seconds apart. */
+.memory-edge-glow-band[data-slot="0"] { opacity: 1; animation-delay: 0s; }
+.memory-edge-glow-band[data-slot="1"] { animation-delay: -6s; }
+.memory-edge-glow-band[data-slot="2"] { animation-delay: -4s; }
+.memory-edge-glow-band[data-slot="3"] { animation-delay: -2s; }
+
+@keyframes memory-edge-glow-fade {
+  0% { opacity: 1; }
+  25% { opacity: 0; }
+  75% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+/* The system asks for less motion unless the user chose Off in the app; On applies it even without the system. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="off"]) .memory-edge-glow-band { animation: none; }
+}
+
+[data-reduced-motion="on"] .memory-edge-glow-band { animation: none; }

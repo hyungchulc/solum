@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeNow, phoneQuestionFacts, validTimeZone, wallClock, wallInstant, zoneLabel, zoneWithOffset } from "./questionClock.js";
+import { changeNow, changeZone, knownTimeZone, phoneQuestionFacts, validTimeZone, wallClock, wallInstant, zoneFallbackNote, zoneLabel, zoneWithOffset } from "./questionClock.js";
 
 describe("the clock of a question from a phone", () => {
   it("knows an IANA zone, and refuses what is not one", () => {
@@ -43,5 +43,39 @@ describe("the clock of a question from a phone", () => {
   it("gives the change_record decision the phone's date, time and weekday", () => {
     expect(changeNow(Date.parse("2027-01-05T02:00:00.000Z"), "America/New_York")).toEqual({ now: "2027-01-04T21:00", weekday: "Monday" });
     expect(changeNow(Date.parse("2027-01-05T02:00:00.000Z"), "Europe/Berlin")).toEqual({ now: "2027-01-05T03:00", weekday: "Tuesday" });
+  });
+});
+
+describe("a place named for a time (#902)", () => {
+  it("reads one clear place as its IANA zone, in any spelling, and refuses everything else", () => {
+    expect(knownTimeZone(" Europe/Berlin ")).toBe("Europe/Berlin");
+    expect(knownTimeZone("europe/berlin")).toBe("Europe/Berlin");
+    expect(knownTimeZone("America/New_York")).toBe("America/New_York");
+    expect(knownTimeZone("Asia/Tokyo")).toBe("Asia/Tokyo");
+    expect(knownTimeZone("Asia/Seoul")).toBe("Asia/Seoul");
+    for (const value of ["Berlin", "New York", "뉴욕", "?", "Springfield", "CET or EST", "+01:00", "Europe/Berlin and Asia/Tokyo", "", "  ", 3, null, {}]) expect(knownTimeZone(value), String(value)).toBeUndefined();
+  });
+
+  it("keeps a place that is not one known zone as unknown, and never guesses one", () => {
+    expect(changeZone(undefined)).toBeUndefined();
+    expect(changeZone("")).toBeUndefined();
+    expect(changeZone("Europe/Berlin")).toEqual({ zone: "Europe/Berlin" });
+    expect(changeZone("?")).toEqual({ unknown: "?" });
+    expect(changeZone(" Springfield ")).toEqual({ unknown: "Springfield" });
+    expect(changeZone("America/New_York or Europe/Berlin")).toEqual({ unknown: "America/New_York or Europe/Berlin" });
+    expect(changeZone("+01:00")).toEqual({ unknown: "+01:00" });
+    expect(changeZone(7)).toEqual({ unknown: "7" });
+    expect(changeZone("x".repeat(200))).toEqual({ unknown: "x".repeat(80) });
+  });
+
+  it("says no zone was guessed and on which clock the time went", () => {
+    expect(zoneFallbackNote("?", "America/New_York")).toBe("No single time zone is known for the place named in the question, so none was guessed. The time was read on the clock of America/New_York instead.");
+    expect(zoneFallbackNote("Springfield", "Europe/Berlin")).toContain('the place "Springfield"');
+    expect(zoneFallbackNote("Springfield", "Europe/Berlin")).toContain("clock of Europe/Berlin");
+  });
+
+  it("tells the model that a named place is read on its own clock, and an unknown one on the phone's", () => {
+    const facts = phoneQuestionFacts("15:00 Berlin time", Date.parse("2027-01-05T20:00:00.000Z"), "America/New_York", "Europe/Berlin");
+    expect(facts).toContain("A time named for a place is read on its clock; an unknown or ambiguous zone is not guessed: use the phone's clock and say so.");
   });
 });

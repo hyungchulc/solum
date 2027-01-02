@@ -7125,4 +7125,5 @@ export const zhHans: LoadedTexts = {
   "The whole screen": "整个屏幕",
   "The part that you marked": "你标记的部分",
   "The picture of the whole screen cannot be used.": "无法使用整个屏幕的图片。",
+  "Keep captures under (GB)": "截屏存储上限（GB）",
 }

@@ -35,6 +35,18 @@ describe("settings", () => {
     expect(defaults.privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
   });
 
+  it("keeps the capture storage limit off by default, and stores a cap in GB from 0 to 10,000", () => {
+    expect(defaults.advanced.captureStorageLimitGB).toBe(0);
+    expect(getSettings(db).advanced.captureStorageLimitGB).toBe(0);
+    // 0 turns the cap off. A number of GB is stored as given; captureLimitBytes keeps a positive one between 0.1 and 10,000 GB.
+    for (const gb of [0, 0.1, 0.5, 10, 10_000]) expect(updateSettings(db, { advanced: { captureStorageLimitGB: gb } }).advanced.captureStorageLimitGB).toBe(gb);
+    for (const bad of [-1, 10_000.5, Number.NaN, Number.POSITIVE_INFINITY, "10" as unknown as number]) {
+      expect(() => updateSettings(db, { advanced: { captureStorageLimitGB: bad } })).toThrow(TypeError);
+    }
+    expect(getSettings(db).advanced.captureStorageLimitGB).toBe(10_000);
+    expect(resetSettings(db, "advanced").advanced.captureStorageLimitGB).toBe(0);
+  });
+
   it("keeps telemetry off until the user opts in, and refuses a share that is not a switch", () => {
     expect(updateSettings(db, { privacy: { telemetryAsked: true, telemetryShare: true } }).privacy).toMatchObject({
       telemetryAsked: true, telemetryShare: true,

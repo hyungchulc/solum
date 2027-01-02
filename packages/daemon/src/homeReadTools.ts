@@ -11,7 +11,7 @@ import { CONSIDER_WIDGET_RULE,planWidget,WIDGET_RULES,type HomeWidgetOffer } fro
 import { HomeSources,parseWideCall,questionFacts,SOURCE_RULES,WIDE_RULES,type SourceCall,type SourceFilter } from "./homeSources.js";
 import { PROJECT_RULES,projectIn } from "./homeProjects.js";
 import { connectedRules,type HomeConnected } from "./homeConnected.js";
-import { changeNow, computerZone, phoneQuestionFacts, validTimeZone, wallClock } from "./questionClock.js";
+import { changeNow, computerZone, phoneQuestionFacts, validTimeZone, wallClock, zoneFallbackNote } from "./questionClock.js";
 
 const MAX_CALLS=6, MAX_QUERY=400;
 /** The rules and the numbers that go with a final answer. */
@@ -414,6 +414,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
         updateSettings(db,{general:{personalTouches:false}});
         directReply={...planned,reply:HOME_CHANGE_TEXTS.touchesOff};break;
       }
+      if("zoneFallback" in change&&change.zoneFallback)steps.push({server:"Solum",tool:"change_record",input:{},outcome:"answered",text:zoneFallbackNote(change.zoneFallback.asked,change.zoneFallback.used)});
       if(!("refused" in change))return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,change,current,revalidate,guard:bind};
       steps.push({server:"Solum",tool:"change_record",input:{},outcome:"unused",text:HOME_CHANGE_TEXTS[change.refused]});
       directReply={...planned,reply:HOME_CHANGE_TEXTS[change.refused]};break;

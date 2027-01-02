@@ -6545,6 +6545,7 @@ export const ja = {
   "See the titles and times of the tasks and events of the next two weeks": "今後2週間のタスクと予定の、タイトルと時刻を見る",
   "Send photos, spoken notes and files": "写真、音声メモ、ファイルを送る",
   "Ask your AI through this computer and answer its questions. That uses up your plans, and it can do what a chat in the app can do.": "このコンピューターを通して自分の AI に質問し、AI からの質問に答える。プランの利用枠を使い、アプリのチャットでできることができます。",
+  "Keep captures under (GB)": "キャプチャの保存容量の上限 (GB)",
   "Read the records that you choose for it": "自分が選んだレコードを読む",
   "Change what is written in the records that it may read": "読めるレコードの内容を変更する",
   "What {name} may read": "{name} が読めるもの",

@@ -326,8 +326,9 @@ it("takes only the wide calls that are exactly as described", () => {
 });
 
 it("says the day of the computer, the time and its zone, and the days that a question means", () => {
-  expect(questionFacts("hello", new Date("2026-01-04T09:30:00.000Z"), "Asia/Seoul")).toBe("On the user's computer: Sunday, 2026-01-04, 18:30 (Asia/Seoul).");
-  expect(questionFacts("hello", new Date("2027-07-05T13:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Monday, 2027-07-05, 15:00 (Europe/Berlin).");
-  expect(questionFacts("hello", new Date("2027-01-05T14:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Tuesday, 2027-01-05, 15:00 (Europe/Berlin).");
+  const named = ' A time named for a place is read on its clock; an unknown or ambiguous zone is not guessed: use the computer\'s clock and say so.';
+  expect(questionFacts("hello", new Date("2026-01-04T09:30:00.000Z"), "Asia/Seoul")).toBe("On the user's computer: Sunday, 2026-01-04, 18:30 (Asia/Seoul)." + named);
+  expect(questionFacts("hello", new Date("2027-07-05T13:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Monday, 2027-07-05, 15:00 (Europe/Berlin)." + named);
+  expect(questionFacts("hello", new Date("2027-01-05T14:00:00.000Z"), "Europe/Berlin")).toBe("On the user's computer: Tuesday, 2027-01-05, 15:00 (Europe/Berlin)." + named);
   expect(questionFacts("昨日と先週", new Date(2026, 0, 4))).toContain('"昨日" is 2026-01-03, and "先週" is 2025-12-22 to 2025-12-28.');
 });
