@@ -11,13 +11,14 @@ const it=test.skipIf(process.platform==="win32");
 let dir:string,db:OneDb,service:NativeSpeechService|undefined;
 let helper:string,control:string,receipt:string,temp:string,history:string;
 beforeEach(()=>{
-  dir=mkdtempSync(join(tmpdir(),"solum-speech-owner-fixture-"));temp=join(dir,"copies");mkdirSync(temp);
+  dir=realpathSync(mkdtempSync(join(tmpdir(),"solum-speech-owner-fixture-")));temp=join(dir,"copies");mkdirSync(temp);
   db=new OneDb({workspaceDir:join(dir,"workspace")});updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"},general:{language:"ko"}});
   helper=join(dir,"fake-helper");control=join(dir,"control");receipt=join(dir,"receipt");history=join(dir,"history");
   writeFileSync(helper,`#!${process.execPath}
 const fs=require("node:fs"),crypto=require("node:crypto");
 const request=JSON.parse(fs.readFileSync(0,"utf8"));
 const [version,mode,path,locale,ms]=request;
+if(mode==="spokenLanguages"){const command=fs.readFileSync(${JSON.stringify(control)},"utf8");console.log(JSON.stringify(command==="deny"?{version,status:"failed",code:"authorizationNotDetermined"}:{version,status:"languages",languages:command==="Korean"?["en-US","ko-KR"]:["ko-KR"]}));process.exit(0);}
 const digest=crypto.createHash("sha256").update(fs.readFileSync(path)).digest("hex");
 const entry=JSON.stringify({version,mode,path,locale,ms,digest,argv:process.argv.slice(2),pid:process.pid,modeBits:fs.statSync(path).mode&511,bytes:fs.statSync(path).size});
 fs.writeFileSync(${JSON.stringify(receipt)},entry);
@@ -29,6 +30,7 @@ else if(command==="hold-second"&&count>=2){const timer=setInterval(()=>{if(fs.re
 else if(command==="overflow")process.stdout.write("x".repeat(2*1024*1024+1));
 else if(command==="duplicate")process.stdout.write('{"version":1,"status":"failed","code":"authorizationDenied","code":"authorizationNotDetermined"}\\n');
 else if(command==="deny")console.log(JSON.stringify({version:1,status:"failed",code:"authorizationNotDetermined"}));
+else if(command==="Korean")console.log(JSON.stringify({version:1,status:"transcribed",...(locale==="ko-KR"?{text:"이 견본을 내기로 했어요.",confidence:0.92}:{text:"E gyunbon",confidence:0.31}),spokenMs:900}));
 else console.log(JSON.stringify({version:1,status:"transcribed",text:"We decided to ship the synthetic fixture."}));
 `);chmodSync(helper,0o700);
 });
@@ -157,6 +159,17 @@ it("actual managed HTTP normal stop starts the installed-owner lane; only explic
   }finally{
     await context.nativeSpeech.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));context.db.close();
   }
+},20_000);
+
+it("finds out what is spoken in a recording of which nobody has said it, from its first piece on",async()=>{
+  writeFileSync(control,"Korean");const record=finished(65);
+  service=new NativeSpeechService(db,owner());service.offer(record.id);
+  expect(await service.running()).toMatchObject({language:"ko-KR"});
+  expect(calls().map(row=>row.locale)).toEqual(["en-US","ko-KR","ko-KR"]);
+  expect(transcriptOf(db.getRecord(record.id)!.body).map(line=>line.text)).toEqual(["이 견본을 내기로 했어요.","이 견본을 내기로 했어요."]);
+  // One who has chosen a language gets exactly that one.
+  const other=finished(0,"en-US");service.offer(other.id);
+  expect(await service.running()).toMatchObject({language:"en-US"});expect(calls().at(-1)!.locale).toBe("en-US");
 },20_000);
 
 const calls=()=>existsSync(history)?readFileSync(history,"utf8").trim().split("\n").map(line=>JSON.parse(line)):[];

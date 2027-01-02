@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from "node:f
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import {
-  chooseSpeechProgram, getSettings, isDiskFull, isIncognito, ModelError, openPlain, READ_NOW, requireRoom, roomOn, SPEECH_MODELS, SPEECH_MODELS_AT, speechProgramChoice, textOf, told,
+  chooseSpeechProgram, isDiskFull, isIncognito, ModelError, openPlain, READ_NOW, requireRoom, roomOn, SPEECH_MODELS, SPEECH_MODELS_AT, speechProgramChoice, textOf, told,
   type OneDb, type ReadRoom, type SpeechModel, type SpeechModelDownload, type SpeechSetup,
 } from "@solum/core";
 import type { SpeechJob, SpeechProgram } from "./nativeSpeechOwner.js";
@@ -76,8 +76,6 @@ export class LocalSpeech implements SpeechProgram {
   private job?: SpeechModelDownload;
   private work?: { stop: AbortController; ended: Promise<void> };
   private closed = false;
-  /** The recording for which somebody has picked the language. */
-  private picked?: { id: string; language: string };
 
   constructor(private readonly db: OneDb, tools: Partial<LocalSpeechTools> = {}) {
     this.tools = { where: { platform: process.platform, home: homedir(), env: process.env }, fetch: (...of) => fetch(...of), room: roomOn, models: SPEECH_MODELS, stalledMs: STALLED_MS, pieceMs: WHISPER_PIECE_MS, ...tools };
@@ -94,14 +92,6 @@ export class LocalSpeech implements SpeechProgram {
   }
   private model() { return this.tools.models.map(({ id }) => this.models.get(id)).find((model) => model && sameFile(model.path, model.key)); }
   current(): boolean { return !this.closed && !!this.mayStart() && !!this.model(); }
-  pick(id: string, language: string) { this.picked = { id, language }; }
-  /**
-   * The app gives every recording the language of the captions, or its own when nobody has chosen one for those. The second is a guess, and
-   * whisper.cpp hears a language better than it obeys a wrong one. So only what somebody has chosen counts: for the captions, or another one for this recording.
-   */
-  languageFor(id: string, language: string | undefined): string {
-    return language && (this.picked?.id === id && this.picked.language === language || getSettings(this.db).appearance.captionSpoken === language) ? language : "auto";
-  }
 
   run({ dir, sound, lengthMs, language, again, ready, abort, told: tell }: SpeechJob) {
     const { tools: { where, pieceMs } } = this, program = this.mayStart(), model = this.model(), known = whisperLanguage(language), words = join(dir, WORDS_FILE);

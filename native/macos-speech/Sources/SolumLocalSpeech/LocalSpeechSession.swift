@@ -21,8 +21,30 @@ public enum LocalSpeechFailure: Equatable, Sendable {
     case busy, recognitionFailed, emptyTranscript, transcriptTooLarge
 }
 
+/// How much of a sound was understood, and how surely. Of two languages that the same
+/// sound was heard in, the one that was spoken explains more of it with more certainty.
+public struct LocalSpeechSureness: Equatable, Sendable {
+    /// From 0 to 1, over all words, each by how long it took to say it.
+    public let confidence: Double
+    /// How long the words that were recognized took.
+    public let spokenMillis: Int
+    public init(confidence: Double = 0, spokenMillis: Int = 0) {
+        self.confidence = confidence
+        self.spokenMillis = spokenMillis
+    }
+
+    init(words: [(confidence: Double, seconds: Double)]) {
+        let seconds = words.reduce(0) { $0 + max(0, $1.seconds) }
+        // Without times, each word counts the same.
+        let sure = words.reduce(0) { $0 + $1.confidence * (seconds > 0 ? max(0, $1.seconds) : 1) }
+        let all = seconds > 0 ? seconds : Double(words.count)
+        self.init(confidence: all > 0 ? min(1, max(0, sure / all)) : 0,
+                  spokenMillis: Int(min(seconds, 86_400) * 1000))
+    }
+}
+
 public enum LocalSpeechOutcome: Equatable, Sendable {
-    case transcribed(String)
+    case transcribed(String, LocalSpeechSureness = .init())
     case failed(LocalSpeechFailure)
     case cancelled
     case timedOut
@@ -30,7 +52,7 @@ public enum LocalSpeechOutcome: Equatable, Sendable {
 
 enum LocalSpeechEvent: Equatable, Sendable {
     case partial
-    case final(String)
+    case final(String, LocalSpeechSureness = .init())
     case failed
 }
 
@@ -45,6 +67,8 @@ protocol LocalSpeechTask: AnyObject {
 protocol LocalSpeechBackend: AnyObject {
     var authorization: SpeechAuthorizationState { get }
     func capability(localeIdentifier: String) -> LocalSpeechCapability?
+    /// Every language that there is a recognizer for, on this Mac or elsewhere.
+    var knownLanguages: [String] { get }
     func startOnDevice(fileURL: URL, localeIdentifier: String,
                        onEvent: @escaping @MainActor (LocalSpeechEvent) -> Void) throws -> any LocalSpeechTask
 }
@@ -116,6 +140,31 @@ public final class LocalSpeechSession {
     public func capability(localeIdentifier: String) -> LocalSpeechCapability? {
         guard backend.authorization == .authorized, Self.validLocale(localeIdentifier) else { return nil }
         return backend.capability(localeIdentifier: localeIdentifier)
+    }
+
+    /// Of the languages that somebody may speak, best first, those that this Mac recognizes
+    /// by itself now, at most three. Empty also without the permission of macOS.
+    public func languages(_ wanted: [String]) -> [String] {
+        guard backend.authorization == .authorized else { return [] }
+        let known = backend.knownLanguages.map { $0.replacingOccurrences(of: "_", with: "-") }.sorted()
+        var found: [String] = []
+        for tag in wanted where found.count < 3 {
+            guard let language = Self.recognizer(for: tag, among: known), !found.contains(language),
+                  let can = backend.capability(localeIdentifier: language), can.available, can.supportsOnDevice else { continue }
+            found.append(language)
+        }
+        return found
+    }
+
+    /// A Mac in Korea that is set to English prefers en-KR, which no recognizer has. Then it is
+    /// the one for the region where most people write the language like that, such as en-US.
+    nonisolated static func recognizer(for tag: String, among known: [String]) -> String? {
+        if let same = known.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { return same }
+        func written(_ tag: String) -> Locale.Language { Locale.Language(identifier: Locale.Language(identifier: tag).maximalIdentifier) }
+        let wanted = written(tag)
+        let alike = known.filter { written($0).languageCode == wanted.languageCode && written($0).script == wanted.script }
+        let usual = written(Locale.Language(languageCode: wanted.languageCode, script: wanted.script, region: nil).minimalIdentifier).region
+        return alike.first { written($0).region == usual } ?? alike.first
     }
 
     public func cancelActive() {
@@ -195,7 +244,7 @@ public final class LocalSpeechSession {
             return
         case .failed:
             finish(id, .failed(.recognitionFailed))
-        case .final(let text):
+        case .final(let text, let sureness):
             let authorization = backend.authorization
             guard authorization == .authorized else {
                 finish(id, .failed(.authorization(authorization))); return
@@ -206,7 +255,7 @@ public final class LocalSpeechSession {
             guard text.utf8.count <= Self.maximumTranscriptBytes else {
                 finish(id, .failed(.transcriptTooLarge)); return
             }
-            finish(id, .transcribed(text))
+            finish(id, .transcribed(text, sureness))
         }
     }
 
@@ -221,7 +270,7 @@ public final class LocalSpeechSession {
         current.continuation.resume(returning: accepted)
     }
 
-    private static func validLocale(_ identifier: String) -> Bool {
+    nonisolated static func validLocale(_ identifier: String) -> Bool {
         !identifier.isEmpty && identifier.utf8.count <= 100 &&
             identifier.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) ||
                 (48...57).contains($0) || $0 == 45 || $0 == 95 }

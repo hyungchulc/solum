@@ -84,6 +84,20 @@ it.each([["system","zh-TW","逐字稿","摘要"],["system","de-AT","Transkript",
     expect(db.getRecord(id)!.body.match(/^## .+$/gm)).toEqual([`## ${summary}`,`## ${transcript}`]);
   });
 
+it("keeps the language that was found in the sound, and only where nobody has chosen one",async()=>{
+  updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"},general:{language:"system"}});
+  const service=new MeetingCompletion(db),heard={version:1,status:"transcribedPieces",lines:[{ms:0,text:"Wir testen das Beispiel."}],missing:[],language:"de-DE"};
+  const recorded=(language?:string)=>{const recordings=new Recordings(db),{lease}=recordings.start("Synthetic fixture");recordings.add(lease,0,new Uint8Array([0,0,0,0]));return recordings.stop(lease,undefined,true,language)!.id;};
+  const free=recorded();
+  expect(service.complete(await claim(free),heard,true)).toMatchObject({language:"de-DE"});
+  expect(db.getRecord(free)!.body).toMatch(/^## Transkript$/m);
+  const chosen=recorded("ko-KR");
+  expect(service.complete(await claim(chosen),heard,true)).toMatchObject({state:"failed",language:"ko-KR"});
+  expect(service.retry(chosen,"auto")).toMatchObject({state:"waiting_transcript"});
+  expect(service.status(chosen)).not.toHaveProperty("language");
+  expect(service.complete(await claim(chosen),heard,true)).toMatchObject({language:"de-DE"});
+});
+
 it("does not overwrite manual changes, removed/changed sound, or an older workspace generation",async()=>{
   enable();
   for(const change of [

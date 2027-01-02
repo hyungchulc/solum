@@ -33,7 +33,7 @@ import {
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
-  liveThrough, type AnswerLive, chooseCapture, pauseCapture, AUDIO, chooseMeetings,
+  liveThrough, type AnswerLive, chooseCapture, pauseCapture, ANY_LANGUAGE, AUDIO, chooseMeetings,
   examplesState, seedExamples, removeExamples, undoRemoveExamples, keepExamples,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
@@ -1437,21 +1437,27 @@ const removeSpeechModel = withLocalSpeech(async (speech, { ctx, params }) => {
 
 /** Only the app itself, for the workspace that it shows, as for a recording that is transcribed. Nothing of it while Solum is incognito, because the sound needs a file. */
 const spoken = (handler: (speech: NativeSpeechService, language: string, call: RouteCall) => Promise<unknown>, ...allowed: string[]): Handler => (call) => {
-  const { ctx, body, taskAuthorized } = call, language = optString(body, "language");
+  const { ctx, body, taskAuthorized } = call, language = optSpoken(body);
   if (!taskAuthorized || !ctx.nativeSpeech) throw new HttpError(403, "Authenticated workspace speech request required.");
   if (isIncognito(ctx.db)) throw told(IncognitoError, "Solum is incognito, so it records nothing. Leave that first.");
   if (Object.keys(body).some((key) => key !== "language" && !allowed.includes(key))) throw new InputError(`Speech accepts only ${["language", ...allowed].join(" and ")}.`);
-  if (!language || !/^[a-z]{2,3}-[A-Z]{2}$/.test(language)) throw new InputError("language must be such as ko-KR.");
+  if (!language) throw new InputError("language must be such as ko-KR, or auto.");
   return handler(ctx.nativeSpeech, language, call);
 };
 /** The words of a message that was spoken. The sound is in no database, and in a file only for as long as the recognition needs it. */
 const recognizeSpoken = spoken(async (speech, language, { body, signal }) => {
   const sound = decodeBase64(optString(body, "wavBase64") ?? "");
   if (!isSpokenSound(sound)) throw new HttpError(415, "wavBase64 must be a WAV of at most two minutes, with 16-bit samples of one channel at 16 kHz.");
+/** What is spoken, such as ko-KR, or auto when Solum has to find that out. */
+function optSpoken(body: Input): string | undefined {
+  const language = optString(body, "language");
+  if (language !== undefined && language !== ANY_LANGUAGE && !/^[a-z]{2,3}-[A-Z]{2}$/.test(language)) throw new InputError("language must be such as ko-KR, or auto.");
+  return language;
+}
   return speech.hear(sound, language, signal);
 }, "wavBase64");
-/** Whether this Mac recognizes a language by itself, or why not. No sound is needed for that. */
-const checkSpoken = spoken(async (speech, language) => { const reason = await speech.language(language); return reason ? { reason } : {}; });
+/** In which languages this Mac would hear it by itself, or why it does not. No sound is needed for that. */
+const checkSpoken = spoken(async (speech, language) => { const found = await speech.languages(language); return typeof found === "string" ? { reason: found } : { languages: found }; });
 
 /** While the user records or wants to, the disk is looked at again when the last look is older than this. */
 const ROOM_AGE_MS = 5000;
@@ -1465,8 +1471,7 @@ function endRecording(call: RouteCall) {
   // Missing/false (older clients, interrupted or recovered recording) preserves
   // accepted audio without enrolling a post-meeting transcript/summary.
   if(requestedComplete&&lease===undefined)throw new InputError("A completed recording needs its owning lease.");
-  const language=optString(body,"language");
-  if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
+  const language=optSpoken(body);
   const record=lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete,language);
   ctx.nativeMeetingRuntime?.quiet(lease);
   if(record&&complete&&mayTranscribe(call))ctx.nativeSpeech?.offer(record.id);
@@ -4247,9 +4252,7 @@ const ROUTES: Route[] = [
     const {ctx,params,body}=call;
     if(!mayTranscribe(call)||!ctx.nativeSpeech)throw new HttpError(403,"Authenticated workspace speech request required.");
     if(Object.keys(body).some(key=>key!=="language"))throw new InputError("Speech retry accepts only spoken language.");
-    const language=optString(body,"language");
-    if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
-    const completion=ctx.nativeSpeech.retry(params[0]!,language);
+    const completion=ctx.nativeSpeech.retry(params[0]!,optSpoken(body));
     if(!completion)throw new HttpError(409,"The recording cannot be retried now.");
     return meetingSpeechStatus(ctx,params[0]!);
   }),

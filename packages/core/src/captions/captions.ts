@@ -10,6 +10,9 @@ export const SPOKEN = {
   en: "en-US", ko: "ko-KR", ja: "ja-JP", "zh-Hans": "zh-CN", "zh-Hant": "zh-TW", es: "es-ES", "pt-BR": "pt-BR", fr: "fr-FR", de: "de-DE", sv: "sv-SE",
 } as const satisfies Record<Language, CaptionLanguage>;
 
+/** In the place of one of these, for what is heard on a computer that can find out by itself which one is spoken. */
+export const ANY_LANGUAGE = "auto";
+
 /** Of one request. What is said in a minute fits in it many times. */
 export const CAPTION_LIMITS = { lines: 20, characters: 4000 };
 

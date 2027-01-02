@@ -33,6 +33,8 @@ final class AppleLocalSpeechBackend: LocalSpeechBackend {
                                      supportsOnDevice: recognizer.supportsOnDeviceRecognition)
     }
 
+    var knownLanguages: [String] { SFSpeechRecognizer.supportedLocales().map(\.identifier) }
+
     func startOnDevice(fileURL: URL, localeIdentifier: String,
                               onEvent: @escaping @MainActor (LocalSpeechEvent) -> Void) throws -> any LocalSpeechTask {
         guard authorization == .authorized,
@@ -50,7 +52,10 @@ final class AppleLocalSpeechBackend: LocalSpeechBackend {
             // An error is terminal even if a vendor callback supplies a result
             // with it. Do not expose the vendor error or a partial transcript.
             if error != nil { event = .failed }
-            else if let result, result.isFinal { event = .final(result.bestTranscription.formattedString) }
+            else if let result, result.isFinal {
+                let words = result.bestTranscription
+                event = .final(words.formattedString, .init(words: words.segments.map { (Double($0.confidence), $0.duration) }))
+            }
             else { return }
             Task { @MainActor in onEvent(event) }
         }

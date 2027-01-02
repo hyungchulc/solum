@@ -66,8 +66,9 @@ No microphone, actual recordings, remote models or user data are used.
 ## Explicit native file helper (one request, one result)
 
 The SwiftPM executable `solum-local-speech-file` provides a versioned local
-process boundary for a future trusted native host. It is intentionally not
-wired to recording completion, the daemon, Tauri, or app permissions yet.
+process boundary for a trusted native host. `solumd` starts it for recordings,
+spoken messages and what is said in an attached file
+(`packages/daemon/src/nativeSpeechOwner.ts`). It asks for no permission.
 The caller must first establish explicit user consent and ownership of an
 immutable canonical local audio file, and keep those true for the entire
 operation. No invocation starts a microphone or requests authorization.
@@ -87,17 +88,33 @@ components. This contract is not a grant of authority over an arbitrary
 path; the trusted caller, not the helper, enforces file ownership. The
 existing session rechecks authorization, file validity and on-device support.
 
+When nobody has said what is spoken in a sound, the caller asks first in which
+languages this Mac can recognize it by itself:
+
+```json
+[1,"spokenLanguages",["ko-KR"]]
+```
+
+The third field has up to 8 tags that the caller thinks of. Behind them come
+the languages that the system prefers. The answer names at most three, each
+with a recognizer on this device. It needs no file. The caller then lets the
+same piece of sound be recognized in each of them, and keeps the one that
+understands the most of it the most surely.
+
 Stdout is one UTF-8 JSON object terminated by LF (at most 2 MiB, including
 JSON escaping and LF). Possible forms:
 
 ```json
-{"version":1,"status":"transcribed","text":"Synthetic example"}
+{"version":1,"status":"transcribed","text":"Synthetic example","confidence":0.913,"spokenMs":1240}
+{"version":1,"status":"languages","languages":["ko-KR","en-US"]}
 {"version":1,"status":"failed","code":"authorizationNotDetermined"}
 {"version":1,"status":"cancelled"}
 {"version":1,"status":"timedOut"}
 ```
 
-Only `transcribed` contains speech text; invalid requests, errors, deadlines
+Only `transcribed` contains speech text. `confidence` says from 0 to 1 how
+sure the recognizer is of its words, each by how long it took to say it, and
+`spokenMs` how long all of them took. Invalid requests, errors, deadlines
 and cancellation do not echo the request path, OS error or partial text.
 Failure codes include `invalidRequest`, `authorizationDenied`,
 `authorizationRestricted`, `authorizationNotDetermined`,

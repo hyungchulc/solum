@@ -13,6 +13,9 @@ private final class FakeTask: LocalSpeechTask {
 private final class FakeBackend: LocalSpeechBackend {
     var authorization: SpeechAuthorizationState = .authorized
     var supported = LocalSpeechCapability(available: true, supportsOnDevice: true)
+    var knownLanguages = ["en-GB", "en_US", "ko-KR", "ja-JP", "zh-TW", "zh-CN", "zh-HK", "de-DE"]
+    /// Recognized only with the help of a server.
+    var elsewhere: Set<String> = []
     var capabilityCalls = 0
     var starts = 0
     var requestedURL: URL?
@@ -25,7 +28,7 @@ private final class FakeBackend: LocalSpeechBackend {
     var onCapability: (() -> Void)?
     func capability(localeIdentifier: String) -> LocalSpeechCapability? {
         capabilityCalls += 1
-        let result = supported
+        let result = elsewhere.contains(localeIdentifier) ? .init(available: true, supportsOnDevice: false) : supported
         onCapability?()
         return result
     }
@@ -339,6 +342,55 @@ final class LocalSpeechSessionTests: XCTestCase {
         XCTAssertFalse(session.isRecognizing)
     }
 
+    func testSurenessCountsEachWordByItsTime() {
+        XCTAssertEqual(LocalSpeechSureness(words: [(0.75, 3), (0.25, 1)]), .init(confidence: 0.625, spokenMillis: 4000))
+        XCTAssertEqual(LocalSpeechSureness(words: [(0.75, 0), (0.5, 0)]), .init(confidence: 0.625, spokenMillis: 0))
+        XCTAssertEqual(LocalSpeechSureness(words: []), .init())
+    }
+
+    func testRecognizerForAPreferredLanguage() {
+        let known = ["en-GB", "en-US", "fr-CA", "ja-JP", "ko-KR", "pt-PT", "zh-CN", "zh-HK", "zh-TW"]
+        for (wanted, language) in [("ko-KR", "ko-KR"), ("en-KR", "en-US"), ("en", "en-US"), ("en-gb", "en-GB"), ("zh-Hant-KR", "zh-TW"),
+                                   ("zh-Hant-HK", "zh-TW"), ("zh-Hans-KR", "zh-CN"), ("fr-FR", "fr-CA"), ("pt-BR", "pt-PT")] {
+            XCTAssertEqual(LocalSpeechSession.recognizer(for: wanted, among: known), language, wanted)
+        }
+        XCTAssertNil(LocalSpeechSession.recognizer(for: "sv-SE", among: known))
+    }
+
+    @MainActor
+    func testLanguagesAreThreeAtMostAndOnlyThoseThatStayOnThisMac() async throws {
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        XCTAssertEqual(session.languages(["ko-KR", "ko-KR", "en-KR", "sv-SE", "ja-JP", "de-DE"]), ["ko-KR", "en-US", "ja-JP"])
+        backend.elsewhere = ["ko-KR"]
+        XCTAssertEqual(session.languages(["ko-KR", "en-US"]), ["en-US"])
+        backend.authorization = .notDetermined
+        backend.capabilityCalls = 0
+        XCTAssertEqual(session.languages(["en-US"]), [])
+        XCTAssertEqual(backend.capabilityCalls, 0)
+    }
+
+    @MainActor
+    func testFileBridgeNamesTheLanguagesOfThisMac() async throws {
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        func ask(_ request: String) async throws -> [String: Any] {
+            try bridgeResponse(await LocalSpeechFileBridge.handle(Data(request.utf8), session: session, preferred: ["en-KR", "ja-KR", "de-KR"]))
+        }
+        let found = try await ask("[1,\"spokenLanguages\",[\"ko-KR\"]]")
+        XCTAssertEqual(found["languages"] as? [String], ["ko-KR", "en-US", "ja-JP"])
+        XCTAssertEqual(Set(found.keys), ["version", "status", "languages"])
+        for request in ["[1,\"spokenLanguages\"]", "[1,\"spokenLanguages\",[1]]", "[1,\"spokenLanguages\",[\"../a\"]]", "[1,\"spokenLanguages\",[],1]"] {
+            let refused = try await ask(request)
+            XCTAssertEqual(refused["code"] as? String, "invalidRequest", request)
+        }
+        backend.supported = .init(available: true, supportsOnDevice: false)
+        let none = try await ask("[1,\"spokenLanguages\",[]]")
+        XCTAssertEqual(none["code"] as? String, "onDeviceUnsupported")
+        backend.authorization = .denied
+        let denied = try await ask("[1,\"spokenLanguages\",[]]")
+        XCTAssertEqual(denied["code"] as? String, "authorizationDenied")
+        XCTAssertEqual(backend.starts, 0)
+    }
+
     private func bridgeRequest(_ path: String, locale: String = "en-US", millis: Int = 1000) throws -> Data {
         try JSONSerialization.data(withJSONObject: [1, "transcribeOnDevice", path, locale, millis])
     }
@@ -383,11 +435,13 @@ final class LocalSpeechSessionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
         let request = try bridgeRequest(file.path)
-        backend.synchronousEvent = .final("Synthetic 한글\nline")
+        backend.synchronousEvent = .final("Synthetic 한글\nline", .init(confidence: 0.87654, spokenMillis: 2100))
         let success = try bridgeResponse(await LocalSpeechFileBridge.handle(request, session: session))
         XCTAssertEqual(success["status"] as? String, "transcribed")
         XCTAssertEqual(success["text"] as? String, "Synthetic 한글\nline")
-        XCTAssertEqual(Set(success.keys), ["version", "status", "text"])
+        XCTAssertEqual(Set(success.keys), ["version", "status", "text", "confidence", "spokenMs"])
+        XCTAssertEqual(success["confidence"] as? Double, 0.877)
+        XCTAssertEqual(success["spokenMs"] as? Int, 2100)
         XCTAssertEqual(backend.requestedURL?.path, file.path)
         XCTAssertEqual(backend.requestedLocale, "en-US")
         backend.startFailure = true
