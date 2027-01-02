@@ -11,10 +11,12 @@ import type { NativeSpeechService, Spoken } from "./nativeSpeechOwner.js";
 const it = test.skipIf(process.platform === "win32");
 let dir: string, db: OneDb;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-file-reading-")); db = new OneDb({ workspaceDir: join(dir, "workspace") }); });
-afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
+// Words in a picture are still looked for when the picture can be shown already, and then they are kept.
+afterEach(async () => { await Promise.all(opened.splice(0).map((files) => files.close())); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const attach = (name: string, bytes: Buffer, mimeType?: string, kind?: AttachmentMeta["kind"]) => ({ meta: db.addAttachment({ name, mimeType, kind, bytes }) });
-const reading = () => new FileReading(db, (id) => { const meta = db.getAttachment(id); return meta ? { meta } : undefined; });
+const opened: FileReading[] = [], open = (files: FileReading) => { opened.push(files); return files; };
+const reading = () => open(new FileReading(db, (id) => { const meta = db.getAttachment(id); return meta ? { meta } : undefined; }));
 const kept = () => db.sqlite.prepare("SELECT count(*) AS n FROM attachment_texts").get()!.n;
 const settled = (files: FileReading, file: { meta: AttachmentMeta }) => vi.waitFor(async () => { const state = await files.state(file); expect(state.reading).toBeUndefined(); return state; }, 5000);
 
@@ -32,6 +34,19 @@ it("begins to read a file when somebody asks how far it is, once, and keeps what
   const later = reading(); later.readWith(program.helper);
   expect(await later.text(report)).toMatchObject({ text: "[Page 1]\nErste Seite\n\n[Page 2]\n둘째 쪽" });
   expect(program.log()).toHaveLength(1); expect(kept()).toBe(1);
+});
+
+it("gives what it has read also when that cannot be kept, and says at the file that it is done", async () => {
+  const program = readingProgram(join(dir, "app")), files = reading(), full = vi.spyOn(db, "writing").mockRejectedValue(new Error("database or disk is full")), told = vi.spyOn(console, "error").mockImplementation(() => {});
+  files.readWith(program.helper);
+  const report = attach("Report.pdf", madePdf(["a"]));
+  expect(await files.state(report)).toEqual({ kind: "pdf", reading: true }); expect(await settled(files, report)).toEqual({ kind: "pdf" });
+  // Not again and again while a window looks how far it is, but once more for a message.
+  await files.state(report); expect(program.log()).toHaveLength(1);
+  expect(await files.seen([report])).toMatchObject([{ text: "[Page 1]\na" }]); expect([program.log().length, kept()]).toEqual([2, 0]);
+  expect(told.mock.calls[0]).toEqual(["What was read in a file could not be kept: database or disk is full"]);
+  full.mockRestore(); told.mockRestore();
+  await files.seen([report]); expect(kept()).toBe(1);
 });
 
 it("has a picture ready before the words in it, and makes one of each page that is only a picture", async () => {
@@ -80,7 +95,7 @@ it("reads text, Office and archives without that program, gives a picture as it 
 
 it("writes nothing down while Solum is incognito, and has what it read for as long as the file is held", async () => {
   const program = readingProgram(join(dir, "app")), held = { meta: { id: "held", name: "a.pdf", mimeType: "application/pdf", kind: "file", sizeBytes: 5, relativePath: "", uploadedAt: "" } satisfies AttachmentMeta, bytes: madePdf(["Nur hier"]) };
-  const files = new FileReading(db, () => held), before = attach("b.pdf", madePdf(["Von vorher"]));
+  const files = open(new FileReading(db, () => held)), before = attach("b.pdf", madePdf(["Von vorher"]));
   files.readWith(program.helper);
   beginIncognito(db, true);
   expect(await files.seen([held])).toMatchObject([{ text: "[Page 1]\nNur hier" }]); expect(await files.seen([held])).toMatchObject([{ text: "[Page 1]\nNur hier" }]);
@@ -134,7 +149,7 @@ function ears(...answers: (string | Spoken)[]) {
   };
   return speech;
 }
-const hearing = (speech: ReturnType<typeof ears> | undefined) => { const files = new FileReading(db, (id) => { const meta = db.getAttachment(id); return meta ? { meta } : undefined; }, () => speech as unknown as NativeSpeechService | undefined); files.waits = { waitMs: 1000, lookMs: 5 }; return files; };
+const hearing = (speech: ReturnType<typeof ears> | undefined) => { const files = open(new FileReading(db, (id) => { const meta = db.getAttachment(id); return meta ? { meta } : undefined; }, () => speech as unknown as NativeSpeechService | undefined)); files.waits = { waitMs: 1000, lookMs: 5 }; return files; };
 
 it("writes down what is said in a sound as soon as somebody asks how far it is, and keeps that with the file", async () => {
   const program = readingProgram(join(dir, "app")), speech = ears("첫 번째.", { reason: "busy" }, { reason: "timedOut" }, "세 번째."), files = hearing(speech);

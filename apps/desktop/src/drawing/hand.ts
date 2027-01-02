@@ -121,15 +121,15 @@ function markerFor(lines: Outlines, most: number): number {
   const area = Math.abs(lines.reduce((sum, line) => sum + line.reduce((part, [x, y], at) => { const [px, py] = line[(at || line.length) - 1]!; return part + px * y - x * py }, 0) / 2, 0))
   return Math.min(most, Math.max(4, area / (lines.reduce((sum, line) => sum + lengthOf(line), 0) || 1)))
 }
-/** To and fro with a wide marker, from edge to edge. */
+/** To and fro with a wide marker, from edge to edge. Each row lies a little over the last one, also where the two lean away from each other: a gap between them looks like a line that somebody has drawn. */
 function coloured(lines: Outlines, width: number, next: () => number): PenStroke[] {
   const turn = 0.6 + (next() - 0.5) * 0.14, [cos, sin] = [Math.cos(turn), Math.sin(turn)], turned = lines.map(line => line.map(([x, y]): Point => [x * cos - y * sin, x * sin + y * cos]))
   const back = ([x, y]: Point): Point => [x * cos + y * sin, y * cos - x * sin], half = width / 2, ys = turned.flat().map(([, y]) => y), done: Point[][] = []
   let open: { points: Point[]; span: Span; right: boolean }[] = []
-  for (let y = Math.min(...ys) + half * 0.6; y < Math.max(...ys) + half * 0.8; y += width * (0.9 + next() * 0.1)) {
+  for (let y = Math.min(...ys) + half * 0.6; y < Math.max(...ys) + half * 0.8; y += width * (0.8 + next() * 0.06)) {
     const now: typeof open = []
     for (const span of together([y - half * 0.9, y, y + half * 0.9].flatMap(at => spans(turned, at)))) {
-      const at = open.findIndex(({ span: [from, to] }) => Math.min(to, span[1]) > Math.max(from, span[0])), going = at < 0 ? { points: [] as Point[], right: true } : open.splice(at, 1)[0]!, [from, to] = going.right ? span : [span[1], span[0]], lean = (next() - 0.5) * width * 0.12
+      const at = open.findIndex(({ span: [from, to] }) => Math.min(to, span[1]) > Math.max(from, span[0])), going = at < 0 ? { points: [] as Point[], right: true } : open.splice(at, 1)[0]!, [from, to] = going.right ? span : [span[1], span[0]], lean = (next() - 0.5) * width * 0.1
       if (at < 0) done.push(going.points)
       going.points.push([from, y + lean], [to, y - lean])
       now.push({ points: going.points, span, right: !going.right })

@@ -297,7 +297,7 @@ describe('a recording from elsewhere', () => {
   })
 
   it('can be cancelled, and then nothing of it is kept or said', async () => {
-    await show([]); api.addToFile.mockImplementationOnce(async (_id, _at, _piece, signal) => new Promise((_, no) => (signal as AbortSignal).addEventListener('abort', () => no(new DOMException('Aborted', 'AbortError')))))
+    await show([]); api.addToFile.mockImplementationOnce(async (_id, _at, _piece, signal) => { (signal as AbortSignal).throwIfAborted(); return new Promise((_, no) => (signal as AbortSignal).addEventListener('abort', () => no(new DOMException('Aborted', 'AbortError')))) })
     drop([film, memo]); fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
     expect([api.dropFile.mock.calls, made(), screen.queryByRole('alert')]).toEqual([[['pieces']], [], null])

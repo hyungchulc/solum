@@ -74,7 +74,7 @@ export class FileReading {
   private readonly kinds = new Map<string, Promise<FileKind>>();
   /** What was read of a file that is only in memory, for as long as that is there. */
   private readonly held = new WeakMap<Buffer, Read>();
-  /** What was not read, and would not be a moment later either. */
+  /** What was not read, and would not be a moment later either, or could not be kept. */
   private readonly unseen = new Map<string, Read>();
   private readonly jpegs = new Map<string, Buffer>();
   private readonly closed = new AbortController();
@@ -262,12 +262,20 @@ export class FileReading {
     this.jobs.set(id, job);
     return job;
   }
-  /** Nothing is written down for a session that keeps nothing. */
+  /**
+   * Nothing is written down for a session that keeps nothing. What was read does not get lost because it could not be written down, as on a
+   * full disk: whoever waits for it gets it, and the next message with the file reads it once more.
+   */
   private async keep({ meta, bytes }: AttachedFile, read: Read): Promise<void> {
     const { why, speech: _, ...rest } = read;
     if (NOT_KEPT.has(why)) this.unseen.set(meta.id, read);
     else if (bytes) this.held.set(bytes, read);
-    else await this.db.writing(async () => { if (!isIncognito(this.db)) keepFileText(this.db, meta.id, { ...rest, ...(why && { unread: why as FileText["unread"] }) }); });
+    else try {
+      await this.db.writing(async () => { if (!isIncognito(this.db)) keepFileText(this.db, meta.id, { ...rest, ...(why && { unread: why as FileText["unread"] }) }); });
+    } catch (error) {
+      console.error(`What was read in a file could not be kept: ${(error as Error).message}`);
+      this.unseen.set(meta.id, read);
+    }
   }
 
   private async readNow(file: AttachedFile, kind: FileKind, signal: AbortSignal, has: (jpeg: Buffer) => void): Promise<Read> {

@@ -126,17 +126,16 @@ it("lets somebody who speaks go before a file, whose piece can be given again", 
 
 it("does one at a time, and a recording waits for a message instead of failing", async () => {
   updateSettings(db, { privacy: { meetingAutoSummary: "solum-local" } });
-  const recorded = () => { const recordings = new Recordings(db), { lease } = recordings.start("Invented"); recordings.add(lease, 0, Buffer.alloc(4)); return recordings.stop(lease, undefined, true)!.id; };
+  const recorded = () => { const recordings = new Recordings(db), { lease } = recordings.start("Invented"); recordings.add(lease, 0, Buffer.alloc(4)); return recordings.stop(lease, undefined, true, "ko-KR")!.id; };
   say("hold"); const first = service.hear(wav(1), "ko-KR", never);
   await vi.waitFor(() => expect(got()).toHaveLength(1));
   expect(await service.hear(wav(1), "ko-KR", never)).toEqual({ reason: "busy" });
   const meeting = recorded(); expect(service.offer(meeting)).toMatchObject({ state: "waiting_transcript" }); const running = service.running();
   await new Promise((done) => setTimeout(done, 100)); expect(got()).toHaveLength(1);
   say("go on"); expect(await first).toEqual({ lines: [WORDS], gaps: 0 });
-  await vi.waitFor(() => expect(got()).toHaveLength(2)); say("hold");
-  expect(await running).toMatchObject({ state: "no_summary" });
+  expect(await running).toMatchObject({ state: "no_summary" }); expect(got()).toHaveLength(2);
   // The other way round, whoever speaks is told before.
-  const next = recorded(); service.offer(next); await vi.waitFor(() => expect(got()).toHaveLength(3));
+  say("hold"); const next = recorded(); service.offer(next); await vi.waitFor(() => expect(got()).toHaveLength(3));
   expect([await service.hear(wav(1), "ko-KR", never), await service.languages("ko-KR")]).toEqual([{ reason: "busy" }, "busy"]);
   service.cancel(next); await service.running(); say("words");
   expect(await service.hear(wav(1), "ko-KR", never)).toEqual({ lines: [`${WORDS} 4`], gaps: 0 });
