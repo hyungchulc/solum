@@ -123,7 +123,7 @@ function FileContent({ file }: { file: Attached }) {
       : words && <p>{state?.why ? <WhyUnread state={state} readAgain={() => readAgain()}/> : t(isHeard(kind) ? 'Nobody speaks in it.' : 'There is no text in it.')}</p>}
     {words?.cut && <p className="muted">{t('It is so long that only its start was read.')}</p>}
     {words && isHeard(kind) && state?.why !== 'elsewhere' && state?.why !== 'incognito' && <label className="flex flex-wrap items-center gap-2">{t('Spoken language')}
-      <select className="field !w-auto" value={language} onChange={event => readAgain(event.target.value)}>
+      <select className="field !mt-0 !w-auto" value={language} onChange={event => readAgain(event.target.value)}>
         <option value={ANY_LANGUAGE}>{t('Automatic')}</option>
         {[...new Set([...CAPTION_LANGUAGES, ...(language === ANY_LANGUAGE ? [] : [language])])].map(code => <option key={code} value={code}>{names.of(code) ?? code}</option>)}</select></label>}
   </>
