@@ -26,6 +26,7 @@ import { MomentStore } from "../capture/momentStore.js";
 import { migrateCapturesToMoments, MOMENTS_MIGRATION_SCHEMA } from "../capture/momentMigration.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { AGENT_HISTORY_SCHEMA } from "../agentHistory/store.js";
+import { FILE_TEXTS_SCHEMA } from "../files/fileTexts.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
 import { wordAt } from "../memory/ranking.js";
 import { holds } from "./searchIndex.js";
@@ -778,7 +779,7 @@ export class OneDb {
       migrateLegacySettingsTable(this.sqlite);
       allowMoreChats(this.sqlite);
     } catch (error) { this.sqlite.close(); throw error; }
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + MOMENTS_MIGRATION_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + MOMENTS_MIGRATION_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA + FILE_TEXTS_SCHEMA);
     // Pictures of a moment are attachments with its id here and no record (`record_id` is NULL).
     addColumn(this, "attachments", "moment_id", "TEXT");
     this.sqlite.exec("CREATE INDEX IF NOT EXISTS idx_attachments_moment ON attachments(moment_id)");

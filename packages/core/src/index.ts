@@ -26,6 +26,7 @@ export * from "./capture/index.js";
 export * from "./connectors/index.js";
 export * from "./db/index.js";
 export * from "./extensions/index.js";
+export * from "./files/index.js";
 export * from "./incognito/index.js";
 export * from "./meetings/index.js";
 export * from "./memory/index.js";

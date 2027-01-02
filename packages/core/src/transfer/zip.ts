@@ -1,4 +1,4 @@
-import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
+import { crc32, createInflateRaw, deflateRawSync, inflateRawSync } from "node:zlib";
 import { told } from "../texts.js";
 
 /** A file inside an archive or a folder that is read. Paths use forward slashes and are relative. */
@@ -74,39 +74,49 @@ function findEnd(view: DataView): number {
   throw damaged();
 }
 
+interface ZipEntry { /** As it is written there, and not checked. */ name: string; flags: number; method: number; crc: number; packed: number; size: number; external: number; localAt: number }
+
+/** What the list at the end of an archive says is in it. Folders are left out. */
+function directoryOf(data: Uint8Array, view: DataView): ZipEntry[] {
+  const end = findEnd(view);
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  if (count === 0xffff || at === 0xffffffff) throw unreadable();
+  const entries: ZipEntry[] = [], raw: { bytes: Buffer; marked: boolean }[] = [];
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > view.byteLength || view.getUint32(at, true) !== CENTRAL) throw damaged();
+    const flags = view.getUint16(at + 8, true), nameLength = view.getUint16(at + 28, true);
+    raw.push({ bytes: Buffer.from(data.subarray(at + 46, at + 46 + nameLength)), marked: !!(flags & 0x800) });
+    entries.push({
+      name: "", flags, method: view.getUint16(at + 10, true), crc: view.getUint32(at + 16, true), packed: view.getUint32(at + 20, true),
+      size: view.getUint32(at + 24, true), external: view.getUint32(at + 38, true), localAt: view.getUint32(at + 42, true),
+    });
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  for (const [i, name] of namesOf(raw).entries()) entries[i]!.name = name;
+  // Unix symbolic links are stored as files whose content is the target. They are left out, too.
+  return entries.filter(({ name, external }) => !name.endsWith("/") && ((external >>> 16) & 0xf000) !== 0xa000);
+}
+
+/** The bytes of one file, as they are packed. */
+function packedOf(data: Uint8Array, view: DataView, { flags, packed, size, localAt }: ZipEntry): Uint8Array {
+  if (flags & 0x1 || packed === 0xffffffff || size === 0xffffffff) throw unreadable();
+  if (localAt + 30 > view.byteLength || view.getUint32(localAt, true) !== LOCAL) throw damaged();
+  const start = localAt + 30 + view.getUint16(localAt + 26, true) + view.getUint16(localAt + 28, true);
+  if (start + packed > view.byteLength) throw damaged();
+  return data.subarray(start, start + packed);
+}
+
 /**
  * Reads every file of a zip archive. Refuses all of it when a path leads out of the folder, or when it unpacks too far. `odd` gets
  * the files whose names not every system takes, such as "Icon\\r" of a Mac. With `wanted`, only those files are looked at and unpacked.
  */
 export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries: 0, bytes: 0 }, depth = 0, wanted?: (path: string) => boolean): BundleFile[] {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const end = findEnd(view);
-  const count = view.getUint16(end + 10, true);
-  let at = view.getUint32(end + 16, true);
-  if (count === 0xffff || at === 0xffffffff) throw unreadable();
-  const files: BundleFile[] = [], paths = new Set<string>(), raw: { bytes: Buffer; marked: boolean }[] = [];
-  for (let i = 0, next = at; i < count; i++) {
-    if (next + 46 > view.byteLength || view.getUint32(next, true) !== CENTRAL) throw damaged();
-    raw.push({ bytes: Buffer.from(data.subarray(next + 46, next + 46 + view.getUint16(next + 28, true))), marked: !!(view.getUint16(next + 8, true) & 0x800) });
-    next += 46 + view.getUint16(next + 28, true) + view.getUint16(next + 30, true) + view.getUint16(next + 32, true);
-  }
-  const names = namesOf(raw);
-  for (let i = 0; i < count; i++) {
-    const flags = view.getUint16(at + 8, true);
-    const method = view.getUint16(at + 10, true);
-    const crc = view.getUint32(at + 16, true);
-    const compressedSize = view.getUint32(at + 20, true);
-    const size = view.getUint32(at + 24, true);
-    const nameLength = view.getUint16(at + 28, true);
-    const extraLength = view.getUint16(at + 30, true);
-    const commentLength = view.getUint16(at + 32, true);
-    const external = view.getUint32(at + 38, true);
-    const localAt = view.getUint32(at + 42, true);
-    const rawName = names[i]!;
-    at += 46 + nameLength + extraLength + commentLength;
-    if (rawName.endsWith("/") || (wanted && !wanted(rawName))) continue;
-    // Unix symbolic links are stored as files whose content is the target. They are left out.
-    if (((external >>> 16) & 0xf000) === 0xa000) continue;
+  const files: BundleFile[] = [], paths = new Set<string>();
+  for (const entry of directoryOf(data, view)) {
+    const { name: rawName, method, crc, size } = entry;
+    if (wanted && !wanted(rawName)) continue;
     if (/[:\x00-\x1f]/.test(rawName) && !leadsAway(rawName)) {
       odd.push(rawName);
       continue;
@@ -115,14 +125,9 @@ export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries
     // Which of the two would it be?
     if (paths.has(path)) throw damaged();
     paths.add(path);
-    if (flags & 0x1) throw unreadable();
-    if (compressedSize === 0xffffffff || size === 0xffffffff) throw unreadable();
     if (++budget.entries > TRANSFER_LIMITS.files) throw tooMuch();
-    if (localAt + 30 > view.byteLength || view.getUint32(localAt, true) !== LOCAL) throw damaged();
-    const start = localAt + 30 + view.getUint16(localAt + 26, true) + view.getUint16(localAt + 28, true);
-    if (start + compressedSize > view.byteLength) throw damaged();
+    const packed = packedOf(data, view, entry);
     if (budget.bytes + size > TRANSFER_LIMITS.bytes) throw tooMuch();
-    const packed = data.subarray(start, start + compressedSize);
     let bytes: Uint8Array;
     if (method === 0) bytes = packed;
     else if (method === 8) {
@@ -143,6 +148,41 @@ export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries
   // The parts of a large export are one folder, with links between them.
   if (new Set(all.map((file) => file.path)).size === all.length) return all;
   return parts.flatMap((part) => part.files.map((file) => ({ path: part.name + "/" + file.path, bytes: file.bytes })));
+}
+
+/** A file in an archive that is only looked at: its name leads nowhere, because nothing is written. */
+export interface ZippedFile {
+  path: string;
+  /** As the archive says. What comes out can be more, so `read` counts for itself. */
+  size: number;
+  /** At most so many bytes from its start. `whole` is false when there is more. */
+  read(most: number): Promise<{ bytes: Buffer; whole: boolean }>;
+}
+/** The list of an archive, without unpacking anything. */
+export function openZip(data: Uint8Array): ZippedFile[] {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return directoryOf(data, view).map((entry) => ({
+    path: entry.name, size: entry.size,
+    read: async (most) => {
+      const packed = packedOf(data, view, entry);
+      if (entry.method === 0) return { bytes: Buffer.from(packed.subarray(0, most)), whole: packed.length <= most };
+      if (entry.method !== 8) throw unreadable();
+      const parts: Buffer[] = [], inflate = createInflateRaw();
+      let size = 0;
+      try {
+        inflate.end(packed);
+        for await (const part of inflate as AsyncIterable<Buffer>) {
+          parts.push(part);
+          if ((size += part.length) > most) break;
+        }
+      } catch {
+        throw damaged();
+      } finally {
+        inflate.destroy();
+      }
+      return { bytes: Buffer.concat(parts).subarray(0, most), whole: size <= most };
+    },
+  }));
 }
 
 function dosTime(date: Date): { time: number; date: number } {
