@@ -146,7 +146,9 @@ extension FrameArchive {
                 continue
             }
             switch character {
-            case "\"": inString = true
+            case "\"":
+                inString = true
+                afterComma = false
             case " ", "\n", "\r", "\t": continue
             case ",": afterComma = true
             case "}", "]":
