@@ -394,7 +394,7 @@ describe("what Solum asks", () => {
     expect((await phone.send("POST", `/v1/chat/asks/${ask.id}`, { allow: false })).status).toBe(200);
   });
 
-  it("starts a Task that was proposed after a yes to its exact texts, once, or calls it off", async () => {
+  it("orders a Task that starts at once, and starts one that could not, once, or calls it off", async () => {
     const phone = await pair(), { ctx } = desk;
     const { db } = ctx!, got: TaskWorkerPlan[] = [];
     updateSettings(db, { models: { providerPriority: ["claude"], monthlyBudgetUsd: 5 } });
@@ -403,24 +403,30 @@ describe("what Solum asks", () => {
     // In the place of the programs.
     ctx!.taskLifecycle = new TaskLifecycle(db, () => ({ run: async (worker, { check }) => { check(worker.destination); got.push(worker); await held; return { text: "Read.", status: "succeeded" }; } }));
     const plan = (title: string) => ({ tool: "plan_task", title, workers: [{ id: "a", recipient: "claude", role: "reader", instruction: `Read about ${title}`, dependsOn: [] }] });
-    desk.play(["Herons", "Storks"].map((title) => ({ when: title, raw: '{"tool":"consider_task"}', task: plan(title) })));
-    for (const title of ["Herons", "Storks"]) await is(phone, (await phone.ask(`Look into ${title}`)).data.id, "done");
+    desk.play(["Herons", "Storks", "Cranes"].map((title) => ({ when: title, raw: '{"tool":"consider_task"}', task: plan(title) })));
+    const order = async (title: string) => is(phone, (await phone.ask(`Look into ${title}`)).data.id, "done");
+    await order("Herons");
+    expect(got.map(({ instruction }) => instruction)).toEqual(["Read about Herons"]);
+    expect((await phone.chat()).asks).toEqual([]);
+    // Nobody may work on the next two before the budget of the month is a higher one. Then they wait for a press, and not by themselves.
+    new UsageLog(db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 5, usageSource: "measured", durationMs: 1 });
+    for (const title of ["Storks", "Cranes"]) await order(title);
+    expect((await phone.chat()).asks).toEqual([]);
+    updateSettings(db, { models: { monthlyBudgetUsd: 50 } });
     const asks = (await phone.chat()).asks;
-    expect(asks).toEqual([{ id: expect.any(String), kind: "task", title: "Herons", turn: expect.any(Number) }, { id: expect.any(String), kind: "task", title: "Storks", turn: expect.any(Number) }]);
-    const [herons, storks] = asks, whole = (await phone.send("GET", `/v1/chat/asks/${herons.id}`)).data, { payloads, run } = ctx!.taskLifecycle.inspect(herons.id);
-    expect(whole).toMatchObject({ title: "Herons", workers: [{ role: "reader", who: { id: "claude", name: "Claude" }, place: "Claude", system: payloads[0]!.system, prompt: payloads[0]!.prompt, sha256: payloads[0]!.digest }] });
-    expect((await phone.send("POST", `/v1/chat/asks/${herons.id}`, { allow: true })).data.why).toBe("changed");
-    const yes = () => phone.send("POST", `/v1/chat/asks/${herons.id}`, { allow: true, shown: whole.shown });
+    expect(asks).toEqual([{ id: expect.any(String), kind: "task", title: "Storks", turn: expect.any(Number) }, { id: expect.any(String), kind: "task", title: "Cranes", turn: expect.any(Number) }]);
+    const [storks, cranes] = asks, whole = (await phone.send("GET", `/v1/chat/asks/${storks.id}`)).data;
+    expect(whole).toMatchObject({ title: "Storks", workers: [{ role: "reader", who: { id: "claude", name: "Claude" } }] });
+    expect((await phone.send("POST", `/v1/chat/asks/${storks.id}`, { allow: true })).data.why).toBe("changed");
+    const yes = () => phone.send("POST", `/v1/chat/asks/${storks.id}`, { allow: true, shown: whole.shown });
     const both = await Promise.all([yes(), yes()]);
     expect(both.map(({ status }) => status).sort()).toEqual([200, 409]);
-    expect(ctx!.taskLifecycle.inspect(herons.id).start).toBe("running");
-    go();
-    // The other one can be answered when the first is over.
-    await until(async () => (await phone.chat()).asks[0]?.id === storks.id);
-    expect(got.map(({ instruction }) => instruction)).toEqual(["Read about Herons"]);
-    expect((await phone.send("POST", `/v1/chat/asks/${storks.id}`, { allow: false })).data.state).toBe("refused");
-    expect(ctx!.taskLifecycle.inspect(storks.id).run.state).toBe("cancelled");
+    expect(ctx!.taskLifecycle.inspect(storks.id).start).toBe("running");
+    expect((await phone.send("POST", `/v1/chat/asks/${cranes.id}`, { allow: false })).data.state).toBe("refused");
+    expect(ctx!.taskLifecycle.inspect(cranes.id).run.state).toBe("cancelled");
     expect((await phone.chat()).asks).toEqual([]);
+    go();
+    expect(got.map(({ instruction }) => instruction)).toEqual(["Read about Herons", "Read about Storks"]);
     // No other Task of this computer has a way in.
     expect((await phone.send("POST", `/v1/chat/asks/${crypto.randomUUID()}`, { allow: false })).status).toBe(409);
     await ctx!.taskLifecycle.close();

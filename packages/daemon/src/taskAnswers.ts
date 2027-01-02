@@ -184,9 +184,7 @@ export class TaskAnswers {
           answerTurn = conversations.lastTurn(run.conversationId);
         }
       }
-      const usage = reply?.usage;
-      this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = ?, answer_why = ?, answer_tokens = ?, answer_cost_micros = ? WHERE run_id = ?")
-        .run(state, why ?? null, usage ? usage.inputTokens + usage.outputTokens : null, usage?.costUsd === undefined ? null : Math.ceil(usage.costUsd * 1_000_000), runId);
+      this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = ?, answer_why = ? WHERE run_id = ?").run(state, why ?? null, runId);
       // In this transaction the answer is in the chat, so the Task that Home made is closed now (or names what is
       // missing). Accounted for in the history of the record with a change receipt that can be undone.
       if (state === "model" || state === "plain") {

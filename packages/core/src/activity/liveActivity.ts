@@ -43,7 +43,7 @@ export interface LiveWork {
   jobRunId?: string;
   stoppable?: boolean;
   workerId?: string;
-  taskPhase?: "awaiting_approval" | "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "interrupted";
+  taskPhase?: "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "interrupted";
   startedAt: string;
   finishedAt?: string;
 }

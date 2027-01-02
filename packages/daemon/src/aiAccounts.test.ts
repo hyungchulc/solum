@@ -154,8 +154,8 @@ describe("the accounts of AI programs", () => {
     expect(data.limits).toMatchObject([{ model: work, usedPct: 10 }]);
   });
 
-  it("do a Task with exactly the account that the user agreed to, and with no other one that is chosen meanwhile", async () => {
-    const work = await add("Work", { email: "work@example.com" }), tasks = ctx.taskLifecycle!, signal = () => new AbortController().signal;
+  it("do a Task with exactly the account that it was ordered with, and with no other one that is chosen meanwhile", async () => {
+    const work = await add("Work", { email: "work@example.com" }), tasks = ctx.taskLifecycle!;
     updateSettings(ctx.db, { models: { providerPriority: ["claude"], tokenLimits: { claude: 1 } } });
     new UsageLog(ctx.db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
     const recipients = async () => (await taskRecipients(ctx.db, await aiHere(ctx.db))).map(({ destination }) => destination);
@@ -165,15 +165,15 @@ describe("the accounts of AI programs", () => {
     expect(to).toEqual({ model: work, place: { at: "provider", name: "Claude (Work)" } });
     expect(all.map(({ model }) => model)).toContain(`${work}/opus`);
     const admit = (submissionId: string, destination: Destination) => {
-      const request = "Synthetic direct task", ref = { kind: "direct_request" as const, id: submissionId, digest: createHash("sha256").update(request).digest("hex") };
+      const request = "Synthetic direct task", ref = { kind: "direct_request" as const, id: submissionId };
       const route = { destination, fallback: [], inputs: [ref] };
       return tasks.admit({ submissionId, title: "Task", request, plan: { main: route, workers: [{ id: "0", role: "fixture", instruction: "Synthetic", dependsOn: [], deadlineMs: 15_000, ...route }], maxConcurrent: 1, localOnly: false } });
     };
-    const start = (id: string) => tasks.start(id, { payloadDigests: tasks.inspect(id).payloads.map(({ digest }) => digest) }, signal());
+    const start = async (id: string) => { tasks.start(id); await vi.waitFor(() => expect(tasks.inspect(id).start).toBe("finished"), { timeout: 10_000 }); return tasks.inspect(id); };
     const run = admit("one", to!), other = admit("two", { model: "claude", place: { at: "provider", name: "Claude" } });
     // The limit of the user for the login of this computer is not one for this account, and the other way round.
     expect((await start(run.id)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "From work@example.com" }]);
-    await expect(start(other.id)).rejects.toThrow("Claude: Your limit for Auto of 1 tokens a month for it is reached.");
+    expect(() => tasks.start(other.id)).toThrow("Claude: Your limit for Auto of 1 tokens a month for it is reached.");
     updateSettings(ctx.db, { models: { tokenLimits: { claude: 0 } } });
     const late = admit("three", { model: "claude", place: { at: "provider", name: "Claude" } }), before = starts().length;
     expect((await start(late.id)).dispatch.workers[0]!.state).not.toBe("succeeded");

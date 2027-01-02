@@ -617,27 +617,26 @@ describe("what Home, Settings and the dashboard mount", () => {
   }, 60_000);
 
   it("holds every Task of the workspace and takes no new one", async () => {
-    // A Task admitted before the session, and its exact approval as the chat boundary would have it.
+    // A Task that waits since before the session.
     const lifecycle = new TaskLifecycle(ctx.db);
     try {
       const request = "Synthetic direct task";
-      const ref = { kind: "direct_request" as const, id: "incognito", digest: createHash("sha256").update(request).digest("hex") };
+      const ref = { kind: "direct_request" as const, id: "incognito" };
       const route = (model: string) => ({ destination: { model, place: { at: "provider" as const, name: model === "claude" ? "Claude" : "Codex" } }, fallback: [], inputs: [ref] });
       const run = lifecycle.admit({ submissionId: "incognito", title: "Synthetic task", request,
         plan: { main: route("claude"), workers: [{ id: "0", role: "one", instruction: "Synthetic instruction", dependsOn: [], deadlineMs: 15_000, ...route("claude") }], maxConcurrent: 1, localOnly: false } });
-      const approval = () => ({ payloadDigests: lifecycle.inspect(run.id).payloads.map((payload) => payload.digest) });
       await enter();
       const before = everything();
-      await expect(lifecycle.start(run.id, approval(), new AbortController().signal)).rejects.toThrow(/incognito/);
+      expect(() => lifecycle.start(run.id)).toThrow(/incognito/);
       expect(() => lifecycle.admit({ submissionId: "in-session", title: "Synthetic task", request, plan: { main: route("claude"), workers: [], maxConcurrent: 0, localOnly: false } })).toThrow(/incognito/);
       const during = everything();
       expect(difference(before.tables, during.tables)).toEqual({});
       expect(during.tables.task_api_starts).toBeUndefined();
       expect(during.tables.task_dispatch_workers).toBeUndefined();
       await leave();
-      // Leaving does not bring the old approval back: the Task needs a new proposal.
-      expect(lifecycle.inspect(run.id).startBlocker?.key).toContain("settings changed");
-      await expect(lifecycle.start(run.id, approval(), new AbortController().signal)).rejects.toThrow(/changed/);
+      // It waits as before, and leaving starts nothing.
+      expect(lifecycle.inspect(run.id)).toMatchObject({ start: "not_started" });
+      expect(lifecycle.inspect(run.id).startBlocker).toBeUndefined();
     } finally { await lifecycle.close(); }
   });
 });

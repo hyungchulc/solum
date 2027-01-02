@@ -6,7 +6,7 @@ import {useI18n,type SupportedLocale,type MessageKey} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {languageOfMessage} from '../../../../packages/core/src/languages'
-import {TASK_AUTHORIZED,TASK_PROPOSED} from '../../../../packages/core/src/models/taskMessages'
+import {TASK_TEXTS} from '../../../../packages/core/src/models/taskMessages'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {HOME_CHANGE_TEXTS} from '../../../../packages/core/src/models/homeChanges'
 import {HOME_WIDGET_TEXTS} from '../../../../packages/core/src/models/homeWidgets'
@@ -48,11 +48,8 @@ const homeText=({reply,tools}:Pick<ConversationTurn,'reply'|'tools'>)=>{
 type AnswerWords=Pick<ConversationTurn,'reply'|'modelUsed'|'tools'>&{message?:string}
 function taskText({message,reply,tools}:AnswerWords,locale:SupportedLocale) {
   if(!message)return
-  const receipt=tools?.find(step=>step.server==='Solum'&&step.tool==='plan_task'&&step.outcome==='answered'&&step.text===reply&&step.taskProposal)?.taskProposal
-  if(!receipt?.runId||!receipt.recordId||receipt.state!=='admitted')return
-  const words=receipt.start==='running'&&receipt.authorization?.source==='home_full_access'?TASK_AUTHORIZED
-    :receipt.start==='not_started'&&!receipt.authorization?TASK_PROPOSED:undefined
-  if(words&&Object.values(words).includes(reply))return words[languageOfMessage(message,locale)]
+  if(!tools?.some(step=>step.taskProposal&&step.text===reply))return
+  return TASK_TEXTS.find(words=>Object.values(words).includes(reply))?.[languageOfMessage(message,locale)]
 }
 /** What of an answer is shown, and read aloud. */
 export const answerText=(answer:AnswerWords,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>{
@@ -140,7 +137,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
-    {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
+    {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} message={answer.message} visible={visible} modelName={nameOf} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
     <TaskAnswerReceipts steps={answer.tools} onOpenRecord={onOpenRecord}/>
     <JobProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome}/>
     <WidgetProposals steps={answer.tools} visible={visible} onReviewHome={onReviewHome} onOpenRecord={onOpenRecord}/>

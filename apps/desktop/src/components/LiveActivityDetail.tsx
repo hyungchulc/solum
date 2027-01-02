@@ -7,26 +7,25 @@ import {waitText} from '../runText'
 import {TaskReceipt} from './TaskReceipt'
 import {errorMessage} from './ui'
 
-type Receipt=Awaited<ReturnType<Api['taskRun']>>
 type Inbox=Awaited<ReturnType<Api['inboxTask']>>['task']
 type Job=Awaited<ReturnType<Api['jobRun']>>['detail']
-type Detail={kind:'task';receipt:Receipt}|{kind:'inbox';task:Inbox}|{kind:'job';job:Job}
+type Found={kind:'inbox';task:Inbox}|{kind:'job';job:Job}
+interface Props {item:LiveWork;modelName:(id:string)=>string;onOpenModelSettings?:()=>void;onOpenRecord?:(id:string)=>Promise<unknown>|void}
 
 /** The live row is only a pointer. Read exact local records on user click,
  * and never send work by themselves. */
-export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRecord}:{item:LiveWork;modelName:(id:string)=>string;onOpenModelSettings?:()=>void;onOpenRecord?:(id:string)=>Promise<unknown>|void}){
-  const api=useApi(),{t,locale}=useI18n(),[detail,setDetail]=useState<Detail>(),[problem,setProblem]=useState(''),[valid,setValid]=useState(false),[busy,setBusy]=useState(false),[actionError,setActionError]=useState('')
+export function LiveActivityDetail({item,...more}:Props){
+  return item.taskRunId&&item.taskRecordId?<TaskReceipt proposal={{runId:item.taskRunId,recordId:item.taskRecordId,title:item.task}} {...more}/>:<Detail item={item} {...more}/>
+}
+function Detail({item,modelName,onOpenRecord}:Omit<Props,'onOpenModelSettings'>){
+  const api=useApi(),{t,locale}=useI18n(),[detail,setDetail]=useState<Found>(),[problem,setProblem]=useState(''),[valid,setValid]=useState(false),[busy,setBusy]=useState(false),[actionError,setActionError]=useState('')
   const translate=useRef(t);translate.current=t
   const alive=useRef(false),request=useRef<AbortController|undefined>(undefined),actionLock=useRef(false),latest=useRef(item);latest.current=item
   const read=useCallback(async()=>{
     request.current?.abort();const signal=new AbortController();request.current=signal
     try{
-      let next:Detail|undefined
-      if(item.taskRunId){
-        const receipt=await api.taskRun(item.taskRunId,signal.signal)
-        if(receipt.run.id!==item.taskRunId||item.taskRecordId&&receipt.run.recordId!==item.taskRecordId)throw Error(translate.current('Task receipt no longer matches this proposal.'))
-        next={kind:'task',receipt}
-      }else if(item.kind==='inbox'&&item.inboxTaskId){
+      let next:Found|undefined
+      if(item.kind==='inbox'&&item.inboxTaskId){
         const {task}=await api.inboxTask(item.inboxTaskId,signal.signal)
         if(task.id!==item.inboxTaskId)throw Error(translate.current('Activity details no longer match.'))
         next={kind:'inbox',task}
@@ -38,7 +37,7 @@ export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRec
       if(!alive.current||signal.signal.aborted)return
       setDetail(next);setProblem('');setValid(!!next)
     }catch(error){if(alive.current&&!signal.signal.aborted){setValid(false);setProblem(errorMessage(error))}}
-  },[api,item.taskRunId,item.taskRecordId,item.kind,item.inboxTaskId,item.jobId,item.jobRunId])
+  },[api,item.kind,item.inboxTaskId,item.jobId,item.jobRunId])
   useEffect(()=>{alive.current=true;setDetail(undefined);setProblem('');setValid(false);void read();const timer=setInterval(()=>void read(),2000);return()=>{alive.current=false;clearInterval(timer);request.current?.abort()}},[read])
   const stop=async()=>{
     if(actionLock.current||!valid||!detail)return
@@ -52,10 +51,6 @@ export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRec
   }
   const canStop=valid&&(detail?.kind==='inbox'&&['waiting','claimed','silent'].includes(detail.task.state)||detail?.kind==='job'&&!detail.job.run&&item.status==='running'&&item.stoppable===true)
   const date=(at:string|undefined)=>at&&new Date(at).toLocaleString()
-  if(detail?.kind==='task'&&valid){
-    const {run}=detail.receipt
-    return <TaskReceipt proposal={{runId:run.id,recordId:run.recordId,title:item.task,workers:run.plan?.workers.length??detail.receipt.dispatch.workers.length,state:'admitted',start:'not_started'}} detailed onOpenModelSettings={onOpenModelSettings} onOpenRecord={onOpenRecord}/>
-  }
   return <div className="activity-detail-body">
     <p><strong>{t('Model')}:</strong> {item.model?modelName(item.model):item.agent}</p>
     <p className="muted">{t('Began')}: <time dateTime={item.startedAt}>{date(item.startedAt)}</time>{item.finishedAt&&<> · {t('Finished')}: <time dateTime={item.finishedAt}>{date(item.finishedAt)}</time></>}</p>

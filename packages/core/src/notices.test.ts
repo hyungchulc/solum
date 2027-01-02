@@ -441,6 +441,20 @@ describe("Tasks", () => {
     expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["old", "interrupted"]]);
     expect(await tasks(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
   });
+
+  it("wait for the user only where a job has put them down, and not when they ordered them themselves", async () => {
+    const admissions = new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
+    const admit = (submissionId: string, place: { at: "here" } | { at: "provider"; name: string }) => {
+      const route = { destination: { model: "fixture/model", place }, fallback: [], inputs: [{ kind: "direct_request" as const, id: submissionId }] };
+      return admissions.admit({ submissionId, title: submissionId, request: "Do it", plan: { main: route, workers: [{ ...route, id: "w", role: "r", instruction: "i", dependsOn: [], deadlineMs: 1 }], maxConcurrent: 1, localOnly: place.at === "here" } });
+    };
+    admit("planner:chat", { at: "here" }); const out = admit("job:one:run", { at: "provider", name: "Fixture" }), here = admit("job:two:run", { at: "here" });
+    const waiting = async () => (await list()).flatMap((notice) => notice.kind === "task_waiting" ? [notice.recordId] : []).sort();
+    expect(await waiting()).toEqual([out.recordId, here.recordId].sort());
+    updateSettings(db, { privacy: { homeLocalOnly: true } }); expect(await waiting()).toEqual([here.recordId]);
+    admissions.cancel(here.id); updateSettings(db, { privacy: { homeLocalOnly: false } }); expect(await waiting()).toEqual([out.recordId]);
+    db.updateRecord(out.recordId, { status: "done" }, "desktop_ui"); expect(await waiting()).toEqual([]);
+  });
 });
 
 describe("What is due", () => {

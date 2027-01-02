@@ -125,7 +125,7 @@ function Ask({ ask, texts }: { ask: Asks; texts: Texts }) {
     if (got === "changed") { setSaid("It has changed. Read it again."); void look(); }
     else if (got !== "done") setSaid(got === "answered" ? "It was answered already." : got === "unreachable" ? TROUBLE.unreachable : "That did not work. Look at it on your computer.");
   };
-  const { who, server, tool, input, description, readOnly, outside, workers, last, tokens, usd, onlyNo } = whole ?? {};
+  const { who, server, tool, input, description, readOnly, outside, workers, onlyNo } = whole ?? {}, task = ask.kind === "task";
   return (
     <Box>
       {!whole ? !said && <ActivityIndicator accessibilityLabel={t("Loading…")} /> : ask.kind === "tool" ? <>
@@ -135,17 +135,12 @@ function Ask({ ask, texts }: { ask: Asks; texts: Texts }) {
         <Words>{t(readOnly ? "The server says that it changes nothing. Solum cannot check that." : "It may change something. This cannot be undone by Solum.")}{readOnly && outside ? ` ${t("It also says that the tool reaches outside.")}` : ""}</Words>
       </> : ask.kind === "place" ? <Words>{t("{model} wants to know where you are, to answer this message.", { model: who?.name ?? "" })} {t("Only your computer can say where it is. Here you can only say no.")}</Words> : <>
         <Words look="head">{ask.title}</Words>
-        {[...workers ?? [], ...last ? [last] : []].map((part, index) => <View key={index} style={styles.part}>
-          <Words>{part.role ? `${part.role}: ` : ""}{part.who.name} · {part.place}</Words>
-          <Code text={`${part.system}\n\n${part.prompt}`} />
-          <Words look="small">{t("{count} tokens", { count: part.tokens })} · ${part.usd}</Words>
-        </View>)}
-        <Words>{t("At most: {count} tokens, ${usd}", { count: tokens ?? 0, usd: usd ?? 0 })}</Words>
+        {workers?.map(({ role, who }, index) => <Words key={index}>{role} · {who.name}</Words>)}
       </>}
       {said && <Words look="warning" live>{t(said)}</Words>}
       <Row>
-        <Button label={t("Do not allow")} hint={ask.title} disabled={busy} onPress={() => void decide(false)} />
-        {whole && !onlyNo && <Button main label={t(ask.kind === "task" ? "Start" : "Allow once")} hint={ask.title} disabled={busy} onPress={() => void decide(true)} />}
+        <Button label={t(task ? "Cancel" : "Do not allow")} hint={ask.title} disabled={busy} onPress={() => void decide(false)} />
+        {whole && !onlyNo && <Button main label={t(task ? "Start" : "Allow once")} hint={ask.title} disabled={busy} onPress={() => void decide(true)} />}
       </Row>
     </Box>
   );
@@ -176,7 +171,6 @@ const styles = StyleSheet.create({
   blocks: { gap: 8 },
   item: { flexDirection: "row", gap: 8 },
   code: { borderRadius: 7, padding: 12 },
-  part: { gap: 8 },
   bar: { borderTopWidth: 1 },
   inside: { padding: 12, gap: 8, width: "100%", maxWidth: 640, alignSelf: "center" },
   field: { maxHeight: 140 },

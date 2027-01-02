@@ -76,16 +76,12 @@ it('says why a tool that runs without a question asks this time', () => {
   expect(screen.getByText(/the tool needs it as it is: email addresses, names\. So Solum asks each time/)).toBeTruthy(); expect(screen.getByText(/kim@example\.com/)).toBeTruthy()
 })
 
-it('shows of a private Task the text that goes out, and what the project sets, before the yes', async () => {
-  const destination = { model: 'claude', place: { at: 'provider', name: 'Claude' } }, digest = 'a'.repeat(64)
-  const state = { run: { id: 'r', recordId: 't', state: 'admitted', plan: { workers: [{ id: 'w', role: 'Review', instruction: 'Synthetic', destination }] } },
-    dispatch: { workers: [], waiting: [] }, start: 'not_started', limits: { privateMode: true, programs: ['claude'], projects: ['Garden app'] },
-    payloads: [{ runId: 'r', workerId: 'w', destination, digest, system: 'Rules', prompt: 'For kim@example.com', sent: { system: 'Rules and placeholders', prompt: 'For [EMAIL_1]', hidden: { email: 1 } } }] }
-  const taskRun = vi.fn().mockResolvedValue(state)
-  render(<WorkspaceApi value={{ taskRun } as unknown as Api}><TaskReceipt proposal={{ runId: 'r', recordId: 't', title: 'Work', workers: 1, state: 'admitted', start: 'not_started' }}/></WorkspaceApi>)
-  fireEvent.click(await screen.findByRole('button', { name: 'Review exact task payloads' }))
-  expect(screen.getByText('For [EMAIL_1]')).toBeTruthy(); expect(screen.queryByText(/kim@example\.com/)).toBeNull(); expect(screen.getByText(/Taken out of this text/).textContent).toContain('email addresses 1')
-  expect(screen.getByText(/This Task runs in private mode\. Set in the project Garden app: only Claude may work on it\./)).toBeTruthy()
+it('says of a Task that it runs in private mode, and what its project sets', async () => {
+  const destination = { model: 'claude', place: { at: 'provider', name: 'Claude' } }
+  const state = { run: { id: 'r', recordId: 't', conversationId: 'c', state: 'admitted', plan: { main: { destination }, workers: [{ id: 'w', role: 'Review', instruction: 'Synthetic', destination }] } },
+    dispatch: { workers: [], waiting: [] }, workerSummary: { planned: 1, succeeded: 0, failed: 0 }, start: 'running', limits: { privateMode: true, programs: ['claude'], projects: ['Garden app'] } }
+  render(<WorkspaceApi value={{ taskRun: vi.fn().mockResolvedValue(state) } as unknown as Api}><TaskReceipt proposal={{ runId: 'r', recordId: 't', title: 'Work' }}/></WorkspaceApi>)
+  expect(await screen.findByText('This Task runs in private mode.')).toBeTruthy(); expect(screen.getByText('Set in the project Garden app: only Claude may work on it.')).toBeTruthy()
 })
 
 it('sets what a project may use, and never more than one step at a time', async () => {

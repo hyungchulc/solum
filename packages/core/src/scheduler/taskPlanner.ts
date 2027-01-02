@@ -12,9 +12,7 @@ export interface TaskRecipient {
   destination: Destination;
   efforts?: readonly Effort[];
 }
-/** A capability built by the trusted direct-chat boundary, not by the LLM or an inbound tool.
- * No automatic creation unless the user opted in for this exact current direct conversation/turn.
- * External sends still require independently approved exact payloads at dispatch time. */
+/** Made where a message of the user comes in, never by a model or a tool: the order in it is what lets a Task start. */
 export interface TaskPlannerScope {
   source: "direct_user_turn";
   workspace: string;
@@ -69,23 +67,23 @@ function checkedScope(raw:TaskPlannerScope,current:CurrentPlannerScope):TaskPlan
   smallText(scope.workspace,200);smallText(scope.conversationId,200);smallText(scope.turnId,200);smallText(scope.directMessage,8000);
   integer(scope.maxWorkers,4,1);
   if(scope.answer)integer(scope.answer.deadlineMs,3_600_000,1);
-  if(!Array.isArray(scope.recipients)||!scope.recipients.length||scope.recipients.length>100)throw new TypeError("No approved Task recipient.");
+  if(!Array.isArray(scope.recipients)||!scope.recipients.length||scope.recipients.length>100)throw new TypeError("No Task recipient.");
   const ids=new Set<string>(),destinations=new Set<string>();
   for(const recipient of scope.recipients) {
     const id=smallText(recipient.id,200),key=JSON.stringify(recipient.destination);
-    if(ids.has(id)||destinations.has(key)||!supported(recipient.destination))throw new TypeError("Invalid approved Task recipient.");
+    if(ids.has(id)||destinations.has(key)||!supported(recipient.destination))throw new TypeError("Invalid Task recipient.");
     ids.add(id);destinations.add(key);
   }
   return scope;
 }
 
-/** The selected LLM can decide whether and how to split work by emitting this typed tool. The offer contains no
- * message/history/attachments or permissions to execute; the host supplies the current direct request separately.
- * The tool is unavailable for meetings/imported chats/inbound agents and local-only turns in this implementation. */
+/** The model that answers can decide whether and how to split the work by this typed tool. The offer contains no message, history or
+ * attachments; the message of the moment is given apart from it. Meetings, imported chats, other agents and turns that stay on this
+ * computer have no such tool. */
 export function taskPlannerOffer(scope:TaskPlannerScope,current:CurrentPlannerScope) {
   const valid=checkedScope(scope,current);
   return {
-    tool:"plan_task",description:"Create a local inert Task proposal for work the user asks to delegate. This does not run workers or send data. Do not claim work has started.",
+    tool:"plan_task",description:"Plan the work that the user has just ordered. Solum starts the workers at once, so plan only what the message asks for.",
     input:{tool:"plan_task",title:"nonempty title",due:"only for a time that the user named: YYYY-MM-DD or YYYY-MM-DDTHH:MM",
       workers:[{id:"unique worker id",role:"role",instruction:"bounded task instructions based only on current direct request",dependsOn:["worker id"],work:WORK.join(" | "),web:"true | false",
         recipient:"only when the user's message itself names who does this part: the id of exactly that one in recipients"}]},
@@ -94,8 +92,7 @@ export function taskPlannerOffer(scope:TaskPlannerScope,current:CurrentPlannerSc
   } as const;
 }
 
-/** A model chooses the parts and their roles and order, never source text, workspace, authority,
- * submission id, main route, fallback, extra input refs, execution approval or actual dispatch. */
+/** A model chooses the parts and their roles and order, never source text, workspace, submission id, main route, who takes over or extra inputs. */
 export function taskPlannerDecision(raw:unknown,rawScope:TaskPlannerScope,current:CurrentPlannerScope):TaskPlannerDecision {
   const scope=checkedScope(rawScope,current),row=object(raw,["tool","title","workers"],["due"]);
   if(row.tool!=="plan_task"||!Array.isArray(row.workers)||!row.workers.length||row.workers.length>scope.maxWorkers)throw new TypeError("Invalid Task planner decision.");
@@ -103,16 +100,16 @@ export function taskPlannerDecision(raw:unknown,rawScope:TaskPlannerScope,curren
     const {id,role,instruction,dependsOn,work,web,recipient}=object(raw,["id","role","instruction","dependsOn"],["work","web","recipient"]);
     if(work!==undefined&&!WORK.some(known=>known===work)||web!==undefined&&typeof web!=="boolean")throw new TypeError("Invalid Task worker category.");
     const named=recipient===undefined?undefined:scope.recipients.find(one=>one.id===recipient);
-    if(recipient!==undefined&&!named)throw new TypeError("Unapproved Task worker recipient.");
+    if(recipient!==undefined&&!named)throw new TypeError("Unknown Task worker recipient.");
     // One that does not say so can need the web: an answer that nobody has looked up is worse than a search too many.
     return {id,role:smallText(role,200),instruction:smallText(instruction,8000),dependsOn,...(work!==undefined&&{work:work as TaskPart["work"]}),web:web!==false,...(named&&{named})};
   })};
 }
 
-/** One direct turn yields at most one immutable Task admission; changed model plan replay does not create another. */
+/** One message makes one Task at most, also when a model plans it a second time. */
 export function taskPlannerProposal({title,due,parts}:TaskPlannerDecision,scope:TaskPlannerScope,workers:readonly TaskPartWorker[]):TaskAdmissionRequest {
   const submissionId="planner:"+hash(JSON.stringify([scope.workspace,scope.conversationId,scope.turnId]));
-  const ref={kind:"direct_request" as const,id:submissionId,digest:hash(scope.directMessage)};
+  const ref={kind:"direct_request" as const,id:submissionId};
   // One worker leaves nothing to put together.
   const answer=parts.length>1?scope.answer:undefined;
   const main:TaskModelPlan={destination:scope.main.destination,fallback:[],inputs:[ref]};

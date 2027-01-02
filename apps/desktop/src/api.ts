@@ -11,7 +11,7 @@ import type { KeptProject, ProjectView } from '../../../packages/core/src/db/pro
 import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** A run is what became of a Task of the project. `interrupted` also stands for one that nobody drives any more. */
 export type { ProjectRules }
-export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'held'|'running'|'finished'|'interrupted'|'cancelled'; at:string }[]; rules:ProjectRules }
+export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'running'|'finished'|'interrupted'|'cancelled'; at:string }[]; rules:ProjectRules }
 export type { HomeConversationState, HomeDraft, HomeActive, HomeNext, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { FirstDayDefaultsNotice } from '../../../packages/core/src/settings/settings'
@@ -44,8 +44,8 @@ import type { WidgetValues } from '../../../packages/core/src/widgets/values'
 import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
 import type { MadeWidget } from '../../../packages/core/src/widgets/store'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
-import type { RecordWork, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
-export type { RecordWork, StartPlan }
+import type { RecordWork, StartModel, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
+export type { RecordWork, StartModel, StartPlan }
 import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { RepeatScope, TaskRepeat } from '../../../packages/core/src/calendar/repeat'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
@@ -144,7 +144,8 @@ import type { AgentHistorySource } from '../../../packages/core/src/agentHistory
 import type { HistoryAsk, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
 export type { AgentHistorySource, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack }
 /** The last step of a Task: what would be asked for before the start, and what became of it. */
-export interface TaskAnswerView {payload?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerPayload;state?:'due'|'sending'|'model'|'plain'|'none';why?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerWhy;tokens?:number;costMicros?:number}
+/** How far the answer to a Task is that goes into its chat. */
+export interface TaskAnswerView {state:'due'|'sending'|'model'|'plain'|'none';why?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerWhy}
 import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
 import type { PluginLook } from '../../../packages/core/src/memory/plugin'
 import type { MemoryCopyPreview } from '../../../packages/core/src/types'
@@ -937,14 +938,14 @@ export const api = {
   sendHomeNext: (next:string) => request<unknown>('home/next/'+id(next)+'/send','POST',{},undefined,ASKED),
   /** Waits until there is more than `after`, for 20 seconds at most. */
   homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
-  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:'not_started'|'running'|'finished';/** Solum stopped while it ran. */interrupted?:true;/** A part of it did not come back, and the user can have that run again. */again?:true;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;/** Why it cannot start now. */startBlocker?:SolumText;/** What the message and the projects of the Task say. */limits?:ProjectRules&{projects:string[]};workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:'not_started'|'running'|'finished';/** Solum stopped while it ran. */interrupted?:true;/** A part of it did not come back, and the user can have that run again. */again?:true;/** While it runs. */startedAt?:string;answer?:TaskAnswerView;/** Why it cannot start now. */startBlocker?:SolumText;/** What the message and the projects of the Task say. */limits:ProjectRules&{projects:string[]};workerSummary:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
   recordWork: async (key:string,signal?:AbortSignal) => (await request<{work:RecordWork}>('task-runs/for/'+id(key),'GET',undefined,signal,ASKED)).work,
-  /** Starts nothing: a plan waits for its own yes. */
-  planRecordStart: async (key:string,model?:string) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','POST',{...(model&&{model})},undefined,ASKED)).plan,
-  /** Ends a plan that nobody has said yes to. One that has started goes on. */
-  dropRecordPlan: async (key:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/plan','DELETE',undefined,undefined,ASKED)).work,
-  giveRecordToAgent: async (key:string,agent:string,digest:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/agent','POST',{agent,digest},undefined,ASKED)).work,
-  startTaskRun: (runId:string,payloadDigests:string[]) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests},undefined,ASKED),
+  /** Who could do it. Looking starts nothing. */
+  recordPlan: async (key:string,signal?:AbortSignal) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','GET',undefined,signal,ASKED)).plan,
+  /** Without a choice it goes to the first one of the plan. */
+  startRecord: async (key:string,to:{model?:string;agent?:string}={}) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/start','POST',to,undefined,ASKED)).work,
+  /** One that waits: put down by a job, or what stood in its way is over. */
+  startTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{},undefined,ASKED),
   /** Only what has not come back. Who has returned a result is not asked again. */
   runTaskAgain: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/again','POST',{},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),

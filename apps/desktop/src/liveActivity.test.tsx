@@ -67,16 +67,15 @@ describe('Live activity', () => {
   })
 })
 
-it("shows Task approval, reserved dispatch and a silent agent without calling them running agents",()=>{
+it("shows a Task that waits, reserved dispatch and a silent agent without calling them running agents",()=>{
   const time="2026-12-29T00:00:00Z";
   const activity=assembleLiveActivity([
-    {id:"proposal",kind:"task",agent:"Solum",task:"Inert task",status:"waiting",taskRunId:"r",taskPhase:"awaiting_approval",startedAt:time},
+    {id:"queued",kind:"task_worker",agent:"codex",model:"codex",task:"Inert task",status:"waiting",taskRunId:"r",taskPhase:"queued",startedAt:time},
     {id:"worker",kind:"task_worker",agent:"claude",model:"claude",task:"Reserved task",taskRunId:"r2",taskPhase:"reserved",status:"waiting",startedAt:time},
     {id:"silent",kind:"inbox",agent:"Pickle",task:"Book a table",status:"silent",startedAt:time}
   ],[],[]);
   render(<><LiveActivity models={models} activity={activity}/><RunningIndicator activity={activity} open={vi.fn()}/></>);
   expect(activity.running).toBe(0);expect(activity.waiting).toBe(2);
-  expect(screen.getAllByText(/Waiting for your approval/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/Reserved \(not sent\)/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/No word from the agent/).length).toBeGreaterThan(0);
   expect(screen.getByText("2 waiting")).toBeTruthy();
@@ -84,9 +83,9 @@ it("shows Task approval, reserved dispatch and a silent agent without calling th
 
 
 it('opens the receipt of a Task that Solum has interrupted from its row, without a separate page to review it',async()=>{
-  const state={run:{id:'run-orphan',recordId:'record',state:'admitted',plan:null},start:'finished',interrupted:true,again:true,payloads:[],dispatch:{workers:[],waiting:[]}}
+  const destination={model:'codex',place:{at:'provider',name:'Codex'}},state={run:{id:'run-orphan',recordId:'record',state:'admitted',plan:{main:{destination},workers:[{id:'a',role:'Writer',instruction:'x',destination}]}},start:'finished',interrupted:true,again:true,limits:{privateMode:false,projects:[]},workerSummary:{planned:1,succeeded:0,failed:0},dispatch:{workers:[],waiting:[]}}
   const api={taskRun:vi.fn().mockResolvedValue(state)}
-  const activity=assembleLiveActivity([],[{id:'worker',kind:'task_worker',agent:'codex',model:'codex',task:'Fixture Task',status:'interrupted',taskRunId:'run-orphan',taskPhase:'interrupted',actuallyStarted:true,startedAt:'2026-12-29T00:00:00Z',finishedAt:'2026-12-29T00:01:00Z'}],[])
+  const activity=assembleLiveActivity([],[{id:'worker',kind:'task_worker',agent:'codex',model:'codex',task:'Fixture Task',status:'interrupted',taskRunId:'run-orphan',taskRecordId:'record',taskPhase:'interrupted',actuallyStarted:true,startedAt:'2026-12-29T00:00:00Z',finishedAt:'2026-12-29T00:01:00Z'}],[])
   render(<WorkspaceApi value={api as unknown as Api}><LiveActivity activity={activity} models={models}/></WorkspaceApi>)
   expect(api.taskRun).not.toHaveBeenCalled();expect(screen.queryByText(/review/i)).toBeNull()
   const row=screen.getByRole('button',{name:'Open activity: Fixture Task'});expect(row.textContent).toContain('Interrupted')
@@ -142,8 +141,8 @@ it('goes back to work from before a restart, page by page, and opens exactly the
 })
 
 it('leads from the details of a Task to its record',async()=>{
-  const run={id:'r',recordId:'rec',state:'admitted',plan:{workers:[{id:'a',role:'Writer',instruction:'x',destination:{model:'claude',place:{at:'provider'}}},{id:'b',role:'Checker',instruction:'y',destination:{model:'claude',place:{at:'provider'}}}]}}
-  const taskRun=vi.fn(async()=>({run,start:'finished',payloads:[],dispatch:{workers:[],waiting:[]},workerSummary:{planned:2,notStarted:0,sending:0,queued:0,claimed:0,succeeded:1,failed:1,held:0,cancelled:0,uncertain:0}}))
+  const destination={model:'claude',place:{at:'provider',name:'Claude'}},run={id:'r',recordId:'rec',state:'admitted',plan:{main:{destination},workers:[{id:'a',role:'Writer',instruction:'x',destination},{id:'b',role:'Checker',instruction:'y',destination}]}}
+  const taskRun=vi.fn(async()=>({run,start:'finished',dispatch:{workers:[],waiting:[]},limits:{privateMode:false,projects:[]},workerSummary:{planned:2,succeeded:1,failed:1}}))
   const openRecord=vi.fn()
   const activity=assembleLiveActivity([],[{id:'w',kind:'task_worker',agent:'claude',task:'Fixture Task',taskRunId:'r',taskRecordId:'rec',actuallyStarted:true,status:'done',startedAt:'2026-12-29T00:00:00Z',finishedAt:'2026-12-29T00:01:00Z'}],[])
   render(<WorkspaceApi value={{taskRun} as unknown as Api}><LiveActivity activity={activity} models={models} onOpenRecord={openRecord}/></WorkspaceApi>)

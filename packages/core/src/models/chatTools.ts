@@ -107,11 +107,8 @@ export interface ToolStep {
   outcome: "answered" | "failed" | "declined" | "unused";
   /** What the tool said, or why it failed. By somebody else. */
   text: string;
-  /** The host records a start and its exact authorization with the turn. A receipt never grants permission. */
-  taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted"} & (
-    {start:"not_started";authorization?:never} |
-    {start:"running";authorization:{source:"home_full_access";scopeDigest:string;requestDigest:string;payloadDigests:string[]}}
-  );
+  /** The Task that came of this message, and whether it started with it. */
+  taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"|"running"};
   /** What became of a Task that this chat began. It is written by Solum, not by a model. */
   taskAnswer?: TaskAnswerReceipt;
   /** A job that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */

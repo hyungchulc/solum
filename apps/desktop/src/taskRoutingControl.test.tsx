@@ -57,13 +57,12 @@ it('keeps the target of a new task with the task, and needs a name to hand it to
   expect(api.saveTaskRouting).not.toHaveBeenCalled()
 })
 
-it('reads what became of a Task only when the user opens it in its record, where a notice leads, and runs it again there',async()=>{
-  const taskRun=vi.spyOn(api,'taskRun').mockResolvedValue({run:{id:'run-1',recordId:record.id,state:'admitted',plan:null},dispatch:{workers:[],waiting:[]},start:'finished',interrupted:true,again:true,payloads:[]} as unknown as Awaited<ReturnType<typeof api.taskRun>>)
+it('shows what became of a Task in its record, where a notice leads, and runs it again there',async()=>{
+  const taskRun=vi.spyOn(api,'taskRun').mockResolvedValue({run:{id:'run-1',recordId:record.id,state:'admitted',plan:null},dispatch:{workers:[],waiting:[]},start:'finished',interrupted:true,again:true,limits:{privateMode:false,projects:[]},workerSummary:{planned:1,succeeded:0,failed:0}} as unknown as Awaited<ReturnType<typeof api.taskRun>>)
   const again=vi.spyOn(api,'runTaskAgain').mockResolvedValue({})
-  show();expect(screen.queryByText('Workers, results and review')).toBeNull();cleanup()
+  show();await act(async()=>{});expect(screen.queryByRole('region',{name:'Task'})).toBeNull();cleanup()
   vi.spyOn(api,'recordWork').mockResolvedValue({chat:{runId:'run-1',pending:false}})
-  show({...record,properties:{taskAdmissionId:'run-1'}});expect(taskRun).not.toHaveBeenCalled()
-  fireEvent.click(await screen.findByText('Workers, results and review'))
+  show({...record,properties:{taskAdmissionId:'run-1'}})
   expect(await screen.findByText('Interrupted')).toBeTruthy();expect(taskRun).toHaveBeenCalledWith('run-1')
   // That is no change of the record.
   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Run again'}))});expect(again).toHaveBeenCalledExactlyOnceWith('run-1')

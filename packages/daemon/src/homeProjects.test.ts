@@ -20,11 +20,13 @@ const say=(result)=>console.log(JSON.stringify({type:"result",is_error:false,res
 const q=data.question??"",worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id,dependsOn:[]});
 const plan={tool:"plan_task",title:"Synthetic work",workers:[worker("a","claude")]};
 const [word,...more]=q.split(": "),name=more.join(": ");
-if(data.offer?.tool==="plan_task"){
-  const one=data.projects.find(p=>p.title===name);
+if(data.offer||data.projects){
+  const one=data.projects?.find(p=>p.title===name);
   const project=word==="NEW"||word==="WORK"?{title:name,goal:"Goal of "+name}:word==="ON"||word==="ONWORK"?one&&{id:one.id}:word==="FORGED"?{id:name}:word==="ODD"?{title:name,goal:"x",allow:"everything"}:undefined;
-  if(word==="SLOW"){fs.writeFileSync(${JSON.stringify(join(dir, "waiting"))},"");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir, "release"))})){clearInterval(timer);say({tool:"keep_project",project:one?{id:one.id}:{title:name,goal:"g"}})}},20);}
-  else if(word==="WORK"||word==="ONWORK")say({...plan,...(project&&{project})});
+  // With projects to choose from, the plan is asked for beside them, from a request that has seen none.
+  if(!data.projects)say(word==="WORK"||word==="ONWORK"?plan:{done:true});
+  else if(word==="SLOW"){fs.writeFileSync(${JSON.stringify(join(dir, "waiting"))},"");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir, "release"))})){clearInterval(timer);say({tool:"keep_project",project:one?{id:one.id}:{title:name,goal:"g"}})}},20);}
+  else if(data.offer&&(word==="WORK"||word==="ONWORK"))say({...plan,...(project&&{project})});
   else say(project?{tool:"keep_project",project}:{done:true});
 }else if(data.capabilities?.considerTask&&/^(NEW|WORK|ON|ONWORK|FORGED|ODD|SLOW|UNSURE)$/.test(word))say({tool:"consider_task"});
 else if(data.question)say({answer:"Fixture answer"});
@@ -33,7 +35,8 @@ else say(text.includes("Synthetic a")?"Worker result fixture":"Fixture answer");
 
 let dir: string, ctx: SolumContext, server: http.Server, port: number, token: string;
 const asked = () => existsSync(join(dir, "prompts.jsonl")) ? readFileSync(join(dir, "prompts.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
-const decided = () => asked().filter(({ offer }) => offer?.tool === "plan_task");
+/** Every request that was to choose a project. */
+const decided = () => asked().filter(({ projects }) => projects);
 const projects = () => ctx.db.listRecords({ type: "project" });
 async function start() {
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0 });
@@ -124,17 +127,11 @@ it("makes a project for lasting work, answers the message, uses the project agai
 
 it("puts the Task of a message in the project with it, and has its result there when the Task has ended", async () => {
   const answer = await send("WORK: Garden app"), task = answer.data.taskProposal, made = kept(answer);
-  expect(task).toBeTruthy();
+  expect(task).toMatchObject({ start: "running" });
   expect(ctx.db.getRecord(task.recordId)!.partOf).toEqual([made.id]);
-  expect((await view(made.id)).runs).toEqual([{ runId: task.runId, recordId: task.recordId, workers: 1, state: "waiting", at: expect.any(String) }]);
-  // The place changes nothing about the approval: it is still the exact one.
-  const run = (await call("GET", "/api/task-runs/" + task.runId)).data;
-  expect(run.start).toBe("not_started");
-  expect((await call("POST", `/api/task-runs/${task.runId}/start`, { payloadDigests: [] })).status).not.toBe(200);
-  const done = await call("POST", `/api/task-runs/${task.runId}/start`, { payloadDigests: run.payloads.map(({ digest }: { digest: string }) => digest) });
-  expect(done.data.dispatch.workers[0].result).toBe("Worker result fixture");
-  const after = await view(made.id);
-  expect(after.runs[0]).toMatchObject({ runId: task.runId, state: "finished" });
+  expect((await view(made.id)).runs).toEqual([{ runId: task.runId, recordId: task.recordId, workers: 1, state: expect.stringMatching(/^(running|finished)$/), at: expect.any(String) }]);
+  const after = await vi.waitFor(async () => { const now = await view(made.id); expect(now.runs[0]).toMatchObject({ runId: task.runId, state: "finished" }); return now; }, { timeout: 10_000 });
+  expect((await call("GET", "/api/task-runs/" + task.runId)).data.dispatch.workers[0].result).toBe("Worker result fixture");
   expect(after.lastActivityAt >= after.runs[0].at).toBe(true);
   // A second Task of the same project.
   const next = await send("ONWORK: Garden app");
@@ -166,7 +163,7 @@ it("takes it back: the project that nobody touched goes to the trash, and one wi
   expect(back.data).toEqual({ project: { receiptId: made.receiptId, title: "Garden app" }, removed: true });
   expect(projects()).toEqual([]);
   expect(new RecordTrash(ctx.db).list().items.map(({ record }) => record.title)).toEqual(expect.arrayContaining(["Garden app"]));
-  // The Task is what the user asked for, so it stays, and can still be approved.
+  // The Task is what the user asked for, so it stays and goes on.
   expect(ctx.db.getRecord(answer.data.taskProposal.recordId)).not.toHaveProperty("partOf");
   expect((await call("GET", "/api/task-runs/" + answer.data.taskProposal.runId)).data.run.state).toBe("admitted");
   expect(await stored()).toEqual([{ receiptId: made.receiptId, title: "Garden app" }]);
@@ -257,14 +254,15 @@ it("writes nothing of a message when Solum goes incognito while the model decide
 });
 
 it("knows the project, its messages and its Task after a restart, and shows nothing as running", async () => {
-  const answer = await send("WORK: Garden app"), made = kept(answer), before = await view(made.id);
+  const answer = await send("WORK: Garden app"), made = kept(answer);
+  const before = await vi.waitFor(async () => { const now = await view(made.id); expect(now.runs[0].state).toBe("finished"); return now; }, { timeout: 10_000 });
   await stop();
   await start();
   expect(await view(made.id)).toEqual(before);
   expect(kept(await send("ON: Garden app")).id).toBe(made.id);
   expect((await place(made, null)).data).toMatchObject({ removed: false });
   // A run whose program is gone.
-  ctx.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',1,?)").run(answer.data.taskProposal.runId, ctx.workspaceKey, new Date().toISOString());
+  ctx.db.sqlite.prepare("UPDATE task_api_starts SET state = 'running' WHERE run_id = ?").run(answer.data.taskProposal.runId);
   expect(ctx.taskLifecycle!.stateOf(answer.data.taskProposal.recordId)!.state).toBe("interrupted");
 });
 

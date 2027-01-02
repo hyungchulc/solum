@@ -1357,17 +1357,23 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
   .overlay-field button { width:24px; height:24px; }
 }
 /* Task receipt is a durable card in the same assistant answer, never a new conversation. */
-.task-receipt { border:1px solid var(--separator); border-radius:12px; padding:12px; margin-block:10px; background:var(--bg-canvas); min-width:0; font-size:var(--text-body); }
+.task-receipt { border:1px solid var(--separator); border-radius:12px; padding:12px; margin-block:10px; background:var(--bg-canvas); min-width:0; font-size:var(--text-body); overflow-wrap:anywhere; }
 .task-receipt .actions .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-.task-receipt-workers { margin-block:8px; }
-.task-receipt-workers,.task-receipt-final,.task-receipt-payload,.task-receipt header { overflow-wrap:anywhere; }
-.task-receipt-final { border-block-start:1px solid var(--separator); padding-block:8px; }
-.task-thinking { display:inline-block; max-width:100%; font-size:var(--text-xs); border:1px solid var(--separator); border-radius:6px; padding:2px 6px; }
-.task-receipt-workers li,.task-receipt-payload { border-block-start:1px solid var(--separator); padding-block:8px; min-width:0; }
-.task-receipt-approval { border-inline-start:2px solid var(--accent); padding-inline-start:10px; margin-block:8px; }
-.task-receipt-approval pre { margin-block:4px; }
-/* The same receipt review fits the narrow right inspector without hiding an
-   exact digest, labels, or the explicit confirmation action. */
+.task-receipt header { display:grid; gap:2px; }
+.task-parts { margin-block:8px; }
+.task-parts li + li { margin-block-start:4px; }
+.task-parts summary, .task-line { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.task-parts summary { list-style:none; cursor:pointer; border-radius:6px; }
+.task-parts summary::-webkit-details-marker { display:none; }
+.task-parts summary:is(:hover,:focus-visible) { background:var(--fill-subtle); }
+.task-parts .status-dot { align-self:center; }
+.task-part { flex:1; min-width:0; }
+.task-result { border-block-start:1px solid var(--separator); margin-block:8px; padding-block-start:8px; }
+.task-result-short { max-block-size:18rem; overflow:hidden; mask-image:linear-gradient(to bottom,black 75%,transparent); }
+.task-details { margin-block-start:8px; color:var(--label-secondary); }
+.task-details > summary { cursor:pointer; inline-size:fit-content; }
+.task-details > :not(summary) { margin-block-start:6px; }
+.task-details li + li { margin-block-start:6px; }
 .sidebar-footer .usage-dock { flex:1 0 calc(44px * var(--text-scale)); contain:size; display:flex; flex-direction:column; justify-content:flex-end; overflow:clip; }
 .sidebar-footer .compact-usage { flex:none; background:none; padding:0; border:0; margin:0; }
 .sidebar-footer .compact-usage:focus-visible { outline-offset:-2px; }
@@ -1518,9 +1524,8 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .activity-detail-header h2 {font:var(--type-title2);min-width:0;overflow-wrap:anywhere}
 .activity-detail-header .icon {flex:none}
 .activity-detail-body>*+*,.activity-step>*+* {margin-block-start:8px}
-.activity-detail-body pre,.task-worker-detail pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;padding:8px;background:var(--fill-subtle);border-radius:6px;}
+.activity-detail-body pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;padding:8px;background:var(--fill-subtle);border-radius:6px;}
 .activity-step {border-block-start:1px solid var(--separator);padding-block-start:8px;}
-.task-worker-detail {margin-block-start:6px}
 
 /* Recovery has no normal workspace/onboarding underneath it. The entire
    status surface scrolls on short/narrow windows, also at larger text sizes. */

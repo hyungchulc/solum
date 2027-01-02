@@ -1,6 +1,31 @@
 import type { Language } from "../languages.js";
 
-/** Fixed Home replies, also used to recognize earlier Task receipts without rewriting chats. */
+/** Fixed replies of Home. A chat keeps them as they were said, and the app finds them here to show them in the language of now. */
+export const TASK_STARTED: Record<Language, string> = {
+  en: "On it. The answer comes here as soon as it is ready.",
+  ko: "바로 시작했어요. 결과가 나오면 여기에 알려 드릴게요.",
+  ja: "始めました。結果が出たら、ここでお知らせします。",
+  "zh-Hans": "已经开始了。有结果后会发在这里。",
+  "zh-Hant": "已經開始了。有結果後會發在這裡。",
+  es: "Ya está en marcha. La respuesta llegará aquí en cuanto esté lista.",
+  "pt-BR": "Já está em andamento. A resposta chega aqui assim que estiver pronta.",
+  fr: "C’est lancé. La réponse arrivera ici dès qu’elle sera prête.",
+  de: "Läuft. Die Antwort kommt hier, sobald sie fertig ist.",
+  sv: "Det är igång. Svaret kommer här så snart det är klart.",
+};
+export const TASK_NOT_STARTED: Record<Language, string> = {
+  en: "This could not start yet. The reason is below.",
+  ko: "아직 시작하지 못했어요. 이유는 아래에 있어요.",
+  ja: "まだ始められませんでした。理由は下にあります。",
+  "zh-Hans": "现在还不能开始，原因见下方。",
+  "zh-Hant": "現在還不能開始，原因請見下方。",
+  es: "Todavía no ha podido empezar. El motivo está abajo.",
+  "pt-BR": "Ainda não deu para começar. O motivo está abaixo.",
+  fr: "Cela n’a pas encore pu commencer. La raison est ci-dessous.",
+  de: "Das konnte noch nicht anfangen. Der Grund steht unten.",
+  sv: "Det kunde inte börja än. Orsaken står nedanför.",
+};
+/** What older versions said: a Task needed a yes of its own then. */
 export const TASK_AUTHORIZED: Record<Language, string> = {
   en: "Full access approved this Task. You can follow its progress below.",
   ko: "전체 접근 권한으로 이 작업을 승인했어. 아래에서 진행 상황을 볼 수 있어.",
@@ -25,6 +50,7 @@ export const TASK_PROPOSED: Record<Language, string> = {
   de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
   sv: "Nu finns ett uppgiftsförslag i Tasks. Ingen utförare har börjat än. Granska och godkänn exakt vad varje utförare får och vart det skickas innan du kör det.",
 };
+export const TASK_TEXTS: readonly Record<Language, string>[] = [TASK_STARTED, TASK_NOT_STARTED, TASK_AUTHORIZED, TASK_PROPOSED];
 
 /** A current fact still needs a source, and no web search ran for this request. */
 export const HOME_WEB_REQUIRED: Record<Language, string> = {

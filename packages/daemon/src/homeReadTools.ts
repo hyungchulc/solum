@@ -5,11 +5,11 @@ import {
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
 import { homeWorksPrompt, worksInDb } from "./homeWorks.js";
 import { CHANGE_RULES,MAX_NOTE,plannedChange,wordsFrom,type HomeChange } from "./homeChanges.js";
-import { DIRECT_TASK_RULES,HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal,type TaskClock } from "./homeTaskPlanner.js";
+import { HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal,type TaskClock } from "./homeTaskPlanner.js";
 import { CONSIDER_JOB_RULE,HOME_JOB_RULES,type HomeJobOffer } from "./homeJobPlanner.js";
 import { CONSIDER_WIDGET_RULE,planWidget,WIDGET_RULES,type HomeWidgetOffer } from "./homeWidgets.js";
 import { HomeSources,parseWideCall,questionFacts,SOURCE_RULES,WIDE_RULES,type SourceCall,type SourceFilter } from "./homeSources.js";
-import { PROJECT_RULES,projectIn } from "./homeProjects.js";
+import { PROJECT_ALONE,PROJECT_TOO,projectIn } from "./homeProjects.js";
 import { connectedRules,type HomeConnected } from "./homeConnected.js";
 import { changeNow, computerZone, phoneQuestionFacts, validTimeZone, wallClock, zoneFallbackNote } from "./questionClock.js";
 
@@ -92,6 +92,8 @@ export function homeAnswerSoFar(text:string):string|undefined {
   const said=/^(?:[^"\\]|\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))*/.exec(text.slice(start.length))![0].replace(/\\u[dD][89abAB][0-9a-fA-F]{2}$/,"");
   try{return JSON.parse('"'+said.replace(/[\x00-\x1f]/g,character=>"\\u"+character.charCodeAt(0).toString(16).padStart(4,"0"))+'"') as string;}catch{return;}
 }
+const jsonOf=(text:string):unknown=>{try{return JSON.parse(text.trim());}catch{/* what is no JSON has no effect */}};
+const isPlan=(value:unknown):boolean=>!!value&&typeof value==="object"&&Object.hasOwn(value,"tool")&&(value as {tool?:unknown}).tool==="plan_task";
 const considers=(text:string,tool:string):boolean=>{
   try{
     const value:unknown=JSON.parse(text.trim());
@@ -162,6 +164,8 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     checkedDestination=structuredClone(to);
   };
   const commitRoute=()=>{
+    // Two requests can be on their way to the one that has the message already. `preflight` let them go nowhere else.
+    if(pinnedName!==undefined&&destination!==undefined){assert();return;}
     if(!checkedDestination||!candidateRoute)throw stopped();
     bind(checkedDestination);
     if(pinnedName===undefined){pinnedName=candidateRoute.name;selectedEffort=candidateRoute.effort;}
@@ -176,51 +180,37 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const considerTask=async():Promise<HomeTaskProposal|undefined>=>{
     if(!question.taskOffer||onDevice||modelId===LOCAL_MODEL)return;
     assert();
-    const offer=await question.taskOffer({at:day,zone});assert();
-    if(!offer)return;
-    const {projects,access}=offer,names=projects.projects.map(({title})=>title);
-    const rules=(access&&!names.length?DIRECT_TASK_RULES:HOME_TASK_RULES)+"\n\n"+PROJECT_RULES;
-    const prompt=JSON.stringify({question:question.message,offer:offer.offer,...projects});
-    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_task","keep_project"]},...(names.length?[{kind:"records" as const,names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
-      run:async(id,_,send)=>{
-        if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
-        const {text,usage}=await send({system:rules,prompt,effort:"low"},{signal,check:to=>preflight([question.message,...projects.projects.flatMap(({title,goal})=>[title,goal])],to)});
-        commitRoute();
-        return {reply:text,modelUsed:id,...(usage&&{usage})};
-      }});
-    modelId=planned.modelUsed;initialRouting??=planned.routing;assert();
-    let raw:unknown;
-    try{raw=JSON.parse(planned.reply.trim());}catch{/* malformed tool output has no effect */}
-    if(parseHomeReadCall(planned.reply)?.tool==="needs_web"){needsWeb=true;return;}
-    const linked=!!raw&&typeof raw==="object"&&Object.hasOwn(raw,"project");
-    const decided=projectIn(raw,projects);raw=decided.rest;
-    if(!onDevice&&actualDestination?.place.at!=="here")project=decided.project;
-    if(raw&&typeof raw==="object"&&Object.hasOwn(raw,"tool")&&(raw as {tool?:unknown}).tool==="plan_task"&&!onDevice&&actualDestination){
-      let proposal:HomeTaskProposal|undefined;
-      try{proposal=offer.decision(raw,actualDestination);}catch(error){
-        // Refuse malformed or out-of-scope plans. Never route a second worker or repair a model's unauthorized choice.
-        assert();
-        steps.push({server:"Solum",tool:"plan_task",input:{},outcome:"unused",text:"The proposed Task did not fit its allowed scope. No Task or worker was started."});
-      }
+    const offered=await question.taskOffer({at:day,zone});assert();
+    if(!offered)return;
+    const {offer,projects}=offered,names=projects.projects.map(({title})=>title);
+    const ask=async(tools:string[],rules:string,more:object,about?:SentPart[])=>(await askAlone(tools,rules,{question:question.message,...more},about)).reply;
+    // What is planned here starts at once, and the name or the goal of a project can be somebody else's words. So a plan counts only from
+    // a request that has seen none of them. Once it is certain who gets the message, the project is decided at the same time.
+    const plan=()=>ask(["plan_task"],HOME_TASK_RULES,{offer}),listed:SentPart[]=names.length?[{kind:"records",names}]:[];
+    let reply:string,place:ProjectDecision|undefined;
+    if(names.length&&destination!==undefined){
+      const kept=ask(["keep_project"],PROJECT_ALONE,projects,listed);
+      [reply,place]=await Promise.all([plan(),kept.then(said=>projectIn(jsonOf(said),projects).project)]);
+    }else{
+      reply=await ask(["plan_task","keep_project"],HOME_TASK_RULES+PROJECT_TOO,{offer,...projects},listed);
+      place=projectIn(jsonOf(reply),projects).project;
+      if(names.length&&isPlan(jsonOf(reply)))reply=await plan();
+    }
+    if(!onDevice&&actualDestination?.place.at!=="here")project=place;
+    if(parseHomeReadCall(reply)?.tool==="needs_web"){needsWeb=true;return;}
+    const raw=projectIn(jsonOf(reply),projects).rest;
+    if(!isPlan(raw)||onDevice||!actualDestination)return;
+    try{return offered.decision(raw,actualDestination);}catch{
+      // A plan with more in it than a model may decide is refused as a whole, never repaired.
       assert();
-      if(!access||!proposal||linked&&!decided.project)return proposal;
-      if(!names.length)return {...proposal,access};
-      // Project names and goals may be someone else's text. Only a fresh decision that saw none of it
-      // can supply worker instructions. Keep the project association so its limits still apply.
-      const isolated=await askAlone("plan_task",DIRECT_TASK_RULES,{question:question.message,offer:offer.offer});
-      try{
-        if(parseHomeReadCall(isolated.reply)?.tool==="needs_web"){needsWeb=true;return;}
-        const direct=offer.decision(JSON.parse(isolated.reply.trim()),actualDestination);
-        if(direct)return {...direct,access};
-      }catch{assert();}
-      return proposal;
+      steps.push({server:"Solum",tool:"plan_task",input:{},outcome:"unused",text:"The plan for this work could not be used. No worker was started."});
     }
   };
   /** Asks the pinned model with these words alone. */
-  const askAlone=async(tool:string,rules:string,payload:object,about:SentPart[]=[]):Promise<Awaited<ReturnType<typeof runRouted>>>=>{
+  const askAlone=async(tools:string[],rules:string,payload:object,about:SentPart[]=[]):Promise<Awaited<ReturnType<typeof runRouted>>>=>{
     assert();
     const prompt=JSON.stringify(payload);
-    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:[tool]},...about],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
+    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:tools},...about],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
       run:async(id,_,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const {text,usage}=await send({system:rules,prompt,effort:"low"},{signal,check:to=>preflight([question.message,...(about.length?[prompt]:[])],to)});
@@ -233,7 +223,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   /** About the current message alone. Only this answer can lead to a write, and it has seen nothing that somebody else wrote. */
   const decideAlone=async(tool:string,rules:string,more:object={}):Promise<string|undefined>=>{
     if(!question.saveNote||onDevice||modelId===LOCAL_MODEL)return;
-    const planned=await askAlone(tool,rules,{question:question.message,...more});
+    const planned=await askAlone([tool],rules,{question:question.message,...more});
     return onDevice?undefined:planned.reply;
   };
   /** The description of a widget, for the message alone and what it changes. It goes on until that is right, a few times at most. A model on this computer may do it, too. */
@@ -241,7 +231,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     let last:Awaited<ReturnType<typeof askAlone>>|undefined;
     const planned=await planWidget({message:question.message,current:offer.current,now:`${clock.weekday}, ${localDay}`},async payload=>{
       if(modelId===LOCAL_MODEL)return;
-      last=await askAlone("plan_widget",WIDGET_RULES,payload,offer.current&&[{kind:"widget",names:[offer.current.title]}]);
+      last=await askAlone(["plan_widget"],WIDGET_RULES,payload,offer.current&&[{kind:"widget",names:[offer.current.title]}]);
       return modelId===LOCAL_MODEL?undefined:last.reply;
     });
     if(!planned||!last)return;

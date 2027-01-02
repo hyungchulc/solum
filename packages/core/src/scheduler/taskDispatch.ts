@@ -3,7 +3,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { isIncognito } from "../incognito/session.js";
 import type { Destination } from "../models/providers.js";
-import { TaskAdmissions, type TaskAdmissionAuthority, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
+import { TaskAdmissions, type TaskPermission, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
 import { planQueue, type QueueTaskState, type QueueWait } from "./queuePlan.js";
 import { placesOf, programsAtOnce, roomFreed, taskLane, taskPlaces, untilRoom } from "./lanes.js";
 import type { LiveWait } from "../activity/liveActivity.js";
@@ -77,7 +77,6 @@ export interface WorkerResult { text: string; status: "succeeded" | "failed"; us
 export interface WorkerAdapter {
   run(worker: TaskWorkerPlan, options: { signal: AbortSignal; check: (actual: Destination) => void }): Promise<WorkerResult>;
 }
-export type CurrentTaskAuthority = () => TaskAdmissionAuthority;
 /** Minimal durable status projection; never expose worker result payloads to a live dashboard. */
 export interface TaskWorkerActivity {
   workerId:string;state:WorkerState;reason?:string;leaseUntil?:number;sentAt?:number;finishedAt?:number;
@@ -108,7 +107,7 @@ function receipt(row: Record<string, unknown>,destination?:Destination): WorkerR
 const pause=(ms:number)=>new Promise<void>(resolve=>{setTimeout(resolve,ms);});
 
 /** A bounded, adapter-injected coordinator. All claims are committed before any launch. After a crash, a lease that is over or
- * a revocation nothing begins again by itself. Each run has its approved concurrency, and all of them share the places of
+ * a revocation nothing begins again by itself. Each run has a concurrency of its own, and all of them share the places of
  * `taskPlaces`. */
 export class TaskDispatch {
   private readonly admissions: TaskAdmissions;
@@ -176,11 +175,11 @@ export class TaskDispatch {
     return this.queue(runId,JSON.parse(run.plan) as TaskPlan).waiting.some(({reason})=>reason==="lane_capacity"||reason==="global_capacity");
   }
   /** Atomic durable claim. Multiple independent processes cannot claim the same worker or overbook the run. */
-  claim(runId:string, authority:CurrentTaskAuthority): Claim[] {
+  claim(runId:string, permitted:TaskPermission): Claim[] {
     // Nothing new is claimed while Solum is incognito, in this process or another one: the check sits with
     // every other dispatch gate, before the transaction that would write the claim.
     if(isIncognito(this.db)) return [];
-    const claims=this.admissions.withCurrent(runId,authority,run=>{
+    const claims=this.admissions.withCurrent(runId,permitted,run=>{
       this.initialize(runId,run.plan.workers);this.settle(runId);
       return this.queue(runId,run.plan).candidates.map((workerId):Claim=>{
         const worker=run.plan.workers.find(worker=>worker.id===workerId)!;
@@ -195,13 +194,13 @@ export class TaskDispatch {
     return claims;
   }
   /** Called synchronously by a trusted transport immediately before sending. The durable sending marker is committed
-   * first. Rechecking a different/unknown destination, lease, cancellation or policy cannot send anything. */
-  private beforeSend(claim:Claim,authority:CurrentTaskAuthority,actual:Destination) {
+   * first. With a different/unknown destination, a lease that is over, a cancellation or a setting against it nothing is sent. */
+  private beforeSend(claim:Claim,permitted:TaskPermission,actual:Destination) {
     if(!same(claim.worker.destination,actual)) throw new Error("Task destination changed.");
     // Asked right before the send: a worker claimed before the session began sends nothing into an incognito one. It is
     // recorded as refused before dispatch, never as sent, and never replayed afterwards.
     if(isIncognito(this.db)) throw new Error("Solum is incognito, so no Task is dispatched.");
-    const allowed=this.admissions.withCurrent(claim.runId,authority,run=>{
+    const allowed=this.admissions.withCurrent(claim.runId,permitted,run=>{
       this.settle(claim.runId);
       const worker=run.plan.workers.find(worker=>worker.id===claim.worker.id),row=this.row(claim);
       if(!worker||!same(worker.destination,actual)||!row||row.state!=="claimed"||!((this.active.get(claim.claimId)?.time.left()??0)>0)) return false;
@@ -234,7 +233,7 @@ export class TaskDispatch {
         WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
     });
   }
-  private async runClaim(claim:Claim, authority:CurrentTaskAuthority,adapter:WorkerAdapter) {
+  private async runClaim(claim:Claim, permitted:TaskPermission,adapter:WorkerAdapter) {
     const controller=new AbortController();
     let checked=false,rejected=false,violated=false,timeUp=false;
     let stop!:()=>void;
@@ -245,7 +244,7 @@ export class TaskDispatch {
       controller.signal.throwIfAborted();
       return adapter.run(structuredClone(claim.worker),{signal:controller.signal,check:actual=>{
         if(checked||rejected){violated=true;throw new Error("Worker attempted another dispatch.");}
-        try {controller.signal.throwIfAborted();this.beforeSend(claim,authority,actual);checked=true;}
+        try {controller.signal.throwIfAborted();this.beforeSend(claim,permitted,actual);checked=true;}
         catch(error){rejected=true;throw error;}
       }});
     }).then(answer=>({answer:resultOf(answer),unsent:false}),error=>({answer:undefined,unsent:error instanceof TaskWorkerNotSent})).catch(()=>({answer:undefined,unsent:false}));
@@ -294,12 +293,12 @@ export class TaskDispatch {
     });
   }
   /** Independent work refills capacity when any attempt finishes, not only after every peer completes. */
-  async drive(runId:string,authority:CurrentTaskAuthority,adapter:WorkerAdapter):Promise<DispatchSnapshot> {
+  async drive(runId:string,permitted:TaskPermission,adapter:WorkerAdapter):Promise<DispatchSnapshot> {
     const pending=new Set<Promise<void>>();let fatal:unknown;
     try{
       for(;;){
-        if(!fatal)for(const claim of this.claim(runId,authority)){
-          const work=this.runClaim(claim,authority,adapter).catch(error=>{fatal??=error;}).finally(()=>pending.delete(work));pending.add(work);
+        if(!fatal)for(const claim of this.claim(runId,permitted)){
+          const work=this.runClaim(claim,permitted,adapter).catch(error=>{fatal??=error;}).finally(()=>pending.delete(work));pending.add(work);
         }
         const waits=!fatal&&this.waitsForPlace(runId);
         if(!pending.size&&!waits){

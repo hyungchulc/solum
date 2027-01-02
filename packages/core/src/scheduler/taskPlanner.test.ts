@@ -18,8 +18,8 @@ it("binds the host-owned user request, selected main and conversation, and shows
   expect(proposal({...decision,title:"Other"}).submissionId).toBe(planned.submissionId);
   expect(proposal(decision,{...scope,turnId:"another"}).submissionId).not.toBe(planned.submissionId);
 });
-it("rejects any model-added authority, raw request, start grant, extra input, recipient, limit or invalid graph",()=>{
-  for(const bad of [{...decision,request:"private"}, {...decision,approval:true},{...decision,payloadDigests:["fake"]},{...decision,tool:"start_task"},{...decision,maxConcurrent:3},{...decision,due:"at five"},{...decision,due:"2027-02-30"},
+it("rejects any model-added request, start, extra input, recipient, limit or invalid graph",()=>{
+  for(const bad of [{...decision,request:"private"},{...decision,start:true},{...decision,tool:"start_task"},{...decision,maxConcurrent:3},{...decision,due:"at five"},{...decision,due:"2027-02-30"},
     {...decision,answer:{deadlineMs:1}},{...decision,workers:[]},{...decision,workers:[part("a"),part("b"),part("c")]},
     ...[{deadlineMs:1},{recipient:"unknown"},{thinking:"max"},{inputs:[{kind:"record",id:"other"}]},{budget:{maxTokens:1,maxCostMicros:1}},{dependsOn:["unknown"]},{work:"max"},{web:"yes"},{role:" "},{instruction:""}].map(more=>({...decision,workers:[part("left",more)]}))])
     expect(()=>proposal(bad),JSON.stringify(bad)).toThrow();

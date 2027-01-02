@@ -273,7 +273,9 @@ There is one Home chat. What a phone asks is in it on the computer, with "Asked 
 | `done` | The answer is complete |
 | `gone` | It is not there any more: taken back, cleared with the chat, or put together with another one that waits again |
 
-**What Solum asks.** `asks` has what waits for a yes: a tool of the user (`tool`), where the computer is (`place`) and a Task (`task`). `GET /v1/chat/asks/<id>` has all that the computer shows of it: the exact call, or every text of the Task with who gets it. Show all of it. `shown` stands for exactly that, and a yes needs it. The phone can allow it **once** or say no. The first answer counts, wherever it comes from. After it the question is gone on the other side within two seconds, and a second answer gets 409.
+**Work.** A message that asks for work starts a Task, as in the app, and nothing is asked about it. Its answer comes into the chat.
+
+**What Solum asks.** `asks` has what waits for the user: a tool of theirs (`tool`), where the computer is (`place`), and a Task that could not start with its message and could now (`task`). `GET /v1/chat/asks/<id>` has all that the computer shows of it: the exact call, or who does which part of the Task. Show all of it. `shown` stands for exactly that, and a yes needs it. The phone can allow it **once** or say no. The first answer counts, wherever it comes from. After it the question is gone on the other side within two seconds, and a second answer gets 409.
 
 **Only on the computer:** always allow a tool, allow where the computer is (the phone can say no), save a job at set times (`onComputer` is there in its turn), new rights, connections and settings. A command-line program that you let do more than Manual runs in Manual for a question from a phone, because that yes was for messages that you send in the app. So such a question is never put into an answer that was asked for on the computer.
 
@@ -352,7 +354,7 @@ When it comes, it needs a random id that says nothing by itself, such as an HMAC
 
 ## What it does not protect against
 
-- Somebody who has your unlocked phone can do what the phone may. With `chat`, that is to read the Home chat, to ask for whatever your records and memory hold, and to say yes to a tool or a Task. With `records`, that is to read all that you have chosen for it. End it on the computer.
+- Somebody who has your unlocked phone can do what the phone may. With `chat`, that is to read the Home chat, to ask for whatever your records and memory hold, to have work done, and to say yes to a tool. With `records`, that is to read all that you have chosen for it. End it on the computer.
 - Whoever sees the code within its time can ask first. They show another number, and your own device gets a 401. That is what the number is for.
 - Taking the place out is about what is written in the file. What can be seen in the picture, or stands in its name or in the note, still says where it was.
 - A public address leads strangers to this port. They get nothing without a token, but they can try, and slow down other strangers. Solum cannot see whether an address is public.

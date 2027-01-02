@@ -72,7 +72,7 @@ function useWords(memory:MemorySystemKind) {
       }
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='interrupted'?' · '+t('Solum stopped while it ran. Open it to run it again.'):'')}
-      case 'task_waiting': return {title:t('A task waits for your yes'),detail:notice.title+' · '+t('Nothing of it begins before that. Open it to see what goes to which model.')}
+      case 'task_waiting': return {title:t('A task waits for you to start it'),detail:notice.title+' · '+t('Nothing of it has begun. Open it to start or cancel it.')}
       case 'job_failed': {
         const all=[notice.job,...notice.others??[]].map(({id,type,name})=>jobName(id,type,name,t))
         // What to do comes first, because long words of a program are cut off.
@@ -81,7 +81,7 @@ function useWords(memory:MemorySystemKind) {
             notice.signIn&&t('Sign in to {programs} again, then it can go on at the next time.',{programs:notice.signIn.join(', ')}),all.length>1&&all.join(', ')+'.',failureText(notice,locale)].filter(Boolean).join(' ')}
       }
       case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
-      case 'job_done': return notice.taskId?{title:t('{job}: a Task waits for you',{job:notice.job.name}),detail:t('Nothing has started. Look at it, then approve or cancel it.')}:notice.ended?{title:t('{job} has ended',{job:notice.job.name}),detail:t('The model said that what you wait for is true. Its last answer is with the runs of the job, in the Scheduler.')}:{title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
+      case 'job_done': return notice.taskId?{title:t('{job}: a Task waits for you',{job:notice.job.name}),detail:t('Nothing of it has begun. Open it to start or cancel it.')}:notice.ended?{title:t('{job} has ended',{job:notice.job.name}),detail:t('The model said that what you wait for is true. Its last answer is with the runs of the job, in the Scheduler.')}:{title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'brief': return {title:t('Your brief for today is ready'),detail:t('Things for today: {count}.',{count:formatNumber(locale,notice.count)})}
       case 'jobs_late': {
         const name=(job:typeof notice.jobs[number])=>jobName(job.id,job.type,job.name,t),[first,...others]=notice.jobs

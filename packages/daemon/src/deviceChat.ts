@@ -215,11 +215,11 @@ export class DeviceChat {
     ];
   }
 
-  /** A Task that waits for the yes to exactly these texts. */
+  /** The plan of a Task that could not start with its message, and could now. */
   private task(id: string) {
     try {
-      const task = this.ctx.taskLifecycle?.inspect(id), { plan } = task?.run ?? {};
-      return task && plan && task.start === "not_started" && task.run.state === "admitted" && !task.startBlocker && task.payloads.length === plan.workers.length && !!plan.answer === !!task.answer?.payload ? { ...task, plan } : undefined;
+      const { run, start, startBlocker } = this.ctx.taskLifecycle!.inspect(id);
+      return start === "not_started" && run.state !== "cancelled" && !startBlocker ? run.plan ?? undefined : undefined;
     } catch { return undefined; }
   }
 
@@ -228,15 +228,10 @@ export class DeviceChat {
     const state = this.hands.owner().state(), ask = this.open(state).find((one) => one.id === id);
     if (!ask) throw answered();
     const call = state.active?.waiting, task = ask.kind === "task" && this.task(id);
-    const part = ({ destination: { model, place }, system, prompt, digest }: { destination: { model: string; place: { at: string; name?: string } }; system: string; prompt: string; digest: string }) =>
-      ({ who: { id: model, name: name(model) }, place: place.name ?? place.at, system, prompt, sha256: digest });
     const all = {
       ...ask,
-      ...(task ? {
-        workers: task.payloads.map((payload) => ({ role: task.plan.workers.find((worker) => worker.id === payload.workerId)!.role, ...part(payload) })),
-        // Puts the results together.
-        ...(task.answer?.payload && { last: part(task.answer.payload) }),
-      } : call && this.callFor(call, state, name)),
+      ...(task ? { workers: task.workers.map(({ role, destination: { model } }) => ({ role, who: { id: model, name: name(model) } })) }
+        : call && this.callFor(call, state, name)),
     };
     return { ...all, shown: digest(all) };
   }
@@ -262,12 +257,8 @@ export class DeviceChat {
       ctx.devices.used(device);
       const task = ask.kind === "task" && this.task(id);
       if (!task) await begun(ctx, hands.decide(id, allow), () => hands.owner().attempt?.waiting?.id !== id);
-      else if (!allow) ctx.taskLifecycle!.cancel(id);
-      else {
-        const digests = [...task.payloads, ...(task.answer?.payload ? [task.answer.payload] : [])].map(({ digest }) => digest);
-        // It goes on without the device, as with the app.
-        await begun(ctx, ctx.taskLifecycle!.start(id, { payloadDigests: digests }, new AbortController().signal), () => ctx.taskLifecycle!.inspect(id).start !== "not_started");
-      }
+      else if (allow) ctx.taskLifecycle!.start(id);
+      else ctx.taskLifecycle!.cancel(id);
       return { id, state: allow ? "allowed" : "refused" };
     });
   }

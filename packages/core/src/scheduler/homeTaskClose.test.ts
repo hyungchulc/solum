@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,16 +8,15 @@ import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import type { Destination } from "../models/providers.js";
-import { TaskAdmissions, type TaskAdmissionAuthority, type TaskAdmissionRequest, type TaskModelPlan } from "./taskAdmission.js";
+import { TaskAdmissions, type TaskAdmissionRequest, type TaskModelPlan } from "./taskAdmission.js";
 import { TaskDispatch } from "./taskDispatch.js";
 import { installTaskLifecycleSchema } from "./taskLifecycleSchema.js";
 import { HomeTaskClosures, TASK_MISSING_PROPERTY } from "./homeTaskClose.js";
 
 const request = "Compare two synthetic reports and produce a summary.";
-const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const destination = (model: string): Destination => ({ model, place: { at: "provider", name: "Fixture" } });
 const main = destination("fake/main"), first = destination("fake/a"), second = destination("fake/b");
-const direct = (submissionId: string) => ({ kind: "direct_request" as const, id: submissionId, digest: digest(request) });
+const direct = (submissionId: string) => ({ kind: "direct_request" as const, id: submissionId });
 const route = (to: Destination, input = direct("submission-1")): TaskModelPlan => ({ destination: to, fallback: [], inputs: [input] });
 
 let root: string, db: OneDb, admissions: TaskAdmissions, conversations: Conversations, closures: HomeTaskClosures;
@@ -34,9 +32,6 @@ beforeEach(() => {
 });
 afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
 
-const authority = (submissionId: string, all = [main, first, second]): TaskAdmissionAuthority =>
-  ({ provenance: "user_direct", workspace: workspaceKey(db), policyRevision: "policy-1", localOnly: false,
-    recipients: all.map((to) => ({ destination: to, inputs: [direct(submissionId)] })), maxWorkers: 2, maxConcurrent: 2 });
 const admission = (more: { title?: string; submissionId?: string } = {}) => {
   const conversation = conversations.add(undefined, { message: "Real work", reply: "", modelUsed: "fake/main", onDevice: false, context: [], files: [] })!;
   const submissionId = more.submissionId ?? "submission-1";
@@ -45,7 +40,7 @@ const admission = (more: { title?: string; submissionId?: string } = {}) => {
       { ...route(first, direct(submissionId)), id: "a", role: "Part a", instruction: "a", dependsOn: [], deadlineMs: 1000 },
       { ...route(second, direct(submissionId)), id: "b", role: "Part b", instruction: "b", dependsOn: [], deadlineMs: 1000 },
     ], maxConcurrent: 2, localOnly: false } };
-  return { run: admissions.admit(input, authority(submissionId)), conversationId: conversation.id };
+  return { run: admissions.admit(input), conversationId: conversation.id };
 };
 /** The start has ended and its answer is (or is not) in the chat. */
 const finish = (run: { id: string; recordId: string; conversationId?: string }, { answer = "model" as "model" | "plain" | "due" | "none", turn = true, workers = { a: "succeeded", b: "succeeded" } }: { answer?: "model" | "plain" | "due" | "none"; turn?: boolean; workers?: Record<string, string> } = {}) => {
@@ -134,11 +129,10 @@ describe("the Task that Home made, after its answer is in the chat", () => {
 
   it("never closes a task that the user wrote themselves", () => {
     const record = db.createRecord({ type: "task", title: "Mine", body: "Write the report", status: "todo", provenance: "user_direct" });
-    const ref = { kind: "record" as const, id: record.id, digest: digest("x") };
+    const ref = { kind: "record" as const, id: record.id };
     const plan = { main: { ...route(main), inputs: [ref] }, workers: [{ ...route(first), inputs: [ref], id: "a", role: "Part a", instruction: "a", dependsOn: [], deadlineMs: 1000 }],
       maxConcurrent: 1, localOnly: false };
-    const approved = { ...authority("own", [main, first]), recipients: [main, first].map((to) => ({ destination: to, inputs: [ref] })) };
-    const run = admissions.admitOwn(record.id, plan, approved, () => undefined);
+    const run = admissions.admitOwn(record.id, plan);
     db.sqlite.prepare("INSERT INTO task_api_starts(run_id, workspace, state, reserved_cost, started_at, finished_at, answer_state) VALUES(?, ?, 'finished', 0, ?, ?, 'plain')")
       .run(run.id, workspaceKey(db), new Date().toISOString(), new Date().toISOString());
     db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id, worker_id, ordinal, state) VALUES(?, 'a', 0, 'succeeded')").run(run.id);
@@ -176,39 +170,6 @@ describe("the Task that Home made, after its answer is in the chat", () => {
     expect(new ChangeReceipts(db).undo(old.run.recordId, receiptId, "desktop_ui").state).toBe("undone");
     expect(closures.settle()).toBe(0);
     expect(db.getRecord(old.run.recordId)!.status).toBe("todo");
-  });
-
-  it("keeps the admission of a run that ended well when its Task is closed, and still holds one that is edited while it runs", () => {
-    const { run } = admission({ submissionId: "ended", title: "Ended well" });
-    finish(run);
-    expect(closures.answered(run.id)).toMatchObject({ outcome: "done" });
-    expect(db.getRecord(run.recordId)!.status).toBe("done");
-    // Neither the closing nor a later edit takes back what the run was admitted for.
-    expect(admissions.read(run.id)).toMatchObject({ state: "admitted" });
-    db.updateRecord(run.recordId, { title: "Renamed" }, "desktop_ui");
-    expect(admissions.read(run.id)).toMatchObject({ state: "admitted" });
-
-    // A run that is still going is held when its Task record is edited.
-    const running = admission({ submissionId: "running", title: "Still running" });
-    db.sqlite.prepare("INSERT INTO task_api_starts(run_id, workspace, state, reserved_cost, started_at) VALUES(?, ?, 'running', 0, ?)")
-      .run(running.run.id, workspaceKey(db), new Date().toISOString());
-    db.updateRecord(running.run.recordId, { title: "Edited while running" }, "desktop_ui");
-    expect(admissions.read(running.run.id)).toMatchObject({ state: "held", reason: "record_changed" });
-  });
-
-  it("makes the trigger again for a workspace whose trigger is the older one, so closing does not hold the run", () => {
-    const { run } = admission();
-    db.sqlite.exec(`DROP TRIGGER task_admission_record_changed;
-      CREATE TRIGGER task_admission_record_changed AFTER UPDATE OF type,title,body,status ON records
-      WHEN OLD.type <> NEW.type OR OLD.title <> NEW.title OR OLD.body <> NEW.body OR OLD.status <> NEW.status
-      BEGIN UPDATE task_admissions SET state='held',reason='record_changed',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      WHERE record_id=OLD.id AND state='admitted' AND begun=0; END`);
-    new TaskAdmissions(db);
-    const sql = String(db.sqlite.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='task_admission_record_changed'").get()!.sql);
-    expect(sql).toContain("task_api_starts");
-    finish(run);
-    expect(closures.answered(run.id)).toMatchObject({ outcome: "done" });
-    expect(admissions.read(run.id)).toMatchObject({ state: "admitted" });
   });
 
   it("waits with the closing while the start of a run says it is still going, and closes once it is marked over", () => {

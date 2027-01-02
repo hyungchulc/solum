@@ -50,7 +50,7 @@ it('lists everything that waits for a yes together, each with the way to its ans
   const panel=within(screen.getByRole('region',{name:'Notices'})),[asks,news]=panel.getAllByRole('list')
   expect(panel.getAllByRole('heading').map(({textContent})=>textContent)).toEqual(['Notices','Waits for your yes','News'])
   expect(within(asks!).getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,[...item.querySelectorAll('button')].at(-1)!.textContent])).toEqual([
-    ['A task waits for your yes','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['A memory page waits for your approval','Open Memory']])
+    ['A task waits for you to start it','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['A memory page waits for your approval','Open Memory']])
   expect(within(news!).getAllByRole('listitem')).toHaveLength(2)
   fireEvent.click(button('Open the record')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-1')

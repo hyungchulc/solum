@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { inEnglish, type SolumText } from '../../../packages/core/src/texts'
-import { failureText, lastFailure, summaryText } from './runText'
+import { clockText, failureText, lastFailure, summaryText } from './runText'
 
 const folder: SolumText = { key: 'Choose a folder for backups first.' }, summary = inEnglish(folder)
 
@@ -26,4 +26,8 @@ it('leaves what it cannot be sure of as it is', () => {
   expect(summaryText({ status: 'error', jobType: 'backup', summary }, 'ko')).toBe(summary)
   expect(failureText({ summary: 'Something else', problems: [folder] }, 'ko')).toBe('Something else')
   expect(failureText({ summary: 'From a later version', problems: [{ key: 'From a later version' } as unknown as SolumText] }, 'ko')).toBe('From a later version')
+})
+
+it('writes how long something takes as a clock does', () => {
+  expect([0, 999, 24_400, 725_000, 3_729_000, -5].map(clockText)).toEqual(['0:00', '0:00', '0:24', '12:05', '1:02:09', '0:00'])
 })

@@ -20,7 +20,7 @@ const labels = { running: 'Running', waiting: 'Waiting', done: 'Done', failed: '
 export function ActivityRow({ item, modelName, open, when }: {item:LiveWork;modelName:(id:string)=>string;open:()=>void;/** Shown in a list that goes back for days. */when?:string}) {
   const {t,locale}=useI18n()
   const who=item.model?modelName(item.model):item.agent
-  const state:MessageKey=item.taskPhase==="awaiting_approval"?'Waiting for your approval':item.taskPhase==="reserved"?'Reserved (not sent)':item.taskPhase==="queued"?'Queued':item.partial?'Partly done':labels[item.status]
+  const state:MessageKey=item.taskPhase==="reserved"?'Reserved (not sent)':item.taskPhase==="queued"?'Queued':item.partial?'Partly done':labels[item.status]
   return <li><button type="button" className="live-row live-row-button" aria-label={t('Open activity: {task}',{task:item.task})} onClick={open}>
     <StatusDot tone={item.partial?'warning':tones[item.status]} label={t(state)}/>
     <span className="min-w-0 live-row-copy"><span className="live-row-title">{item.incognito ? t('Incognito') : item.task}</span>

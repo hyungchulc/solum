@@ -64,7 +64,7 @@ What makes records without a press for each one:
 | Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
 | App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key, which an importer always does. A plugin adds only when one of its commands, panels or jobs runs, and an import only what the user has seen | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
-| Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
+| Tasks ordered in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Tasks from Home |
 
 Not in this list: messengers and the scheduled jobs of Solum itself make no records. A capture of the screen is a moment: it has its own store beside One DB (`moments`, #957), is seen in the Timeline and found by the search, and is never a record — so no status, priority, due date or tags. A task or a note made from a moment is an ordinary record linked back to it. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". A meeting is recorded by itself only for an app that the user has chosen for that. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
 
@@ -252,6 +252,10 @@ Taken while building it, not yet confirmed by the owner. The local way (a model 
 
 Decided by the owner after using the packaged app.
 
+- **An order is enough.** The message, or the press on **Do this**, is the permission, and the work begins with it. A page with the texts of each
+  request to read and to tick helped nobody: whoever gives an order has said what they want, and a worker can only read the web and write text. What
+  went to whom stays readable behind **Details** and in **What leaves your computer**. Only what a job puts down waits for **Start**, because
+  nobody sits in front of it, and what could not start because of a setting or a limit.
 - **Cancelled is cancelled.** What the user stops needs no review. A worker only returns text, so nothing outside can have happened. What
   a crash or a quit cuts off is "Interrupted" and can be run again.
 - **No budget for a Task.** How much a search or an analysis needs shows only while it is done, so a number set before would end good work

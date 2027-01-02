@@ -56,3 +56,9 @@ export function waitText(waits: LiveWait, t: T, locale: SupportedLocale): string
     case 'incognito': return t('Waits until Solum is no longer incognito.')
   }
 }
+
+/** How long something has taken, as on a clock: 0:24, 12:05, 1:02:09. */
+export function clockText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000)), minutes = Math.floor(seconds / 60), two = (value: number) => String(value).padStart(2, '0')
+  return minutes < 60 ? `${minutes}:${two(seconds % 60)}` : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(seconds % 60)}`
+}

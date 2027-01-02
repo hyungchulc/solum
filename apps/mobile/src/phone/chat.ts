@@ -9,9 +9,8 @@ export interface Running { id: string; state: string; text: string; answer: stri
 /** A question that the computer has and that has not gone out yet. */
 export interface Next { id: string; state: "waiting" | "held"; text: string; at: string; from?: string; reason?: string }
 export interface Asks { id: string; kind: "tool" | "place" | "task"; title: string; turn?: number }
-interface Part { role?: string; who: Who; place: string; system: string; prompt: string; tokens: number; usd: number }
 /** What Solum asks, as the computer shows it. A yes counts for exactly this. */
-export interface Whole extends Asks { shown: string; who?: Who; server?: string; tool?: string; description?: string; readOnly?: boolean; outside?: boolean; input?: unknown; onlyNo?: boolean; web?: boolean; exact?: boolean; workers?: Part[]; last?: Part; tokens?: number; usd?: number }
+export interface Whole extends Asks { shown: string; who?: Who; server?: string; tool?: string; description?: string; readOnly?: boolean; outside?: boolean; input?: unknown; onlyNo?: boolean; web?: boolean; exact?: boolean; workers?: { role: string; who: Who }[] }
 
 /** Why there is no chat, or a question does not go out: what the computer says as `why`, or that there is no way to it. */
 export type ChatTrouble = Trouble | "not_now" | "stays_here" | "who" | "nobody" | "too_many" | "day_full" | "conflict";

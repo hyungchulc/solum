@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { OneDb, workspaceKey, type TaskAdmissionRequest } from "@solum/core";
+import { OneDb, TaskAdmissions, workspaceKey, type TaskAdmissionRequest } from "@solum/core";
 import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
@@ -55,14 +55,19 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
   } finally { agent.destroy(); }
 }
 const request = (submissionId: string, deadlineMs: number, chain = false): TaskAdmissionRequest => {
-  const said = `Synthetic task ${submissionId}`, inputs = [{ kind: "direct_request" as const, id: submissionId, digest: createHash("sha256").update(said).digest("hex") }];
+  const said = `Synthetic task ${submissionId}`, inputs = [{ kind: "direct_request" as const, id: submissionId }];
   const route = { destination: { model: "claude", place: { at: "provider" as const, name: "Claude" } }, fallback: [], inputs };
   const workers = ["one", "two"].slice(0, chain ? 2 : 1).map((id, index) => ({ id, role: id, instruction: `${submissionId} ${id}`, dependsOn: index ? ["one"] : [], deadlineMs, ...route }));
   return { submissionId, title: said, request: said, plan: { main: route, workers, maxConcurrent: 1, localOnly: false } };
 };
-const admit = async (name: string, deadlineMs = 60_000, chain = false): Promise<string> => { const { status, data } = await call("POST", "/api/task-runs", request(name, deadlineMs, chain)); expect(status, JSON.stringify(data)).toBe(200); return data.run?.id ?? data.id; };
+/** Puts it down as a job of the user does, straight on the disk. */
+function admit(name: string, deadlineMs = 60_000, chain = false): string {
+  const db = new OneDb({ workspaceDir: workspace });
+  try { return new TaskAdmissions(db).admit(request(name, deadlineMs, chain)).id; } finally { db.close(); }
+}
 const look = async (id: string) => (await call("GET", `/api/task-runs/${id}`)).data;
-const begin = async (id: string) => call("POST", `/api/task-runs/${id}/start`, { payloadDigests: (await look(id)).payloads.map(({ digest }: any) => digest) });
+const begin = async (id: string) => { const { status, data } = await call("POST", `/api/task-runs/${id}/start`, {}); expect(status, JSON.stringify(data)).toBe(200); };
+const over = (id: string) => vi.waitFor(async () => { const now = await look(id); expect(now.start).toBe("finished"); return now; }, { timeout: 20_000, interval: 50 });
 /** Every request that a stand-in got, by what it was asked to do. */
 const asked = () => existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").split("\n").filter(Boolean) : [];
 const told = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind }: any) => kind === "task_ended" || kind === "stopped");
@@ -114,10 +119,10 @@ afterEach(async () => {
 });
 
 it("settles a Task that was cut off by a crash: interrupted, told once, nothing sent twice, others start, and the user can have it run again", async () => {
-  const old = await admit("old", 9_000, true), running = begin(old).catch(() => "gone");
+  const old = admit("old", 9_000, true);
+  await begin(old);
   await vi.waitFor(() => expect(asked()).toEqual(["old one"]), { timeout: 10_000 });
   await end("SIGKILL");
-  expect(await running).toBe("gone");
   const before = rows(old);
   expect(before.start).toMatchObject({ state: "running", finished_at: null });
 
@@ -133,9 +138,10 @@ it("settles a Task that was cut off by a crash: interrupted, told once, nothing 
   if (process.platform !== "win32") expect(lives(pids()[0]!)).toBe(true);
   else await vi.waitFor(() => expect(lives(pids()[0]!)).toBe(false), { timeout: 10_000 });
   writeFileSync(join(bin, "go-new"), "");
-  const next = await admit("new");
+  const next = admit("new");
   expect((await look(next)).startBlocker).toBeUndefined();
-  expect((await begin(next)).data).toMatchObject({ start: "finished", dispatch: { workers: [{ state: "succeeded", result: "Done: new one" }] } });
+  await begin(next);
+  expect(await over(next)).toMatchObject({ dispatch: { workers: [{ state: "succeeded", result: "Done: new one" }] } });
   // What the old program still says reaches nobody.
   writeFileSync(join(bin, "go-old"), "");
   await vi.waitFor(() => expect(lives(pids()[0]!)).toBe(false), { timeout: 5_000 });
@@ -163,21 +169,23 @@ it("settles a Task that was cut off by a crash: interrupted, told once, nothing 
 });
 
 it("says the same after an ordinary quit while a program ignores that it should end, and leaves no program behind", async () => {
-  const old = await admit("old"), running = begin(old).catch(() => "gone");
+  const old = admit("old");
+  await begin(old);
   await vi.waitFor(() => expect(asked()).toEqual(["old one"]), { timeout: 10_000 });
   await end("SIGTERM");
-  await running;
   await vi.waitFor(() => expect(lives(pids()[0]!)).toBe(false), { timeout: 5_000 });
   await start();
   expect(await look(old)).toMatchObject({ start: "finished", interrupted: true, again: true });
   expect(await told()).toMatchObject([{ id: `task:${old}`, outcome: "interrupted" }]);
   writeFileSync(join(bin, "go-new"), "");
-  expect((await begin(await admit("new"))).data.start).toBe("finished");
+  const next = admit("new");
+  await begin(next); await over(next);
   expect(asked()).toEqual(["old one", "new one"]);
 });
 
 it("goes on after an hour of sleep, and a program without the lock changes nothing meanwhile", async () => {
-  const run = await admit("night", 30_000, true), running = begin(run);
+  const run = admit("night", 30_000, true);
+  await begin(run);
   await vi.waitFor(() => expect(asked()).toEqual(["night one"]), { timeout: 10_000 });
   writeFileSync(join(dir, "asleep"), String(3_600_000));
   // `solum-mcp` opens the same workspace, for another program of the user.
@@ -192,20 +200,21 @@ it("goes on after an hour of sleep, and a program without the lock changes nothi
   } finally { const gone = once(mcp, "exit"); mcp.kill("SIGKILL"); await gone; }
   expect((await look(run)).dispatch.workers[0].state).toBe("sending");
   writeFileSync(join(bin, "go-night"), "");
-  const { data } = await running;
-  expect(data).toMatchObject({ start: "finished", dispatch: { workers: [{ state: "succeeded", late: false, asleep: { to: expect.any(Number) } }, { state: "succeeded" }] } });
+  const data = await over(run);
+  expect(data).toMatchObject({ dispatch: { workers: [{ state: "succeeded", late: false, asleep: { to: expect.any(Number) } }, { state: "succeeded" }] } });
   expect(data.dispatch.workers[0].asleep.to - data.dispatch.workers[0].asleep.from).toBeGreaterThanOrEqual(3_600_000);
   expect(asked()).toEqual(["night one", "night two"]);
 });
 
 it("asks again after a sleep only when the name of the service was not found, and says so when the connection broke off", async () => {
   const lost = async (name: string, reason: string) => {
-    const run = await admit(name, 60_000), running = begin(run);
+    const run = admit(name, 60_000);
+    await begin(run);
     await vi.waitFor(() => expect(asked()).toContain(`${name} one`), { timeout: 10_000 });
     writeFileSync(join(dir, "asleep"), String((Number(existsSync(join(dir, "asleep")) && readFileSync(join(dir, "asleep"), "utf8")) || 0) + 600_000));
     writeFileSync(join(bin, "lost-" + name), reason);
     writeFileSync(join(bin, "go-" + name), "");
-    return (await running).data;
+    return over(run);
   };
   expect(await lost("nobody", "API Error: Unable to connect to API (ENOTFOUND)")).toMatchObject({ start: "finished", dispatch: { workers: [{ state: "succeeded", askedAgain: true }] } });
   expect(await lost("maybe", "API Error: Connection error (ECONNRESET)")).toMatchObject({ start: "finished", again: true, dispatch: { workers: [{ state: "failed", reason: "no_answer", asleep: { from: expect.any(Number) } }] } });
