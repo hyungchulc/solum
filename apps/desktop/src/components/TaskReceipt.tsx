@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {languageOfMessage} from '../../../../packages/core/src/languages'
 import {taskOutcome,type TaskOutcome} from '../../../../packages/core/src/scheduler/taskResults'
 import type {Api,ToolStep} from '../api'
@@ -6,6 +6,7 @@ import {formatMoment,translate,useI18n,type MessageKey} from '../i18n'
 import {inLocale} from '../i18n/said'
 import {clockText} from '../runText'
 import {taskProgramName} from '../taskPrograms'
+import {keepChatEnd} from '../useChatScroll'
 import {useApi} from '../workspace'
 import {Markdown} from './Markdown'
 import {errorMessage,StatusDot,type StatusTone} from './ui'
@@ -85,6 +86,9 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
   const every=!visible?0:working||telling?1500:waits?5000:0
   useEffect(()=>{if(!every)return;const timer=setInterval(()=>void look(),every);return()=>clearInterval(timer)},[every,look])
   const now=useNow(visible&&working)
+  const card=useRef<HTMLElement>(null),tall=useRef(0),read=!!run
+  // Its parts come after its title.
+  useLayoutEffect(()=>{const height=card.current?.offsetHeight??0;keepChatEnd(card.current,height-tall.current);tall.current=height},[read,waits])
   const act=async(what:'start'|'cancel',send:()=>Promise<unknown>)=>{
     if(lock.current)return
     lock.current=true;setBusy(what);setFailure('')
@@ -118,7 +122,7 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
   }
   // The chat and the notes of a task say themselves what came of it, except notes that somebody is writing in at the moment.
   const came=run?.run.ownTask&&workers.map(({id})=>found.get(id)?.result).find(Boolean),result=came&&notes!==null&&!notes?.includes(came.trim())?came:undefined,blocker=waits?run.startBlocker:undefined
-  return <section className="task-receipt" aria-label={t('Task')}>
+  return <section ref={card} className="task-receipt" aria-label={t('Task')}>
     <header><strong>{title}</strong>{run&&<span className="muted"><span role="status">{status()}</span>{working&&run.startedAt&&<> · <span className="tabular-nums">{clockText(now-Date.parse(run.startedAt))}</span></>}</span>}</header>
     {!waits&&!!workers.length&&<ul className="task-parts">{workers.map(row)}</ul>}
     {result&&<Result text={result} t={t}/>}
