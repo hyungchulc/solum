@@ -8,6 +8,7 @@ export * from "./annotationPolicy.js";
 export * from "./annotationSentLog.js";
 export * from "./answerDrawing.js";
 export * from "./captureConsent.js";
+export * from "./drawingLines.js";
 export * from "./interruptions.js";
 export * from "./momentMigration.js";
 export * from "./momentStore.js";

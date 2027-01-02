@@ -1,36 +1,49 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Point } from './letters'
-import type { Hand, PenStroke } from './hand'
+import type { Hand, Pen, PenStroke } from './hand'
 
 /**
  * When the pen draws what. All times are those of a hand that is in no hurry; `usePen` goes faster when a model is far ahead of it, so that
  * the drawing is there soon after the last word of the answer.
  */
 interface Timed { stroke: PenStroke; from: number; ms: number }
-export interface Plan { start: number; end: number; form: Timed[]; words: Timed[]; signs: (Hand['signs'][number] & { from: number })[]; formEnd: number }
+export interface Plan extends Record<Pen, Timed[]> {
+  start: number
+  end: number
+  /** How wide the marker is, and the edges that it does not go over. */
+  wide: number
+  within: Hand['within']
+  signs: (Hand['signs'][number] & { from: number })[]
+  grounds: (Hand['grounds'][number] & { from: number })[]
+}
 
-/** Of the hand on its way to the next part, from a part to its words, and between two strokes of a letter. */
-const WAY = 90, TO_WORDS = 50, LIFT = 9
+/** Of the hand on its way to the next part, and between two strokes. */
+const WAY = 90, LIFT = 9
 /** Units in a millisecond, and what each stroke needs besides. */
-const LINE = { speed: 1.5, least: 70 }, LETTER = { speed: 1.9, least: 13 }, SIGN = 60
+const PENS: Record<Pen, { speed: number; least: number }> = { line: { speed: 1.5, least: 40 }, thin: { speed: 2.4, least: 10 }, letter: { speed: 1.9, least: 13 }, marker: { speed: 9, least: 60 } }
+const SIGN = 60
 
 export function planOf(hands: readonly Hand[]): Plan[] {
   let now = 0
-  return hands.map(hand => {
-    const start = now
-    const timed = (strokes: readonly PenStroke[], { speed, least }: typeof LINE, pause: number) => strokes.map(stroke => { const from = now, ms = least + stroke.length / speed; now += ms + pause; return { stroke, from, ms } })
-    const form = timed(hand.form, LINE, LIFT), formEnd = now
-    if (form.length && (hand.words.length || hand.signs.length)) now += TO_WORDS
-    const before = now, words = timed(hand.words, LETTER, LIFT)
-    const signs = hand.signs.map(sign => { const from = words[sign.after]?.from ?? now; if (!words[sign.after]) now += SIGN; return { ...sign, from: words.length ? from : Math.max(before, from) } })
-    const end = now
-    now += WAY
-    return { start, end, form, words, signs, formEnd }
+  return hands.map(({ strokes, signs, grounds, marker, within }) => {
+    const plan: Plan = { start: now, end: now, wide: marker, within, line: [], thin: [], letter: [], marker: [], signs: [], grounds: [] }
+    for (let at = 0; at <= strokes.length; at++) {
+      for (const ground of grounds) if (ground.after === at) plan.grounds.push({ ...ground, from: now })
+      for (const sign of signs) if (sign.after === at) { plan.signs.push({ ...sign, from: now }); now += SIGN }
+      const stroke = strokes[at]
+      if (!stroke) break
+      const { speed, least } = PENS[stroke.pen], ms = least + stroke.length / speed
+      plan[stroke.pen].push({ stroke, from: now, ms })
+      now += ms + LIFT
+    }
+    plan.end = now
+    if (strokes.length || signs.length) now += WAY
+    return plan
   })
 }
 
 const number = (value: number) => String(Math.round(value * 10) / 10)
-const path = (points: readonly Point[]) => points.map(([x, y], at) => (at ? 'L' : 'M') + number(x) + ' ' + number(y)).join('')
+export const path = (points: readonly Point[]) => points.map(([x, y], at) => (at ? 'L' : 'M') + number(x) + ' ' + number(y)).join('')
 const whole = new WeakMap<PenStroke, string>()
 /** The path of the strokes as far as they are drawn at this time. */
 export function drawnUntil(strokes: readonly Timed[], now: number): string {
@@ -56,7 +69,7 @@ export function drawnUntil(strokes: readonly Timed[], now: number): string {
 }
 
 /** As far behind the model as the pen may be when it is not to hurry, and the fastest that it goes. */
-const BEHIND = 900, FASTEST = 6
+const BEHIND = 1100, FASTEST = 6
 /** One frame that took longer, as while the window was hidden, is no reason to jump. */
 const FRAME = 50
 

@@ -1,22 +1,22 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   ANSWER_DRAWING_BOX,
   type AnswerDrawing as Drawing, type AnswerDrawingEnd, type AnswerDrawingPoint, type AnswerDrawingShape,
 } from '../../../../packages/core/src/capture/answerDrawing'
-import { handOf } from '../drawing/hand'
-import { drawnUntil, planOf, usePen, type Plan } from '../drawing/pen'
-import { arrange, type Area, type Form } from '../drawing/place'
+import { handOf, wordsOf } from '../drawing/hand'
+import { drawnUntil, path, planOf, usePen, type Plan } from '../drawing/pen'
+import { arrange, cardOf, layersOf, type Area, type Part } from '../drawing/place'
 import { useI18n, type MessageKey } from '../i18n'
 import { pictureBoxOf, type PictureBox } from '../pictureAnswer'
 
 /**
  * Draws a drawn answer (issue 954) that `parseDrawnAnswer` and `sanitizeAnswerDrawing` have already made
- * safe: only the six known shapes, coordinates from 0 to 1, and no link, address, script or markup in its
+ * safe: only the known shapes and colors, coordinates from 0 to 1, and no link, address, script or markup in its
  * words. This component makes every mark itself out of SVG paths — it loads nothing and creates no link,
  * image or script, so an unknown shape, a script or an address can never get onto the screen through it.
  *
- * It is drawn as somebody draws who explains something: stroke by stroke, with the words written by hand, and
- * already while the rest of the answer arrives. `drawing/place.ts` settles where everything stands, `hand.ts`
+ * It is drawn as somebody draws who explains something: stroke by stroke in colors, already while the rest of the
+ * answer arrives, and then the names by hand. `drawing/place.ts` settles where everything stands, `hand.ts`
  * makes the strokes, and `pen.ts` when each of them comes. An answer from before is there at once, and so is
  * every one for somebody who wants less motion.
  *
@@ -24,7 +24,7 @@ import { pictureBoxOf, type PictureBox } from '../pictureAnswer'
  * parts is read in their own words ("Box “lamp”", "Arrow from “lamp” to “lens”", ...), so VoiceOver reads the
  * drawing as a list of its parts in the order they were drawn. The same words are what a copied answer carries.
  *
- * Colours are the app's semantic tokens only (`--label-primary`, `--accent`, `--fill-subtle`, ...), so the
+ * Colours are the app's semantic tokens only (`--pen-…`, `--label-primary`, `--accent`, ...), so the
  * drawing follows light and dark appearances and every accent, and the words scale with the text size setting.
  *
  * A drawing whose `place` is `"picture"` stands on the picture itself ("this part here is the lens") instead
@@ -43,7 +43,15 @@ type Named = (end: AnswerDrawingEnd) => { name?: string; at: AnswerDrawingPoint 
 const namesOf = (shapes: readonly AnswerDrawingShape[]): Named => end => {
   if (typeof end !== 'string') return { at: end }
   const part = shapes.find(shape => shape.kind !== 'label' && shape.id === end), name = part?.text
-  return { ...(name && { name }), at: part?.kind === 'circle' ? part : part?.kind === 'box' ? { x: part.x + part.width / 2, y: part.y + part.height / 2 } : part?.kind === 'curve' ? part.points[0]! : { x: 0, y: 0 } }
+  return { ...(name && { name }), at: part ? placeOf(part) : { x: 0, y: 0 } }
+}
+/** Where a part is, by its middle or by where it begins. */
+function placeOf(shape: AnswerDrawingShape): AnswerDrawingPoint {
+  if (shape.kind === 'box' || shape.kind === 'area') return { x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 }
+  if (shape.kind === 'curve' || shape.kind === 'dots') return shape.points[0]!
+  if (shape.kind === 'shape') { const all = shape.lines.flat(), [xs, ys] = [all.map(({ x }) => x), all.map(({ y }) => y)]; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 } }
+  if ('from' in shape) return typeof shape.from === 'string' ? { x: 0, y: 0 } : shape.from
+  return shape
 }
 
 /** One part of the drawing in words: what it is called and joins, or else where it is, from 0 to 100 from the top left. */
@@ -76,6 +84,13 @@ export function partDescription(shape: AnswerDrawingShape, t: Translate, named: 
     }
     case 'label':
       return t('Label “{text}” at {x}%, {y}%', { text: shape.text, x: percent(shape.x), y: percent(shape.y) })
+    case 'area': case 'shape': case 'icon': case 'dots': {
+      const { x, y } = placeOf(shape), at = { x: percent(x), y: percent(y) }, { text } = shape
+      if (shape.kind === 'dots') return text ? t('“{text}” {count} times', { text, count: shape.points.length }) : t('{count} dots at {x}%, {y}%', { count: shape.points.length, ...at })
+      if (shape.kind === 'area') return text ? t('Area “{text}”', { text }) : t('Area at {x}%, {y}%', at)
+      if (shape.kind === 'icon') return text ? t('Picture of “{text}”', { text }) : t('Picture at {x}%, {y}%', at)
+      return text ? t('Shape “{text}”', { text }) : t('Shape at {x}%, {y}%', at)
+    }
   }
 }
 
@@ -88,41 +103,53 @@ export function answerDrawingParts(drawing: Drawing, t: Translate): string[] {
 /** Handwriting for the letters that `letters.ts` has no strokes of, as far as the system has one. */
 const BY_FONT = "'Klee', 'Klee One', 'Hannotate SC', 'Hannotate TC', 'HanziPen SC', 'HanziPen TC', var(--font-sans)"
 /** How wide the pen is for the parts and for the words, in units of the drawing. */
-const CARD = { form: 2.6, words: 2.1, letters: 25 }, PICTURE = { form: 2.5, words: 1.9, letters: 18 }
+const CARD = { form: 2.6, words: 2, thin: 1.4, letters: 21 }, PICTURE = { form: 2.5, words: 1.9, thin: 1.6, letters: 18 }
 /** A picture can have any colour, so what is drawn over it has an edge, as the line of the pen has. */
 const EDGE = 4
-const INK = 'var(--label-primary)', ACCENT = 'var(--accent)'
+const INK = 'var(--label-primary)', ACCENT = 'var(--accent)', GROUND = 'var(--bg-elevated)'
 
-interface Look { form: number; words: number; ink: string; accent: string; fills: boolean; edge?: boolean }
-/** One part as far as it is drawn. It is made again only while the pen is at it. */
-const Drawn = memo(function Drawn({ plan, form, now, look }: { plan: Plan; form?: Form; now: number; look: Look }) {
-  const { edge } = look, accent = form?.is === 'circle' || (form?.is === 'line' && form.head), pen = { fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' } as const
-  const line = drawnUntil(plan.form, now), words = drawnUntil(plan.words, now), by = edge ? 2 * EDGE : 0
-  const ground = { opacity: now >= plan.formEnd ? 1 : 0, transition: 'opacity 180ms', stroke: 'none' }
+interface Look { form: number; words: number; thin: number; ink: string; onCard: boolean; edge?: boolean }
+const pen = { fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' } as const
+/** One part, or its words, as far as it is drawn. It is made again only while the pen is at it. */
+const Drawn = memo(function Drawn({ plan, color, tint, now, look: { edge, onCard, ...look } }: { plan: Plan; color?: string; tint?: string; now: number; look: Look }) {
+  const line = drawnUntil(plan.line, now), thin = drawnUntil(plan.thin, now), marker = edge ? '' : drawnUntil(plan.marker, now), fill = onCard ? { stroke: tint } : { stroke: color ?? look.ink, opacity: 0.3 }, words = drawnUntil(plan.letter, now), by = edge ? 2 * EDGE : 0
+  const ink = color ?? look.ink, around = ink === ACCENT ? 'var(--accent-contrast)' : GROUND, edgeOf = (outline: Plan['within'][number]) => outline.map(points => path(points) + 'Z').join(''), within = useId()
   return <>
-    {look.fills && !edge && form?.is === 'box' && <rect x={form.x} y={form.y} width={form.width} height={form.height} rx={10} style={{ ...ground, fill: 'var(--bg-elevated)' }}/>}
-    {look.fills && !edge && form?.is === 'circle' && <circle cx={form.x} cy={form.y} r={form.r} style={{ ...ground, fill: 'var(--accent-soft)' }}/>}
-    {look.fills && !edge && form?.is === 'curve' && form.closed && <path d={'M' + form.points.map(point => point.join(' ')).join('L') + 'Z'} style={{ ...ground, fill: 'var(--accent-soft)' }}/>}
-    {line && <path className="drawn-form" d={line} style={{ ...pen, stroke: edge ? 'var(--accent-contrast)' : accent ? look.accent : look.ink, strokeWidth: look.form + by }}/>}
-    {words && <path className="drawn-words" d={words} style={{ ...pen, stroke: edge ? 'var(--accent-contrast)' : look.ink, strokeWidth: look.words + by }}/>}
-    {plan.signs.map((sign, index) => now > sign.from && <text key={index} x={sign.x} y={sign.y + sign.size * 0.86} style={{ fontFamily: BY_FONT, fontSize: sign.size, fontWeight: 500, fill: look.ink,
-      ...(edge && { fill: 'var(--accent-contrast)', stroke: 'var(--accent-contrast)', strokeWidth: 2 * EDGE, strokeLinejoin: 'round' }) }}>{sign.text}</text>)}
+    {onCard && plan.grounds.map(({ outline, colored, from }, index) => {
+      const d = edgeOf(outline), style = { opacity: now >= from ? 1 : 0, transition: 'opacity 180ms' }
+      return <g key={index} style={style}><path className="drawn-ground" d={d} fillRule="evenodd" style={{ fill: GROUND }}/>{colored && tint && <path d={d} style={{ fill: tint }}/>}</g>
+    })}
+    {marker && tint && plan.within.reduceRight((inner, outline, index) => <g clipPath={`url(#${within}${index})`}>
+      <clipPath id={within + index}><path d={edgeOf(outline)} clipRule="evenodd"/></clipPath>{inner}
+    </g>, <path className="drawn-color" d={marker} style={{ ...pen, ...fill, strokeWidth: plan.wide }}/>)}
+    {line && <path className="drawn-form" d={line} style={{ ...pen, stroke: edge ? around : ink, strokeWidth: look.form + by }}/>}
+    {thin && <path className="drawn-pointer" d={thin} style={{ ...pen, stroke: edge ? around : ink, strokeWidth: look.thin + by }}/>}
+    {words && <path className="drawn-words" d={words} style={{ ...pen, stroke: edge ? around : ink, strokeWidth: look.words + by }}/>}
+    {plan.signs.map((sign, index) => now > sign.from && <text key={index} x={sign.x} y={sign.y + sign.size * 0.86} style={{ fontFamily: BY_FONT, fontSize: sign.size, fontWeight: 500, fill: ink,
+      ...(edge && { fill: around, stroke: around, strokeWidth: 2 * EDGE, strokeLinejoin: 'round' }) }}>{sign.text}</text>)}
   </>
 })
 
 /** Words in the size that the user reads best. */
 const textScale = () => Number(getComputedStyle(document.documentElement).getPropertyValue('--text-scale')) || 1
 
-/** What the pen draws in this area, and how far it is. */
+/** What a part without a color of its own has: what goes somewhere and what is round are in that of the app. */
+const colorsOf = ({ form, color }: Part): { color?: string; tint?: string } => color === 'black' ? { color: INK, tint: 'var(--tint-black)' } : color ? { color: `var(--pen-${color})`, tint: `var(--tint-${color})` }
+  : form?.is === 'circle' || form?.is === 'lines' ? { ...(form.is === 'circle' && { color: ACCENT }), tint: 'var(--accent-soft)' } : form?.is === 'area' ? { tint: 'var(--tint-gray)' } : form?.is === 'line' && form.head ? { color: ACCENT } : {}
+
+/** What the pen draws in this area, and how far it is. All names are over all parts. */
 function useDrawn(drawing: Drawing, { width, height }: Area, letters: number, live: boolean) {
-  const all = JSON.stringify(drawing), onPicture = drawing.place === 'picture'
+  const all = JSON.stringify(drawing), onCard = drawing.place === 'card'
   // The same text comes again with each new piece of the answer, mostly without a new part.
-  const { parts, plans } = useMemo(() => {
-    const parts = arrange(JSON.parse(all) as Drawing, { width, height }, letters, onPicture)
-    return { parts, plans: planOf(parts.map(handOf)) }
-  }, [all, width, height, letters, onPicture])
+  const { parts, plans, order } = useMemo(() => {
+    const parts = arrange(JSON.parse(all) as Drawing, { width, height }, letters)
+    return { parts, plans: planOf([...parts.map((part, index) => handOf(part, index, onCard)), ...parts.map((part, index) => wordsOf(part, index))]), order: [...layersOf(parts), ...parts.map((_, index) => parts.length + index)] }
+  }, [all, width, height, letters, onCard])
   const now = usePen(plans.at(-1)?.end ?? 0, live, JSON.stringify([drawing.place, drawing.height, drawing.shapes[0]]))
-  return (look: Look) => plans.map((plan, index) => <Drawn key={index} plan={plan} form={parts[index]!.form} look={look} now={Math.min(Math.max(now, plan.start), plan.end)}/>)
+  return (look: Look) => order.map(index => {
+    const plan = plans[index]!, part = parts[index % parts.length]!, { color, tint } = index < parts.length ? colorsOf(part) : colorsOf({ color: part.words?.color })
+    return <Drawn key={index < parts.length ? index : `words ${index - parts.length}`} plan={plan} color={color} tint={tint} look={look} now={Math.min(Math.max(now, plan.start), plan.end)}/>
+  })
 }
 
 /** The parts of a drawing in words, hidden on screen: what VoiceOver reads and what a copied answer carries. */
@@ -133,14 +160,14 @@ export function AnswerDrawingParts({ drawing }: { drawing: Drawing }) {
   </ol>
 }
 
-const ON_CARD: Look = { ...CARD, ink: INK, accent: ACCENT, fills: true }
+const ON_CARD: Look = { ...CARD, ink: INK, onCard: true }
 /** A drawn answer as a figure: the shapes on a card, and an ordered list of its parts for screen readers. `live` draws it in front of the user. */
 export function AnswerDrawing({ drawing, live = false }: { drawing: Drawing; live?: boolean }) {
-  const { width } = ANSWER_DRAWING_BOX, height = Math.round(width * (drawing.height ?? 1)), [scale] = useState(textScale)
+  const { width, height } = cardOf(drawing, ANSWER_DRAWING_BOX.width), [scale] = useState(textScale)
   const drawn = useDrawn(drawing, { width, height }, CARD.letters * scale, live)
-  return <figure className="answer-drawing" data-place={drawing.place} style={{ margin: '8px 0', maxWidth: 480 }}>
+  return <figure className="answer-drawing" data-place={drawing.place} style={{ margin: '8px 0', maxWidth: 560 }}>
     <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true" focusable="false"
-      style={{ display: 'block', width: '100%', height: 'auto', borderRadius: 'var(--radius-card)', border: '1px solid var(--separator)', background: 'var(--fill-subtle)' }}>
+      style={{ display: 'block', width: '100%', height: 'auto', borderRadius: 'var(--radius-card)', border: '1px solid var(--separator)', background: GROUND }}>
       {drawn(ON_CARD)}
     </svg>
     <AnswerDrawingParts drawing={drawing}/>
@@ -172,7 +199,7 @@ function usePictureBox(node: RefObject<HTMLDivElement | null>): PictureBox {
   return box ?? UNMEASURED
 }
 
-const ON_PICTURE: Look = { ...PICTURE, ink: ACCENT, accent: ACCENT, fills: false }, ITS_EDGE: Look = { ...ON_PICTURE, edge: true }
+const ON_PICTURE: Look = { ...PICTURE, ink: ACCENT, onCard: false }, ITS_EDGE: Look = { ...ON_PICTURE, edge: true }
 /**
  * A drawn answer placed on the picture itself (`place: "picture"`): the shapes lie over the whole shown
  * picture (the full capture as it is displayed, not the cropped part sent to the model), in the picture's own

@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStor
 import { ArrowUp, ArrowUpRight, Square } from 'lucide-react'
 import type { ParsedDrawnAnswer } from '../../../../packages/core/src/capture/answerDrawing'
 import { isImeEvent } from '../commandPalette'
-import { QUESTION_WIDTH, type Place } from '../drawAsk'
+import type { Place } from '../drawAsk'
 import { homeReason } from '../homeError'
 import { useI18n } from '../i18n'
 import { closeMarkdown } from '../markdown/partial'
@@ -85,7 +85,7 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
   const answer = useRef<HTMLDivElement>(null), onCard = picture?.place === 'card'
   useEffect(() => { if (onCard && busy) answer.current?.querySelector('figure')?.scrollIntoView?.({ block: 'nearest' }) }, [onCard, place.height])
   return <form className="draw-question" aria-label={t('Ask about the marked part')} data-away={away || undefined} data-up={place.top === undefined || undefined} onSubmit={submit}
-    style={{ width: QUESTION_WIDTH, left: place.left, top: place.top, bottom: place.bottom, maxHeight: place.height }}>
+    style={{ width: place.width, left: place.left, top: place.top, bottom: place.bottom, maxHeight: place.height }}>
     <div className="draw-question-field" data-seen={spoken.note === 'The words are in the message.' || undefined}>
       <textarea ref={field} rows={1} maxLength={16000} spellCheck={false} aria-label={t('Ask about the marked part')} placeholder={t(more ? 'Ask more about it' : 'Explain the part that I marked.')} readOnly={sending}
         value={text} onChange={event => setText(event.target.value)} onKeyDown={key}/>
