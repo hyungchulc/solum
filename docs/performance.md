@@ -98,12 +98,13 @@ The same workspaces, the same day and the same machine. The processor is a share
 
 ## Changed together with a baseline
 
+- **2027-01-02, opening the Timeline and moving in it:** measured in the production build in headless WebKit, old and new in turns on the same busy machine, with 3,600 made-up captures of 4112 by 2580 pixels (HEIC) and a stand-in for the bridge of the app. From its first request to the first picture it took 739 ms (median of 5) before and 467 ms after. It read 11 pictures (5.5 MB) before and one (0.7 MB) after, because the strip of small pictures decoded each of them in full size. A video showed 0.6 to 0.8 s of black before the picture, and none after. A step of the wheel takes 3 to 6 ms of script and layout.
 - **2026-12-31, search in the memory:** with 5,000 pages, a search took 291 ms (median of 20) before and 197 ms after, on the same busy machine and with the same results. Pages that were looked at together each looked at their folders, too. Now they share one look at each folder. The list of pages and the timeline of the memory gain from the same.
 - **2026-12-30, search in the records:** a search for two common words in the large workspace took 159 ms (p95 185 ms) before and 59 ms (p95 77 ms) after, on the same machine and with the same results. It used to read every record with one of the words, only to put those with the same score in order. Now it reads those that score well enough to be shown.
 
 ## Not measured
 
-- Anything in the window: drawing, typing, switching views, the overlay, scrolling and moving through the timeline by hand.
+- Anything in the window but the opening of the Timeline above: drawing, typing, switching views and scrolling.
 - A Mac, WKWebView and the packaged app.
 - The first word of a model and a provider's network.
 - Processor and memory of the window itself, and of jobs that ask a model.
