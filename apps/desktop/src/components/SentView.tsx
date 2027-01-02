@@ -43,7 +43,7 @@ function Exact({ id, status }: { id: string; status: SentEntry['status'] }) {
     {error && <p role="alert">{error}</p>}
     {text === null && <p className="muted">{t('It is not kept any more.')}</p>}
     {text && Object.entries(text).map(([part, value]) => <div key={part}><h4>{t(part === 'system' ? 'Instructions' : part === 'input' ? 'The input of the call' : part === 'task' ? 'The task' : 'Request')}</h4>
-      <pre className="whitespace-pre-wrap break-words max-h-80 overflow-auto">{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre></div>)}
+      <pre className="max-h-80 overflow-auto">{typeof value === 'string' ? value : <code>{JSON.stringify(value, null, 2)}</code>}</pre></div>)}
   </Disclosure>
 }
 
@@ -95,7 +95,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
       <div className="actions"><button className="btn" onClick={() => setAsking(false)}>{t('Cancel')}</button>
         <button className="btn danger" disabled={!!busy} onClick={() => { setAsking(false); void run('delete', async () => { await api.deleteSent(); await load() }) }}>{t('Delete')}</button></div></div>}
     {(error || failed) && <p role="alert">{error || failed}</p>}
-    <div className="usage-actions" role="group" aria-label={t('Filter')}>
+    <div className="sent-filters" role="group" aria-label={t('Filter')}>
       <select className="field" aria-label={t('What for')} value={usedFor} onChange={event => setUsedFor(event.target.value as typeof usedFor)}><option value="">{t('For everything')}</option>
         {(Object.keys(USES) as SentEntry['usedFor'][]).map(use => <option key={use} value={use}>{t(USES[use])}</option>)}</select>
       <select className="field" aria-label={t('Model or tool')} value={name} onChange={event => setName(event.target.value)}><option value="">{t('Every model and tool')}</option>
@@ -104,11 +104,10 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
       <label className="flex items-center gap-2"><input type="checkbox" checked={left} onChange={event => setLeft(event.target.checked)}/>{t('Without what stayed on this computer')}</label>
     </div>
     <p className="usage-note">{t(privacy.keepSentText ? 'An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.' : 'An export has all that these filters find, also what is not shown yet.')}</p>
-    <section className="usage-panel" aria-label={t('Requests')}>
-      {entries && !entries.length && <p className="usage-note">{t('Nothing here.')}</p>}
-      <ol className="routing-feed">{entries?.map(entry => <Entry key={entry.id} entry={entry} models={models} locale={locale}/>)}</ol>
+    {entries && <section className="usage-panel" aria-label={t('Requests')}>
+      {entries.length ? <ol className="routing-feed">{entries.map(entry => <Entry key={entry.id} entry={entry} models={models} locale={locale}/>)}</ol> : <p className="usage-note">{t('Nothing here.')}</p>}
       {next !== undefined && <button className="btn" onClick={() => void load(next)}>{t('Show more')}</button>}
-    </section>
+    </section>}
     <div className="usage-note">
       <p>{privacy.keepSentText ? t('The exact words are kept, too, since you switched that on.') : t('Names, numbers and the words of web searches are kept, but not the rest of the text.')} {privacy.sentRetentionDays ? t('Entries go away after {days} days.', { days: formatNumber(locale, privacy.sentRetentionDays) }) : t('Entries stay until you delete them.')} <button type="button" className="underline" onClick={openSettings}>{t('Change this in Settings')}</button></p>
       <p>{t('You need no subscription for Solum: models run through the programs that you have installed, with your own accounts. Each program sends the request to its provider under the terms of that provider. What a program adds by itself, such as its own instructions, Solum cannot see.')}</p>

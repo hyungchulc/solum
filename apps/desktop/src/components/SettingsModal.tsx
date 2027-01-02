@@ -66,6 +66,8 @@ import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
 import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, hasModelSelection, isLanguageModel, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
+import { ChoosePath } from './PathField'
+import { timeZones, zoneHere } from './Repeats'
 import { RepriseImport } from './RepriseImport'
 import { MeetingSettings } from './MeetingSettings'
 import { RECORDING, ScreenRecording } from './ScreenRecording'
@@ -147,7 +149,7 @@ function PillList({ id, label, items, onChange }: { id:string; label: string; it
   return <div className="settings-list"><h4>{label}</h4><ul className="pill-list" aria-label={label}>
     {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
   </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
-    <div className="settings-list-add"><input id={id} aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
+    <div className="settings-list-add"><input id={id} className="field" aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
       onKeyDown={event => { if (event.key === 'Enter'&&!isImeEvent(event)) { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
   </div>
 }
@@ -530,7 +532,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
-        {sidebarPresets&&<Group title={t('Sidebar')}><div className="p-3 space-y-4"><SidebarPresetSettings sidebar={sidebarPresets}/><SidebarEditor sidebar={sidebarPresets} data={data} refresh={onData}/></div></Group>}
+        {sidebarPresets&&<Group title={t('Sidebar')}><div className="p-4 space-y-4"><SidebarPresetSettings sidebar={sidebarPresets}/><SidebarEditor sidebar={sidebarPresets} data={data} refresh={onData}/></div></Group>}
         <Group title={t('Preferences')}>
           <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
             <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>
@@ -629,19 +631,16 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
-        {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
+        {field('scheduler','timeZone','Time zone',[{value:'',label:`${data.settings.scheduler.timeZone?zoneHere():data.schedulerTimeZone} · ${t('Automatic')}`},...timeZones(settings.scheduler.timeZone).map(zone=>({value:zone,label:zone}))])}
         {numberWithSwitch({ id:'settings-scheduler-evalAlertPct', switchLabel:'Tell me when an evaluation scores below', fieldLabel:'Score below (%)', hint:'By top 1 for retrieval and grounded answers for answers.', value:settings.scheduler.evalAlertPct, onValue:50, range:SETTING_RANGES['scheduler.evalAlertPct'], onChange:value=>change('scheduler','evalAlertPct',value) })}
         {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions,...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
         {appleConnectionClient.here() ? <div id="device-permissions" tabIndex={-1}>
           <Group title={t('What Solum may use on this Mac')}>
-            {permissions ? <>
-              <DevicePermissions disabled={busy} reopen={<button type="button" className="btn" onClick={()=>navigate(()=>{
-                void reopenForPermissions(data.workspaceKey).catch(()=>setError(t('Desktop action could not be completed.')))
-              })}>{t('Open again')}</button>}/>
-              <button type="button" className="btn" onClick={()=>setPermissions(false)}>{t('Done')}</button>
-            </> : <PermissionSummary/>}
+            {permissions ? <DevicePermissions disabled={busy} done={()=>setPermissions(false)} reopen={<button type="button" className="btn" onClick={()=>navigate(()=>{
+              void reopenForPermissions(data.workspaceKey).catch(()=>setError(t('Desktop action could not be completed.')))
+            })}>{t('Open again')}</button>}/> : <PermissionSummary/>}
           </Group>
         </div> : <Group title={t('Permissions of this computer')}><DevicePermissions/></Group>}
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
@@ -652,7 +651,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         <Group title={t('Meeting automation')}>
           {can.capture&&<MeetingSettings refresh={onData}/>}
           {can.speech&&field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed.')}
-          {can.system!=='mac'&&<div className="p-3"><SpeechSetup all ready={()=>onData?.()}/></div>}
+          {can.system!=='mac'&&<div className="p-4"><SpeechSetup all ready={()=>onData?.()}/></div>}
         </Group>
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
           <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>
@@ -701,7 +700,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
-        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Mark estimated numbers in Usage')}
       </Group>
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
@@ -713,7 +712,10 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         </Group>
         <Group title={t('Chats')}><OlderChats data={data}/></Group>
         <Group title={t('Backups')}>
-          {field('advanced','backupDir','Folder for backups',undefined,'A whole path, outside the workspace. Solum does not send backups anywhere.')}
+          <Row wide id="settings-advanced-backupDir" label={t('Folder for backups')} hint={t('Outside the workspace, best on another disk. Solum does not send backups anywhere.')}>
+            <ValueInput id="settings-advanced-backupDir" label={t('Folder for backups')} value={settings.advanced.backupDir} placeholder={t('No folder yet')} onChange={folder=>change('advanced','backupDir',String(folder))}/>
+            <ChoosePath name={t('Folder for backups')} start={settings.advanced.backupDir} chosen={folder=>void change('advanced','backupDir',folder)}/>
+          </Row>
           {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>

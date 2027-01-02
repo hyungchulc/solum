@@ -4,6 +4,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/apple_calendar.m");
         println!("cargo:rerun-if-changed=src/apple_connections.m");
         println!("cargo:rerun-if-changed=src/apple_location.m");
+        println!("cargo:rerun-if-changed=src/choose_path.m");
         println!("cargo:rerun-if-changed=src/speech_permission.m");
         println!("cargo:rerun-if-changed=src/device_permissions.m");
         println!("cargo:rerun-if-changed=src/microphone_permission.m");
@@ -20,6 +21,7 @@ fn main() {
             .file("src/apple_calendar.m")
             .file("src/apple_connections.m")
             .file("src/apple_location.m")
+            .file("src/choose_path.m")
             .file("src/speech_permission.m")
             .file("src/device_permissions.m")
             .file("src/microphone_permission.m")

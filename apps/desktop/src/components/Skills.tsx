@@ -6,6 +6,7 @@ import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { formatBytes } from './StoragePanel'
+import { PathField } from './PathField'
 import { Disclosure, EmptyState, SegmentedControl, StatusPill, errorMessage, useAction, type StatusTone } from './ui'
 
 type Item = SkillsState['items'][number]
@@ -24,7 +25,7 @@ const useSaid = () => { const {locale} = useI18n(); return ({message,text}:NonNu
 
 function Source({source}:{source:SkillSource}) {
   const {t} = useI18n(), {type,ref,path,commit} = source
-  if (type!=='github') return <span className="break-all">{t(type==='found'?'Found in {place}':'Folder {place}',{place:[ref,path].filter(Boolean).join('/')})}</span>
+  if (type!=='github') return <span className="wrap-anywhere">{t(type==='found'?'Found in {place}':'Folder {place}',{place:[ref,path].filter(Boolean).join('/')})}</span>
   const page = `https://github.com/${ref}/tree/${commit}${path&&'/'}${path.split('/').map(encodeURIComponent).join('/')}`
   return <a className="text-accent break-words" href={page} target="_blank" rel="noreferrer">{t('{place}, commit {commit}',{place:[ref,path].filter(Boolean).join('/'),commit:commit!.slice(0,10)})}</a>
 }
@@ -141,9 +142,9 @@ function Results({results}:{results:SkillResult[]}) {
   useEffect(()=>{ if (results.length) box.current?.focus() },[results])
   if (!results.length) return null
   return <div ref={box} tabIndex={-1} role="status" className="card space-y-3 outline-none">
-    {!!fine.length && <><p className="break-all">{t('Done: {places}',{places:fine.map(({path})=>path).join(', ')})}</p><p className="muted">{t('A CLI that is running may notice it only when you start it again.')}</p></>}
+    {!!fine.length && <><p className="wrap-anywhere">{t('Done: {places}',{places:fine.map(({path})=>path).join(', ')})}</p><p className="muted">{t('A CLI that is running may notice it only when you start it again.')}</p></>}
     {results.filter(({ok})=>!ok).map(({folder,path,problem})=><p key={folder} className="warning rounded-lg p-3 break-words">{problem?said(problem):path}</p>)}
-    {copies.map(copy=><p key={copy} className="muted break-all">{t('What was there before: {folder}',{folder:copy})}</p>)}
+    {copies.map(copy=><p key={copy} className="muted wrap-anywhere">{t('What was there before: {folder}',{folder:copy})}</p>)}
   </div>
 }
 
@@ -207,9 +208,9 @@ function Add({state,done}:{state:SkillsState; done:(changed:Changed)=>void}) {
   })
   if (wanted) return <div className="card"><Preview wanted={wanted} folders={state.folders} cancel={()=>{ setBack(true);setWanted(undefined) }} done={done}/></div>
   return <div className="space-y-3">
-    <form className="flex gap-2 flex-wrap" onSubmit={event=>{ event.preventDefault(); void find() }}>
-      <input className="field flex-1 min-w-52" autoFocus={back} aria-label={t('Address on GitHub, or a folder on this computer')} placeholder={'https://github.com/owner/skills'} spellCheck={false} value={text} readOnly={!!busy} onChange={event=>setText(event.target.value)}/>
-      <button className="btn" disabled={!!busy||!text.trim()}><Search/>{t(busy?'Looking…':'Continue')}</button></form>
+    <form onSubmit={event=>{ event.preventDefault(); void find() }}>
+      <PathField autoFocus={back} aria-label={t('Address on GitHub, or a folder on this computer')} placeholder={'https://github.com/owner/skills'} value={text} change={setText} readOnly={!!busy}>
+        <button className="btn" disabled={!!busy||!text.trim()}><Search/>{t(busy?'Looking…':'Continue')}</button></PathField></form>
     <p className="muted">{t('The address of a repository, of a folder in it or of a SKILL.md, or the whole path of a folder on this computer. Solum asks GitHub without a sign-in, so only for what is public. Nobody has checked what others publish there.')}</p>
     {error && <p role="alert">{error}</p>}
     {found && <div className="space-y-2"><p ref={focusOnce} tabIndex={-1} role="status" className="outline-none">{t('There are several skills. Choose one.')} {found.more && t('Only the first {count} are listed.',{count:found.paths.length})}</p>

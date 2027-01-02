@@ -259,7 +259,9 @@ it('keeps an example badge and due date whole when its card is narrow, with the 
     const css = readFileSync(join(import.meta.dirname, 'index.css'), 'utf8')
     // The card is a query container, its rows wrap, and the badge and date never shrink or clip.
     expect(css).toMatch(/\.first-card \{[^}]*container: first-card \/ inline-size/)
-    expect(css).toMatch(/\.first-list button \{[^}]*flex-wrap: wrap/)
+    expect(css).toMatch(/\.first-list button:not\(\.icon\) \{[^}]*flex-wrap: wrap/)
+    // Without it, the longest title sets the width of the list, and the list leaves its card.
+    expect(css).toMatch(/\.first-list \{[^}]*grid-template-columns: minmax\(0, 1fr\)/)
     expect(css).toMatch(/\.example-badge \{[^}]*flex: none/)
     expect(css).toMatch(/\.first-meta \{[^}]*flex: none/)
     expect(css).toMatch(/@container first-card \(max-width: 190px\)/)

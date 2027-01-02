@@ -12,7 +12,12 @@ import { accountStatus, bindCodexAccount, noteAccount, type AccountStatus } from
 import { readCodexAccount } from "./accountPrograms.js";
 import { askClaudeUsage, askGrokOrCursorUsage, type UsageAnswer } from "./usagePrograms.js";
 
-export type QuotaRow = ModelLimit & { group?: string };
+export type QuotaRow = ModelLimit & {
+  /** What the program says is in it. This tells one group from another. */
+  group?: string;
+  /** The short name that the program has for it, such as "Gemini Models". Only for the eye. */
+  groupName?: string;
+};
 export type QuotaStatus = { model: string; at: string; signedIn: boolean | null; readings: QuotaRow[]; supported: boolean;
   /** What was reported before that is about another account. */
   since?: string;
@@ -31,7 +36,7 @@ type ObjectMap = Record<string, unknown>;
 const obj = (x: unknown): ObjectMap => x && typeof x === "object" && !Array.isArray(x) ? x as ObjectMap : {};
 const array = (x: unknown): unknown[] => Array.isArray(x) ? x.slice(0, 32) : [];
 const percent = (val: unknown): val is number => typeof val === "number" && Number.isFinite(val) && val >= 0 && val <= 100;
-const groupName = (x: unknown) => typeof x === "string" && /^[\p{L}\p{N} ._+()/,&:-]{1,192}$/u.test(x) ? x : undefined;
+const nameIn = (x: unknown) => typeof x === "string" && /^[\p{L}\p{N} ._+()/,&:-]{1,192}$/u.test(x) ? x : undefined;
 
 function reading(model: string, window: ModelLimit["window"], usedPct: number, reset: number, now: Date, group?: string): QuotaRow {
   const valid = Number.isFinite(reset) && reset > 0 && reset < now.getTime() + 32 * 86_400_000;
@@ -62,7 +67,7 @@ export function agyQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[] 
   const raw = obj(obj(root.command).data).groups, groups = array(raw), result: QuotaRow[] = [];
   if (Array.isArray(raw) && raw.length !== groups.length) odd();
   for (const item of groups) {
-    const group = obj(item), name = groupName(group.description);
+    const group = obj(item), name = nameIn(group.description), short = nameIn(group.name)?.trim();
     if (!name) { odd(); continue; }
     const seen = new Set<string>();
     const rows: QuotaRow[] = [];
@@ -72,7 +77,7 @@ export function agyQuota(value: unknown, now: Date, odd = () => {}): QuotaRow[] 
       if (seen.has(window)) { odd(); rows.length = 0; break; }
       seen.add(window);
       const reset = typeof x.reset_time === "string" && /(?:Z|[+-]\d\d:\d\d)$/.test(x.reset_time) ? Date.parse(x.reset_time) : NaN;
-      const row = reading("agy", window, 100 - x.remaining_fraction * 100, reset, now, name);
+      const row: QuotaRow = { ...reading("agy", window, 100 - x.remaining_fraction * 100, reset, now, name), ...(short && { groupName: short }) };
       if (x.reset_time != null && x.reset_time !== "" && (!Number.isFinite(reset) || window === "five_hour" && !row.resetsAt)) odd();
       rows.push(row);
     }
@@ -101,7 +106,7 @@ export function claudeQuota(value: unknown, now: Date, odd = () => {}): QuotaRow
   // One that is null is not in this plan.
   for (const window of CLAUDE_WINDOWS) if (limits[window] !== null && limits[window] !== undefined) add(window, obj(limits[window]));
   for (const item of array(limits.model_scoped)) {
-    const x = obj(item), name = groupName(x.display_name), only = /\b(opus|sonnet)\b/i.exec(name ?? "")?.[1]?.toLowerCase();
+    const x = obj(item), name = nameIn(x.display_name), only = /\b(opus|sonnet)\b/i.exec(name ?? "")?.[1]?.toLowerCase();
     if (!name) odd(); else if (only) add(`seven_day_${only as "opus" | "sonnet"}`, x); else add("seven_day", x, name);
   }
   return rows;

@@ -1,10 +1,14 @@
 import { useState } from 'react'
+import type { Bootstrap } from '../api'
 import type { UsageCounts, WidgetUsage } from '../../../../packages/core/src/widgets/usage'
 import { USAGE_GROUPS, USAGE_PERIODS } from '../../../../packages/core/src/widgets/description'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { requestsText, unreportedText } from '../limits'
+import { countedName } from '../modelChoice'
+import { shortDate } from './ui'
 
 const PERIODS = { today: 'Today', this_week: 'This week', this_month: 'This month', last_7_days: 'Last 7 days', last_30_days: 'The last 30 days' } as const satisfies Record<WidgetUsage['period'], MessageKey>
-const GROUPS = { total: 'Summary', model: 'Model', day: 'Day' } as const satisfies Record<WidgetUsage['groupBy'], MessageKey>
+const GROUPS = { total: 'Summary', model: 'Model', day: 'Date' } as const satisfies Record<WidgetUsage['groupBy'], MessageKey>
 type Options = Pick<WidgetUsage, 'period' | 'groupBy'>
 
 export function UsageOptions({ period, groupBy, change }: Options & { change: (settings: Options) => void }) {
@@ -20,23 +24,27 @@ export function UsageOptions({ period, groupBy, change }: Options & { change: (s
   </fieldset>
 }
 
-function Tokens({ counts, compact }: { counts: UsageCounts; compact?: boolean }) {
-  const { t, locale } = useI18n()
-  const count = formatNumber(locale, counts.tokens)
-  if (counts.unknownCalls === counts.calls) return compact ? t('Unknown') : t('Tokens: {count}', { count: t('Unknown') })
-  return <>{compact ? count : t('{count} tokens', { count })}
-    {!!counts.estimatedCalls && <span className="muted text-xs"> {t('Estimated')}</span>}
-    {!!counts.unknownCalls && <span className="muted text-xs"> {t('Incomplete')}</span>}</>
+/** In place of a number that nobody has reported. A zero would say that it was counted. */
+export function NotReported() {
+  const { t } = useI18n()
+  return <span className="relative"><span aria-hidden="true">–</span><span className="sr-only">{t('Not reported')}</span></span>
 }
 
-export function UsageSummary({ total }: { total: UsageCounts }) {
+/** Only what Solum estimates carries a word. A number without one is what the provider has reported. In a column it stands before the number, so that the digits stay in line. */
+function Tokens({ counts, compact, marked = true }: { counts: UsageCounts; compact?: boolean; marked?: boolean }) {
+  const { t, locale } = useI18n(), count = formatNumber(locale, counts.tokens)
+  const mark = marked && !!counts.estimatedCalls && <span className={'muted text-xs ' + (compact ? 'me-1' : 'ms-1')}>{t('Estimated')}</span>
+  return compact ? <>{mark} {count}</> : <>{t('{count} tokens', { count })} {mark}</>
+}
+
+export function UsageSummary({ total, marked }: { total: UsageCounts; marked?: boolean }) {
   const { t, locale } = useI18n()
   if (!total.calls) return <p className="muted">{t('No requests yet.')}</p>
-  return <p><strong><Tokens counts={total}/></strong>{' · '}{t('{count} requests · {failed} failed', { count: formatNumber(locale, total.calls), failed: formatNumber(locale, total.failures) })}</p>
+  return <p>{total.unknownCalls < total.calls && <><strong><Tokens counts={total} marked={marked}/></strong>{' · '}</>}{requestsText(locale, total.calls, total.failures)}</p>
 }
 
 const FOLDED = 5
-export function UsagePart({ part: { total, rows, period, groupBy } }: { part: WidgetUsage }) {
+export function UsagePart({ part: { total, rows, period, groupBy }, models }: { part: WidgetUsage; models: Bootstrap['models'] }) {
   const { t, locale } = useI18n(), [expanded, setExpanded] = useState(false)
   const label = t(groupBy === 'day' ? 'Daily usage over time' : 'Usage by model')
   return <div className="min-w-0 space-y-2 tabular-nums">
@@ -46,11 +54,11 @@ export function UsagePart({ part: { total, rows, period, groupBy } }: { part: Wi
       <table className="w-full text-xs" aria-label={label}>
         <thead><tr className="muted"><th scope="col" className="text-start">{t(GROUPS[groupBy])}</th><th scope="col" className="text-end">{t('Requests')}</th><th scope="col" className="text-end">{t('Tokens')}</th></tr></thead>
         <tbody>{(expanded ? rows : rows.slice(0, FOLDED)).map(row => <tr key={row.label}>
-          <th scope="row" className="py-1 text-start font-medium"><bdi>{row.label}</bdi></th><td className="whitespace-nowrap ps-3 text-end">{formatNumber(locale, row.calls)}</td><td className="whitespace-nowrap ps-3 text-end"><Tokens counts={row} compact/></td>
+          <th scope="row" className="wrap-anywhere"><bdi>{groupBy === 'day' ? shortDate(row.label, locale) : countedName(models, row.label, t)}</bdi></th><td className="whitespace-nowrap ps-3 text-end">{formatNumber(locale, row.calls)}</td><td className="whitespace-nowrap ps-3 text-end">{row.unknownCalls === row.calls ? <NotReported/> : <Tokens counts={row} compact/>}</td>
         </tr>)}</tbody>
       </table>
     </div>}
     {rows.length > FOLDED && <button type="button" className="btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{t(expanded ? 'Show less' : 'Show more')}</button>}
-    <p className="muted text-xs">{t('Counted by Solum from its own requests. Use outside Solum is not in it.')}</p>
+    <p className="muted text-xs">{t('Counted by Solum from its own requests. Use outside Solum is not in it.')} {unreportedText(locale, { tokens: total.unknownCalls })}</p>
   </div>
 }

@@ -130,7 +130,7 @@ export function AutoAndQuota({ models, settings, save, busy }: Props) {
         const label = t('{tier} of {model}', { tier: t(TIER_NAMES[tier]), model: modelName(models, id, t) }), key = `tier-${id}-${tier}`
         return <Row key={tier} id={key} label={t(TIER_NAMES[tier])}><ValueInput id={key} label={label} value={settings.tierModels[id]?.[tier] ?? ''} placeholder={t('Its own choice')} disabled={busy} onChange={name => save({ tierModels: { [id]: { [tier]: name as string } } })}/></Row>
       })}</div>)}
-      {!!named.length && <p className="settings-hint px-4 pb-3">{t('The names are those that the program itself takes. The standard model also answers when you pick the program yourself. Solum cannot check a name before a message uses it.')}</p>}
+      {!!named.length && <p className="settings-hint">{t('The names are those that the program itself takes. The standard model also answers when you pick the program yourself. Solum cannot check a name before a message uses it.')}</p>}
     </Group>
     <Group title={t('Quota')} hint={t('Quota asks the subscription whose room would expire first: what is left of it, without the reserve, by the time until it resets. It never takes a weaker model because a message looks easy. One that does not report how much is left, such as Codex, gets the place of a week that is used evenly, and equals take turns. The reserve is free on the last day before a reset. Before that, it is used only for you, and only when nothing else is left.')}>
       <Toggle id="settings-models-quotaTurns" label={t('Take turns')} hint={t('Instead of what expires first.')} on={settings.quotaTurns} change={quotaTurns => void save({ quotaTurns })}/>

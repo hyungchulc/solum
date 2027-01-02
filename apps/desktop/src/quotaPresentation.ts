@@ -21,21 +21,22 @@ export function quotaGroups(rows:readonly QuotaRow[]) {
   for(const row of rows){const entries=groups.get(row.group)??[];entries.push(row);groups.set(row.group,entries)}
   const order=Object.keys(LIMIT_NAMES)
   const rank=(window?:string)=>{const index=order.indexOf(window??'');return index<0?order.length:index}
-  return [...groups].map(([name,windows])=>({name,windows:[...windows].sort((a,b)=>rank(a.window)-rank(b.window))}))
+  return [...groups].map(([name,windows])=>({name,title:windows.find(row=>row.groupName)?.groupName,windows:[...windows].sort((a,b)=>rank(a.window)-rank(b.window))}))
 }
 
 const groupPrefix = 'Models within this group:'
-export function groupLabel(name:string) {
+/** `short` is the provider's own name for the group, or its first model where it has none. `full` is all that is in it. */
+export function groupLabel(name:string,title?:string) {
   const full = name.startsWith(groupPrefix) ? name.slice(groupPrefix.length).trim() || name : name
   const parts = name.startsWith(groupPrefix) ? full.split(/,\s*/).filter(Boolean) : [full]
-  const short = parts.length > 1 ? parts[0] + ' +' + (parts.length - 1) : full
+  const short = title ?? (parts.length > 1 ? parts[0] + ' +' + (parts.length - 1) : full)
   return { full, short }
 }
 
 /** Translate the provider's known explanatory prefix, never its dynamic model names
  * or the underlying bucket identity. Unknown provider descriptions stay verbatim. */
-export function quotaGroupName(locale:SupportedLocale,name:string):string {
-  return name.startsWith(groupPrefix) ? translate(locale, groupPrefix)+name.slice(groupPrefix.length) : name
+export function quotaGroupName(locale:SupportedLocale,name:string,title?:string):string {
+  return title ? `${title}: ${groupLabel(name).full}` : name.startsWith(groupPrefix) ? translate(locale, groupPrefix)+name.slice(groupPrefix.length) : name
 }
 
 /** What stands where a number would. A limit that is used up is a number, so it is none of these. */

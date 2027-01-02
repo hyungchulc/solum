@@ -115,14 +115,14 @@ describe('Canonical Home conversation',()=>{
     // The line has moved since, and the way to it goes there.
     expect(await screen.findByText(/04-stm\/fixture.md · Line 8/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:'Open the page'}));expect(opened).toHaveBeenCalledWith({kind:'memory',instance:source.instance,path:source.path,line:8})
-    expect(screen.getByText(/Memory sources supplied/)).toBeTruthy()
-    expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
+    expect(screen.getByText('From your memory (1)')).toBeTruthy()
+    expect(screen.queryByText('Solum could not check whether it has changed since.')).toBeNull()
     expect(page.container.querySelector('a[href*="fixture.md"]')).toBeNull()
     const again=async()=>{act(()=>{details.open=false;fireEvent(details,new Event('toggle'))});act(()=>{details.open=true;fireEvent(details,new Event('toggle'))})}
     page_.mockResolvedValue({content:'# Fixture\n\nSomething else'} as Awaited<ReturnType<typeof api.memoryPage>>);await again()
     expect(await screen.findByText('What this line said is no longer on the page.')).toBeTruthy()
     page_.mockRejectedValue(Object.assign(new Error('Another memory'),{status:409}));await again()
-    expect(await screen.findByText('Historical source (live revision not confirmed)')).toBeTruthy()
+    expect(await screen.findByText('Solum could not check whether it has changed since.')).toBeTruthy()
     page_.mockRejectedValue(Object.assign(new Error('Not found'),{status:404}));await again()
     expect(await screen.findByText('Deleted since this answer.')).toBeTruthy();expect(screen.queryByRole('button',{name:'Open the page'})).toBeNull()
   })
@@ -136,8 +136,8 @@ describe('Canonical Home conversation',()=>{
     expect(details.open).toBe(false);fireEvent.click(citation);expect(details.open).toBe(true);expect(document.activeElement?.getAttribute('data-chat-citation')).toBe('[R1]')
     expect(screen.getByText('[R1] Fixture ledger')).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'Open the record'}));expect(opened).toHaveBeenCalledWith({kind:'record',id:record.id})
     await waitFor(()=>expect(look).toHaveBeenCalledWith([record.id]))
-    expect(screen.getByText(/Record sources supplied/)).toBeTruthy();expect(screen.getByText(/Cited by the model/)).toBeTruthy()
-    expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
+    expect(screen.getByText('From your records (1)')).toBeTruthy();expect(screen.getByText(/Cited by the model/)).toBeTruthy()
+    expect(screen.queryByText('Solum could not check whether it has changed since.')).toBeNull()
     expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull()
     const again=()=>{act(()=>{details.open=false;fireEvent(details,new Event('toggle'))});act(()=>{details.open=true;fireEvent(details,new Event('toggle'))})}
     // What it says now can still be read, and it is said that this is not what the answer had.

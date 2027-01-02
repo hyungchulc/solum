@@ -728,7 +728,7 @@ export interface SolumSettings {
     assistantIcon: AssistantIcon;
     defaultLandingView: "Dashboard" | "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     /** How One DB opens without a saved view. "last" is what this computer used last in this workspace. */
-    defaultRecordView: "Table" | "Board" | "Gallery" | "Calendar" | "last";
+    defaultRecordView: "Board" | "Table" | "Gallery" | "Calendar" | "last";
     globalShortcut: string;
     quickCaptureShortcut: string;
     meetingShortcut: string;

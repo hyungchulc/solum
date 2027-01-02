@@ -121,7 +121,7 @@ describe('the first screen', () => {
   // The parts of the first screen are drawn once solumd has answered, or here once the read of the layout has failed and every part is there.
   const open = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Dashboard', level: 1 }); await screen.findByRole('region', { name: 'Connections' }) }
   const card = (name: string) => within(screen.getByRole('region', { name }))
-  const launcher = () => screen.queryByRole('button', { name: 'Ask Home' })
+  const launcher = () => screen.queryByRole('button', { name: 'Ask Solum' })
   const field = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message Solum' })
 
   it('opens first, with what goes on, what today has, and what waits', async () => {
@@ -146,6 +146,31 @@ describe('the first screen', () => {
     await open()
     expect(within(card('Tasks').getByRole('region', { name: 'Inbox' })).getByRole('button', { name: 'New here' })).toBeTruthy()
     expect([card('Tasks').queryByText('No open tasks.'), card('Tasks').queryByText('Over')]).toEqual([null, null])
+  })
+
+  it('counts all that a list of tasks stands for, and says how many more there are', async () => {
+    data.records = [...['One', 'Two', 'Three', 'Four', 'Five'].map(title => record(title, { type: 'task' })), record('From the examples', { type: 'task', properties: { demo: true } })]
+    await open()
+    const todo = card('Tasks').getByRole('region', { name: 'To Do' })
+    expect([within(todo).getByRole('heading').textContent, within(todo).getAllByRole('listitem').length]).toEqual(['To Do 6', 4])
+    fireEvent.click(card('Tasks').getByRole('button', { name: '2 more' }))
+    await screen.findByRole('heading', { name: 'One DB', level: 1 })
+  })
+
+  it('has the whole of a long title where the pointer rests', async () => {
+    const title = 'Look for a cheaper phone plan that still has enough data for the train ride to work'
+    data.records = [record(title, { type: 'task' }), record(title + ' (note)', { type: 'note' })]
+    await open()
+    expect([card('Tasks').getByText(title).title, card('Latest notes').getByText(title + ' (note)').title]).toEqual([title, title + ' (note)'])
+  })
+
+  it('never leaves the card of the notices empty', async () => {
+    let fail: (reason: Error) => void = () => {}
+    vi.spyOn(api, 'notices').mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    await open()
+    expect(card('Notices').getByRole('status').textContent).toBe('Loading…')
+    await act(async () => fail(new Error('Out of reach')))
+    expect(card('Notices').getByRole('status').textContent).toBe('The notices could not be read. Solum tries it again.')
   })
 
   it('goes on by itself: the time each second, and what is new within a minute', async () => {

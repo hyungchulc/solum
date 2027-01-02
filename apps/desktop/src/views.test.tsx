@@ -22,8 +22,11 @@ function View({opened}:{opened?:string}) {
   return <OneDbView data={data} refresh={refresh} savedId={savedId} setSavedId={setSavedId}/>
 }
 const show=(opened?:string)=>render(<View opened={opened}/>)
+const tab=(name:string)=>fireEvent.click(screen.getByRole('radio',{name}))
+const showTable=()=>{const shown=show();tab('Table');return shown}
 const titles=()=>screen.queryAllByRole('button',{name:/^Title /}).map(item=>item.textContent)
 beforeEach(()=>{
+  localStorage.clear()
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
   data={records:[
@@ -34,7 +37,7 @@ beforeEach(()=>{
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset() })
 
 it('shows what is in a project, and sorts by a property with the empty ones last',()=>{
-  show()
+  showTable()
   const row=screen.getByRole('button',{name:'Title p'}).closest('tr')!
   expect(row.lastElementChild!.textContent).toBe('Records: 2 · 50% done · Next due Jan 2')
   fireEvent.click(button('Filters')); pick('Sort by','property:cost')
@@ -56,24 +59,22 @@ it('shows no capture of the screen in any view, counts none, and offers no Captu
   const tasks=Array.from({length:3},(_,i)=>record('t'+i,{title:'Title task '+i}))
   const shots=Array.from({length:3},(_,i)=>record('shot'+i,{type:'capture',title:'Title shot '+i,status:'inbox',provenance:'ocr',startAt:'2030-01-10',properties:{appName:'Notes'}}))
   data={...data,records:[...notes,...tasks,...shots],captures:{total:3,listed:3}}
-  show()
+  showTable()
   expect(titles().sort()).toEqual([...notes,...tasks].map(item=>item.title).sort())
   expect(screen.getByText(/^Records: 8/)).toBeTruthy()
   const options=[...(screen.getByLabelText('Filter record type') as HTMLSelectElement).options].map(option=>option.textContent)
   expect(options).toEqual(['All types','Task','Event','Project','Note','Artifact','Dashboard'])
   fireEvent.click(screen.getByRole('radio',{name:'Gallery'})); expect(titles()).toHaveLength(8)
-  fireEvent.click(screen.getByRole('radio',{name:'Board'})); expect(titles().sort()).toEqual([...notes,...tasks].map(item=>item.title).sort())
-  fireEvent.click(screen.getByRole('radio',{name:'Table'}))
-  const target=screen.getByLabelText('Upload destination record') as HTMLSelectElement
-  expect([...target.options].map(option=>option.textContent)).not.toContain('Title shot 0')
+  tab('Board'); pick('Filter record type',''); expect(titles().sort()).toEqual([...notes,...tasks].map(item=>item.title).sort())
+  tab('Table')
   // A capture linked to a record is a moment, and is not offered as a linked record of One DB either.
   data={...data,records:[record('p',{type:'project',title:'Title p'}),record('n',{type:'note',title:'Title n',partOf:['p']}),record('shot',{type:'capture',title:'Title shot',status:'inbox',provenance:'ocr'})]}
-  cleanup(); show()
+  cleanup(); showTable()
   expect(titles().sort()).toEqual(['Title n','Title p'])
 })
 
 it('takes a property to filter by only once Korean or Japanese is not composed any more',()=>{
-  show(); fireEvent.click(button('Filters')); pick('Property','cost'); pick('Value','20')
+  showTable(); fireEvent.click(button('Filters')); pick('Property','cost'); pick('Value','20')
   // Safari says so only with the code.
   for(const label of ['Property','Value']) fireEvent.keyDown(screen.getByLabelText(label),{key:'Enter',keyCode:229})
   expect(titles()).toHaveLength(4)
@@ -258,7 +259,7 @@ it('shows the first picture of a record in the gallery',async()=>{
 it('finds a record whose title came from the Finder, where Korean letters are kept in parts, in the table and to link',()=>{
   const title='한글.pdf'.normalize('NFD')
   data.records.push(record('k',{title}))
-  show()
+  showTable()
   pick('Search records','한글'); expect(screen.getAllByRole('button',{name:title})).toHaveLength(1)
   pick('Search records',''); fireEvent.click(button('Title p')); fireEvent.click(button('Link a record')); pick('Find a record to link','한글')
   expect(button(title+' Task')).toBeTruthy()
@@ -266,7 +267,7 @@ it('finds a record whose title came from the Finder, where Korean letters are ke
 
 it('links records from both sides, and does not lose what was typed',async()=>{
   const link=vi.spyOn(api,'linkRecord').mockResolvedValue({record:data.records[0]})
-  show(); fireEvent.click(button('Title p'))
+  showTable(); fireEvent.click(button('Title p'))
   const links=()=>within(screen.getByRole('region',{name:'Linked records'}))
   expect(links().getByRole('heading').textContent).toBe('Includes Records: 2 · 50% done · Next due Jan 2')
   fireEvent.click(links().getByRole('button',{name:'Link a record'}))
@@ -297,27 +298,95 @@ it('asks for two pictures at a time, and not for one that was scrolled past',asy
   answers[1](); answers[2](); expect(await Promise.all([two,four])).toHaveLength(2)
 })
 
-it('opens as the setting says, or as it was last in this workspace, and a saved view as it was saved',()=>{
-  const shown=()=>['Table','Board','Gallery','Calendar','Dashboard'].filter(name=>screen.getByRole('radio',{name}).getAttribute('aria-checked')==='true')
+it('opens as the board until somebody uses another view, then with that one, or as the setting says, and a saved view as it was saved',()=>{
+  const shown=()=>screen.getAllByRole('radio').filter(item=>item.getAttribute('aria-checked')==='true').map(item=>item.textContent)
   const open=(defaultRecordView:Bootstrap['settings']['general']['defaultRecordView'],workspaceKey='one',opened?:string)=>{
     cleanup();data={...data,workspaceKey,savedViews:[{id:'v',name:'Mine',pinned:false,view:view({mode:'Gallery'})}],settings:{...DEFAULT_SOLUM_SETTINGS,general:{...DEFAULT_SOLUM_SETTINGS.general,defaultRecordView}}};show(opened)
   }
-  localStorage.clear()
-  open(DEFAULT_SOLUM_SETTINGS.general.defaultRecordView); expect(shown()).toEqual(['Table'])
-  open('Board'); expect(shown()).toEqual(['Board'])
-  open('Board','one','v'); expect(shown()).toEqual(['Gallery'])
-  open('last'); expect(shown()).toEqual(['Table'])
-  fireEvent.click(screen.getByRole('radio',{name:'Calendar'})); fireEvent.click(screen.getByRole('radio',{name:'Dashboard'}))
-  open('last'); expect(shown()).toEqual(['Calendar'])
-  open('last','two'); expect(shown()).toEqual(['Table'])
-  localStorage.setItem('solum.oneDbView:two','Nonsense'); open('last','two'); expect(shown()).toEqual(['Table'])
+  const untouched=DEFAULT_SOLUM_SETTINGS.general.defaultRecordView
+  // What a click wrote while the table opened all the same.
+  localStorage.setItem('solum.oneDbView:one','Table')
+  open(untouched); expect(shown()).toEqual(['Board'])
+  expect(screen.getAllByRole('radio').map(item=>item.textContent)).toEqual(['Board','Table','Gallery','Calendar','Dashboard'])
+  open('Table'); expect(shown()).toEqual(['Table'])
+  open('Table','one','v'); expect(shown()).toEqual(['Gallery'])
+  tab('Calendar'); tab('Dashboard')
+  open(untouched); expect(shown()).toEqual(['Calendar'])
+  open(untouched,'two'); expect(shown()).toEqual(['Board'])
+  localStorage.setItem('solum.oneDbTab:two','Nonsense'); open(untouched,'two'); expect(shown()).toEqual(['Board'])
+})
+
+it('starts the board with the tasks, and leaves nothing out once somebody searches, picks a type or uses another view',()=>{
+  const type=()=>(screen.getByLabelText('Filter record type') as HTMLSelectElement).value
+  show()
+  expect([titles(),type()]).toEqual([['Title b','Title c','Title a'],'task'])
+  expect(screen.getByText('Records: 3 of 4')).toBeTruthy()
+  pick('Search records','title p'); expect([titles(),type()]).toEqual([['Title p'],''])
+  pick('Search records',''); expect(type()).toBe('task')
+  fireEvent.click(button('Filters')); pick('Priority','high'); expect(titles()).toEqual(['Title p']); pick('Priority','')
+  pick('Status','done'); expect([titles(),type()]).toEqual([['Title a'],'task']); pick('Status',''); fireEvent.click(button('Filters'))
+  tab('Table'); expect([titles().length,type()]).toEqual([4,''])
+  expect(screen.getByText('Records: 4')).toBeTruthy()
+  tab('Board'); expect(type()).toBe('task')
+  fireEvent.click(button('Filters')); pick('Board columns','type'); expect(titles()).toHaveLength(4)
+  pick('Board columns','status'); pick('Filter record type',''); expect([titles().length,type()]).toEqual([4,''])
+  tab('Table'); tab('Board'); expect(titles()).toHaveLength(4)
+  // Without a task there is nothing that it could start with.
+  cleanup(); data={...data,records:[record('n',{type:'note'})]}; show(); expect([titles(),type()]).toEqual([['Title n'],''])
+})
+
+it('keeps a new record in sight, also when the board shows only the tasks',async()=>{
+  const made=record('n',{type:'note',title:'Title new'}), create=vi.spyOn(api,'create').mockImplementation(async()=>{data={...data,records:[...data.records,made]};return {record:made}})
+  const {rerender}=show(); refresh.mockImplementation(async()=>rerender(<View/>))
+  fireEvent.click(button('New Record')); pick('Title','Title new'); pick('Type','note'); fireEvent.click(button('Create record'))
+  await waitFor(()=>expect(titles()).toContain('Title new'))
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('names what is archived beside a board that has no column for it, and shows it with a press',()=>{
+  data={...data,records:[record('a'),record('old',{status:'archived'}),record('n',{type:'note',status:'archived'})]}
+  show(); const archived=button('Archived 1')
+  expect([titles(),archived.getAttribute('aria-pressed')]).toEqual([['Title a'],'false'])
+  fireEvent.click(archived); expect(titles()).toEqual(['Title old'])
+  fireEvent.click(button('Archived')); expect(titles()).toEqual(['Title a'])
+  fireEvent.click(button('Filters')); pick('Board columns','priority')
+  expect(titles()).toEqual(['Title a','Title old']); expect(screen.queryByRole('button',{name:/^Archived/})).toBeNull()
+})
+
+it('says once what an empty board is for',()=>{
+  data={...data,records:[]}; show()
+  expect(screen.getByRole('heading',{name:'A place for everything'})).toBeTruthy(); expect(screen.queryByText('No records')).toBeNull()
+  fireEvent.click(button('Write your first task')); expect(screen.getByRole('dialog',{name:'New Record'})).toBeTruthy()
+})
+
+it('gives files that are dropped beside every record, or chosen with the button, a record of their own, and takes an empty one back',async()=>{
+  const create=vi.spyOn(api,'create').mockImplementation(async input=>{const made=record('new',{...input,title:'Title '+input.title} as Partial<OneDbRecord>);data={...data,records:[...data.records,made]};return {record:made}})
+  const stored=(name:string)=>({attachment:{id:name,name,kind:'file' as const,mimeType:'text/plain',sizeBytes:5,relativePath:'files/'+name,uploadedAt:''}})
+  const upload=vi.spyOn(api,'upload').mockImplementation(async({name})=>stored(name)), remove=vi.spyOn(api,'remove').mockResolvedValue({deleted:true})
+  const file=(name:string)=>new File(['hello'],name,{type:'text/plain'}), {container,rerender}=show(), page=container.querySelector('.page')!
+  refresh.mockImplementation(async()=>rerender(<View/>))
+  const drop=(at:Element,...files:File[])=>fireEvent.drop(at,{dataTransfer:{types:['Files'],items:[],files}})
+  drop(screen.getByRole('region',{name:'Done'}),file('한글.pdf'.normalize('NFD')),file('b.txt'))
+  expect(await screen.findByRole('dialog',{name:'Edit record'})).toBeTruthy()
+  expect(create).toHaveBeenLastCalledWith({type:'task',title:'한글.pdf and 1 more',provenance:'user_direct'})
+  expect(upload.mock.calls.map(([{name},id])=>[name.normalize('NFC'),id])).toEqual([['한글.pdf','new'],['b.txt','new']])
+  fireEvent.click(button('Close'))
+  tab('Gallery'); fireEvent.change(screen.getByLabelText('Add files'),{target:{files:[file('c.txt')]}})
+  await waitFor(()=>expect(create).toHaveBeenLastCalledWith({type:'note',title:'c.txt',provenance:'user_direct'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Close'}))
+  // A card inside takes its own files, and nothing that is no file is taken.
+  drop(screen.getByRole('button',{name:/Title b/}),file('d.txt')); await waitFor(()=>expect(upload).toHaveBeenLastCalledWith(expect.objectContaining({name:'d.txt'}),'b'))
+  const text=createEvent.drop(page,{dataTransfer:{types:['text/plain'],items:[],files:[]}}); fireEvent(page,text); expect(text.defaultPrevented).toBe(false)
+  expect(create).toHaveBeenCalledTimes(2)
+  upload.mockRejectedValue(new Error('Request body is too large.')); drop(page,file('film.mov'))
+  await waitFor(()=>expect(remove).toHaveBeenCalledExactlyOnceWith('new')); expect(screen.getByText('Request body is too large.')).toBeTruthy(); expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('says on a task who it was given to, only when somebody has chosen, and nothing for a target that cannot be read',()=>{
   const target=(value:unknown)=>({properties:{taskExecutionTarget:value}})
   data={...data,records:[record('a',target('{"target":"delegate","assignee":"Mina"}')),record('b',target('{"target":"local"}')),record('c',target('{"target":"auto"}')),record('d',target('{broken')),record('e',{type:'note',...target('local')}),record('f')]}
   const said=()=>screen.queryAllByTitle('Execution target').map(item=>item.textContent)
-  show(); expect(said()).toEqual(['Mina','Only on this computer'])
+  showTable(); expect(said()).toEqual(['Mina','Only on this computer'])
   fireEvent.click(screen.getByRole('radio',{name:'Board'})); expect(said()).toEqual(['Mina','Only on this computer'])
 })
 
@@ -341,7 +410,7 @@ it('makes small copies by both sides without making any larger, and says so when
 
 it('shows only what a calendar or a plugin has made, with its name, and has no column for it otherwise',()=>{
   data={...data,records:[record('a'),record('e',{type:'event',provenance:'web',properties:{calendar:'Work',calendarEvent:'x'}}),record('w',{provenance:'tool_output',properties:{plugin:'weather'}})]}
-  show(); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
+  showTable(); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
   fireEvent.click(button('Filters')); pick('Made by','calendar')
   expect(titles()).toEqual(['Title e']); expect(screen.getByRole('cell',{name:'Calendar · Work'})).toBeTruthy(); expect(button('Filters: 1')).toBeTruthy()
   fireEvent.click(button('Clear all filters')); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
@@ -354,11 +423,11 @@ it('says when a calendar that has stopped was read last, over its records and al
   const calendars=vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{stopped:'2030-01-01T09:15:00Z',calendars:[calendar('Work'),calendar('Off',at,false),calendar('Fine','2030-01-02T09:00:00Z')],taskLists:[]},{calendars:[calendar('Other')],taskLists:[]}]} as unknown as Awaited<ReturnType<typeof api.calendars>>)
   const lines=()=>screen.queryAllByText(/was last read/).map(line=>line.textContent)
   data={...data,records:[record('a'),record('e',{type:'event',provenance:'web',properties:{calendar:'Work',calendarEvent:'x'}})]}
-  show(); await waitFor(()=>expect(lines()).toEqual([`“Work” was last read ${formatMoment('en',at)}. What has changed there since is missing here.`]))
+  showTable(); await waitFor(()=>expect(lines()).toEqual([`“Work” was last read ${formatMoment('en',at)}. What has changed there since is missing here.`]))
   pick('Filter record type','task'); expect(lines()).toEqual([])
   fireEvent.click(screen.getByRole('radio',{name:'Calendar'})); expect(lines()).toHaveLength(1)
   // It works again.
-  calendars.mockResolvedValue({accounts:[]}); cleanup(); show(); await waitFor(()=>expect(calendars).toHaveBeenCalledTimes(2)); expect(lines()).toEqual([])
+  calendars.mockResolvedValue({accounts:[]}); cleanup(); showTable(); await waitFor(()=>expect(calendars).toHaveBeenCalledTimes(2)); expect(lines()).toEqual([])
 })
 
 it('draws a part of a large One DB at a time, and more with a press',()=>{
@@ -366,17 +435,14 @@ it('draws a part of a large One DB at a time, and more with a press',()=>{
   // Counted without the roles, which take seconds for so many.
   const drawn=()=>document.querySelectorAll('.one-db-table tbody tr, [data-board-column] article').length
   const more=(at=0)=>[...document.querySelectorAll('button')].filter(({textContent})=>textContent==='Show more')[at]
-  const target=()=>screen.getByLabelText<HTMLSelectElement>('Upload destination record')
-  show()
-  expect([drawn(),target().options.length]).toEqual([200,201])
+  showTable()
+  expect(drawn()).toBe(200)
   expect(screen.getByText(/^Records: 250/)).toBeTruthy()
   fireEvent.click(more()!)
   expect([drawn(),more()]).toEqual([250,undefined])
-  cleanup(); show()
-  // The search is over all of them, and a record that was chosen for files stays chosen under another filter.
+  cleanup(); showTable()
+  // The search is over all of them.
   pick('Search records','Title n249'); expect(drawn()).toBe(1)
-  pick('Upload destination record','n249'); pick('Search records','Title n12')
-  expect(target().value).toBe('n249')
   pick('Search records',''); fireEvent.click(screen.getByText('Board'))
   expect(drawn()).toBe(201)
   expect(more()!.getAttribute('aria-label')).toBe('Show more: To Do')
@@ -389,7 +455,7 @@ it('gives a record on a right click Open, Copy link, Rename and Move to trash', 
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const update = vi.spyOn(api, 'update').mockResolvedValue({ record: record('b', { title: 'Renamed' }) }), remove = vi.spyOn(api, 'remove').mockResolvedValue({ deleted: true })
-    render(<><ContextMenuLayer/><View/></>)
+    render(<><ContextMenuLayer/><View/></>); tab('Table')
     const row = () => button('Title b').closest('tr')!
     const openMenu = () => { fireEvent(row(), createEvent.contextMenu(row(), { clientX: 1, clientY: 2 })); expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Open', 'Copy link', 'Rename', 'Move to trash']) }
     openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }))

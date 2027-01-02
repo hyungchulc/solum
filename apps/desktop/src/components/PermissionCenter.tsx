@@ -22,12 +22,12 @@ type Item = Omit<Permission, 'level' | 'tracked'> & Pick<Permission, 'level' | '
 type Kind = Item['kind']
 
 const TITLES: Partial<Record<Kind, MessageKey>> = {
-  agents: 'Read the workspace and propose', 'agents-write': 'Add records and start jobs', 'agents-http': 'Connect at the MCP address', inbox: 'Take the tasks of the inbox', devices: 'Let devices in', 'devices-home': 'In my home network, without Tailscale', models: 'Models that get your messages by default',
+  agents: 'Read the workspace and propose', 'agents-write': 'Add records and start jobs', 'agents-http': 'Connect at the MCP address', inbox: 'Take the tasks of the inbox', devices: 'Let devices in', 'devices-home': 'In my home network, without Tailscale', models: 'Models that get your messages by default', web: 'Search of the web',
   capture: 'Capture of the screen', backup: 'Scheduled backups', sync: 'Sync between your devices', notices: 'System notifications', speech: 'Speech recognition',
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
   ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'local-agent', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Your phone and other devices', ['devices', 'devices-home', 'device']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']], ['App plugins', ['app-plugin']], ['Programs that answer in the chat', ['cli']],
-  ['Models', ['models']], ['This computer', ['capture', 'meetings', 'speech', 'speech-program', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
+  ['Models', ['models', 'web']], ['This computer', ['capture', 'meetings', 'speech', 'speech-program', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
   all: 'It gets every chat, but those kept to this computer, and Solum reads the forest as its agent.', asked: 'It gets the chats that you have marked, and Solum reads the forest as its agent.', none: 'It gets no chats. Solum reads the forest as its agent.',
@@ -42,7 +42,7 @@ const AFTER: Partial<Record<Kind, MessageKey>> = {
   'mcp-server': 'It is switched off, and so is each of its tools. A call that is under way is stopped.', 'mcp-tool': 'The tool is off. A call that is under way is stopped.',
   folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
   'app-plugin': 'What it is doing is stopped. What it has stored stays until you remove it in Connections.',
-  forest: 'It gets no more chats. What it has stays there.', cli: 'It is in Manual again, so it can only write answers. What is running with it is stopped.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
+  forest: 'It gets no more chats. What it has stays there.', cli: 'It is in Manual again, so it can only write answers. What is running with it is stopped.', models: 'Solum Local answers unless you choose another model. It sends nothing.', web: 'Home no longer searches the web.', channel: 'Solum reads and answers nothing there until you switch it on again.',
   'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', capture: 'Nothing more is recorded. What is there stays until you delete it.', meetings: 'A recording that is being made of a call by itself ends. One that you have begun goes on.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.', 'speech-program': 'What it is doing is stopped. Recordings become no text here until you say yes to a program again.',
   rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'local-agent': 'It is refused from its next request on, and its permission for the memory ends. Its settings still name Solum until you take that out in Connections.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
   'devices-home': 'Nobody comes in from that network any more. An address that you lead here yourself goes on.',
@@ -84,6 +84,7 @@ function useTexts(data: ViewProps['data']) {
       case 'forest': return [t(CHATS[item.chats ?? 'none'])]
       case 'cli': return [t(item.level === 'free' ? 'For a message in the chat where you have chosen it, it uses its own tools and asks nobody.' : 'For a message in the chat, it uses its own tools and checks itself what is safe.')]
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
+      case 'web': return [t('When your message needs it, Claude Code and Codex search the web in Home. The words of the search leave this computer.')]
       case 'capture': return [t('Solum keeps pictures and text of the whole screen in use, unless you pause it.')]
       case 'speech-program': return [t('Solum starts this program with all your rights to turn recordings into text, as long as it is the same file.')]
       case 'meetings': return item.id !== 'meetings:notice' ? [t('A meeting that you record has the sound of the call app too.')]
@@ -105,7 +106,7 @@ function When({ item, recordedSince, texts: { t, time } }: { item: Item; recorde
   if (!('level' in item)) return null
   return <p className="muted text-xs">{[
     !item.since ? t('Since when is not known') : item.before ? t('Already so on {time}, when this log began', { time: time(item.since) }) : t('Since {time}', { time: time(item.since) }),
-    ...(isRefusal(item) || item.level === 'once' ? [] : [item.lastUsed ? t('Last recorded use: {time}', { time: time(item.lastUsed) }) : item.tracked ? t('No use recorded since {time}', { time: time(item.kind === 'rule' ? item.since! : recordedSince) }) : t('Solum does not write down when it is used')]),
+    ...(isRefusal(item) || item.level === 'once' ? [] : [item.lastUsed ? t('Last recorded use: {time}', { time: time(item.lastUsed) }) : item.kind === 'web' ? t('No search is in the list of what was sent.') : item.tracked ? t('No use recorded since {time}', { time: time(item.kind === 'rule' ? item.since! : recordedSince) }) : t('Solum does not write down when it is used')]),
   ].join(' · ')}</p>
 }
 
@@ -114,7 +115,7 @@ function Row({ item, recordedSince, texts, busy, takeBack, askAgain }: RowProps)
   const { t, title, what } = texts, name = item.kind === 'mcp-tool' ? item.tool! : title(item)
   return <div className="flex flex-wrap items-start gap-3">
     <div className="min-w-0 flex-1 basis-64 space-y-1">
-      <div className="flex flex-wrap items-center gap-2"><strong className="break-all">{name}</strong>
+      <div className="flex flex-wrap items-center gap-2"><strong className="wrap-anywhere">{name}</strong>
         {'level' in item && <StatusPill tone={item.level === 'free' || item.level === 'always' ? 'warning' : item.level === 'off' || item.level === 'deny' ? 'neutral' : 'success'}>{t(LEVELS[item.level])}</StatusPill>}
         {'away' in item && item.away && <StatusPill tone="neutral">{t('Did not answer')}</StatusPill>}</div>
       {what(item).map(line => <p key={line} className="break-words">{line}</p>)}
@@ -271,10 +272,10 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
     })}
     {found && query && !items.some(fits) && <p role="status">{t('Nothing here.')}</p>}
     <section className="space-y-1"><h3>{t('What has no standing permission')}</h3><ul className="list-disc ps-5 space-y-1 muted">
-      <li>{t('Search of the web: only in a chat or a meeting where you switch it on, and only until that ends.')} {found && (found.webSearchedAt ? t('Last recorded use: {time}', { time: texts.time(found.webSearchedAt) }) : t('No search is in the list of what was sent.'))}</li>
-      <li>{t('Use of your tools: the same, and each call asks unless a tool runs by itself.')}</li>
-      <li>{t('Speech recognition: only while you let it listen. It asks first when the sound could leave this computer.')}</li>
-      <li>{t('The other jobs of the scheduler send nothing.')}</li></ul></section>
+      <li>{t('Search of the web in a meeting: only where you switch it on, and only until that ends.')} {found && !items.some(({ kind }) => kind === 'web') && (found.webSearchedAt ? t('Last recorded use: {time}', { time: texts.time(found.webSearchedAt) }) : t('No search is in the list of what was sent.'))}</li>
+      <li>{t('Your tools: each call asks first, unless you have let the tool run by itself.')}</li>
+      <li>{t(data.settings?.general?.voiceElsewhere ? 'Speech recognition: only while you let it listen. You have allowed one that may send the sound to its maker.' : 'Speech recognition: only while you let it listen. It asks first when the sound could leave this computer.')}</li>
+      <li>{t('Jobs of the scheduler: a job sends something only through a model, a messenger or a plugin that you have chosen for it.')}</li></ul></section>
     <History changes={changes} texts={texts}/>
   </section>
 }

@@ -960,7 +960,7 @@ export default function App() {
           {/* Home stays mounted across the popup and full page, including its composer and conversation. */}
           <div className="first-row" data-on={page==='Dashboard'||undefined}>
           <div className="dashboard-chat-dock">
-          {page==='Dashboard'&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={beside} aria-controls="chat-beside" onClick={()=>{if(beside)closeBeside();else{setChatBeside(true);toComposer()}}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{t('Ask {assistant}',{assistant:homeName})}</span></button>}
+          {page==='Dashboard'&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={beside} aria-controls="chat-beside" onClick={()=>{if(beside)closeBeside();else{setChatBeside(true);toComposer()}}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{t('Ask {assistant}',{assistant:identity.assistantName||'Solum'})}</span></button>}
           <div id="chat-beside" className="chat-place" data-beside={beside||undefined} {...(beside&&{role:'complementary','aria-label':homeName})} onKeyDown={event=>{
             if(!beside||event.key!=='Escape'||event.defaultPrevented||isImeEvent(event.nativeEvent)||(event.target as Element).closest('dialog'))return
             event.preventDefault();event.stopPropagation();closeBeside()

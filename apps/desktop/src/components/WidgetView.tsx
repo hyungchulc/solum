@@ -1,10 +1,11 @@
 import { UsagePart } from './WidgetUsage'
 import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from 'react'
-import type { WidgetValues } from '../api'
+import type { Bootstrap, WidgetValues } from '../api'
 import { intlLocale, useI18n } from '../i18n'
 import { timeLeft } from '../schedule'
 import { dateOf, dayKey, longDate, shortDate, StatusDot } from './ui'
 import { ExampleBadge } from './Examples'
+import { LineTitle } from './LineTitle'
 
 const DayCounts = lazy(() => import('./charts/EvilCharts').then(module => ({ default: module.DayCountChart })))
 type Part = WidgetValues['parts'][number]
@@ -52,32 +53,34 @@ const Title = ({ record: { id, title, example }, open }: { record: Shown; open?:
 function Records({ part, acts, busy }: { part: Extract<Part, { records: unknown }>; acts: WidgetActs; busy: boolean }) {
   const { t } = useI18n(), when = useWhen(), boxes = part.kind === 'check_list'
   if (!part.records.length) return <p className="muted">{t('No matching records')}</p>
-  return <><ul className="first-list">{part.records.map(record => <li key={record.id} className="flex items-center gap-1">
-    {boxes && record.check && <input type="checkbox" checked={false} disabled={busy || !acts.checkOff} aria-label={t('Mark as done: {title}', { title: record.title })} title={t('Done')} onChange={() => void acts.checkOff?.(record)}/>}
+  return <><ul className="first-list">{part.records.map(record => <li key={record.id} className="flex items-start gap-1">
+    {boxes && record.check && <input type="checkbox" className="mt-2" checked={false} disabled={busy || !acts.checkOff} aria-label={t('Mark as done: {title}', { title: record.title })} title={t('Done')} onChange={() => void acts.checkOff?.(record)}/>}
     <button type="button" disabled={!acts.open} onClick={() => void acts.open?.(record.id)}>
-      <span className="min-w-0 flex-1" dir="auto">{record.title}{record.example && <ExampleBadge/>}</span>{record.at && <span className="muted">{when(record.at)}</span>}</button></li>)}</ul>
+      <LineTitle title={record.title} example={record.example}/>{record.at && <span className="first-meta">{when(record.at)}</span>}</button></li>)}</ul>
     {part.total > part.records.length && <p className="muted">{t('{count} more', { count: part.total - part.records.length })}</p>}</>
 }
 
+/** What is on a button here is the person's own, so it can be a whole question. */
+const BUTTON = 'btn wrap-anywhere'
 function Buttons({ part, acts, busy }: { part: Extract<Part, { kind: 'buttons' }>; acts: WidgetActs; busy: boolean }) {
   const { t } = useI18n()
   return <div className="flex flex-wrap gap-2">{part.buttons.map((button, index) => {
-    if (button.do === 'ask_home') return <button key={index} type="button" className="btn" disabled={!acts.ask} title={button.question} onClick={() => void acts.ask?.(button.question)}>{button.label ?? button.question}</button>
-    if (button.do === 'write_note') return <button key={index} type="button" className="btn" disabled={!acts.writeNote} onClick={() => void acts.writeNote?.()}>{button.label ?? t('Write a note')}</button>
+    if (button.do === 'ask_home') return <button key={index} type="button" className={BUTTON} disabled={!acts.ask} title={button.question} onClick={() => void acts.ask?.(button.question)}>{button.label ?? button.question}</button>
+    if (button.do === 'write_note') return <button key={index} type="button" className={BUTTON} disabled={!acts.writeNote} onClick={() => void acts.writeNote?.()}>{button.label ?? t('Write a note')}</button>
     const { record } = button
-    return <button key={index} type="button" className="btn min-w-0" disabled={busy || !record || !acts.checkOff} title={record && t('Mark as done: {title}', { title: record.title })} aria-label={record && button.label ? `${button.label}: ${record.title}` : undefined}
-      onClick={() => record && void acts.checkOff?.(record)}><span className="truncate">{button.label ?? (record ? t('Mark as done: {title}', { title: record.title }) : t('Done'))}</span></button>
+    return <button key={index} type="button" className={BUTTON} disabled={busy || !record || !acts.checkOff} title={record && t('Mark as done: {title}', { title: record.title })} aria-label={record && button.label ? `${button.label}: ${record.title}` : undefined}
+      onClick={() => record && void acts.checkOff?.(record)}>{button.label ?? (record ? t('Mark as done: {title}', { title: record.title }) : t('Done'))}</button>
   })}</div>
 }
 
-function Body({ part, name, acts, busy }: { part: Part; name: string; acts: WidgetActs; busy: boolean }): ReactNode {
+function Body({ part, name, models, acts, busy }: { part: Part; name: string; models: Bootstrap['models']; acts: WidgetActs; busy: boolean }): ReactNode {
   const { t, locale } = useI18n()
   switch (part.kind) {
     case 'kpi': return <p className="metric-value">{new Intl.NumberFormat(intlLocale(locale)).format(part.value)}</p>
     case 'record_list': case 'check_list': return <Records part={part} acts={acts} busy={busy}/>
     case 'progress': return <div className="local-model-progress"><progress aria-label={name} max={part.total || 1} value={part.done}/><span className="muted">{t('{done} of {total} done', { done: part.done, total: part.total })}</span></div>
     case 'chart': return <div className={part.tone && 'status-' + part.tone}><Suspense fallback={<p role="status" className="muted">{t('Loading…')}</p>}><DayCounts label={name} days={part.days} line={part.style === 'line'}/></Suspense></div>
-    case 'usage': return <UsagePart part={part}/>
+    case 'usage': return <UsagePart part={part} models={models}/>
     case 'clock': return <Clock zone={part.zone}/>
     case 'countdown': return <Countdown part={part} open={acts.open}/>
     case 'text': return <p className="whitespace-pre-wrap break-words" dir="auto">{part.text}</p>
@@ -87,14 +90,14 @@ function Body({ part, name, acts, busy }: { part: Part; name: string; acts: Widg
   }
 }
 
-/** Draws what a widget says, the same in the chat before it is saved and on the first screen. It knows nothing but these values. */
-export function WidgetView({ values, acts = {}, busy = false }: { values: WidgetValues; acts?: WidgetActs; busy?: boolean }) {
+/** Draws what a widget says, the same in the chat before it is saved and on the first screen. It knows nothing but these values and what the models are called. */
+export function WidgetView({ values, models, acts = {}, busy = false }: { values: WidgetValues; models: Bootstrap['models']; acts?: WidgetActs; busy?: boolean }) {
   const id = useId()
   return <div className="space-y-3">{values.parts.map((part, index) => {
     const title = part.title
     return <section key={index} aria-labelledby={title ? id + index : undefined} data-part={part.kind}>
       {(title || part.tone && part.kind !== 'chart') && <h4 id={id + index} className="flex items-center gap-2">{part.tone && part.kind !== 'chart' && <StatusDot tone={part.tone}/>}<span dir="auto">{title}</span></h4>}
-      <Body part={part} name={title ?? values.title} acts={acts} busy={busy}/>
+      <Body part={part} name={title ?? values.title} models={models} acts={acts} busy={busy}/>
     </section>
   })}</div>
 }

@@ -34,7 +34,7 @@ export function DoctorPanel() {
   const program=(id:string)=>id.startsWith('cli.')?programs?.find(one=>one.command===id.slice(4)):undefined
   const label=(id:string)=>id==='cli.cursor-agent'&&program(id)?`CLI: ${programLabel(program(id)!)}`:id.startsWith('cli.')?`CLI: ${cliNames[id.slice(4)]??id.slice(4)}`:id.startsWith('memory.plugin.')?t('Plugin {count}',{count:id.slice(14)}):id.startsWith('config.')?`${t('Stored settings')}: ${id.slice(7)}`:id==='memory.memory-forest'?'Memory Forest':id==='memory.llm-wiki'?'LLM Wiki':t(labels[id]??'Diagnostic check')
   const count=(status:'pass'|'warn'|'fail')=>report?.checks.filter(check=>check.status===status).length??0
-  return <section className="space-y-3" aria-label={t('Setup health')}>
+  return <section className="space-y-3 p-4" aria-label={t('Setup health')}>
     <p className="muted">{t('Run a local diagnostic without changing settings or calling a model. CLI sign-in status may take a few seconds.')}</p>
     <button type="button" className="btn" disabled={busy} onClick={()=>void check()}>{t(busy?'Checking…':'Check setup')}</button>
     {error&&<p role="alert">{t(usesManagedDaemon()?'The check did not finish. Try it again. If that does not help, quit Solum and open it again.':'Setup check could not complete. Run solum doctor in a terminal if the daemon is unreachable.')}</p>}

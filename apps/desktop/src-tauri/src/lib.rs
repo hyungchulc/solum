@@ -15,6 +15,8 @@ mod apple_location;
 #[cfg(target_os = "linux")]
 mod autostart;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+mod choose_path;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod desktop_actions;
 #[cfg(target_os = "linux")]
 mod linux_dialog;
@@ -279,6 +281,8 @@ pub fn run() {
             managed_daemon::desktop_save_file,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::desktop_save_held,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            choose_path::choose_path,
             #[cfg(target_os = "macos")]
             apple_connections::apple_connection_permissions,
             #[cfg(target_os = "macos")]

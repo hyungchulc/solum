@@ -127,7 +127,7 @@ describe("Auto", () => {
     claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
     const first = await chat();
     expect(first).toMatchObject({ reply: "From Codex", modelUsed: "codex" });
-    expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Claude: You've hit your session limit · resets 3pm", limit: { window: "five_hour" }, asked: true }]);
+    expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Claude: Its 5-hour limit is used up.", limit: { window: "five_hour" }, asked: true }]);
 
     expect((await chat({}, later(1))).routing!.skipped).toMatchObject([{ model: "claude", limit: { window: "five_hour" } }]);
     expect(new UsageLog(db).list().filter(({ model }) => model === "claude")).toHaveLength(2);
@@ -144,7 +144,7 @@ describe("Auto", () => {
     allow("claude", "codex");
     updateSettings(db, { models: { autoFallbackOnRateLimit: false } });
     claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
-    await expect(chat()).rejects.toThrow("session limit");
+    await expect(chat()).rejects.toThrow("5-hour limit is used up");
     claude({ result: "From Claude" });
     expect((await chat({}, later(1))).modelUsed).toBe("claude");
   });
@@ -209,7 +209,7 @@ describe("Auto", () => {
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("ollama/small");
     expect(routing!.skipped).toEqual([
-      { model: "claude", reason: expect.stringContaining("session limit"), limit: { window: "five_hour" }, asked: true },
+      { model: "claude", reason: expect.stringContaining("5-hour limit is used up"), limit: { window: "five_hour" }, asked: true },
       { model: "codex", reason: "Your limit for Auto of 100 tokens a month for it is reached." },
       { model: "grok", reason: "It is no longer in your list." },
     ]);

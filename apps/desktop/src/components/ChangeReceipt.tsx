@@ -1,19 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
-import { Undo2 } from 'lucide-react'
-import type { ChangeState, RecordField, ToolStep } from '../api'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import type { ChangeState, RecordField, RecordType, ToolStep } from '../api'
 import { intlLocale, useI18n } from '../i18n'
 import { useApi } from '../workspace'
 import { fields, useFieldText } from './RecordHistory'
-import { dateOf, errorMessage } from './ui'
+import { DoneCard } from './DoneCard'
+import { dateOf, errorMessage, recordTypes } from './ui'
 
 const DATES = ['startAt', 'endAt', 'dueAt'] as const satisfies readonly RecordField[]
-type Similar = NonNullable<NonNullable<ToolStep['change']>['similar']>
-type Change = { recordId: string; receiptId: string; title: string; similar?: Similar }
+type Step = NonNullable<ToolStep['change']>
+type Change = Pick<Step, 'recordId' | 'receiptId' | 'title' | 'kept' | 'similar'> & { type?: RecordType }
 type SimilarRow = { recordId: string; title: string }
 
 /** A change that the assistant or an agent has made. "Undo" is offered only while the record is just as the change left it. What it says comes from the receipt in One DB. */
 export function ChangeReceipt({ change, visible = true, onOpenRecord, onUndone }: { change: Change; visible?: boolean; onOpenRecord?: (id: string) => Promise<unknown> | void; onUndone?: () => unknown }) {
-  const { recordId, receiptId, title, similar } = change
+  const { recordId, receiptId, title, type, kept, similar } = change
   const { t, locale } = useI18n(), api = useApi(), text = useFieldText()
   const [now, setNow] = useState<ChangeState>(), [busy, setBusy] = useState(false), [failure, setFailure] = useState('')
   const [similarRows, setSimilarRows] = useState<SimilarRow[]>([])
@@ -46,30 +46,34 @@ export function ChangeReceipt({ change, visible = true, onOpenRecord, onUndone }
       if ((error as { status?: number }).status === 409) await look()
     } finally { if (alive.current) setBusy(false) }
   }
-  // With the year and the time, because the model has worked them out from the words of the user.
-  const shown = (field: RecordField, value: unknown) => DATES.some(date => date === field) && typeof value === 'string'
-    ? dateOf(value).toLocaleString(intlLocale(locale), { dateStyle: 'medium', ...(value.length > 10 && { timeStyle: 'short' }) }) : text(field, value)
-  const name = now?.title ?? title, state = now?.state
-  const said = state === 'undone' ? t('Undone. “{title}” is as it was before.', { title: name }) : state === 'trash' ? t('The record “{title}” is in the trash.', { title: name })
-    : state === 'missing' ? t('The record “{title}” is not in Solum any more.', { title: name }) : state === 'unverified' ? t('Another record is in the place of “{title}” now, or its history no longer has this change. So it cannot be undone.', { title: name }) : ''
+  /** With the weekday and the time, because the model has worked them out from the words of the user. The year only where it is another one. */
+  const time = (from: unknown, to?: unknown) => {
+    if (typeof from !== 'string') return text('startAt', from)
+    const start = dateOf(from), end = typeof to === 'string' ? dateOf(to) : start
+    const format = new Intl.DateTimeFormat(intlLocale(locale), { weekday: 'short', month: 'short', day: 'numeric', ...(start.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }), ...(from.length > 10 && { hour: 'numeric', minute: '2-digit' }) })
+    // A line never breaks inside of a time.
+    return (end > start ? format.formatRange(start, end) : format.format(start)).replace(/\s/g, '\u00a0')
+  }
+  const shown = (field: RecordField, value: unknown) => DATES.some(date => date === field) ? time(value) : text(field, value)
   const line = (field: RecordField, from: unknown, to: unknown) => t('{field}: {from} → {to}', { field: t(fields[field]), from: shown(field, from), to: shown(field, to) })
-  const what = now?.made === 'edit' ? (Object.keys(now.after ?? {}) as RecordField[]).map(field => line(field, now.before?.[field], now.after?.[field]))
-    : ([...DATES, 'repeat'] as const).filter(field => now?.after?.[field]).map(field => `${t(fields[field])}: ${shown(field, now!.after![field])}`)
-  return <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Change of a record')}>
-    {said ? <span role="status" className="muted">{said}</span> : <>
-      {onOpenRecord && state ? <button type="button" className="btn min-w-0" onClick={() => void onOpenRecord(recordId)}><span className="truncate">{name}</span></button> : <strong className="min-w-0 break-words">{name}</strong>}
-      {what.map(words => <span key={words} className="muted min-w-0 break-words">{words}</span>)}
-      {state === 'current' && <button type="button" className="btn" disabled={busy} aria-label={t('Undo: {what}', { what: name })} onClick={() => void undo()}><Undo2/>{t('Undo')}</button>}
-      {state === 'changed' && <span className="muted min-w-0 break-words">{t('It was changed or used elsewhere after that, so it cannot be undone here.')} {now?.differs?.map(({ field, left, now: is }) => line(field, left, is)).join(' · ')}</span>}
-      {!!similarRows.length && <div className="flex flex-wrap items-center gap-2 basis-full">
-        <span className="muted">{t('Maybe the same as a record already here:')}</span>
-        {similarRows.map(one => onOpenRecord
-          ? <button key={one.recordId} type="button" className="btn min-w-0" aria-label={t('Open: {title}', { title: one.title })} onClick={() => void onOpenRecord(one.recordId)}><span className="truncate">{one.title}</span></button>
-          : <strong key={one.recordId} className="min-w-0 break-words">{one.title}</strong>)}
-      </div>}
-    </>}
-    {failure && <p role="alert">{failure}</p>}
-  </div>
+  const name = now?.title ?? title, state = now?.state, kind = now?.type ?? type
+  const over = state === 'undone' ? t('Undone. It is as it was before.') : state === 'trash' ? t('It is in the trash.') : state === 'missing' ? t('It is not in Solum any more.')
+    : state === 'unverified' ? t('Its history no longer has this change, so it cannot be undone.') : ''
+  const { before, after = {} } = now ?? {}, edit = now?.made === 'edit', changed = Object.keys(after) as RecordField[]
+  /** The time of a record is one thing, also when it has a beginning and an end. */
+  const whens = ([['startAt', 'endAt'], ['dueAt']] as const).filter(([from]) => edit ? changed.includes(from) : after[from])
+    .map(([from, to]) => { const is = time(after[from], to && after[to]); return edit ? `${time(before?.[from], to && before?.[to])} → ${is}` : is })
+  const facts = [kind && t(recordTypes[kind]), edit && 'status' in after && `${text('status', before?.status)} → ${text('status', after.status)}`, ...whens, !edit && !!after.repeat && text('repeat', after.repeat)].filter(Boolean).join(' · ')
+  // What the line above says, and the notes where they are named below.
+  const told: RecordField[] = ['status', 'dueAt', 'startAt', ...(changed.includes('startAt') ? ['endAt'] as const : []), ...(kept ? ['body'] as const : [])], others = edit ? changed.filter(field => !told.includes(field)) : []
+  return <DoneCard label={t('Change of a record')} title={name} line={over || facts} over={!!over} open={onOpenRecord && (state === 'current' || state === 'changed' || state === 'undone') ? () => void onOpenRecord(recordId) : undefined}
+    undo={state === 'current' ? { busy, run: () => void undo() } : undefined} failure={failure}>{!over && <>
+      {others.map(field => <p key={field} className="muted">{line(field, before?.[field], after[field])}</p>)}
+      {kept && <p className="muted">{t('Kept in its notes: “{words}”', { words: kept })}</p>}
+      {state === 'changed' && <p className="muted">{t('It was changed or used elsewhere after that, so it cannot be undone here.')} {now?.differs?.map(({ field, left, now: is }) => line(field, left, is)).join(' · ')}</p>}
+      {!!similarRows.length && <p className="muted">{t('Maybe the same as a record already here:')} {similarRows.map((one, index) => <Fragment key={one.recordId}>{!!index && ' · '}{onOpenRecord
+        ? <button type="button" className="done-card-link" aria-label={t('Open: {title}', { title: one.title })} onClick={() => void onOpenRecord(one.recordId)}>{one.title}</button> : <span className="text-primary">{one.title}</span>}</Fragment>)}</p>}
+    </>}</DoneCard>
 }
 
 export const ChangeReceipts = ({ steps, visible, onOpenRecord }: { steps?: readonly ToolStep[]; visible?: boolean; onOpenRecord?: (id: string) => Promise<unknown> | void }) =>

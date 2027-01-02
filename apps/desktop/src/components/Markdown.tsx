@@ -4,6 +4,7 @@ import type { OneDbRecord } from '../api'
 import type { ResolvedMemoryLink } from '../../../../packages/core/src/memory/pages'
 import { useI18n } from '../i18n'
 import { linkedRecord } from '../markdown/editing'
+import { languageOf } from '../spokenText'
 import { INLINE, MAX_DEPTH, parseMarkdown, hideMarkdownComments, type Block } from '../../../../packages/core/src/markdown'
 
 export { parseMarkdown }
@@ -126,7 +127,8 @@ function Blocks({blocks}:{blocks:Block[]}) {
 }
 
 export function Markdown({text,note,pages,citations}:{text:string; note?:NoteActions; pages?:PageActions; citations?:CitationActions}) {
-  const blocks = useMemo(()=>parseMarkdown(hideMarkdownComments(text)),[text])
+  const {locale} = useI18n()
+  const blocks = useMemo(()=>parseMarkdown(hideMarkdownComments(text)),[text]), language = useMemo(()=>languageOf(text,locale),[text,locale])
   const links = useMemo(()=>{
     if (!pages?.links.length) return undefined
     // A cell of a table comes without the \ before each | in it.
@@ -135,5 +137,5 @@ export function Markdown({text,note,pages,citations}:{text:string; note?:NoteAct
     const texts = [...byText.keys()].sort((a,b)=>b.length-a.length).map(raw=>raw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
     return {pattern:new RegExp(texts.join('|')),byText,open:pages.open}
   },[pages?.links,pages?.open])
-  return <Note.Provider value={note}><Pages.Provider value={links}><Citations.Provider value={citations}><div className="markdown"><Blocks blocks={blocks}/></div></Citations.Provider></Pages.Provider></Note.Provider>
+  return <Note.Provider value={note}><Pages.Provider value={links}><Citations.Provider value={citations}><div className="markdown" lang={language}><Blocks blocks={blocks}/></div></Citations.Provider></Pages.Provider></Note.Provider>
 }

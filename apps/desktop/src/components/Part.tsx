@@ -52,9 +52,9 @@ function Failed({ kind, visible = true, close, onFailureVisible, fault, words, t
     <button type="button" className="btn" onClick={report ?? (() => setShort(true))}>{t('Report a problem')}</button>
     {close && kind !== 'dialog' && <button type="button" className="btn" onClick={close}>{t('Close')}</button>}
   </>
-  const more = short && <ShortReport fault={fault} hint={t('Copy this and give it to whoever helps you. Solum sends it nowhere.')}>{text => <CopyText text={text}/>}</ShortReport>
+  const more = short && <ShortReport fault={fault} hint={t('Copy this and give it to whoever helps you. Solum sends it nowhere.')}>{text => <CopyText words text={text}/>}</ShortReport>
   // The workspace shows them itself, but a dialog lies over that, and a small window has nothing else.
-  const written = !!words.length && <div className="space-y-2"><p className="muted">{t('What you were writing when something went wrong:')}</p>{words.map(text => <CopyText key={text} text={text}/>)}</div>
+  const written = !!words.length && <div className="space-y-2"><p className="muted">{t('What you were writing when something went wrong:')}</p>{words.map(text => <CopyText key={text} words text={text}/>)}</div>
   const all = <>{text}<div className="flex flex-wrap gap-2">{buttons}</div>{more}</>
   if (kind === 'dialog') return <Modal title={t('Something went wrong')} close={close ?? (() => {})}><div className="space-y-3">{all}{written}</div></Modal>
   if (kind === 'floating') return <div className="refresh-notice fixed bottom-4 left-4 right-4 z-50"><span>{text}{more}</span>{buttons}</div>

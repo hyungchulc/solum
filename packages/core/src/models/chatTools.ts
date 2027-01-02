@@ -125,6 +125,8 @@ export interface ToolStep {
   savedNote?: {recordId:string;title:string;receiptId:string};
   /** A task or an event that a message of the user asked to add or to change. Its receipt is in the history of the record. */
   change?: {recordId:string;title:string;receiptId:string;made:"create"|"edit";type:"task"|"event"|"project";
+    /** Words of the message about the time that no field could take. They are in the notes of the record. */
+    kept?: string;
     /**
      * #903: what One DB held before a new record was made, as a notice only. `candidates` may be the same matter, for a model
      * or the person to judge; `staysFinished` came again with nothing new and stays finished. Nothing is merged or dropped

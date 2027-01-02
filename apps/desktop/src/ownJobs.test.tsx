@@ -74,6 +74,7 @@ it('makes, runs, changes, pauses and deletes a job of the user', async () => {
   show()
   expect(within(section()).getByText(/runs by itself at the times that you choose/)).toBeTruthy()
   press('New job')
+  expect(document.activeElement).toBe(screen.getByLabelText('Name'))
   const save = screen.getByRole('button', { name: 'Save this job' }) as HTMLButtonElement
   expect(save.disabled).toBe(true)
   type('Name', 'Morning'); type('What to do each time', 'One kind sentence.'); type('Model', 'claude'); type('Time zone', 'Asia/Seoul')

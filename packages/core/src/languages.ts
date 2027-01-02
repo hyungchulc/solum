@@ -28,6 +28,7 @@ export function languageFor(tag: string, supported: readonly string[] = LANGUAGE
   }
 }
 
-/** Korean and Japanese show in what somebody writes. Whoever writes with other letters has the language of the app, or English when that is one of those two. */
+/** Korean and Japanese show in what somebody writes. Whoever writes with other letters has the language of the app, or English when that is one of those two and the letters are Latin ones. */
 export const languageOfMessage = (message: string, app: Language): Language =>
-  /\p{Script=Hangul}/u.test(message) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(message) ? "ja" : app === "ko" || app === "ja" ? "en" : app;
+  /\p{Script=Hangul}/u.test(message) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(message) ? "ja"
+    : (app === "ko" || app === "ja") && /\p{Script=Latin}/u.test(message) && !/\p{Script=Han}/u.test(message) ? "en" : app;

@@ -6,8 +6,8 @@ const PLAIN_HERE = "Nya säkerhetskopior krypteras inte och skyddas bara av filb
 const PLAIN_ELSEWHERE = "Nya säkerhetskopior krypteras inte: alla som kan öppna mappen kan läsa dem. Säkerhetskopior som gjordes med kryptering på förblir krypterade med den tidens lösenfras.";
 const ENCRYPTED = "Nya säkerhetskopior krypteras med din lösenfras. Varje krypterad säkerhetskopia kräver lösenfrasen som den gjordes med, och säkerhetskopior från tiden innan krypteringen slogs på är inte krypterade.";
 const backups = (where: string, encryption: string) => `${where} Enligt inställningen ska {kept} schemalagda säkerhetskopior av arbetsytan behållas. Äldre schemalagda utöver det tas bort först när jobbet för schemalagd säkerhetskopiering körs och lyckas. Skadade säkerhetskopior, den senaste fullständiga och de som du själv gör blir kvar, så det kan finnas färre eller fler än {kept}. ${encryption} Varje säkerhetskopia är en kopia av databasen (med listan över det som har skickats och de exakta orden i förfrågningar, om de sparades då), filerna som den anger i uploads och recordings och minnesmapparna i arbetsytan, som de var då. Filer som saknas på disken eller är länkar, och minnesmappar utanför arbetsytan, finns inte med, och en säkerhetskopia anger när den inte är fullständig. Det du raderar senare finns kvar i äldre säkerhetskopior, och tiderna för hur länge något sparas raderar det inte där.`;
-const provider = (runs: string, search = "") => `${runs} med kontot som är inloggat på den här datorn. När du väljer den får leverantören ditt meddelande, tidigare meddelanden och svar i chatten, anteckningar från arbetsytan (utdrag ur minnet och ur bifogade filer), utdrag ur poster när du frågar om dina poster, verktygen som erbjuds och deras svar när du tillåter verktyg, och dina fasta regler${search}. Användes {used} gånger de senaste 30 dagarna.`;
-const SEARCH = ", och vid en webbsökning även sökresultaten";
+const provider = (name: string) => `${name} svarar med kontot som det är inloggat med. Förfrågningar de senaste 30 dagarna: {used}.`;
+const withKey = (company: string) => `Modeller från ${company} svarar med din egen API-nyckel, och företaget fakturerar dig. Nyckeln stannar i den här datorns säkra lagring. Förfrågningar de senaste 30 dagarna: {used}.`;
 const messenger = (connected: string) => `${connected} Solum läser chatten som du har valt och skickar dina svar dit.`;
 const NIGHTLY = "tas bort av jobbet Nightly Memory Maintenance när det körs och lyckas (schemaläggaren och jobbet måste vara på)";
 
@@ -40,12 +40,21 @@ export const sv: SummaryTexts = {
   "backups.elsewhere.not-encrypted": backups(ELSEWHERE, PLAIN_ELSEWHERE),
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "Utelämnat innan något sparas: undantagna appar: {apps}, appar vars notiser undantas: {notificationApps}, undantagna ord i notiser: {notificationKeywords}.",
-  "leaves.routing.manual": "Modeller körs bara när du väljer en i en chatt eller ett jobb.",
-  "leaves.routing.auto": "Auto kan välja en modell åt dig. Uppgifter som ska stanna på den här datorn använder fortfarande Solum Local.",
-  "leaves.provider.claude": provider("Claude körs som ett kommando", SEARCH),
-  "leaves.provider.codex": provider("Codex körs som ett kommando", SEARCH),
-  "leaves.provider.grok": provider("Grok körs som ett kommando"),
-  "leaves.provider.agy": provider("Gemini körs som kommandot agy"),
+  "leaves.routing.local-only": "Hem-chattar stannar på den här datorn. Ingen modell någon annanstans tillfrågas.",
+  "leaves.routing.here": "Ett meddelande på Hem besvaras på den här datorn tills du väljer en modell någon annanstans i chatten.",
+  "leaves.routing.manual": "Ett meddelande på Hem går till din standardmodell tills du väljer en annan i chatten.",
+  "leaves.routing.quota": "Solum väljer ett av dina anslutna program för ett meddelande när du inte har valt något i chatten.",
+  "leaves.model-gets": "En modell som svarar någon annanstans får ditt meddelande, det som sagts tidigare i chatten, det som passar ur ditt minne, dina filer och poster, dina regler och det som dina verktyg svarar.",
+  "leaves.provider.claude": provider("Claude Code"),
+  "leaves.provider.codex": provider("Codex"),
+  "leaves.provider.grok": provider("Grok CLI"),
+  "leaves.provider.agy": provider("Antigravity CLI"),
+  "leaves.provider.cursor-agent": provider("Grok Build"),
+  "leaves.provider.opencode": "OpenCode svarar utan konto. Förfrågningar de senaste 30 dagarna: {used}.",
+  "leaves.provider.openai-api": withKey("OpenAI"),
+  "leaves.provider.anthropic-api": withKey("Anthropic"),
+  "leaves.provider.xai-api": withKey("xAI"),
+  "leaves.provider.gemini-api": withKey("Google (Gemini)"),
   "leaves.ollama.local": "Ollama kör modeller på den här datorn. Förfrågningar till dem stannar här.",
   "leaves.ollama.other": "Ollama är inställt på att köras på en annan dator. Det du skickar dit lämnar alltså den här datorn.",
   "leaves.ollama.cloud": "Ollama kör modeller på Ollamas servrar. Det du skickar till dem lämnar alltså den här datorn.",
@@ -62,9 +71,10 @@ export const sv: SummaryTexts = {
   "leaves.messenger.telegram": messenger("Telegram är anslutet."),
   "leaves.messenger.slack": messenger("Slack är anslutet."),
   "leaves.messenger.whatsapp": messenger("WhatsApp är anslutet."),
-  "leaves.web-search": "En webbsökning lämnar den här datorn. Solum söker på webben bara när du ber om det i en chatt med Claude eller Codex.",
-  "leaves.gate.strict": "Körningsspärr: sträng. En agent får bara läsa minnet och föreslå ändringar i det. Allt annat kräver dig.",
-  "leaves.gate.standard": "Körningsspärr: standard. En agent får läsa minne och poster, lägga till poster och föreslå ändringar i minnet. Andra ändringar kräver dig.",
+  "leaves.web-search.on": "Claude Code och Codex söker själva på webben när ett meddelande på Hem behöver det. Sökorden lämnar den här datorn. I ett möte bara så länge du har slagit på det där.",
+  "leaves.web-search.off": "Hem söker inte på webben. I ett möte söks det bara så länge du har slagit på det där.",
+  "leaves.gate.strict": "Körningsspärr: sträng. En agent får bara läsa poster och föreslå ändringar i minnet. Den kan inte be om andra ändringar, och minnessidor kräver ditt ja.",
+  "leaves.gate.standard": "Körningsspärr: standard. En agent får läsa poster, föreslå ändringar i minnet och be om andra ändringar. Minnessidor och varje ändring kräver ditt ja.",
   "kept.captures.forever": "Skärmbilder: sparas tills du raderar dem.",
   "kept.captures.days": `Skärmbilder som är äldre än {days} dagar ${NIGHTLY}, eller när du själv tar bort dem i Inställningar. De med bokmärken och de som används blir kvar, liksom filer som inte går att ta bort.`,
   "kept.sound.forever": "Mötesinspelningar: sparas tills du raderar dem.",

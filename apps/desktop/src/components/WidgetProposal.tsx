@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Pencil, Undo2 } from 'lucide-react'
-import type { Api, ToolStep, WidgetAddition } from '../api'
+import type { Api, Bootstrap, ToolStep, WidgetAddition } from '../api'
 import { sameWidget } from '../../../../packages/core/src/widgets/description'
 import { sameWidgetContents } from '../../../../packages/core/src/widgets/match'
 import { useI18n, type MessageKey } from '../i18n'
@@ -20,7 +20,7 @@ export function WhatIsMore({ adds }: { adds?: readonly WidgetAddition[] }) {
 
 type Proposal = NonNullable<ToolStep['widgetProposal']>
 /** A widget that a message has asked for, with what is in Solum now. It is saved by the yes here, and only as it stands here. */
-function WidgetProposal({ proposal: { id, widget, wish, of }, visible, onOpenRecord }: { proposal: Proposal; visible: boolean; onOpenRecord?: (id: string) => void | Promise<unknown> }) {
+function WidgetProposal({ proposal: { id, widget, wish, of }, models, visible, onOpenRecord }: { proposal: Proposal; models: Bootstrap['models']; visible: boolean; onOpenRecord?: (id: string) => void | Promise<unknown> }) {
   const api = useApi(), { t } = useI18n(), { run, busy, error } = useAction()
   const [look, setLook] = useState<Awaited<ReturnType<Api['lookAtWidget']>>>(), [failure, setFailure] = useState(''), [later, setLater] = useState(false)
   const about = of?.id ?? id, revision = useWidgetRevision()
@@ -49,7 +49,7 @@ function WidgetProposal({ proposal: { id, widget, wish, of }, visible, onOpenRec
   return <section className="task-receipt space-y-3" aria-label={t('Proposed widget')}>
     <header className="flex gap-2 items-center justify-between"><strong className="break-words" dir="auto">{name}</strong><span role="status" className="muted text-xs">{said}</span></header>
     {later ? <div className="actions"><button type="button" className="btn" onClick={() => setLater(false)}>{t('Show')}</button></div> : <>
-      {look && <WidgetView values={look.values} acts={{ open: onOpenRecord }}/>}
+      {look && <WidgetView values={look.values} models={models} acts={{ open: onOpenRecord }}/>}
       {changes && <WhatIsMore adds={look?.adds}/>}
       {(error || failure) && <p role="alert">{error || failure}</p>}
       <div className="actions">
@@ -62,9 +62,9 @@ function WidgetProposal({ proposal: { id, widget, wish, of }, visible, onOpenRec
   </section>
 }
 
-export const WidgetProposals = ({ steps, visible = true, onReviewHome, onOpenRecord }: { steps?: readonly ToolStep[]; visible?: boolean; onReviewHome?: () => void | Promise<void>; onOpenRecord?: (id: string) => void | Promise<unknown> }) => {
+export const WidgetProposals = ({ steps, models, visible = true, onReviewHome, onOpenRecord }: { steps?: readonly ToolStep[]; models: Bootstrap['models']; visible?: boolean; onReviewHome?: () => void | Promise<void>; onOpenRecord?: (id: string) => void | Promise<unknown> }) => {
   const { t } = useI18n()
   return <>{steps?.flatMap(({ widgetProposal: proposal }) => !proposal ? [] : onReviewHome
     ? [<section key={proposal.id} className="task-receipt" aria-label={t('Proposed widget')}><strong dir="auto">{proposal.widget.title}</strong><div className="actions"><button type="button" className="btn" onClick={() => void onReviewHome()}>{t('Look at it in Home')}</button></div></section>]
-    : [<WidgetProposal key={proposal.id} proposal={proposal} visible={visible} onOpenRecord={onOpenRecord}/>])}</>
+    : [<WidgetProposal key={proposal.id} proposal={proposal} models={models} visible={visible} onOpenRecord={onOpenRecord}/>])}</>
 }

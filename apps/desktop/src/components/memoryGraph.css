@@ -44,7 +44,7 @@ dialog.graph-dialog {
   position:absolute; padding:1px 4px; border-radius:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   font:var(--type-headline); color:var(--label-primary); background:color-mix(in srgb, var(--graph-sky) 84%, transparent);
 }
-.graph-label:is(:hover,:focus-visible,[data-emphasis=true],[aria-current]) { background:color-mix(in srgb, var(--accent) 16%, var(--graph-sky)); box-shadow:0 0 0 1px var(--accent); }
+.graph-label:is(:hover,:focus-visible,[data-emphasis=true],[aria-current]) { background:color-mix(in srgb, var(--accent) 16%, var(--graph-sky)); }
 .graph-hover { top:8px; left:50%; transform:translateX(-50%); max-inline-size:86%; background:var(--bg-elevated); padding:6px 10px; box-shadow:var(--card-shadow); pointer-events:none; }
 .graph-empty { display:grid; place-items:center; block-size:100%; text-align:center; padding-inline:14px; pointer-events:none; }
 .graph-legend { gap:6px; padding:10px 12px; }
@@ -52,7 +52,7 @@ dialog.graph-dialog {
 .graph-legend i { border-radius:50%; inline-size:9px; block-size:9px; flex-shrink:0; }
 .graph-legend bdi, .graph-neighbors bdi { font-weight:550; max-inline-size:180px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .graph-legend span { color:var(--label-secondary); font-variant-numeric:tabular-nums; }
-.graph-legend > button:is(:enabled:hover,[aria-pressed=true]), .graph-neighbors > button:hover { background:var(--accent-soft); border-color:var(--accent); }
+.graph-legend > button:is(:enabled:hover,[aria-pressed=true]), .graph-neighbors > button:hover { background:var(--fill-active); }
 .graph-selection { margin:6px 12px; padding:10px 12px; border-radius:var(--radius-card); background:var(--bg-elevated); border:1px solid var(--separator); }
 .graph-selection-head > div { flex:1 1 130px; min-inline-size:0; overflow-wrap:anywhere; }
 .graph-neighbors { margin-block-start:8px; }

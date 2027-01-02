@@ -24,7 +24,7 @@ it("takes back exactly one change, once, also after a restart, and leaves what o
   const receipt = edited(record, { status: "done", dueAt: "2027-01-05" });
   setPartOf(db, record, whole, true); db.setBookmark(record, true);
   db.close(); open();
-  expect(state([record, receipt])).toEqual({ state: "current", made: "edit", title: "Send the report", before: { status: "todo", dueAt: null }, after: { status: "done", dueAt: "2027-01-05" } });
+  expect(state([record, receipt])).toEqual({ state: "current", made: "edit", title: "Send the report", type: "task", before: { status: "todo", dueAt: null }, after: { status: "done", dueAt: "2027-01-05" } });
   expect(undo([record, receipt]).state).toBe("undone");
   const now = db.getRecord(record)!;
   expect(now).toMatchObject({ status: "todo", bookmarkedAt: expect.any(String), partOf: [whole] }); expect(now.dueAt).toBeUndefined();

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Undo2 } from 'lucide-react'
 import type { Bootstrap, ToolStep } from '../api'
 import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
+import { DoneCard } from './DoneCard'
 import { errorMessage } from './ui'
 
 type Kept = NonNullable<ToolStep['project']>
@@ -34,17 +34,12 @@ function ProjectReceipt({ kept, records, visible, onOpenRecord }: { kept: Kept; 
   }
   const others = records?.filter(({ id, type, status }) => type === 'project' && status !== 'archived' && id !== now.id) ?? []
   const label = t(now.id ? 'Move to another project' : 'Put it in a project')
-  return <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Project')}>
-    {now.id ? unknown && gone === now.id ? <span role="status" className="muted">{t('The project “{title}” is not there any more.', { title })}</span> : <>
-      <span className="muted">{t(now.made ? 'New project' : 'Project')}</span>
-      {onOpenRecord && record ? <button type="button" className="btn min-w-0" onClick={() => void onOpenRecord(record.id)}><span className="truncate">{title}</span></button> : <strong className="min-w-0 break-words">{title}</strong>}
-      {records && <button type="button" className="btn" disabled={busy} onClick={() => void place(null)}><Undo2/>{t('Undo')}</button>}
-    </> : <span role="status" className="muted">{removed ? t('The project “{title}” was moved to the trash.', { title })
-      : now.same ? t('There is a project “{title}” already, so no other one was made.', { title }) : t('This message is in no project.')}</span>}
+  const lost = unknown && gone === now.id, here = !!now.id && !lost
+  return <DoneCard label={t('Project')} title={title} over={!here} open={onOpenRecord && record ? () => void onOpenRecord(record.id) : undefined} undo={records && here ? { busy, run: () => void place(null) } : undefined} failure={failure}
+    line={here ? t(now.made ? 'New project' : 'Project') : lost ? t('It is not in Solum any more.') : removed ? t('It is in the trash.') : now.same ? t('There is a project “{title}” already, so no other one was made.', { title }) : t('This message is in no project.')}>
     {!!others.length && <select className="field !w-auto max-w-full" aria-label={label} disabled={busy} value="" onChange={event => { if (event.target.value) void place(event.target.value) }}>
       <option value="">{label}</option>{others.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}</select>}
-    {failure && <p role="alert">{failure}</p>}
-  </div>
+  </DoneCard>
 }
 
 export const ProjectReceipts = ({ steps, records, visible = true, onOpenRecord }: { steps?: readonly ToolStep[]; records?: Bootstrap['records']; visible?: boolean; onOpenRecord?: (id: string) => Promise<unknown> | void }) =>

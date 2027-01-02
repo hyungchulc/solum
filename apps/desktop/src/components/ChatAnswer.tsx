@@ -2,7 +2,7 @@ import {useRef,useState,type ReactNode} from 'react'
 import {ChevronRight,RotateCcw} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
 import type {LookPlace,ToolStep} from '../../../../packages/core/src/models/chatTools'
-import {useI18n,type SupportedLocale,type MessageKey} from '../i18n'
+import {MessageLanguage,translate,useI18n,type SupportedLocale,type MessageKey} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {languageOfMessage} from '../../../../packages/core/src/languages'
@@ -54,13 +54,16 @@ function taskText({message,reply,tools}:AnswerWords,locale:SupportedLocale) {
     :receipt.start==='not_started'&&!receipt.authorization?TASK_PROPOSED:undefined
   if(words&&Object.values(words).includes(reply))return words[languageOfMessage(message,locale)]
 }
+/** What Solum says itself in an answer is in the language of the message, as what a model says would be. */
+const saidIn=({message}:{message?:string},locale:SupportedLocale)=>message?languageOfMessage(message,locale):locale
+const OWN=['This is the job as Solum would save it. Nothing is saved before your yes.','No job was proposed. Say in one message what should happen and when.','Nothing was saved. A note needs an explicit direct request with the exact words to keep.','Nothing was saved. This turn cannot create an ordinary searchable note.'] as const satisfies readonly MessageKey[]
 /** What of an answer is shown, and read aloud. */
 export const answerText=(answer:AnswerWords,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>{
   const task=taskText(answer,locale)
   if(task)return task
-  const own=homeText(answer)
-  return own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
-  :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
+  const said=saidIn(answer,locale),own=homeText(answer)??(answer.tools?.some(step=>step.savedNote)?'Saved as a note.':OWN.find(text=>text===answer.reply))
+  if(own)return said===locale?t(own):translate(said,own)
+  return answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,said):answer.reply
 }
 function AnswerHeader({identity,model,children}:{identity?:Identity;model?:string;children?:ReactNode}) {
   return <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong>{model&&<span aria-hidden="true">·</span>}</>}{model&&<span dir="auto">{model}</span>}{children}</div>
@@ -102,7 +105,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   /** The right-click menu of the message, with the text it shows. */
   menu?:(text:string)=>readonly ContextMenuItem[]}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
-  const text=answerText(answer,t,locale)
+  const text=answerText(answer,t,locale),said=saidIn(answer,locale)
   // A drawn answer (issue 954): the sentences first, the drawing after them. The raw solum-drawing block never shows as text.
   const drawn=parseDrawnAnswer(text)
   const shownText=drawn.hasDrawingBlock?drawn.sentences:text
@@ -135,16 +138,18 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
     {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
     {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}
-    <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
+    <MessageLanguage value={said}>
+      <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
+      <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
+      <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
+    </MessageLanguage>
     {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
-    <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
     <TaskAnswerReceipts steps={answer.tools} onOpenRecord={onOpenRecord}/>
     <JobProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome}/>
-    <WidgetProposals steps={answer.tools} visible={visible} onReviewHome={onReviewHome} onOpenRecord={onOpenRecord}/>
-    <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
+    <WidgetProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome} onOpenRecord={onOpenRecord}/>
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
     {!!looked.failed.length&&<p className="chat-answer-warning" role="status">{t('Could not look here, so something may be there all the same: {places}',{places:looked.failed.map(whereText).join(' · ')})}</p>}
@@ -159,14 +164,14 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">
           {/^codex\/.+\/fast$/.test(answer.modelUsed)&&<p className="muted">{t('Fast mode was asked for. Solum is not told whether the provider used it.')}</p>}
-          {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
+          {answer.routing&&<p className="routing-rationale">{[answer.routing.mode&&t(MODE_NAMES[answer.routing.mode]),whyText(answer.routing,locale)].filter(Boolean).join(' · ')}</p>}
           {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
           <ConnectedSources sources={connected}/>
           <ContextSources turn={answer} shown={shown} door={openSource}/>
           {looked.keptBack>0&&<p className="muted">{t('Kept back because of the apps and words that you exclude: {count}. No model got them.',{count:looked.keptBack})}</p>}
           {!!tools?.length&&<ToolsUsed steps={tools} prominentWarnings/>}
           {!!answer.rules?.length&&<RulesUsed ids={answer.rules} models={models}/>}
-          {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="mt-2 break-words">{c}</p>)}</Disclosure>}
+          {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="plain-text">{c}</p>)}</Disclosure>}
         </div>
       </details>}
     </div>

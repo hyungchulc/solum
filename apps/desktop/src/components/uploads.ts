@@ -3,6 +3,8 @@ import type { Api, AttachmentMeta } from '../api'
 import { useApi } from '../workspace'
 import { errorMessage } from './ui'
 
+export type UploadItem = File|FileSystemEntry
+
 export function encode(blob:Blob) {
   return new Promise<string>((resolve,reject)=>{
     const reader=new FileReader()
@@ -47,21 +49,24 @@ export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?
   const [error,setError]=useState('')
   const [over,setOver]=useState('')
   /** What was added while something else is uploaded comes after that. */
-  const last=useRef(Promise.resolve())
+  const last=useRef(Promise.resolve(0))
   const waiting=useRef(0)
 
-  function add(items:(File|FileSystemEntry)[],recordId?:string) {
-    if(!items.length) return last.current
+  /** How many of them are stored now. */
+  function add(items:UploadItem[],recordId?:string):Promise<number> {
+    if(!items.length) return last.current.then(()=>0)
     if(waiting.current++) return last.current=last.current.then(()=>uploadAll(items,recordId))
     // Only here, so that what went wrong with the files before is still to be read after the ones that waited.
     setError('')
     return last.current=uploadAll(items,recordId)
   }
-  async function uploadAll(items:(File|FileSystemEntry)[],recordId?:string) {
+  async function uploadAll(items:UploadItem[],recordId?:string) {
+    let stored=0
     setPending(recordId||'chat')
     try {
       for(const item of items) {
         const result=item instanceof File ? await upload(api,item,recordId,incognito) : await uploadFolder(api,item,recordId,incognito)
+        stored++
         onUpload?.(result)
       }
     } catch (e) {setError(errorMessage(e))}
@@ -69,13 +74,14 @@ export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?
       await refresh?.()
       if(!--waiting.current) setPending('')
     }
+    return stored
   }
-  function dropProps(recordId?:string) {
-    const key=recordId||'chat'
+  /** `key` is the record that the files go to. `take` gets them instead where there is no record yet. What a place inside has taken is not taken again. */
+  function dropProps(key='chat',take=(items:UploadItem[])=>{void add(items,key==='chat'?undefined:key)}) {
     return {
       'data-dragging':over===key,
       onDragOver(e:DragEvent){
-        if(!e.dataTransfer.types.includes('Files')) return
+        if(e.defaultPrevented||!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         setOver(key)
       },
@@ -83,16 +89,17 @@ export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?
         if(!e.currentTarget.contains(e.relatedTarget as Node|null)) setOver('')
       },
       onDrop(e:DragEvent){
+        if(e.defaultPrevented||!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         setOver('')
         // Acquire handles synchronously while the browser still allows access.
-        const items:(File|FileSystemEntry)[]=[]
+        const items:UploadItem[]=[]
         for(const item of Array.from(e.dataTransfer.items||[])) {
           const entry=item.webkitGetAsEntry?.()
           const source=entry?.isDirectory ? entry : item.getAsFile()
           if(source) items.push(source)
         }
-        void add(items.length?items:Array.from(e.dataTransfer.files),recordId)
+        take(items.length?items:Array.from(e.dataTransfer.files))
       }
     }
   }

@@ -46,7 +46,7 @@ export function StoragePanel({removed}:{removed:()=>Promise<void>}) {
   useEffect(()=>{ void load() },[])
   const valid = /^[1-9]\d*$/.test(days) && Number(days)<=MAX_DAYS
 
-  return <div className="space-y-3 p-3">
+  return <div className="space-y-3 p-4">
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {!audit ? !failure && <p role="status">{t('Loading…')}</p> : <>
       <p>{t('Captures: {count}, with {size} of text. Bookmarked: {bookmarked}.',{count:count(audit.captures),size:bytes(audit.textBytes),bookmarked:count(audit.bookmarked)})}

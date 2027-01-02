@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import type { SavedWidget, WidgetAddition, WidgetSpec, WidgetValues } from '../api'
+import type { Bootstrap, SavedWidget, WidgetAddition, WidgetSpec, WidgetValues } from '../api'
 import { changedByHand, linesOf, sameWidget, WIDGET_LIMITS, WIDGET_SIZES } from '../../../../packages/core/src/widgets/description'
 import { READY_WIDGETS, readyWidget, type ReadyWidget } from '../../../../packages/core/src/widgets/ready'
 import { useI18n, type MessageKey } from '../i18n'
@@ -29,7 +29,7 @@ function useLook(widget: WidgetSpec | undefined, before?: WidgetSpec) {
 }
 
 /** The name, size, list length and usage settings can be edited here. */
-export function WidgetForm({ made, busy, save, ask, close }: { made: SavedWidget; busy: boolean; save: (widget: WidgetSpec) => unknown; /** Missing while there is no chat for it. */ ask?: () => void; close: () => void }) {
+export function WidgetForm({ made, models, busy, save, ask, close }: { made: SavedWidget; models: Bootstrap['models']; busy: boolean; save: (widget: WidgetSpec) => unknown; /** Missing while there is no chat for it. */ ask?: () => void; close: () => void }) {
   const { t } = useI18n(), id = useId(), lines = linesOf(made.widget)
   const [title, setTitle] = useState(made.widget.title), [size, setSize] = useState(made.widget.size), [count, setCount] = useState(String(lines ?? ''))
   const [parts, setParts] = useState(made.widget.parts)
@@ -41,7 +41,7 @@ export function WidgetForm({ made, busy, save, ask, close }: { made: SavedWidget
     {parts.map((part, index) => part.kind === 'usage' && <UsageOptions key={index} period={part.period!} groupBy={part.groupBy!}
       change={options => setParts(current => current.map((one, i) => i === index ? { ...one, ...options } : one))}/>)}
     {lines !== undefined && <label htmlFor={id}>{t('Lines at most')}<input id={id} className="field" type="number" required min={1} max={WIDGET_LIMITS.listed} value={count} onChange={event => setCount(event.target.value)}/></label>}
-    {look && <div role="group" aria-label={t('Preview')} className="task-receipt"><WidgetView values={look.values}/></div>}
+    {look && <div role="group" aria-label={t('Preview')} className="task-receipt"><WidgetView values={look.values} models={models}/></div>}
     {shown && <WhatIsMore adds={look?.adds}/>}
     {error && <p role="alert">{error}</p>}
     <div className="actions">{ask && <button type="button" className="btn me-auto" onClick={ask}>{t('Change it in the chat')}</button>}<button type="button" className="btn" onClick={close}>{t('Cancel')}</button>
@@ -50,7 +50,7 @@ export function WidgetForm({ made, busy, save, ask, close }: { made: SavedWidget
 }
 
 /** A few to start from, and the way to ask for any other one. */
-export function AddWidget({ busy, add, ask }: { busy: boolean; add: (widget: WidgetSpec) => Promise<boolean>; ask?: (question?: string) => void }) {
+export function AddWidget({ models, busy, add, ask }: { models: Bootstrap['models']; busy: boolean; add: (widget: WidgetSpec) => Promise<boolean>; ask?: (question?: string) => void }) {
   const { t } = useI18n(), [which, setWhich] = useState<ReadyWidget>(), [title, setTitle] = useState(''), [to, setTo] = useState(''), [tag, setTag] = useState('')
   const widget = which && tried(() => readyWidget(which, { title: title || (which === 'tagged_notes' && tag ? '#' + tag.trim().replace(/^#/, '') : t(READY[which])), to, tag })), { look, error, shown } = useLook(widget)
   const close = () => { setWhich(undefined); setTitle(''); setTo(''); setTag('') }
@@ -69,7 +69,7 @@ export function AddWidget({ busy, add, ask }: { busy: boolean; add: (widget: Wid
       {which === 'countdown' && <label>{t('Date')}<input className="field" type="date" autoFocus required value={to} onChange={event => setTo(event.target.value)}/></label>}
       {which === 'tagged_notes' && <label>{t('Tag')}<input className="field" autoFocus required maxLength={WIDGET_LIMITS.tag} value={tag} onChange={event => setTag(event.target.value)}/></label>}
       <label>{t('Name')}<input className="field" maxLength={WIDGET_LIMITS.title} placeholder={t(READY[which])} value={title} onChange={event => setTitle(event.target.value)}/></label>
-      {widget && look && <div role="group" aria-label={t('Preview')} className="task-receipt"><WidgetView values={look.values}/></div>}
+      {widget && look && <div role="group" aria-label={t('Preview')} className="task-receipt"><WidgetView values={look.values} models={models}/></div>}
       {error && <p role="alert">{error}</p>}
       <div className="actions"><button type="button" className="btn" onClick={close}>{t('Cancel')}</button><button className="btn primary" disabled={busy || !shown}>{t('Add to the first screen')}</button></div>
     </form>}
