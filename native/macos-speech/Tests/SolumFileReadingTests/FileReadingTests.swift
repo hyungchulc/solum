@@ -112,6 +112,7 @@ final class FileReadingTests: XCTestCase {
     func testPutsTheLanguagesOfThisMacFirst() {
         let supported = ["en-US", "fr-FR", "zh-Hans", "zh-Hant", "ko-KR", "ja-JP"]
         XCTAssertEqual(Pictures.languages(supported: supported, preferred: ["ja-KR", "en-KR"]), ["ja-JP", "en-US", "ko-KR", "zh-Hans", "zh-Hant", "fr-FR"])
+        XCTAssertEqual(Pictures.languages(supported: supported, preferred: ["fr-CH", "en-US", "ko-US"]), ["ko-KR", "fr-FR", "en-US", "ja-JP", "zh-Hans", "zh-Hant"])
         XCTAssertEqual(Pictures.languages(supported: supported, preferred: ["zh-TW"]).first, "zh-Hant")
         XCTAssertEqual(Pictures.languages(supported: ["en-US"], preferred: ["ko-KR"]), ["en-US"])
     }
@@ -221,6 +222,9 @@ final class FileReadingTests: XCTestCase {
             XCTAssertEqual(end(answer), "done", name)
             XCTAssertEqual(answer.facts.first?["seconds"] as? Double ?? 0, 2, accuracy: 0.1, name)
             XCTAssertEqual(answer.facts.first?["film"] as? Bool, false)
+            // A WAV does not know when it was made.
+            let made = (answer.facts.first?["made"] as? String).map { ISO8601DateFormatter().date(from: $0)?.timeIntervalSinceNow ?? .infinity }
+            XCTAssertEqual(made.map { abs($0) < 60 }, name == "one.m4a" ? true : nil, name)
             XCTAssertEqual(Double(answer.samples.count) / 32_000, 2, accuracy: 0.1, name)
             let loudest = answer.samples.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { abs(Int($0)) }.max() ?? 0 }
             XCTAssertGreaterThan(loudest, 8_000, name)

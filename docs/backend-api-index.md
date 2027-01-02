@@ -214,14 +214,19 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | DELETE | `/api/records/:id/bookmark` | — | write | — | — | Clears the bookmark flag |
 | PUT | `/api/records/:id/part-of/:whole` | — | write | — | — | Links record `:id` as part of `:whole` |
 | DELETE | `/api/records/:id/part-of/:whole` | — | write | — | — | Removes that link |
-| GET | `/api/attachments/:id/image` | — | read | — | — | Attachment image bytes |
+| GET | `/api/attachments/:id/image` | — | read | — | — | Attached picture as a data URL. One that a window cannot show, such as HEIC, is made anew by the packaged Mac app |
+| GET | `/api/attachments/:id/reading` | — | write | — | — | How far Solum is with reading the file, and begins it: `kind`, `reading`, `doneMs`/`totalMs` of a long sound, `why` when nothing of it can be read |
+| POST | `/api/attachments/:id/reading` | — | write | — | — | Reads it once more, such as a sound in another `language` |
+| DELETE | `/api/attachments/:id/reading` | — | write | — | — | Stops reading it |
+| GET | `/api/attachments/:id/text` | — | write | — | — | All that was read in the file (`kind`, `text`, `why`, `cut`, `seconds`, `language`), once that is done |
 | GET | `/api/attachments/:id/audio` | — | read | — | — | Attachment audio bytes |
 | GET | `/api/recording` | — | read | — | — | `{ recording }` state |
 | POST | `/api/recording` | — | write | — | — | Starts a recording (`title`, optional `lease`). `own` is the call for one that begins by itself, and is checked again. `others` in the answer: solumd puts the sound of the call app under it |
 | POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording. With `others`, `behind` says how much sound fits between the end of the piece and now, and `resumed` that a pause was before it; the answer says whose sound is in it |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
-| POST | `/api/speech` | yes (managed) | pure | — | #184, #954 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else. Draw and ask in the overlay sends these two fields only |
-| POST | `/api/speech/language` | yes (managed) | pure | — | #184, #954 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito. Draw and ask in the overlay sends this one field only |
+| POST | `/api/recording/file` | yes | write | — | — | Makes a meeting of a sound or film that was recorded elsewhere: `pieces` (see `/api/upload/pieces`), `title`, optional `changedAt` in milliseconds and `language`. `{ record }`, with transcript and summary to come as after a recording. 409 in incognito |
+| POST | `/api/speech` | yes (managed) | pure | — | #184, #954 | Recognizes a spoken message on this Mac: `language` (or `auto`) and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }`, with `auto` also `heard`, the language that it was, or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else. Draw and ask in the overlay sends these two fields only |
+| POST | `/api/speech/language` | yes (managed) | pure | — | #184, #954 | In which languages this Mac would recognize speech by itself: of `language`, which can be `auto`, `{ languages }` or `{ reason }`. Starts the helper without any sound; 409 in incognito. Draw and ask in the overlay sends this one field only |
 | GET | `/api/speech/setup` | yes (app) | pure | — | #828 | What a computer without a speech recognition of its own needs for a transcript: `{ setup }` with `ready`, the program whisper.cpp, the models, the free space and a running download. `setup` is `null` in the Mac app. Looks for the program by its files and starts nothing |
 | POST | `/api/speech/program` | yes (app) | write | — | #828 | The yes to the whisper.cpp that was found: `path` and `digest` as they were shown (409 otherwise). Starts it for its help. In the audit log and in the list of permissions |
 | DELETE | `/api/speech/program` | yes (app) | write | — | #828 | Takes that back. What runs with it ends |
@@ -255,7 +260,10 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | GET | `/api/timeline/lines` | — | read | — | — | Timeline lines (`query`) |
 | GET | `/api/timeline/context` | — | read | — | #385, #954 | Timeline context for the assistant, and what Draw and ask needs to listen: `voice` with `language`, `elsewhere`, `privateMode`, `speaksHere`, `sendOnRelease` and `incognito` |
 | GET | `/api/timeline/picture/:id` | — | read | — | #385 | Timeline frame image bytes |
-| POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
+| POST | `/api/upload` | — | write | — | — | Keeps a file for a record (`recordId`) or for a message: `name`, `mimeType`, `kind` and `contentBase64`, or `pieces` where it has come in pieces |
+| POST | `/api/upload/pieces` | — | write | — | — | Begins a file that is larger than a request can be: `name`, `bytes`. `{ id }`. 507 when it does not fit on the disk, 409 in incognito |
+| POST | `/api/upload/pieces/:id` | — | write | — | — | The next piece of it: `offset`, which is the end of the piece before, and `contentBase64`. A file whose next piece does not come within a minute is removed |
+| DELETE | `/api/upload/pieces/:id` | — | write | — | — | Removes what has come of it |
 | GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |
 | POST | `/api/dashboards` | — | write | — | — | Creates a dashboard |
 | GET | `/api/widgets` | — | read | — | #768 | The widgets of the user's own with what they show. Those in `?hidden=id,id` come without it |

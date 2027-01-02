@@ -4,8 +4,9 @@ import {constants,lstatSync,realpathSync,openSync,readSync,closeSync,fstatSync,t
 import {open,chmod,rm,rmdir,type FileHandle} from "node:fs/promises";
 import {dirname,join,resolve,sep,isAbsolute} from "node:path";
 import type {Readable,Writable} from "node:stream";
-import {AUDIO,RECORDING_LIMITS,isIncognito,wavHeader,TRANSCRIPT_LIMITS,appLanguage,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,SPOKEN,workspaceKey,openPlain,READ_NOW,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus,type SpeechFailure} from "@solum/core";
+import {ANY_LANGUAGE,AUDIO,RECORDING_LIMITS,isIncognito,wavHeader,TRANSCRIPT_LIMITS,appLanguage,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,SPOKEN,workspaceKey,openPlain,READ_NOW,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus,type SpeechFailure} from "@solum/core";
 import {makeSpeechCopy,privateMode} from "./speechCopies.js";
+import {hearIn,type Heard} from "./spokenLanguages.js";
 
 const HEADER=44,MAX_AUDIO=HEADER+RECORDING_LIMITS.seconds*AUDIO.bytesPerSecond,MAX_REPLY=2*1024*1024,MAX_REQUEST=8*1024;
 /** The longest message that is spoken, as in the app, and how long solumd works on one before it gives up. */
@@ -56,10 +57,6 @@ export interface SpeechProgram extends TrustedHelper{
   readonly words:"words.json";
   /** How long it may take for one piece. */
   readonly pieceMs:number;
-  /** What it is told of the language that a recording has. */
-  languageFor(id:string,language:string|undefined):string;
-  /** Somebody has chosen this language for the recording. */
-  pick(id:string,language:string):void;
   /** Ends as the helper does, with `lines` in the time of the piece when it knows when something was said. `over` comes only after it is gone. */
   run(job:SpeechJob):{over:Promise<unknown>;stop():void};
 }
@@ -107,17 +104,17 @@ export function speechTerminal(raw:Buffer):unknown{
     for(const c of text){if(escaped){escaped=false;continue;}if(quoted&&c==="\\"){escaped=true;continue;}if(c==='"'){quoted=!quoted;continue;}if(!quoted&&c===":")colons++;}
     const keys=Object.keys(object).sort().join(",");
     if(colons!==Object.keys(object).length)return failed();
-    if(object.status==="transcribed"&&keys==="status,text,version"&&typeof object.text==="string")return object;
+    if(object.status==="transcribed"&&typeof object.text==="string"&&(keys==="status,text,version"||keys==="confidence,spokenMs,status,text,version"&&share(object.confidence)&&Number.isSafeInteger(object.spokenMs)))return object;
+    if(object.status==="languages"&&keys==="languages,status,version"&&Array.isArray(object.languages)&&object.languages.length>0&&object.languages.every(tag=>typeof tag==="string"))return object;
     if(object.status==="failed"&&keys==="code,status,version"&&typeof object.code==="string"&&SPEECH_FAILURES.includes(object.code as never))return object;
     if(["cancelled","timedOut"].includes(String(object.status))&&keys==="status,version")return object;
   }catch{/* no raw text, paths or OS errors */}
   return failed();
 }
-/** The language that somebody speaks here, as a tag for the system. */
-export function spokenLanguage(db:OneDb):string{
-  const {captionSpoken}=getSettings(db).appearance;
-  return /^[a-z]{2,3}-[A-Z]{2}$/.test(captionSpoken)?captionSpoken:SPOKEN[appLanguage(db)];
-}
+const share=(value:unknown)=>typeof value==="number"&&value>=0&&value<=1;
+const TAG=/^[a-z]{2,3}-[A-Z]{2}$/;
+/** The language that somebody has said they speak, or else the one that Solum finds in what it hears. */
+export const spokenLanguage=(db:OneDb):string=>getSettings(db).general.voiceLanguage||ANY_LANGUAGE;
 /** Windows can hold a file for a moment after the program that had it is gone. */
 const removeFile=(path:string)=>rm(path,{maxRetries:process.platform==="win32"?10:0});
 /** Nothing at all, as from a microphone that is switched off. A program can hear words in it. */
@@ -145,22 +142,24 @@ async function removeOwned(dir:string,dirId:string,copy:string,fileId?:string){
 export const isSpokenSound=(sound:Buffer):boolean=>sound.length>HEADER&&sound.length<=SPOKEN_BYTES&&(sound.length-HEADER)%2===0&&sound.subarray(0,HEADER).equals(wavHeader(sound.length-HEADER));
 /** The request of the app with it as base64. */
 export const SPOKEN_REQUEST_BYTES=Math.ceil(SPOKEN_BYTES/3)*4+1024;
-/** The words of each piece of the sound, and how many pieces are missing. Or why there are none. */
-export type Spoken={lines:string[];gaps:number}|{reason:SpeechFailure|"cancelled"|"timedOut"};
-/** What the helper can do besides a recording: a message that was spoken. Nothing of that is ever in the database. */
+/** The words of each piece of the sound, and how many pieces are missing. Or why there are none. `heard` only when Solum had to find out the language. */
+export type Spoken={lines:string[];gaps:number;heard?:Heard}|{reason:SpeechFailure|"cancelled"|"timedOut"};
+/** What the helper can do besides a recording: a message that was spoken, and what is said in a file. Nothing of that is ever in the database. */
 export interface SpokenOwner{
-  /** False when it does only recordings. */
+  /** False when a message that is spoken would wait too long for it. */
   readonly messages?:boolean;
-  /** Whether macOS lets Solum recognize this language here, or why not. No sound, no file and no question of macOS. */
-  language(language:string,signal:AbortSignal):Promise<SpeechFailure|undefined>;
-  /** Rejects only when the file of the sound could not be removed for sure. */
-  hear(sound:Buffer,language:string,signal:AbortSignal):Promise<Spoken>;
+  /** Which languages this Mac listens for, for `auto` the ones that somebody here may speak. Or why it does not. No sound, no file and no question of macOS. */
+  languages(language:string,signal:AbortSignal):Promise<readonly string[]|SpeechFailure>;
+  /** How long it may take for a file with so many bytes. */
+  patienceMs?(bytes:number):number;
+  /** `before`: what was heard right before it in the same sound. Rejects only when the file of the sound could not be removed for sure. */
+  hear(sound:Buffer,language:string,signal:AbortSignal,before?:Heard):Promise<Spoken>;
 }
 
 /** A sealed private copy of a sound, which only the helper gets. */
 interface Sealed{
   digest:string;current():boolean;
-  listen(language:string,abort:AbortSignal,renew:()=>boolean,id?:string):Promise<unknown>;
+  listen(languages:readonly string[],abort:AbortSignal,renew:()=>boolean,more?:{id?:string;before?:Heard}):Promise<unknown>;
   /** Reaps the helper, and removes exactly this copy. */
   release():Promise<void>;
 }
@@ -181,7 +180,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
   constructor(private readonly db:OneDb,private readonly helper:TrustedHelper|SpeechProgram,private readonly stillOwned:()=>boolean,private readonly tempRoot?:string,private readonly timeoutMs=120_000){this.completion=new MeetingCompletion(db);if("run" in helper)this.program=helper;}
   /** A spoken message needs an answer at once, so only the helper of the Mac app does that. */
   get messages(){return !this.program;}
-  pick(id:string,language:string){this.program?.pick(id,language);}
+  patienceMs(bytes:number){return this.program?Math.ceil(bytes/AUDIO.bytesPerSecond*1000)*12+2*this.program.pieceMs:3*SPOKEN_DEADLINE_MS;}
   authorized(source:MeetingTranscriptSource):boolean{
     try{
       if(!this.stillOwned()||!this.helper.current()||source.workspaceKey!==workspaceKey(this.db)||getSettings(this.db).privacy.meetingAutoSummary!=="solum-local")return false;
@@ -224,43 +223,69 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
       transcribe:async(claim:MeetingTranscriptClaim,abort:AbortSignal,renew:()=>boolean)=>{
         if(started||abort.aborted||!sameSource(claim,source)||claim.sourceDigest!==own.digest||!own.current())return failed("invalidFile");
         started=true;
-        return own.listen(this.program?this.program.languageFor(source.recordId,source.language):source.language??spokenLanguage(this.db),abort,renew,source.recordId);
+        const languages=await this.candidates(source.language??ANY_LANGUAGE,own.current,abort);
+        if(typeof languages==="string")return abort.aborted?{version:1,status:"cancelled"}:failed(languages);
+        const {heard,...terminal}=await own.listen(languages,abort,renew,{id:source.recordId}) as {heard?:Heard};
+        return !source.language&&heard?{...terminal,language:heard.language}:terminal;
       }};
   }
   /** Not in incognito, whose promise is that nothing of the user gets on the disk, and the helper needs a file. */
   private mayHear(key:string):boolean{
-    try{return this.messages&&this.available()&&workspaceKey(this.db)===key&&!isIncognito(this.db);}catch{return false;}
+    try{return this.available()&&workspaceKey(this.db)===key&&!isIncognito(this.db);}catch{return false;}
   }
-  async language(language:string,signal:AbortSignal):Promise<SpeechFailure|undefined>{
-    const key=workspaceKey(this.db),root=realpathSync(this.db.workspaceDir);
+  /** What the helper has found for `auto`, and for which languages that Solum knows of. */
+  private found?:{known:string;languages:readonly string[]};
+  /** In which languages a sound is heard. whisper.cpp finds the language by itself. */
+  private async candidates(language:string,ready:()=>boolean,signal:AbortSignal):Promise<readonly string[]|SpeechFailure>{
+    if(language!==ANY_LANGUAGE||this.program)return [language];
+    const known=[...new Set([getSettings(this.db).appearance.captionSpoken,SPOKEN[appLanguage(this.db)]])].filter(tag=>TAG.test(tag));
+    if(this.found?.known===known.join())return this.found.languages;
+    const answer=await this.ask(realpathSync(this.db.workspaceDir),[1,"spokenLanguages",known],ready,signal).over as {status:string;code?:SpeechFailure;languages?:string[]};
+    if(answer.status!=="languages")return answer.code??"helperUnavailable";
+    const languages=answer.languages!.filter(tag=>TAG.test(tag));
+    if(!languages.length)return "onDeviceUnsupported";
+    this.found={known:known.join(),languages};
+    return languages;
+  }
+  async languages(language:string,signal:AbortSignal):Promise<readonly string[]|SpeechFailure>{
+    const key=workspaceKey(this.db),may=()=>this.mayHear(key);
+    // What was true a while ago can be changed in the settings of macOS.
+    this.found=undefined;
+    if(language===ANY_LANGUAGE||this.program){const languages=await this.candidates(language,may,signal);return signal.aborted||!may()?"helperUnavailable":languages;}
+    const root=realpathSync(this.db.workspaceDir);
     // The helper looks at the permission of macOS and at the language before it looks at the file. This one is not there, so it hears nothing.
-    const answer=await this.launch(root,join(root,`.solum-speech-none-${randomUUID()}`),language,()=>this.mayHear(key),signal).over as {status:string;code?:SpeechFailure};
+    const answer=await this.launch(root,join(root,`.solum-speech-none-${randomUUID()}`),language,may,signal).over as {status:string;code?:SpeechFailure};
     // Without an answer of the helper, nothing is known.
-    if(signal.aborted||!this.mayHear(key))return "helperUnavailable";
-    return answer.status!=="failed"?"recognitionFailed":answer.code==="invalidFile"?undefined:answer.code;
+    if(signal.aborted||!may())return "helperUnavailable";
+    return answer.status!=="failed"?"recognitionFailed":answer.code==="invalidFile"?[language]:answer.code!;
   }
-  async hear(sound:Buffer,language:string,signal:AbortSignal):Promise<Spoken>{
+  async hear(sound:Buffer,language:string,signal:AbortSignal,before?:Heard):Promise<Spoken>{
     const key=workspaceKey(this.db),still=()=>this.mayHear(key);
     if(!isSpokenSound(sound)||!still())return {reason:"invalidFile"};
+    const languages=await this.candidates(language,still,signal);
+    if(typeof languages==="string")return {reason:signal.aborted||!still()?"cancelled":languages};
     let own:Sealed;
     try{
       own=await this.seal(realpathSync(this.tempRoot??this.db.workspaceDir),sound.length,signal,still,async target=>{await target.writeFile(sound);return createHash("sha256").update(sound).digest("hex");});
     }catch{return {reason:signal.aborted||!still()?"cancelled":"recognitionFailed"};}
-    let answer:{status:string;code?:SpeechFailure;lines?:{text:string}[];missing?:number[]};
-    try{answer=await own.listen(language,signal,()=>true) as typeof answer;}catch{answer={status:"failed",code:"recognitionFailed"};}
+    let answer:{status:string;code?:SpeechFailure;lines?:{text:string}[];missing?:number[];heard?:Heard};
+    try{answer=await own.listen(languages,signal,()=>true,{before}) as typeof answer;}catch{answer={status:"failed",code:"recognitionFailed"};}
     const ended=signal.aborted||!own.current();
     await own.release();
     if(ended||answer.status==="cancelled")return {reason:"cancelled"};
     if(answer.status!=="transcribedPieces")return {reason:answer.status==="timedOut"?"timedOut":answer.code??"recognitionFailed"};
     const lines=answer.lines!.map(line=>line.text),gaps=answer.missing!.length;
-    return gaps&&!lines.length?{reason:"recognitionFailed"}:{lines,gaps};
+    return gaps&&!lines.length?{reason:"recognitionFailed"}:{lines,gaps,...(language===ANY_LANGUAGE&&answer.heard&&{heard:answer.heard})};
+  }
+  private launch(cwd:string,path:string,language:string,ready:()=>boolean,abort:AbortSignal,told?:(pid:number)=>void){
+    return this.ask(cwd,[1,"transcribeOnDevice",path,language,Math.max(1,Math.min(120_000,this.timeoutMs))],ready,abort,told);
   }
   /** The only way in which the helper is started. `stop` ends exactly this child, and `over` comes only after it is gone. */
-  private launch(cwd:string,path:string,language:string,ready:()=>boolean,abort:AbortSignal,told?:(pid:number)=>void):{over:Promise<unknown>;stop():void}{
+  private ask(cwd:string,request:unknown[],ready:()=>boolean,abort:AbortSignal,told?:(pid:number)=>void):{over:Promise<unknown>;stop():void}{
     let child:Child|undefined;
     const stop=()=>{if(child&&child.exitCode===null&&child.signalCode===null){try{child.kill("SIGKILL");}catch{/* retain ownership until close confirms reaping */}}};
     const live=()=>ready()&&!abort.aborted;
-    const input=Buffer.from(JSON.stringify([1,"transcribeOnDevice",path,language,Math.max(1,Math.min(120_000,this.timeoutMs))])+"\n");
+    const input=Buffer.from(JSON.stringify(request)+"\n");
     if(input.length>MAX_REQUEST||!live())return {over:Promise.resolve(failed("invalidFile")),stop};
     const over=new Promise<unknown>(resolve=>{
       let output:Buffer[]=[],bytes=0,invalid=false,timedOut=false;
@@ -329,10 +354,12 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
         return {path,target};
       };
       return {digest,current,
-        listen:async(language,abort,renew,id)=>{
+        listen:async(languages,abort,renew,{id,before}={})=>{
           const total=size-HEADER;
           const lines:{ms:number;text:string}[]=[],missing:number[]=[];
-          let chars=0,bytes=0,consecutiveMissing=0;
+          /** How much was said in each language. */
+          const said=new Map<string,number>();
+          let chars=0,bytes=0,consecutiveMissing=0,heard=before;
           const progress=(pos:number)=>{if(id)this.liveProgress={id,doneMs:Math.floor(pos/32),totalMs:Math.ceil(total/32)};};
           progress(0);
           const owned=await openPlain(copy,READ_NOW);
@@ -356,12 +383,12 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
                 }finally{await verified.close();}
                 pieceCurrent=()=>{try{return current()&&identity(regular(path,payload.length))===pieceId;}catch{return false;}};
               }
-              let verdict:Record<string,unknown>|undefined;
-              const {program}=this,silent=program&&isSilent(sound.subarray(0,length)),held=program?every(RENEW_MS,renew):()=>true;
-              try{
-                if(silent)verdict=failed("emptyTranscript");
-                else for(let attempt=0;attempt<2;attempt++){
-                  if(abort.aborted||!pieceCurrent()||!renew())return {version:1,status:"cancelled"};
+              let verdict:Record<string,unknown>|undefined,language="";
+              const {program}=this,silent=program&&isSilent(sound.subarray(0,length)),held=program?every(RENEW_MS,renew):()=>true,cancelled={version:1,status:"cancelled"};
+              const understand=async(language:string):Promise<Record<string,unknown>>=>{
+                let verdict:Record<string,unknown>=failed();
+                for(let attempt=0;attempt<2;attempt++){
+                  if(abort.aborted||!pieceCurrent()||!renew())return cancelled;
                   if(program){
                     const words=await makeOwn(program.words);await words.target.close();
                     child=program.run({dir,sound:path,lengthMs:Math.ceil(length/32),language,again:attempt>0,ready:()=>pieceCurrent()&&held(),abort,told:pid=>noted.helper(pid)});
@@ -370,13 +397,17 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
                     child=this.launch(dir,path,language,pieceCurrent,abort,pid=>noted.helper(pid));
                     verdict=await child.over as Record<string,unknown>;
                   }
-                  if(abort.aborted||!pieceCurrent())return {version:1,status:"cancelled"};
+                  if(abort.aborted||!pieceCurrent())return cancelled;
                   // Native permission, language and explicit cancellation are definitive, not retried.
                   if(!(verdict.status==="timedOut"||verdict.status==="failed"&&verdict.code==="recognitionFailed"))break;
                   if(length===total&&!program)break; // retain the existing one-file single-attempt contract
                 }
+                return verdict;
+              };
+              try{
+                if(silent)verdict=failed("emptyTranscript");
+                else{const answer=await hearIn(languages,heard,understand);({verdict}=answer);if(answer.heard){({heard}=answer);({language}=answer.heard);}}
               }finally{await removeOwn();}
-              if(!verdict)return failed();
               if(verdict.status==="cancelled")return verdict;
               if(verdict.status==="transcribed"&&typeof verdict.text==="string"){
                 consecutiveMissing=0;
@@ -384,7 +415,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
                 for(const line of spoken){
                   const text=line.text.replace(/\s+/gu," ").trim();
                   if(!text)continue;
-                  chars+=text.length;bytes+=Buffer.byteLength(text,"utf8");
+                  chars+=text.length;bytes+=Buffer.byteLength(text,"utf8");said.set(language,(said.get(language)??0)+text.length);
                   if(chars>TRANSCRIPT_LIMITS.characters||bytes>MAX_REPLY||lines.length+missing.length>=TRANSCRIPT_LIMITS.lines)return failed("transcriptTooLarge");
                   lines.push({ms:Math.floor(pos/32)+line.ms,text});
                 }
@@ -397,7 +428,8 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
               pos+=length;progress(pos);
             }
             if(abort.aborted||!current()||!renew())return {version:1,status:"cancelled"};
-            return {version:1,status:"transcribedPieces",lines,missing};
+            const main=[...said].sort((a,b)=>b[1]-a[1])[0];
+            return {version:1,status:"transcribedPieces",lines,missing,...(main&&TAG.test(main[0])&&{heard:{language:main[0],confidence:heard!.confidence}})};
           }finally{await owned.close();}
         },
         release:async()=>{released=true;child?.stop();await child?.over;this.liveProgress=undefined;
@@ -413,13 +445,15 @@ export class NativeSpeechService{
   private readonly completion:MeetingCompletion;
   private readonly worker?:NativeSpeechCompletion;
   private active?:{id:string;abort:AbortController;promise:Promise<MeetingCompletionStatus|null>};
-  /** A message that is spoken, and the languages that this Mac was found to recognize. A failure forgets one, since macOS can change its mind. */
-  private spoken?:{abort:AbortController;promise:Promise<Spoken>};
+  /** A message that is spoken or a piece of a file, and the languages that this Mac was found to recognize. A failure forgets one, since macOS can change its mind. */
+  private spoken?:{abort:AbortController;promise:Promise<Spoken>;file:boolean};
   private checking?:Promise<unknown>;
   private readonly checks=new AbortController();
-  private readonly known=new Set<string>();
+  private readonly known=new Map<string,readonly string[]>();
+  /** What the last message was spoken in. Most people go on in that. */
+  private lately?:Heard;
   private closed=false;
-  constructor(db:OneDb,private readonly owner?:NativeSpeechOwner&Partial<SpokenOwner>&{pick?(id:string,language:string):void}){this.completion=new MeetingCompletion(db);if(owner)this.worker=new NativeSpeechCompletion(db,owner);}
+  constructor(db:OneDb,private readonly owner?:NativeSpeechOwner&Partial<SpokenOwner>){this.completion=new MeetingCompletion(db);if(owner)this.worker=new NativeSpeechCompletion(db,owner);}
   offer(id:string):MeetingCompletionStatus|null{
     if(this.closed)return this.completion.status(id);
     if(!this.completion.pendingSource(id))return this.completion.status(id);
@@ -436,11 +470,7 @@ export class NativeSpeechService{
   canRetry(id:string){return this.available&&!this.active&&this.completion.canRetry(id);}
   progress(id:string){return this.active?.id===id?this.owner?.progress?.(id):undefined;}
   retry(id:string,language?:string):MeetingCompletionStatus|null{
-    if(this.closed||this.active)return null;
-    const before=this.completion.status(id)?.language;
-    if(!this.completion.retry(id,language))return null;
-    // The window sends along what it shows. Only another one than before was chosen.
-    if(language&&language!==before)this.owner?.pick?.(id,language);
+    if(this.closed||this.active||!this.completion.retry(id,language))return null;
     return this.offer(id);
   }
   cancel(id:string):MeetingCompletionStatus|null{
@@ -448,32 +478,39 @@ export class NativeSpeechService{
   }
   /** Whether a message can be spoken here at all. Which language, `language` says. */
   get hears(){return this.available&&!!this.owner?.hear&&this.owner.messages!==false;}
-  /** Nothing when this Mac recognizes the language by itself. No sound is needed for that. */
-  async language(language:string):Promise<SpeechFailure|undefined>{
-    if(!this.hears)return "helperUnavailable";
+  /** Whether what is said in a file can be written down here. Nobody waits for that as for a message. */
+  get writes(){return this.available&&!!this.owner?.hear;}
+  /** The languages that this Mac listens for by itself, or why it does not. No sound is needed for that. */
+  async languages(language:string):Promise<readonly string[]|SpeechFailure>{
+    if(!this.writes)return "helperUnavailable";
     if(this.active)return "busy";
-    if(this.known.has(language))return;
-    const mine=(this.checking??Promise.resolve()).then(()=>this.known.has(language)?undefined:this.owner!.language!(language,AbortSignal.any([this.checks.signal,AbortSignal.timeout(CHECK_MS)]))).catch(():SpeechFailure=>"recognitionFailed");
+    const mine=(this.checking??Promise.resolve()).then(()=>this.known.get(language)??this.owner!.languages!(language,AbortSignal.any([this.checks.signal,AbortSignal.timeout(CHECK_MS)]))).catch(():SpeechFailure=>"recognitionFailed");
     this.checking=mine;
-    const problem=await mine;
-    if(!problem)this.known.add(language);
-    return problem;
+    const found=await mine;
+    if(typeof found!=="string")this.known.set(language,found);
+    return found;
   }
-  /** One message at a time, and none while a recording is transcribed. The sound is only in the arguments and in the file of the owner. */
-  async hear(sound:Buffer,language:string,signal:AbortSignal):Promise<Spoken>{
-    if(!this.hears)return {reason:"helperUnavailable"};
+  /**
+   * One at a time, and none while a recording is transcribed. The sound is only in the arguments and in the file of the owner. `file`: it is
+   * a piece of one, which makes way for somebody who speaks and can be given again after that.
+   */
+  async hear(sound:Buffer,language:string,signal:AbortSignal,{file=false,before=file?undefined:this.lately}:{file?:boolean;before?:Heard}={}):Promise<Spoken>{
+    if(!(file?this.writes:this.hears))return {reason:"helperUnavailable"};
+    if(!file&&this.spoken?.file){this.spoken.abort.abort();await this.spoken.promise.catch(()=>{});}
     if(this.active||this.spoken)return {reason:"busy"};
-    const abort=new AbortController(),deadline=AbortSignal.timeout(SPOKEN_DEADLINE_MS);
-    const promise=this.owner!.hear!(sound,language,AbortSignal.any([signal,abort.signal,deadline]));
-    const mine=this.spoken={abort,promise};
+    const abort=new AbortController(),deadline=AbortSignal.timeout(file&&this.owner!.patienceMs?.(sound.length)||SPOKEN_DEADLINE_MS);
+    const promise=this.owner!.hear!(sound,language,AbortSignal.any([signal,abort.signal,deadline]),before);
+    const mine=this.spoken={abort,promise,file};
     let heard:Spoken;
     // It stays taken, as for a recording: nothing says that the helper and the file are gone.
     try{heard=await promise;}catch{return {reason:"recognitionFailed"};}
     if(this.spoken===mine)this.spoken=undefined;
     if("reason" in heard){
       if(heard.reason!=="cancelled")this.known.delete(language);
-      else if(deadline.aborted&&!signal.aborted&&!abort.signal.aborted)return {reason:"timedOut"};
-    }
+      else if(signal.aborted||this.closed)return heard;
+      else if(abort.signal.aborted)return {reason:"busy"};
+      else if(deadline.aborted)return {reason:"timedOut"};
+    }else if(!file)this.lately=heard.heard;
     return heard;
   }
   async close():Promise<void>{

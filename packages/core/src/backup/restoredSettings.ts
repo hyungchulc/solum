@@ -291,7 +291,7 @@ export const RESTORED: {
     // What the programs have reported last about the limits of the user's accounts. A report from the time of the backup says nothing about now.
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
-    records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
+    records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", attachment_texts: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
     // The moments — captures of the screen — and what leads to them come back with the backup (#957). The backup of an older capture is kept too.
     moments: "back", moment_links: "back", saved_moment_hits: "back", moments_migration_backup: "back",
     saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", imported_views: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",

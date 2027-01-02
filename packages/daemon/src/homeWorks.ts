@@ -83,7 +83,8 @@ export function elapsedText(ms: number): string {
 }
 
 const DOING = {
-  web: () => "searching the web", tool: ({ name }) => (name ? `using ${name}` : "using a tool"), reading: ({ count }) => (count ? `reading ${count} ${count === 1 ? "source" : "sources"}` : "reading"), thinking: () => "thinking",
+  web: () => "searching the web", tool: ({ name }) => (name ? `using ${name}` : "using a tool"), reading: ({ count, name }) => (count ? `reading ${count} ${count === 1 ? "source" : "sources"}` : name ? "reading a file" : "reading"),
+  hearing: () => "writing down what is said in a file", thinking: () => "thinking",
 } as const satisfies Record<HomeDoing["kind"], (doing: HomeDoing) => string>;
 /** What is so right now, and never a guess: nothing is said of one that has only begun. */
 function doingNow({ phase, partial, doing }: RunningFacts): string | undefined {

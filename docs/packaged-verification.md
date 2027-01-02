@@ -135,6 +135,12 @@ whether it passed and on which build; anything not checked is left unchecked.
   the screen moves or flickers, one can draw at once, and `first_paint_ms` in the native log is under 300. The question takes
   the keys and the microphone, an excluded app and a password field say why there is no picture, and after `Esc` the app from
   before has the focus again.
+- [ ] In Quick Ask and over the Timeline, **Attach files** opens the window of macOS and the overlay stays open behind it and
+  has the keys again after it; `Cmd+V` takes a screenshot and files that were copied in the Finder; a photo of a phone, a PDF
+  and a voice memo are read, and the answer is about what is in them. The voice memo is written down in its own language with
+  **Automatic**, in an app of another language, and so is what is said into the microphone of a message.
+- [ ] **Add a recording** in Meetings with a voice memo and with a film of a phone: the meeting begins when it was recorded, can
+  be played, and gets its transcript and summary by itself.
 - [ ] Timeline opens (full-screen where implemented); meeting recording, live captions and playback work
   where the platform supports them, and unsupported platforms say so instead of crashing.
 - [ ] A workspace backup is written and restore lists it; the logged-in keychain items work after a restart.

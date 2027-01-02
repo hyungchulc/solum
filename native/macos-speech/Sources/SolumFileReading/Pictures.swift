@@ -64,16 +64,17 @@ enum Pictures {
         return lines((request.results ?? []).compactMap { found in found.topCandidates(1).first.map { ($0.string, found.boundingBox) } })
     }
 
-    /// The ones of this Mac first, because Vision asks for the likeliest in front, and then the others that Solum speaks.
+    /// The ones of this Mac first, because Vision asks for the likeliest in front, and then the others that Solum speaks. One with letters of
+    /// its own goes before one that is written in Latin letters: with Korean in front Vision reads "토요 시장 · Saturday market", and with
+    /// English in front "E91 Saturday market".
     static func languages(supported: [String], preferred: [String]) -> [String] {
+        func script(_ language: String) -> Locale.Script? { Locale.Language(identifier: Locale.Language(identifier: language).maximalIdentifier).script }
         let others = ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "fr", "de", "pt", "it", "ru"]
         var chosen: [String] = []
-        for wanted in preferred + others {
-            let language = Locale.Language(identifier: wanted)
-            let same = supported.filter { Locale.Language(identifier: $0).languageCode == language.languageCode }
+        for wanted in preferred.filter({ script($0) != .latin }) + preferred + others {
+            let same = supported.filter { Locale.Language(identifier: $0).languageCode == Locale.Language(identifier: wanted).languageCode }
             // Chinese is written in two ways. All others have only one here, whatever the country is.
-            let script = Locale.Language(identifier: language.maximalIdentifier).script
-            guard let found = same.first(where: { Locale.Language(identifier: Locale.Language(identifier: $0).maximalIdentifier).script == script }) ?? same.first, !chosen.contains(found) else { continue }
+            guard let found = same.first(where: { script($0) == script(wanted) }) ?? same.first, !chosen.contains(found) else { continue }
             chosen.append(found)
         }
         return chosen

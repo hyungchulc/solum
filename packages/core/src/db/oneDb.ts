@@ -26,12 +26,14 @@ import { MomentStore } from "../capture/momentStore.js";
 import { migrateCapturesToMoments, MOMENTS_MIGRATION_SCHEMA } from "../capture/momentMigration.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { AGENT_HISTORY_SCHEMA } from "../agentHistory/store.js";
+import { FILE_TEXTS_SCHEMA } from "../files/fileTexts.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
 import { wordAt } from "../memory/ranking.js";
 import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
 import { addColumn } from "./addColumn.js";
+import { replaceFileSync } from "../replaceFile.js";
 import { told } from "../texts.js";
 export { addColumn };
 
@@ -109,7 +111,8 @@ export interface ListRecordsFilter {
 
 export interface AddAttachmentInput {
   name: string;
-  bytes: Uint8Array;
+  /** What is in it, or where in the workspace it is until now. From there it moves. */
+  bytes: Uint8Array | { from: string };
   mimeType?: string;
   kind?: AttachmentMeta["kind"];
   recordId?: string;
@@ -778,7 +781,7 @@ export class OneDb {
       migrateLegacySettingsTable(this.sqlite);
       allowMoreChats(this.sqlite);
     } catch (error) { this.sqlite.close(); throw error; }
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + MOMENTS_MIGRATION_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + MOMENTS_MIGRATION_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA + FILE_TEXTS_SCHEMA);
     // Pictures of a moment are attachments with its id here and no record (`record_id` is NULL).
     addColumn(this, "attachments", "moment_id", "TEXT");
     this.sqlite.exec("CREATE INDEX IF NOT EXISTS idx_attachments_moment ON attachments(moment_id)");
@@ -1326,14 +1329,14 @@ export class OneDb {
 
   /** Puts a file into the workspace. `listFile` has to follow before anything else happens, or it is removed with the deleted files. */
   storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
-    const id = randomUUID();
+    const id = randomUUID(), { bytes } = input;
     const name = baseName(input.name) || "file";
     const mimeType = input.mimeType || "application/octet-stream";
     const meta: AttachmentMeta = {
       id,
       name,
       mimeType,
-      sizeBytes: input.bytes.byteLength,
+      sizeBytes: bytes instanceof Uint8Array ? bytes.byteLength : statSync(bytes.from).size,
       // Forward slashes keep stored paths portable across platforms.
       relativePath: `${UPLOADS_DIR}/${id}-${diskName(name)}`,
       kind: input.kind ?? (mimeType.startsWith("image/") ? "image" : "file"),
@@ -1345,7 +1348,8 @@ export class OneDb {
     // Until it is listed, it counts as one to be removed. So nothing stays when Solum stops in between.
     this.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(meta.relativePath);
     try {
-      writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
+      if (bytes instanceof Uint8Array) writeFileSync(absolutePath, bytes, { flag: "wx", mode: 0o600 });
+      else replaceFileSync(bytes.from, absolutePath);
     } catch (error) {
       this.dropFile(meta);
       throw error;
@@ -1354,7 +1358,7 @@ export class OneDb {
   }
 
   /** For a file that did not get listed. */
-  dropFile({ relativePath }: AttachmentMeta): void {
+  dropFile({ relativePath }: Pick<AttachmentMeta, "relativePath">): void {
     rmSync(join(this.workspaceDir, relativePath), { force: true });
     this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
   }

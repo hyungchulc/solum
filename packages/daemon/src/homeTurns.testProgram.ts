@@ -19,7 +19,7 @@ const GROK_SWITCHES = ["--no-memory", "--prompt-file <PATH>", "--output-format <
 const grokHelp = (...more: string[]) => `Usage: grok [OPTIONS] [PROMPT] [COMMAND]\n\nCommands:\n${["login", "logout", "models", ...more].map((name) => `  ${name}  Does it\n`).join("")}\nOptions:\n${GROK_SWITCHES.map((name) => `      ${name}  Does it\n`).join("")}`;
 /** What each program says of itself when Solum looks at it. */
 const SELF: Record<string, { version: string; help?: string }> = {
-  claude: { version: "2.1.300 (Claude Code)", help: 'Options:\n  --permission-mode <mode>  Permission mode (choices: "auto", "bypassPermissions", "dontAsk")\n  --model <model>  Model\n' },
+  claude: { version: "2.1.300 (Claude Code)", help: 'Options:\n  --permission-mode <mode>  Permission mode (choices: "auto", "bypassPermissions", "dontAsk")\n  --model <model>  Model\n  --input-format <format>  Input format (choices: "text", "stream-json")\n' },
   codex: { version: "codex-cli 0.190.0" },
   agy: { version: "1.9.0" },
   grok: { version: "grok 1.0.122 (abc1234) [stable]", help: grokHelp() },
@@ -58,7 +58,8 @@ if (args.includes("--version")) { console.log(${JSON.stringify(SELF[name]!.versi
 if (args[0] === "--help") { console.log(${JSON.stringify(SELF[name]!.help ?? "")}); process.exit(0); }
 if (["auth", "login", "models", "whoami"].includes(args[0])) { console.log(args[0] === "whoami" ? '{"isAuthenticated":true}' : "You are logged in with user@example.com"); process.exit(0); }
 // Claude gets the instructions in a file, and the others in front of the prompt.
-const all = fs.existsSync("prompt.txt") ? fs.readFileSync("prompt.txt", "utf8") : fs.readFileSync(0, "utf8"), whole = name === "agy" ? JSON.parse(all).message.content : all;
+const all = fs.existsSync("prompt.txt") ? fs.readFileSync("prompt.txt", "utf8") : fs.readFileSync(0, "utf8"), blocks = args.includes("--input-format") && name === "claude" ? JSON.parse(all).message.content : undefined;
+const whole = name === "agy" ? JSON.parse(all).message.content : blocks ? blocks[0].text : all, pictures = (blocks ?? []).slice(1).map(({ source }) => source.data);
 const at = name === "claude" ? -2 : Math.max(...['{"question"', '{"earlier"'].map((start) => whole.lastIndexOf("\\n\\n" + start)));
 const input = whole.slice(at + 2), system = name === "claude" ? fs.readFileSync("instructions.txt", "utf8") : whole.slice(0, Math.max(0, at)), plans = input.startsWith('{"question"');
 const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms)), usage = { input_tokens: 10, output_tokens: 5 };
@@ -104,7 +105,7 @@ if (judged) {
   fs.appendFileSync(dir + "/judged.jsonl", input + "\\n");
   only(part?.stops ? { stops: part.stops } : { adds_to: part?.addsTo ?? 0 });
 }
-fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: name, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown }) + "\\n");
+fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: name, pid: process.pid, plans, asked, input, system, pictures, locked: args.includes("--tools"), shown }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when) && (!one.sees || system.includes(one.sees))) ?? { say: ["Fine."] };
 if (plans && JSON.parse(input).offer?.tool === "plan_task") only(part.task ?? { done: true });
 const held = async (index) => {
@@ -133,7 +134,7 @@ const held = async (index) => {
   hold() { rmSync(path.join(this.dir, "go"), { force: true }); }
   runs() {
     const file = path.join(this.dir, "runs.jsonl");
-    return linesOf(file).map((line) => JSON.parse(line) as { program: string; pid: number; plans: boolean; asked: string; input: string; system: string; locked: boolean; shown: boolean });
+    return linesOf(file).map((line) => JSON.parse(line) as { program: string; pid: number; plans: boolean; asked: string; input: string; system: string; /** In Base64. */ pictures: string[]; locked: boolean; shown: boolean });
   }
   /** What was asked about messages that wait. */
   judged() {

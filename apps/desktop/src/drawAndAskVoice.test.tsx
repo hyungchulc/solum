@@ -28,7 +28,7 @@ class Engine {
 let give: ((samples: Float32Array) => void)[]
 const microphoneOf = vi.fn<() => Promise<unknown>>()
 class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} }); resume = async () => {}; close = async () => {} }
-class Node { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
+class Node { port = { postMessage: () => {}, onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
 
 type Voice = Parameters<typeof DrawAndAsk>[0]['voice']
 const VOICE: Voice = { language: '', elsewhere: false, privateMode: false, speaksHere: true, incognito: false, sendOnRelease: false, captionSpoken: '' }
@@ -92,7 +92,7 @@ it('listens after one press until the next, and the words wait for Return', asyn
   await press()
   expect(said()).toContain('Listening')
   await speak(); await press()
-  expect([check.mock.calls, recognize.mock.calls.length, field().value]).toEqual([[['en-US']], 1, 'how does it work'])
+  expect([check.mock.calls, recognize.mock.calls.length, field().value]).toEqual([[['auto']], 1, 'how does it work'])
   expect(home.ask).not.toHaveBeenCalled()
   // The words are to be seen in the field, where the cursor is again.
   expect(document.activeElement).toBe(field())

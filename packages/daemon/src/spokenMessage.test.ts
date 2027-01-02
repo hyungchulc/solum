@@ -30,8 +30,9 @@ beforeEach(() => {
   helper = join(dir, "helper"); control = join(dir, "control"); calls = join(dir, "calls"); asked = join(dir, "asked");
   // In the order of the real one: the permission of macOS, the language, and only then the file.
   writeFileSync(helper, `#!${process.execPath}
-const fs = require("node:fs"), path = require("node:path"), [, , file, locale] = JSON.parse(fs.readFileSync(0, "utf8"));
+const fs = require("node:fs"), path = require("node:path"), [, what, file, locale] = JSON.parse(fs.readFileSync(0, "utf8"));
 const command = fs.readFileSync(${JSON.stringify(control)}, "utf8"), answer = (object) => { console.log(JSON.stringify({ version: 1, ...object })); process.exit(0); };
+if (what === "spokenLanguages") { fs.appendFileSync(${JSON.stringify(asked)}, "any of " + file + "\\n"); answer(command === "denied" ? { status: "failed", code: "authorizationDenied" } : { status: "languages", languages: ["en-US", "ko-KR"] }); }
 if (!fs.existsSync(file)) fs.appendFileSync(${JSON.stringify(asked)}, locale + " " + file + "\\n");
 if (command === "denied") answer({ status: "failed", code: "authorizationDenied" });
 if (locale === "fr-FR") answer({ status: "failed", code: "onDeviceUnsupported" });
@@ -41,6 +42,7 @@ fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ path: file, locale,
 const count = fs.readFileSync(${JSON.stringify(calls)}, "utf8").trim().split("\\n").length;
 if (command === "hold") setInterval(() => { if (fs.readFileSync(${JSON.stringify(control)}, "utf8") === "go on") answer({ status: "transcribed", text: ${JSON.stringify(WORDS)} }); }, 20);
 else if (command === "crash") process.exit(3);
+else if (command === "ko-KR" || command === "en-US") answer({ status: "transcribed", text: "in " + locale, confidence: command === locale ? 0.9 : 0.3, spokenMs: 800 });
 else if (command === "empty") answer({ status: "failed", code: "emptyTranscript" });
 else if (command === "second fails" && count > 1) answer({ status: "failed", code: "recognitionFailed" });
 else answer({ status: "transcribed", text: ${JSON.stringify(WORDS)} + (count > 1 ? " " + count : "") });
@@ -101,33 +103,53 @@ it("recognizes two minutes in pieces, says when one is missing, and takes nothin
   expect([got(), left()]).toEqual([[], []]);
 }, 20_000);
 
+it("finds out what somebody speaks, and goes on with that until it is something else", async () => {
+  const spoken = async (language: string) => { say(language); rmSync(calls, { force: true }); return [await service.hear(wav(1), "auto", never), got().map(({ locale }) => locale)]; };
+  const heard = (language: string) => ({ lines: [`in ${language}`], gaps: 0, heard: { language, confidence: 0.9 } });
+  expect(await spoken("ko-KR")).toEqual([heard("ko-KR"), ["en-US", "ko-KR"]]);
+  expect(await spoken("ko-KR")).toEqual([heard("ko-KR"), ["ko-KR"]]);
+  expect(await spoken("en-US")).toEqual([heard("en-US"), ["ko-KR", "en-US"]]);
+  // The language of the captions and that of the app are looked for first, and only once.
+  expect(readFileSync(asked, "utf8")).toBe("any of en-US\n");
+  updateSettings(db, { appearance: { captionSpoken: "ja-JP" } }); await spoken("en-US");
+  expect(readFileSync(asked, "utf8")).toBe("any of en-US\nany of ja-JP,en-US\n");
+  say("denied"); expect(await service.languages("auto")).toBe("authorizationDenied");
+});
+
+it("lets somebody who speaks go before a file, whose piece can be given again", async () => {
+  say("hold"); const piece = service.hear(wav(1), "ko-KR", never, { file: true });
+  await vi.waitFor(() => expect(got()).toHaveLength(1)); say("words");
+  expect(await service.hear(wav(1), "ko-KR", never)).toMatchObject({ gaps: 0 });
+  expect(await piece).toEqual({ reason: "busy" }); gone(got()[0]!.pid);
+  expect(await service.hear(wav(1), "ko-KR", never, { file: true })).toMatchObject({ gaps: 0 });
+});
+
 it("does one at a time, and a recording waits for a message instead of failing", async () => {
   updateSettings(db, { privacy: { meetingAutoSummary: "solum-local" } });
-  const recorded = () => { const recordings = new Recordings(db), { lease } = recordings.start("Invented"); recordings.add(lease, 0, Buffer.alloc(4)); return recordings.stop(lease, undefined, true)!.id; };
+  const recorded = () => { const recordings = new Recordings(db), { lease } = recordings.start("Invented"); recordings.add(lease, 0, Buffer.alloc(4)); return recordings.stop(lease, undefined, true, "ko-KR")!.id; };
   say("hold"); const first = service.hear(wav(1), "ko-KR", never);
   await vi.waitFor(() => expect(got()).toHaveLength(1));
   expect(await service.hear(wav(1), "ko-KR", never)).toEqual({ reason: "busy" });
   const meeting = recorded(); expect(service.offer(meeting)).toMatchObject({ state: "waiting_transcript" }); const running = service.running();
   await new Promise((done) => setTimeout(done, 100)); expect(got()).toHaveLength(1);
   say("go on"); expect(await first).toEqual({ lines: [WORDS], gaps: 0 });
-  await vi.waitFor(() => expect(got()).toHaveLength(2)); say("hold");
-  expect(await running).toMatchObject({ state: "no_summary" });
+  expect(await running).toMatchObject({ state: "no_summary" }); expect(got()).toHaveLength(2);
   // The other way round, whoever speaks is told before.
-  const next = recorded(); service.offer(next); await vi.waitFor(() => expect(got()).toHaveLength(3));
-  expect([await service.hear(wav(1), "ko-KR", never), await service.language("ko-KR")]).toEqual([{ reason: "busy" }, "busy"]);
+  say("hold"); const next = recorded(); service.offer(next); await vi.waitFor(() => expect(got()).toHaveLength(3));
+  expect([await service.hear(wav(1), "ko-KR", never), await service.languages("ko-KR")]).toEqual([{ reason: "busy" }, "busy"]);
   service.cancel(next); await service.running(); say("words");
   expect(await service.hear(wav(1), "ko-KR", never)).toEqual({ lines: [`${WORDS} 4`], gaps: 0 });
 });
 
 it("knows without any sound whether this Mac recognizes a language, and asks again after a failure", async () => {
-  expect([await service.language("ko-KR"), await service.language("ko-KR"), await service.language("fr-FR")]).toEqual([undefined, undefined, "onDeviceUnsupported"]);
+  expect([await service.languages("ko-KR"), await service.languages("ko-KR"), await service.languages("fr-FR")]).toEqual([["ko-KR"], ["ko-KR"], "onDeviceUnsupported"]);
   expect([readFileSync(asked, "utf8").trim().split("\n").map((line) => line.split(" ")[0]), got(), left()]).toEqual([["ko-KR", "fr-FR"], [], []]);
-  say("denied"); expect([await service.hear(wav(1), "ko-KR", never), await service.language("ko-KR")]).toEqual([{ reason: "authorizationDenied" }, "authorizationDenied"]);
+  say("denied"); expect([await service.hear(wav(1), "ko-KR", never), await service.languages("ko-KR")]).toEqual([{ reason: "authorizationDenied" }, "authorizationDenied"]);
   say("words"); beginIncognito(db, true);
   // What was not asked is not known.
-  expect([await service.language("ko-KR"), await service.hear(wav(1), "ko-KR", never), got()]).toEqual(["helperUnavailable", { reason: "invalidFile" }, []]);
+  expect([await service.languages("ko-KR"), await service.hear(wav(1), "ko-KR", never), got()]).toEqual(["helperUnavailable", { reason: "invalidFile" }, []]);
   const without = new NativeSpeechService(db);
-  expect([without.hears, await without.language("ko-KR"), await without.hear(wav(1), "ko-KR", never)]).toEqual([false, "helperUnavailable", { reason: "helperUnavailable" }]);
+  expect([without.hears, without.writes, await without.languages("ko-KR"), await without.hear(wav(1), "ko-KR", never)]).toEqual([false, false, "helperUnavailable", { reason: "helperUnavailable" }]);
 });
 
 it("removes at the next start what a crash has left of a message, as of a recording, and only when its helper is gone too", async () => {
@@ -168,7 +190,11 @@ it("takes the sound only from the app itself, for the workspace that is open, an
     expect((await call("/api/speech", message))[0]).toBe(403);
     ctx.nativeSpeech = new NativeSpeechService(ctx.db, owner(ctx.db));
     expect((await call("/api/bootstrap"))[1].speaksHere).toBe(true);
-    expect(await call("/api/speech/language", { language: "ko-KR" })).toEqual([200, {}]);
+    expect(await call("/api/speech/language", { language: "ko-KR" })).toEqual([200, { languages: ["ko-KR"] }]);
+    // Without a language that somebody has chosen, it is for the helper to say which ones there are.
+    expect(await call("/api/speech/language", { language: "auto" })).toEqual([200, { languages: ["en-US", "ko-KR"] }]);
+    say("ko-KR"); expect(await call("/api/speech", { ...message, language: "auto" })).toEqual([200, { lines: ["in ko-KR"], gaps: 0, heard: { language: "ko-KR", confidence: 0.9 } }]);
+    say("words"); rmSync(calls);
     expect(await call("/api/speech/language", { language: "fr-FR" })).toEqual([200, { reason: "onDeviceUnsupported" }]);
     expect(await call("/api/speech", message)).toEqual([200, { lines: [WORDS], gaps: 0 }]);
     const refused = async (status: number, body: object, headers?: Record<string, string>, path = "/api/speech") => expect([body, (await call(path, body, headers))[0]]).toEqual([body, status]);

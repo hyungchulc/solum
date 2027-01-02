@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Ke
 import { Mic } from 'lucide-react'
 import type { Bootstrap } from '../api'
 import { isImeEvent } from '../commandPalette'
+import { ANY_LANGUAGE } from '../../../../packages/core/src/captions/captions'
 import { ariaShortcut, formatShortcut, matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { isApplePlatform, letGo as endsPress, speakKeys } from '../shortcuts'
 import { useI18n } from '../i18n'
@@ -60,8 +61,8 @@ function VoiceButtons(props: VoiceProps) {
   </>
 }
 
-/** What a microphone button tells its window about the microphone, so Escape can end it before anything else. `hold` and `letGo` are for a key that is held elsewhere, since this time. */
-export interface DictateControl { on: () => boolean; cancel: () => void; hold: (since: number) => void; letGo: () => void }
+/** What a microphone button tells its window about the microphone, so Escape can end it before anything else. `hold` and `letGo` are for a key that is held elsewhere, with the times of its events. */
+export interface DictateControl { on: () => boolean; cancel: () => void; hold: (since: number) => void; letGo: (at: number) => void }
 
 /** Home's pair of buttons shares one voice with the conversation beside it; a question about the screen creates its own. */
 export interface DictateButtonProps {
@@ -147,7 +148,7 @@ function Dictate(props: DictateButtonProps) {
   })
   useEffect(() => {
     if (!control) return
-    control.current = { on: () => voice.get().step !== 'off', cancel: () => { held.current = undefined; voice.cancel() }, hold: since => { press('pointer'); if (held.current) held.current.at = since }, letGo: () => letGo('pointer') }
+    control.current = { on: () => voice.get().step !== 'off', cancel: () => { held.current = undefined; voice.cancel() }, hold: since => press('pointer', since), letGo: at => letGo('pointer', at) }
     return () => { control.current = undefined }
   })
 
@@ -307,18 +308,19 @@ function SpeakButton(props: Props) {
 
 /** For Settings: who would recognize the next message in this language, and not who usually does. */
 export function WhereVoiceRuns({ data, language }: { data: Bootstrap; language: string }) {
-  const { t } = useI18n(), api = useApi()
-  const here = !!data.speaksHere, incognito = !!data.incognito?.session, key = [language, here, incognito].join()
+  const { t, locale } = useI18n(), api = useApi()
+  const mac = macOf(data, api), key = [language, mac?.language, mac?.incognito].join()
   const [found, setFound] = useState<Awaited<ReturnType<typeof whereNow>> & { key: string }>()
   useEffect(() => {
     let live = true
-    const look = () => void whereNow(language, here ? { api, incognito } : undefined, voiceSpeech).then(place => { if (live) setFound({ ...place, key }) })
+    const look = () => void whereNow(language, mac, voiceSpeech).then(place => { if (live) setFound({ ...place, key }) })
     look()
     // Whoever comes back from the settings of the computer may have changed it there.
     const stopFocus = onWindowFocus(look)
     return () => { live = false; stopFocus() }
-  }, [api, language, here, incognito, key])
-  const where = !here && !voiceSpeech.supported() ? [t('This app cannot recognize speech here.')] : !found || found.key !== key ? [t('Checking…')] : found.by === 'mac' ? [t('The speech is recognized on this Mac once you let go. The sound is sent nowhere, and is removed right after.')]
+  }, [api, key])
+  const names = new Intl.DisplayNames([locale], { type: 'language' }), languages = mac?.language === ANY_LANGUAGE ? found?.languages?.filter(tag => tag !== ANY_LANGUAGE).map(tag => names.of(tag) ?? tag) : undefined
+  const where = !mac && !voiceSpeech.supported() ? [t('This app cannot recognize speech here.')] : !found || found.key !== key ? [t('Checking…')] : found.by === 'mac' ? [t('The speech is recognized on this Mac once you let go. The sound is sent nowhere, and is removed right after.'), !!languages?.length && t('It listens for {languages}.', { languages: new Intl.ListFormat(locale).format(languages) })]
     : [found.why && t(WHY_NOT[found.why]), found.by === 'here' ? t('The speech is recognized on this computer.') : found.by === 'away' ? t('The speech recognition of this app cannot promise that the sound stays on this computer in this language. It may send it to its maker, such as Apple or Google.')
       : (!found.why || !voiceSpeech.supported()) && t('This app cannot recognize speech here.')]
   return <p className="settings-hint" role="status">{where.filter(Boolean).join(' ')}</p>

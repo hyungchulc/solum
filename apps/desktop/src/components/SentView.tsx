@@ -17,7 +17,7 @@ const USES: Record<SentEntry['usedFor'], MessageKey> = {
   record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', quick_write: 'Quick write', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', retrieval_eval: 'Questions for the search', agent_task: 'Task for an agent', annotation: 'Capture of the screen', agent_history: 'Pages from earlier conversations', chat_summary: 'Summary of older turns on Home', meaning_index: 'Search by meaning: building the index', meaning_query: 'Search by meaning: your search', incognito: 'Incognito',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
-  message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
+  message: 'Your message', earlier: 'Earlier messages', files: 'Files', pictures: 'Attached pictures', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
   tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task', answer: 'The answer', hidden: 'Taken out by private mode', crop: 'Capture of the screen', selection: 'What you had selected', window: 'What the window in front showed', position: 'Where you were', widget: 'The widget to change, without what it shows', connected: 'What connected services and apps had',
 }
 const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTone }> = {

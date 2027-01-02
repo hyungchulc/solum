@@ -1376,8 +1376,11 @@ fn rules_of_answer(query: &str) -> bool {
 const SPOKEN_BYTES: usize = 44 + 120 * 32_000;
 const SPOKEN_REQUEST_BYTES: usize = (SPOKEN_BYTES + 2) / 3 * 4 + 1024;
 
-/// A language as speech recognition names it, such as `ko-KR`.
+/// A language as speech recognition names it, such as `ko-KR`, or `auto` where the Mac finds it out by itself.
 fn spoken_language_name(value: &str) -> bool {
+    if value == "auto" {
+        return true;
+    }
     let bytes = value.as_bytes();
     let Some(split) = bytes.iter().position(|b| *b == b'-') else {
         return false;
@@ -1448,6 +1451,73 @@ fn speech_sound(request: &NativeRequest) -> bool {
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
             })
 }
+/// A file for the question: it goes to solumd as on Home, into no record, and what was read in it comes back.
+fn attached_file(request: &NativeRequest) -> bool {
+    if request.confirmed.unwrap_or(false)
+        || !request.workspace.as_deref().is_some_and(transport::valid_workspace)
+    {
+        return false;
+    }
+    let fields = |most: usize| {
+        request
+            .body
+            .as_deref()
+            .filter(|body| body.len() <= most)
+            .and_then(|body| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(body).ok())
+    };
+    let text = |fields: &serde_json::Map<String, serde_json::Value>, key: &str, right: &dyn Fn(&str) -> bool| {
+        fields.get(key).and_then(|v| v.as_str()).is_some_and(right)
+    };
+    let name = |s: &str| s.len() <= 1024;
+    let base64 = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+    if request.path == "/api/upload" {
+        return request.method == "POST"
+            && fields(transport::BODY_LIMIT).is_some_and(|fields| {
+                fields.len() == 4
+                    && text(&fields, "name", &name)
+                    && text(&fields, "mimeType", &name)
+                    && text(&fields, "kind", &|kind| matches!(kind, "file" | "image" | "folder"))
+                    && (text(&fields, "contentBase64", &base64) || text(&fields, "pieces", &transport::valid_request_id))
+            });
+    }
+    // One that is larger than a request comes in pieces first.
+    if request.path == "/api/upload/pieces" {
+        return request.method == "POST"
+            && fields(8192).is_some_and(|fields| {
+                fields.len() == 2 && text(&fields, "name", &name) && fields.get("bytes").is_some_and(|v| v.is_u64())
+            });
+    }
+    if let Some(id) = request.path.strip_prefix("/api/upload/pieces/") {
+        return transport::valid_request_id(id)
+            && match request.method.as_str() {
+                "DELETE" => request.body.is_none(),
+                "POST" => fields(transport::BODY_LIMIT).is_some_and(|fields| {
+                    fields.len() == 2
+                        && fields.get("offset").is_some_and(|v| v.is_u64())
+                        && text(&fields, "contentBase64", &base64)
+                }),
+                _ => false,
+            };
+    }
+    let Some((id, what)) = request
+        .path
+        .strip_prefix("/api/attachments/")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    transport::valid_request_id(id)
+        && match (request.method.as_str(), what) {
+            ("GET", "reading" | "text" | "image") | ("DELETE", "reading") => request.body.is_none(),
+            // Once more, maybe in another language than the one that was heard.
+            ("POST", "reading") => fields(512).is_some_and(|fields| {
+                fields
+                    .iter()
+                    .all(|(key, value)| key == "language" && value.as_str().is_some_and(spoken_language_name))
+            }),
+            _ => false,
+        }
+}
 fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/search/words" {
         return moment_search(request);
@@ -1473,6 +1543,9 @@ fn timeline_request(request: &NativeRequest) -> bool {
     }
     if request.path == "/api/speech" {
         return speech_sound(request);
+    }
+    if request.path == "/api/upload" || request.path.starts_with("/api/upload/pieces") || request.path.starts_with("/api/attachments/") {
+        return attached_file(request);
     }
     if request.method != "GET"
         || request.body.is_some()
@@ -2995,8 +3068,10 @@ mod timeline_scope_tests {
         let ws = Some("fixture");
         // Whether this Mac knows a language: one field only.
         assert!(ask("POST", "/api/speech/language", Some(r#"{"language":"ko-KR"}"#), Some(true), ws));
+        assert!(ask("POST", "/api/speech/language", Some(r#"{"language":"auto"}"#), Some(true), ws));
         for bad in [
             r#"{"language":"ko"}"#,
+            r#"{"language":"automatic"}"#,
             r#"{"language":"KO-kr"}"#,
             r#"{"language":"ko-KRx"}"#,
             r#"{"language":"ko-KR","extra":1}"#,
@@ -3011,6 +3086,7 @@ mod timeline_scope_tests {
         // One sound: its language and Base64 only.
         let sound = r#"{"language":"ko-KR","wavBase64":"UklGRg=="}"#;
         assert!(ask("POST", "/api/speech", Some(sound), Some(true), ws));
+        assert!(ask("POST", "/api/speech", Some(r#"{"language":"auto","wavBase64":"UklGRg=="}"#), Some(true), ws));
         for bad in [
             r#"{"language":"ko-KR"}"#,
             r#"{"wavBase64":"UklGRg=="}"#,
@@ -3027,6 +3103,79 @@ mod timeline_scope_tests {
         // The other paths of the app keep their own rules: the speech helper is not a way into anything else.
         assert!(!ask("GET", "/api/speech", None, None, ws));
         assert!(!ask("POST", "/api/speech/setup", None, Some(true), ws));
+    }
+    #[test]
+    fn a_file_for_a_question_goes_into_no_record_and_only_what_was_read_in_it_comes_back() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        let ask = |method: &str, path: &str, body: Option<&str>, confirmed: Option<bool>, workspace: Option<&str>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path: path.into(),
+                body: body.map(str::to_owned),
+                workspace: workspace.map(str::to_owned),
+                confirmed,
+            })
+        };
+        let ws = Some("fixture");
+        let file = r#"{"name":"A.pdf","mimeType":"","kind":"file","contentBase64":"JVBERg=="}"#;
+        assert!(ask("POST", "/api/upload", Some(file), None, ws));
+        // Nothing is in it.
+        assert!(ask("POST", "/api/upload", Some(&file.replace("JVBERg==", "")), None, ws));
+        for bad in [
+            file.replace('{', r#"{"recordId":"fixture","#),
+            file.replace('{', r#"{"incognito":"fixture","#),
+            file.replace(r#""kind":"file""#, r#""kind":"audio""#),
+            file.replace(r#""kind":"file","#, ""),
+            file.replace("JVBERg==", "JVBE Rg=="),
+            file.replace(r#""A.pdf""#, "7"),
+        ] {
+            assert!(!ask("POST", "/api/upload", Some(&bad), None, ws), "{bad}");
+        }
+        let too_big = file.replace("JVBERg==", &"A".repeat(transport::BODY_LIMIT));
+        assert!(!ask("POST", "/api/upload", Some(&too_big), None, ws));
+        assert!(!ask("POST", "/api/upload", Some(file), Some(true), ws));
+        assert!(!ask("POST", "/api/upload", Some(file), None, None));
+        assert!(!ask("DELETE", &format!("/api/upload/{ID}"), None, None, ws));
+
+        // A large one comes in pieces, and the id of those stands in place of its bytes.
+        let (begin, piece, whole) = (r#"{"name":"A.mov","bytes":90000000}"#, r#"{"offset":8388608,"contentBase64":"AA=="}"#, format!("/api/upload/pieces/{ID}"));
+        assert!(ask("POST", "/api/upload/pieces", Some(begin), None, ws));
+        assert!(ask("POST", &whole, Some(piece), None, ws));
+        assert!(ask("DELETE", &whole, None, None, ws));
+        assert!(ask("POST", "/api/upload", Some(&file.replace(r#""contentBase64":"JVBERg==""#, &format!(r#""pieces":"{ID}""#))), None, ws));
+        for (path, bad) in [
+            ("/api/upload/pieces", r#"{"name":"A.mov","bytes":-1}"#),
+            ("/api/upload/pieces", r#"{"name":"A.mov","bytes":"9"}"#),
+            ("/api/upload/pieces", r#"{"name":"A.mov","bytes":9,"incognito":"fixture"}"#),
+            (whole.as_str(), r#"{"offset":0.5,"contentBase64":"AA=="}"#),
+            (whole.as_str(), r#"{"offset":0,"contentBase64":"A A="}"#),
+            (whole.as_str(), r#"{"offset":0}"#),
+            ("/api/upload/pieces/other", piece),
+            ("/api/upload/pieces-of", begin),
+            ("/api/upload", r#"{"name":"A.mov","mimeType":"","kind":"file","pieces":"../A.mov"}"#),
+        ] {
+            assert!(!ask("POST", path, Some(bad), None, ws), "{path} {bad}");
+        }
+        assert!(!ask("GET", &whole, None, None, ws));
+        assert!(!ask("POST", "/api/upload/pieces", Some(begin), Some(true), ws));
+        assert!(!ask("POST", "/api/upload/pieces", Some(begin), None, None));
+
+        let of = |what: &str| format!("/api/attachments/{ID}/{what}");
+        for what in ["reading", "text", "image"] {
+            assert!(ask("GET", &of(what), None, None, ws), "{what}");
+            assert!(!ask("GET", &of(what), None, None, None), "{what}");
+            assert!(!ask("GET", &format!("/api/attachments/other/{what}"), None, None, ws), "{what}");
+        }
+        assert!(ask("DELETE", &of("reading"), None, None, ws));
+        assert!(ask("POST", &of("reading"), Some(r#"{"language":"auto"}"#), None, ws));
+        for bad in [r#"{"language":"ko"}"#, r#"{"language":"ko-KR","path":"/etc"}"#, "[]"] {
+            assert!(!ask("POST", &of("reading"), Some(bad), None, ws), "{bad}");
+        }
+        assert!(!ask("GET", &of("audio"), None, None, ws));
+        assert!(!ask("DELETE", &of("text"), None, None, ws));
+        assert!(!ask("DELETE", &format!("/api/attachments/{ID}"), None, None, ws));
+        assert!(!ask("GET", &of("text/more"), None, None, ws));
     }
     #[test]
     fn overlay_takes_back_what_an_answer_did_and_reaches_nothing_else_of_a_record() {
@@ -3123,7 +3272,7 @@ mod timeline_scope_tests {
         for path in [
             "/api/bootstrap",
             "/api/settings",
-            "/api/attachments/12345678-1234-4234-8234-123456789abc/image",
+            "/api/attachments/12345678-1234-4234-8234-123456789abc/audio",
             "/api/timeline/context?ignored=1",
             "/api/timeline/picture/../settings",
             "/api/mcp/servers?all=1",

@@ -54,7 +54,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
 export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
   // The widgets of the user's own are in "dashboards".
-  "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes", "imported_views",
+  "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "attachment_texts", "imported_notes", "imported_views",
   // Moments — the captures of the screen — stay on this computer, in their own store (#957), with their links and pictures.
   "moments", "moment_links", "saved_moment_hits", "moments_migration_backup",
   // What was done here.

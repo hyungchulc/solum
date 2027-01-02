@@ -14,6 +14,8 @@ import { connectedRules,type HomeConnected } from "./homeConnected.js";
 import { changeNow, computerZone, phoneQuestionFacts, validTimeZone, wallClock, zoneFallbackNote } from "./questionClock.js";
 
 const MAX_CALLS=6, MAX_QUERY=400;
+/** So many files of earlier messages are offered by name. */
+export const MAX_FILES=20;
 /** The rules and the numbers that go with a final answer. */
 const OTHER_TOKENS=1000;const TYPES=["task","event","note","project","artifact","capture","dashboard","meeting"] as const;
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
@@ -24,6 +26,7 @@ type ReadCall =
   | {tool:"search_web"}
   | {tool:"needs_web"}
   | {tool:"current_location"}
+  | {tool:"open_files";names?:string[]}
   | {tool:"save_note";text:string};
 const safeDay=(value:unknown):value is string=>typeof value==="string"&&DAY.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().startsWith(value);
 export function parseHomeReadCall(text:string):ReadCall|null {
@@ -35,6 +38,10 @@ export function parseHomeReadCall(text:string):ReadCall|null {
   if(obj.done===true&&Object.keys(obj).length===1)return null;
   if(obj.tool==="save_note")return Object.keys(obj).length===2&&typeof obj.text==="string"&&obj.text.trim()&&obj.text.length<=MAX_NOTE?{tool:obj.tool,text:obj.text}:null;
   if((obj.tool==="create_dashboard"||obj.tool==="search_web"||obj.tool==="current_location")&&Object.keys(obj).length===1)return {tool:obj.tool};
+  if(obj.tool==="open_files"){
+    const {tool,names,...rest}=obj;
+    return Object.keys(rest).length||names!==undefined&&!(Array.isArray(names)&&names.length<=MAX_FILES&&names.every(name=>typeof name==="string"))?null:{tool,...(names!==undefined&&{names:names as string[]})};
+  }
   if(obj.tool==="read_memory")return Object.keys(obj).length===2&&typeof obj.source==="string"&&/^M[1-5]$/.test(obj.source)?{tool:obj.tool,source:obj.source}:null;
   if(obj.tool==="search_everything"||obj.tool==="read_record"||obj.tool==="search_connected"||obj.tool==="read_connected")return parseWideCall(obj,safeDay);
   if(typeof obj.query!=="string"||obj.query.length>MAX_QUERY||/[\x00-\x1f\x7f]/.test(obj.query))return null;
@@ -119,14 +126,19 @@ This message comes from outside Home, as "situation" says. Here you can only rea
 /** For a program that may act. This request runs without that, and what is done for the message is done once, by the next one. */
 const PLAN_RULES=DIRECT_RULES+`
 This time another request writes the answer, with tools of its own. When no host action of this list helps, reply {"done":true} and no answer.`;
+/** For a message with files. They go to the request that writes the answer. */
+const FILES_RULES=`
+"files" are attached to the current message. What is in them is not in this request. Another request, which gets that, writes the answer. So never say that a file is missing, and reply {"done":true} when nothing else of this list is needed.`;
+const EARLIER_FILES_RULES=`
+"earlierFiles" were attached to earlier messages of this conversation. What is in them is not in this request, and neither are their pictures. When the answer needs that, also for another look at a picture, reply only with {"tool":"open_files","names":["the names of those that it needs, as in earlierFiles"]}. Another request, which gets what is in them, then writes the answer. Do not guess what is in them, and do not ask the user to attach them again.`;
 export interface HomeReadResult {
   modelId:string; pinnedName?:string|null;effort?:Effort;routing?:Routing;onDevice?:boolean; records:ChatRecordReceipt[]; memories:ChatMemorySnapshot[];
-  snippets:string[]; /** The snippets that are kept with the answer. */kept:string[]; /** The connected services and apps that something of `snippets` is from. */connected:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; widgetProposal?:NonNullable<ToolStep["widgetProposal"]>; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:JobDraft; where?:WhereGiven; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
+  snippets:string[]; /** The snippets that are kept with the answer. */kept:string[]; /** The connected services and apps that something of `snippets` is from. */connected:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; widgetProposal?:NonNullable<ToolStep["widgetProposal"]>; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:JobDraft; where?:WhereGiven; /** The answer needs files of earlier messages: these, or without a name those of the last message that had some. */files?:string[]; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
   guard:(to:Destination)=>void;
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
  * tools. No MCP connector receives search results, a connected service or a memory plugin is asked only when the user has allowed that one, and only what may go to this chat is taken. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;/** Facts of this moment in the main conversation (#952): the last message here and what was finished since. */moment?:string;/** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952). */quick?:boolean;taskOffer?:(clock:TaskClock)=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;/** The turns that are answered beside this one. */running?:RunningTurns;widgetOffer?:()=>HomeWidgetOffer|undefined;live?:AnswerLive;/** The IANA time zone of the phone that asked, when it named one. */timeZone?:string;/** When the question was written, when it waited for its turn. */writtenAt?:string},signal:AbortSignal,
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;/** Facts of this moment in the main conversation (#952): the last message here and what was finished since. */moment?:string;/** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952). */quick?:boolean;taskOffer?:(clock:TaskClock)=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** The files of the message, and those of earlier ones that the answer can have as well, by their names. */files?:string[];earlierFiles?:string[];/** Somebody has to look at one of them, see `ChatRequest.pictures`. */pictures?:boolean;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;/** The turns that are answered beside this one. */running?:RunningTurns;widgetOffer?:()=>HomeWidgetOffer|undefined;live?:AnswerLive;/** The IANA time zone of the phone that asked, when it named one. */timeZone?:string;/** When the question was written, when it waited for its turn. */writtenAt?:string},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task);
@@ -204,7 +216,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const askAlone=async(tools:string[],rules:string,payload:object,about:SentPart[]=[]):Promise<Awaited<ReturnType<typeof runRouted>>>=>{
     assert();
     const prompt=JSON.stringify(payload);
-    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:tools},...about],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
+    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:tools},...about],modelId,onDevice,task,role,pictures:question.pictures,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
       run:async(id,_,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const {text,usage}=await send({system:rules,prompt,effort:"low"},{signal,check:to=>preflight([question.message,...(about.length?[prompt]:[])],to)});
@@ -241,7 +253,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const considerJob=async():Promise<JobDraft|undefined>=>{
     const offer=modelId===LOCAL_MODEL?undefined:question.jobOffer?.();
     if(!offer)return;
-    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_job"]}],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:HOME_JOB_RULES.length+offer.prompt.length,bare:true,
+    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_job"]}],modelId,onDevice,task,role,pictures:question.pictures,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:HOME_JOB_RULES.length+offer.prompt.length,bare:true,
       run:async(id,_,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const {text,usage}=await send({system:HOME_JOB_RULES,prompt:offer.prompt,effort:"low"},{signal,check:to=>preflight([question.message],to)});
@@ -276,7 +288,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       steps.push({server:"Solum",tool:"summarize_earlier_turns",input:{},outcome:"unused",text:"The older turns of this conversation could not be summarized. Do not assume what they said."});
     };
     let asked:string|undefined;
-    const result=await runRouted(db,{usedFor:"chat_summary",about:[{kind:"earlier",count:compact.sourceIds.length*2}],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:system.length+compact.text.length,bare:true,
+    const result=await runRouted(db,{usedFor:"chat_summary",about:[{kind:"earlier",count:compact.sourceIds.length*2}],modelId,onDevice,task,role,pictures:question.pictures,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:system.length+compact.text.length,bare:true,
       run:async(id,_,send)=>{
         // One with a smaller window than was planned for would get only the end of it, and keep a synopsis that lost the start.
         const window=await windowOf(id);
@@ -307,7 +319,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const earlier=question.directReply?history:history.slice(-6).map(x=>({from:x.from,text:x.text.slice(-2000),...(x.imported&&{imported:true as const})}));
   const earlierText=question.directReply?earlier.map(x=>x.text):[...(summary?[summary.text]:[]),...earlier.map(x=>x.text)];
   const seen=new Set<string>();
-  let directReply:HomeReadResult["directReply"],where:WhereGiven|undefined;
+  let directReply:HomeReadResult["directReply"],where:WhereGiven|undefined,files:string[]|undefined;
   for(let turn=0;turn<MAX_CALLS&&modelId!==LOCAL_MODEL;turn++){
     assert();
     await revalidate();
@@ -322,13 +334,15 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     const promptOf=(earlier:object[])=>JSON.stringify({question:question.message,earlier,...(needsWeb&&!webRequested&&{needsWeb:true}),...(!question.directReply&&{summary:summary?.text}),results:snippets,
       ...(project&&{place:"Solum shows under your answer to which project of the user this message belongs. Do not tell the user that you made or changed one."}),
       ...(question.unseen&&{attached:question.unseen}),
+      ...(question.files?.length&&{files:question.files}),
+      ...(question.earlierFiles?.length&&{earlierFiles:question.earlierFiles}),
       ...(question.situation&&{situation:question.situation}),
       ...(steps.length&&{observations:steps.map(({tool,outcome,text})=>({tool,outcome,text}))}),
       ...(where&&{location:where.note}),
       capabilities:{...(mayAskWhere&&{location:true}),memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},...(connected?.sources.length&&{connected:connected.list}),web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,makeWidget:mayMakeWidget,saveNote:maySaveNote,changeRecords:maySaveNote}});
     // One short line of its own at the end when the moment is there (#952), only in the main conversation's own answer, never for a message to somebody else, an evaluation or a quick question.
     const touches=question.directReply&&!question.situation&&!question.quick&&question.usedFor!=="answer_eval"&&!question.answerApart?.(modelId)?personalTouchesRule(db,task):undefined;
-    const rules=(question.situation?READ_ONLY_RULES:question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES)+(mayConsiderTask?workerRules(!!question.web):"")+(needsWeb?NEEDS_WEB_RULES:"")+(!question.onDevice&&!question.situation?CONSIDER_PERSONAL_TOUCHES:"")+(touches?`\n\n${touches}`:"")+(question.askWhere?LOCATION_RULES:"")+(connected?connectedRules(connected.sources):""),prompt=promptOf(earlier);
+    const rules=(question.situation?READ_ONLY_RULES:question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES)+(mayConsiderTask?workerRules(!!question.web):"")+(needsWeb?NEEDS_WEB_RULES:"")+(!question.onDevice&&!question.situation?CONSIDER_PERSONAL_TOUCHES:"")+(touches?`\n\n${touches}`:"")+(question.askWhere?LOCATION_RULES:"")+(question.files?.length?FILES_RULES:"")+(question.earlierFiles?.length?EARLIER_FILES_RULES:"")+(connected?connectedRules(connected.sources):""),prompt=promptOf(earlier);
     // What Home is running, waiting and just ended, as a short list for a model of a turn of the Home conversation (#906). A request that stays on this computer keeps its prompt lean: a local model has a small window.
     // The values are taken out of each whole message before its title is cut, with the cover that then goes on the request, so the placeholders are shared and come back in the answer. The list is about now, not the clock of a question that waited (#925).
     const worksHere=!!question.continuity&&!question.onDevice,cover=worksHere&&!privateMode(db).localOnly?outgoingCover(db):undefined;
@@ -336,7 +350,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     const mayTouch=!!question.running?.open()&&turn===0&&!snippets.length&&!webRequested&&!!works?.some(({answering})=>answering);
     const workNote=works?`\n\n${homeWorksPrompt(works)}${mayTouch?`\n${RUNNING_RULES}`:""}`:"",workTitles=works?.map(({title})=>title)??[];
     let entry:string|undefined,tail="",sentCharacters=rules.length+facts.length+prompt.length+workNote.length;
-    const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,...(cover&&{cover,coveredTail:()=>tail}),textLength:()=>sentCharacters,bare:!question.directReply,hide:where?.place?.hide,
+    const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,pictures:question.pictures,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,...(cover&&{cover,coveredTail:()=>tail}),textLength:()=>sentCharacters,bare:!question.directReply,hide:where?.place?.hide,
       run:async(id,standing,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const base=standing.system?[standing.system,rules,facts].join("\n\n"):`${rules}\n\n${facts}`;
@@ -349,7 +363,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
         const note=workNote&&tokensOf(base+workNote+bare)<=budget&&JSON.stringify(withList)===JSON.stringify(without)?workNote:"",fitted=note?withList:without,system=cover?base:base+note,sentPrompt=promptOf(fitted);
         tail=note;
         sentCharacters=base.length+workNote.length+sentPrompt.length;
-        const {text,usage}=await send({system,prompt:sentPrompt,effort:question.directReply?standing.effort:"low"},{signal,live,began:id=>{entry=id;},check:to=>preflight([question.message,...earlierText,...snippets,...(note?workTitles:[])],to)});
+        const {text,usage}=await send({system,prompt:sentPrompt,effort:question.directReply?standing.effort:"low"},{signal,live,began:id=>{entry=id;},check:to=>preflight([question.message,...(question.files??[]),...earlierText,...snippets,...(note?workTitles:[])],to)});
         commitRoute();
         return {reply:text,modelUsed:id,...(usage&&{usage})};
       }});
@@ -424,6 +438,10 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     const call=parseHomeReadCall(planned.reply);
     if(!call)break;
     if(call.tool==="save_note"){directReply={...planned,reply:"Nothing was saved. A note needs an explicit direct request with the exact words to keep."};break;} // history-bearing output is not write authority.
+    if(call.tool==="open_files"){
+      if(question.earlierFiles?.length)files=question.earlierFiles.filter(name=>call.names?.includes(name));
+      break;
+    }
     const key=JSON.stringify(call);if(seen.has(key))break;seen.add(key);
     if(call.tool==="current_location"){
       if(!mayAskWhere||!actualDestination)break;
@@ -450,7 +468,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   }
   if(!directReply)history=fitHistory(history,await windowOf(modelId),tokensOf(question.message+snippets.join(""))+OTHER_TOKENS);
   assert();
-  return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,dashboard,project,where,directReply,current,revalidate,guard:bind};
+  return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history,webRequested,dashboard,project,where,files,directReply,current,revalidate,guard:bind};
   }catch(error){
     if(destination&&error instanceof ModelError)delete error.unsent;
     throw error;

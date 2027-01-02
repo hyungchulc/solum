@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, Mic, Pencil, Play, SquarePen, Users } from 'lucide-react'
+import { FileAudio, FileText, LoaderCircle, Mic, Pencil, Play, SquarePen, Users } from 'lucide-react'
 import type { RecordingState } from '../../../../packages/core/src/meetings/recordings'
 import { clockOf, MISSING_PARTS, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
 import type { OneDbRecord } from '../api'
@@ -9,7 +9,7 @@ import { isImeEvent } from '../commandPalette'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
 import { useComputer } from '../computer'
-import { SPOKEN } from '../../../../packages/core/src/captions/captions'
+import { useAddedRecordings } from './addedRecordings'
 import { MeetingSpeech } from './MeetingSpeech'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
 import { RecordForm } from './RecordForm'
@@ -18,6 +18,7 @@ import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './u
 import { ContextMenuArea, type ContextMenuItem } from '../contextMenu'
 import { copyText, recordLink } from '../contextMenus'
 import { RenameDialog } from './RenameDialog'
+import { useUploads, type UploadItem } from './uploads'
 
 const isMeeting = (record: OneDbRecord) => record.type === 'event' && record.properties.kind === 'meeting'
 const speechGaps=new Set(Object.values(MISSING_PARTS))
@@ -47,6 +48,9 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
   ] satisfies ContextMenuItem[]
   const renameMeeting = async (name: string) => { const meeting = renaming; if (!meeting) return; if (await run(meeting.id, () => api.update(meeting.id, { title: name }, { title: meeting.title }))) setRenaming(undefined) }
   const [elsewhere, setElsewhere] = useState<RecordingState | null>(null)
+  const { general, appearance } = data.settings, chooser = useRef<HTMLInputElement>(null), { dropProps } = useUploads()
+  const files = useAddedRecordings({ incognito: !!data.incognito?.session, language: appearance.captionSpoken || general.voiceLanguage || undefined, added: async record => { open(record.id); await refresh() } })
+  const addFiles = (items: readonly UploadItem[]) => { if (files.add(items, title.trim())) setTitle('') }
   const meetings = useMemo(() => data.records.filter(isMeeting).sort((a, b) => (b.startAt ?? '').localeCompare(a.startAt ?? '')), [data.records])
   const chosen = meetings.find(({ id }) => id === opened) ?? meetings[0]
 
@@ -58,12 +62,17 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
     return () => { live = false }
   }, [api, step, visible, data])
 
-  return <div className="page" hidden={!visible}>
+  return <div className="page" hidden={!visible} {...dropProps('meeting', addFiles)}>
     <form className="card space-y-3" onSubmit={event => { event.preventDefault(); start(title.trim()); setTitle('') }}>
       <div className="flex flex-wrap gap-2">
         <input className="field flex-1 min-w-52" aria-label={t('Name of the meeting')} placeholder={t('Name of the meeting')} maxLength={200} value={title} onChange={event => setTitle(event.target.value)}/>
         <button className="btn primary" disabled={step !== 'off' || !!elsewhere?.alive}><Mic/>{t('Record a meeting')}</button>
+        <button type="button" className="btn" disabled={!!files.adding} title={t('Choose a sound or film file that was recorded elsewhere, or drop it on this page.')} onClick={() => chooser.current?.click()}><FileAudio/>{t('Add a recording')}</button>
+        <input ref={chooser} hidden multiple type="file" accept="audio/*,video/*" onChange={event => { addFiles([...event.target.files ?? []]); event.target.value = '' }}/>
       </div>
+      {files.adding && <div className="flex flex-wrap items-center gap-2" role="status"><LoaderCircle className="animate-spin" aria-hidden="true"/><span className="break-words min-w-0">{t('Adding “{name}”…', { name: files.adding })}</span>
+        <button type="button" className="btn" onClick={files.cancel}>{t('Cancel')}</button></div>}
+      {files.problem && <p role="alert" className="whitespace-pre-line">{files.problem}</p>}
       <p className="muted">{t(here.capture?'The microphone is recorded, and the sound of the call app only if you have switched that on. Both stay on this computer. Tell the others that you are recording them.':'Only the microphone is recorded, and it stays on this computer. Tell the others that you are recording them.')}</p>
       {here.speech&&data.settings.privacy.meetingAutoSummary==='solum-local'&&<p className="muted">{t('After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}</p>}
       {here.capture&&<p className="muted">{t('Solum can notice calls and offer to record them. You switch that on in Settings, under Privacy & Security.')}</p>}
@@ -168,7 +177,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
     <MeetingSummary meeting={meeting} lines={lines} jump={jump} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
-    <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} spoken={data.settings.appearance.captionSpoken || SPOKEN[locale]} visible={visible} refresh={refresh}/>
+    <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} visible={visible} refresh={refresh}/>
     {lines.some(line=>speechGaps.has(line.text))&&<p role="note">{t('Some parts could not be transcribed. The recording is kept.')}</p>}
     {lines.length ? <ol ref={list} className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} tabIndex={-1} aria-current={index === at || undefined}>
         {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}

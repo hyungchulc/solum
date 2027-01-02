@@ -60,9 +60,8 @@ describe("pictures to a model that positively sees pictures", () => {
     });
   });
 
-  it("gives the marked part and the whole screen together, up to two pictures (#954)", async () => {
-    const whole: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("WHOLE-SCREEN")]).toString("base64") };
-    expect(MODEL_IMAGE_LIMITS.count).toBe(2);
+  it("gives several together, each as what it is", async () => {
+    const whole: ModelImage = { mimeType: "image/png", dataBase64: Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.from("WHOLE-SCREEN")]).toString("base64") };
     await withOllama({ vision: true }, async (seen) => {
       const answer = await askModel("ollama/seer:1b", { system: "Be brief.", prompt: "What is marked?", images: [picture, whole] });
       expect(answer.text).toBe("Invented answer");
@@ -75,7 +74,7 @@ describe("pictures to a model that positively sees pictures", () => {
     await withOllama({ vision: false }, async (seen) => {
       const failure = await refusal("ollama/seer:1b", [picture]);
       expect(failure).toBeInstanceOf(Error);
-      expect(failure.message).toContain("The picture of the marked part cannot be used.");
+      expect(failure.message).toContain("This model cannot take the picture, so nothing was sent.");
       expect(failure.unsent).toBe(true);
       expect(seen.some(({ path }) => path === "/api/chat")).toBe(false);
     });
@@ -85,7 +84,7 @@ describe("pictures to a model that positively sees pictures", () => {
     for (const modelId of ["opencode", "openai-api/gpt-5", "grok", "agy"]) {
       const failure = await refusal(modelId, [picture]);
       expect(failure, modelId).toBeInstanceOf(Error);
-      expect(failure.message, modelId).toContain("The picture of the marked part cannot be used.");
+      expect(failure.message, modelId).toContain("This model cannot take the picture, so nothing was sent.");
       expect(failure.unsent, modelId).toBe(true);
     }
   });
@@ -99,12 +98,13 @@ describe("pictures to a model that positively sees pictures", () => {
     }
   });
 
-  it("refuses a picture that is not a JPEG or is over the bound", async () => {
+  it("refuses a picture that is not what it says, one over the bound, and too many", async () => {
     await withOllama({ vision: true }, async (seen) => {
       const notJpeg: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.from("<svg/>").toString("base64") };
-      const tooBig: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(MODEL_IMAGE_LIMITS.bytes)]).toString("base64") };
-      for (const images of [[notJpeg], [tooBig], [picture, picture, picture]]) {
-        await expect(askModel("ollama/seer:1b", { system: "Be brief.", prompt: "What is marked?", images })).rejects.toThrow("The picture of the marked part cannot be used.");
+      const tooBig: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(MODEL_IMAGE_LIMITS.bytes)]).toString("base64") };
+      const notPng: ModelImage = { ...picture, mimeType: "image/png" };
+      for (const images of [[notJpeg], [notPng], [tooBig], Array(MODEL_IMAGE_LIMITS.count + 1).fill(picture)]) {
+        await expect(askModel("ollama/seer:1b", { system: "Be brief.", prompt: "What is marked?", images })).rejects.toThrow("This model cannot take the picture, so nothing was sent.");
       }
       expect(seen.some(({ path }) => path === "/api/chat")).toBe(false);
     });

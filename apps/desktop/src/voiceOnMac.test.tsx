@@ -44,7 +44,7 @@ const letGo = async () => { fireEvent.pointerUp(button()); fireEvent.click(butto
 type Patch = { [S in keyof SolumSettings]?: Partial<SolumSettings[S]> }
 const incognito = { incognito: { session: { id: 's', since: 'x', reads: true }, chats: [], holds: {}, mark: '' } }
 let daemon: ReturnType<typeof mockHome>
-const check = vi.fn<(language: string) => Promise<{ reason?: SpeechFailure }>>(), recognize = vi.fn<(language: string, wavBase64: string, signal: AbortSignal) => Promise<SpokenWords>>()
+const check = vi.fn<(language: string) => Promise<{ reason?: SpeechFailure; languages?: string[] }>>(), recognize = vi.fn<(language: string, wavBase64: string, signal: AbortSignal) => Promise<SpokenWords>>()
 /** An answer that waits until the test gives it. */
 const later = () => { let answer!: (words: SpokenWords) => void; recognize.mockImplementationOnce(() => new Promise(resolve => { answer = resolve })); return (words: SpokenWords) => act(async () => answer(words)) }
 const dataOf = (patch: Patch = {}, more: object = {}) => ({ settings: Object.fromEntries(Object.entries(DEFAULT_SOLUM_SETTINGS).map(([name, section]) => [name, { ...section, ...patch[name as keyof Patch] }])), speaksHere: true, workspaceKey: 'key', workspaceDir: '/w', models: [{ id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '' }], evaluatedDashboards: [], records: [], savedViews: [], memoryStatuses: [], ...more }) as unknown as Bootstrap
@@ -72,12 +72,12 @@ afterEach(() => {
 it('gives the sound to this Mac once the button is let go of, and puts the words into the message', async () => {
   await home(); fireEvent.change(field(), { target: { value: 'Then ' } })
   const answer = later(); await hold(); await speak(2)
-  expect([said().includes('Listening'), recognize.mock.calls.length, check.mock.calls]).toEqual([true, 0, [['en-US']]])
+  expect([said().includes('Listening'), recognize.mock.calls.length, check.mock.calls]).toEqual([true, 0, [['auto']]])
   await letGo()
   // The microphone is closed before anything is recognized.
   expect([microphone.used(), track.stop.mock.calls.length, said().includes('Turning it into text…'), field().value]).toEqual([false, 1, true, 'Then '])
   const [language, sound] = recognize.mock.calls[0]!, bytes = Uint8Array.from(atob(sound), one => one.charCodeAt(0)), view = new DataView(bytes.buffer)
-  expect([language, bytes.length, new TextDecoder().decode(bytes.slice(0, 4)), view.getUint32(24, true), view.getUint32(40, true), view.getInt16(1000, true)]).toEqual(['en-US', 44 + 64_000, 'RIFF', 16_000, 64_000, 0x4000])
+  expect([language, bytes.length, new TextDecoder().decode(bytes.slice(0, 4)), view.getUint32(24, true), view.getUint32(40, true), view.getInt16(1000, true)]).toEqual(['auto', 44 + 64_000, 'RIFF', 16_000, 64_000, 0x4000])
   await answer({ lines: ['see you', 'at three'], gaps: 0 })
   expect([field().value, said().includes('The words are in the message.'), Engine.started, daemon.ask.mock.calls.length]).toEqual(['Then see you at three', true, 0, 0])
 })
@@ -205,9 +205,18 @@ it('is there without any recognition of the window, and asks this Mac nothing wh
   expect([check.mock.calls.length, said().includes('Solum did not listen. The speech recognition of this app may send')]).toEqual([0, true])
 })
 
+it('listens only for the language that was picked', async () => {
+  await home({ general: { voiceLanguage: 'ja-JP' } }); await hold(); await speak(2); await letGo()
+  expect([check.mock.calls, recognize.mock.calls[0]![0]]).toEqual([[['ja-JP']], 'ja-JP'])
+})
+
 it('says in the settings who would recognize the next message, and looks again when the user comes back', async () => {
   const line = async (more: object = {}) => { cleanup(); render(<WhereVoiceRuns data={dataOf({}, more)} language="ko-KR"/>); await pass(0); return said() }
   expect(await line()).toBe('The speech is recognized on this Mac once you let go. The sound is sent nowhere, and is removed right after.')
+  check.mockResolvedValue({ languages: ['en-US', 'ko-KR'] }); expect(await line()).toMatch(/removed right after\. It listens for American English and Korean \(South Korea\)\.$/)
+  expect(await line({ settings: dataOf({ general: { voiceLanguage: 'ko-KR' } }).settings })).toMatch(/removed right after\.$/)
+  // whisper.cpp knows nearly all of them, so there is nothing to list.
+  check.mockResolvedValue({ languages: ['auto'] }); expect(await line()).toMatch(/removed right after\.$/)
   check.mockResolvedValue({ reason: 'authorizationDenied' }); expect(await line()).toBe('Speech recognition is switched off for Solum. Switch it on in System Settings, and try again.')
   check.mockResolvedValue({}); act(() => { window.dispatchEvent(new Event('focus')) }); await pass(0); expect(said()).toContain('recognized on this Mac')
   check.mockResolvedValue({ reason: 'onDeviceUnsupported' }); expect(await line()).toMatch(/^This Mac cannot recognize this language by itself yet\..* may send it to its maker, such as Apple or Google\.$/)

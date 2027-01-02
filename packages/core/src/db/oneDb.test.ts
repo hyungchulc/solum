@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -194,6 +194,17 @@ describe("attachments", () => {
     db.addAttachment({ name: "loose.txt", bytes });
     expect(db.listAttachments(id)).toEqual([meta]);
     expect(db.listAttachments()).toHaveLength(2);
+  });
+
+  it("moves a file that is in the workspace already, and leaves it there when it cannot be attached", () => {
+    const from = join(dir, "large.mp4");
+    writeFileSync(from, bytes);
+    expect(() => db.addAttachment({ name: "a.mp4", bytes: { from }, recordId: "missing" })).toThrow(/not found/);
+    const meta = db.addAttachment({ name: "a.mp4", mimeType: "video/mp4", bytes: { from } });
+    expect(meta).toMatchObject({ sizeBytes: 5, kind: "file" });
+    expect(existsSync(from)).toBe(false);
+    db.removeDeletedFiles();
+    expect(readFileSync(join(dir, meta.relativePath), "utf8")).toBe("hello");
   });
 
   it.each(["../../escape.txt", "..\\..\\escape.txt", "/abs/escape.txt", "..", "", `${"가".repeat(300)}.txt`])(

@@ -42,7 +42,8 @@ function finished(seconds:number,on=db){
 function helper():{path:string;pid():number}{
   const path=join(dir,"helper"),said=join(dir,"helper-pid");
   writeFileSync(path,`#!${process.execPath}
-const fs=require("node:fs"),[,,sound]=JSON.parse(fs.readFileSync(0,"utf8"));
+const fs=require("node:fs"),[version,mode,sound]=JSON.parse(fs.readFileSync(0,"utf8"));
+if(mode==="spokenLanguages"){console.log(JSON.stringify({version,status:"languages",languages:["en-US"]}));process.exit();}
 fs.readFileSync(sound);fs.writeFileSync(${JSON.stringify(said)},String(process.pid));setInterval(()=>{},1000);`);
   chmodSync(path,0o700);
   return {path,pid:()=>Number(readFileSync(said,"utf8"))};

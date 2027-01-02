@@ -2,7 +2,7 @@ import { appleConnectionClient } from '../appleConnections'
 import { DevicePermissionLink } from './DevicePermissions'
 import { useEffect, useState } from 'react'
 import type { ConversationTurn } from '../../../../packages/core/src/db/conversations'
-import { SPOKEN } from '../../../../packages/core/src/captions/captions'
+import { ANY_LANGUAGE, SPOKEN } from '../../../../packages/core/src/captions/captions'
 import type { SolumSettings } from '../../../../packages/core/src/types'
 import type { Api, Bootstrap } from '../api'
 import { packagedDaemonUnavailable, watchManagedDaemon } from '../daemonConnection'
@@ -36,8 +36,9 @@ export interface VoiceHost {
   settings: VoiceSettings
 }
 
+/** For what has to be told one language: the engine of the window, and the voice that reads answers aloud. */
 export const spokenLanguage = ({ general, appearance }: VoiceSettings, locale: keyof typeof SPOKEN) => general.voiceLanguage || appearance.captionSpoken || SPOKEN[locale]
-export const macOf = (host: VoiceHost, api: Api): Mac | undefined => host.speaksHere ? { api, incognito: !!host.incognito?.session } : undefined
+export const macOf = (host: VoiceHost, api: Api): Mac | undefined => host.speaksHere ? { api, incognito: !!host.incognito?.session, language: host.settings.general.voiceLanguage || ANY_LANGUAGE } : undefined
 /** Private mode cannot take a name out of a sound. */
 export const elsewhereOf = ({ settings: { privacy, general } }: VoiceHost, onDevice: boolean): Elsewhere => onDevice || privacy.privateMode ? 'never' : general.voiceElsewhere ? 'allowed' : 'ask'
 

@@ -79,7 +79,7 @@ const LINE = (name = "memo.m4a") => `(There is no text of “${name}” yet.)`;
 const noteOf = ({ data }: { data: any }) => ctx.db.getRecord(data.saved)!;
 /** A Mac with the helper: what it hears, piece by piece. */
 function mac(answers: (string | { reason: string })[], seconds = 1) {
-  const pieces: number[] = [], speech = { hears: true, language: vi.fn(async () => undefined as string | undefined), hear: vi.fn(async (sound: Buffer) => { pieces.push(sound.length - 44); const one = answers.shift() ?? { reason: "recognitionFailed" }; return typeof one === "string" ? { lines: [one], gaps: 0 } : one; }) };
+  const pieces: number[] = [], speech = { writes: true, languages: vi.fn(async (): Promise<string[] | string> => ["en-US"]), hear: vi.fn(async (sound: Buffer) => { pieces.push(sound.length - 44); const one = answers.shift() ?? { reason: "recognitionFailed" }; return typeof one === "string" ? { lines: [one], gaps: 0 } : one; }) };
   ctx.nativeSpeech = speech as any;
   const { spokenNotes } = ctx; spokenNotes!.times = { waitMs: 1_000, lookMs: 5 };
   // As macOS writes it, with something before the samples.
@@ -100,7 +100,7 @@ describe("a note that was spoken into a phone", () => {
     // What was written with it stays above the line.
     expect(noteOf(await send(token, WEBM, { name: "a.webm", text: "For the garden\nRoses #home" }))).toMatchObject({ title: "For the garden", body: `Roses\n\n${LINE("a.webm")}`, tags: ["home"], attachments: [{ mimeType: "audio/webm" }] });
     // A Mac that may not recognize speech is the same.
-    const { speech, toWav } = mac([]); speech.language.mockResolvedValue("authorizationDenied");
+    const { speech, toWav } = mac([]); speech.languages.mockResolvedValue("authorizationDenied");
     const denied = await send(token, M4A); await ctx.spokenNotes!.done;
     expect([noteOf(denied).body, toWav.mock.calls.length]).toEqual([LINE(), 0]);
   });
@@ -110,7 +110,7 @@ describe("a note that was spoken into a phone", () => {
     const { token } = await pair(), { toWav, speech } = mac(["Buy roses. And a spade."]);
     const sent = await send(token, M4A); await ctx.spokenNotes!.done;
     expect(noteOf(sent)).toMatchObject({ title: "Buy roses.", body: "Buy roses. And a spade.", attachments: [{ mimeType: "audio/mp4" }] });
-    expect([toWav.mock.calls[0]![0], speech.hear.mock.calls[0]!.slice(1, 2), await readdir(path.join(workspaceDir, "incoming"))]).toEqual([path.join(workspaceDir, noteOf(sent).attachments[0]!.relativePath), ["en-US"], []]);
+    expect([toWav.mock.calls[0]![0], speech.hear.mock.calls[0]!.slice(1, 2), await readdir(path.join(workspaceDir, "incoming"))]).toEqual([path.join(workspaceDir, noteOf(sent).attachments[0]!.relativePath), ["auto"], []]);
     // Words that were written with it keep the title.
     mac(["Roses."]); const both = await send(token, M4A, { text: "Garden" }); await ctx.spokenNotes!.done;
     expect(noteOf(both)).toMatchObject({ title: "Garden", body: "Roses." });
@@ -130,7 +130,7 @@ describe("a note that was spoken into a phone", () => {
     await open(); putSettings(ctx.db, { general: { language: "en" } });
     const { token } = await pair();
     const during = async (what: (id: string) => void) => { const { speech } = mac([]); let id = ""; speech.hear.mockImplementation(async () => { what(id); return { lines: ["Heard."], gaps: 0 }; });
-      const wait = speech.language; let go!: () => void; const ready = new Promise<void>((resolve) => { go = resolve; }); wait.mockImplementation(async () => { await ready; return undefined; });
+      const wait = speech.languages; let go!: () => void; const ready = new Promise<void>((resolve) => { go = resolve; }); wait.mockImplementation(async () => { await ready; return ["en-US"]; });
       const sent = await send(token, M4A); id = sent.data.saved; go(); await ctx.spokenNotes!.done; return ctx.db.getRecord(id); };
     expect(await during((id) => ctx.db.updateRecord(id, { title: "Mine", body: `Above\n${LINE()}\nbelow` }))).toMatchObject({ title: "Mine", body: "Above\nHeard.\nbelow" });
     expect(await during((id) => ctx.db.updateRecord(id, { body: "I wrote it myself" }))).toMatchObject({ body: "I wrote it myself" });

@@ -1,5 +1,5 @@
 import { inPlaceOf, isShortText, leftAlone, plainText, whatToWrite, type QuickWriteApp, type QuickWriteAsk, type QuickWriteKind, type QuickWriteState, type QuickWritten } from '../../../packages/core/src/capture/quickWrite'
-import { SPOKEN } from '../../../packages/core/src/captions/captions'
+import { ANY_LANGUAGE, SPOKEN } from '../../../packages/core/src/captions/captions'
 import type { MessageKey } from './i18n'
 import { WHY_NOT, type Mac } from './macSpeech'
 import { MICROPHONE_DENIED } from './recorder'
@@ -217,7 +217,7 @@ export function createQuickWrite(native: QuickWriteNative, backend: QuickWriteBa
       const said = voice.get().note
       quiet(mine)
       heard(mine, plainText(text), released, of(said).note)
-    }, speaksHere ? { api: backend.speech, incognito } : undefined)
+    }, speaksHere ? { api: backend.speech, incognito, language: general.voiceLanguage || ANY_LANGUAGE } : undefined)
   }
   /** `released` is false when something else ended it, and then the user looks at it first. */
   function heard(mine: Run, words: string, released: boolean, said?: MessageKey) {

@@ -5,6 +5,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { noteEdit } from "../db/recordTrash.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
+import { ANY_LANGUAGE } from "../captions/captions.js";
 import { languageFor } from "../languages.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { getSettings } from "../settings/settings.js";
@@ -167,14 +168,14 @@ export class MeetingCompletion {
     if(isIncognito(this.db)) return false;
     return this.db.transaction(()=>{const row=this.row(id);return !!row&&["failed","cancelled","waiting_transcript"].includes(row.state)&&!!this.valid(row);});
   }
-  /** Explicit owning UI retry only. No old claim, altered source or changed consent survives. */
+  /** Explicit owning UI retry only. No old claim, altered source or changed consent survives. Without a language it stays with the one of before. */
   retry(id:string,language?:string):MeetingCompletionStatus|null{
-    if(language!==undefined&&!LANGUAGE.test(language))throw new TypeError("language must be such as ko-KR.");
+    if(language!==undefined&&language!==ANY_LANGUAGE&&!LANGUAGE.test(language))throw new TypeError("language must be such as ko-KR, or auto.");
     if(isIncognito(this.db)) return null;
     return this.db.transaction(()=>{
       const row=this.row(id);
       if(!row||!["failed","cancelled","waiting_transcript"].includes(row.state)||!this.valid(row))return null;
-      this.db.sqlite.prepare("UPDATE meeting_completion SET state='waiting_transcript',claim=NULL,claim_at=NULL,claim_expires_at=NULL,source_digest=NULL,finished_at=NULL,failure_reason=NULL,speech_language=COALESCE(?,speech_language) WHERE record_id=?").run(language??null,id);
+      this.db.sqlite.prepare("UPDATE meeting_completion SET state='waiting_transcript',claim=NULL,claim_at=NULL,claim_expires_at=NULL,source_digest=NULL,finished_at=NULL,failure_reason=NULL,speech_language=NULLIF(COALESCE(?,speech_language),?) WHERE record_id=?").run(language??null,ANY_LANGUAGE,id);
       return statusOf(this.row(id)!);
     });
   }
@@ -262,9 +263,11 @@ export class MeetingCompletion {
       // Only the trusted owner can construct a segmented final receipt.
       // Each helper remains the original one-file ABI, not a result endpoint.
       if(output?.version===1&&output.status==="transcribedPieces"){
-        const lines=output.lines,missing=output.missing;
+        const lines=output.lines,missing=output.missing,keys=Object.keys(output).sort().join(",");
         const totalMs=(claim.sizeBytes-44)/32;
-        if(Object.keys(output).sort().join(",")!=="lines,missing,status,version"||!Array.isArray(lines)||!Array.isArray(missing)||lines.length+missing.length>TRANSCRIPT_LIMITS.lines)
+        // Found in the sound, when nobody had said what is spoken in it.
+        const found=keys==="language,lines,missing,status,version"&&!row.speech_language&&typeof output.language==="string"&&LANGUAGE.test(output.language)?output.language:undefined;
+        if(keys!=="lines,missing,status,version"&&!found||!Array.isArray(lines)||!Array.isArray(missing)||lines.length+missing.length>TRANSCRIPT_LIMITS.lines)
           return this.finish(row.record_id,"failed",now.toISOString(),"transcriptTooLarge");
         const validTime=(ms:unknown)=>typeof ms==="number"&&Number.isSafeInteger(ms)&&ms>=0&&ms<totalMs;
         let previous=-1,chars=0,bytes=0;const seen=new Set<number>(),spoken:SpokenLine[]=[];
@@ -280,6 +283,7 @@ export class MeetingCompletion {
         previous=-1;
         for(const ms of missing){if(!validTime(ms)||ms<=previous||seen.has(ms))return this.finish(row.record_id,"failed",now.toISOString(),"recognitionFailed");previous=ms;}
         if(!spoken.length)return this.finish(row.record_id,"failed",now.toISOString(),missing.length?"recognitionFailed":"emptyTranscript");
+        if(found){this.db.sqlite.prepare("UPDATE meeting_completion SET speech_language=? WHERE record_id=?").run(found,row.record_id);row.speech_language=found;}
         return this.publish(row,data.record,spoken,missing,now);
       }
       // #301 v1 success is one private terminal object; no partial output, timestamps, or speaker identity are implied.
