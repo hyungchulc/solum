@@ -24,6 +24,12 @@ export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'rema
   return { kind: 'remaining', percent: 100 - used }
 }
 
+/** The limit that is used up first, which is the one that a small card shows. */
+const leastLeft = (windows: readonly QuotaRow[], now: number) => {
+  const left = windows.map(limit => { const state = compactQuotaState(limit, now); return state.kind === 'remaining' ? state.percent : state.kind === 'reached' ? 0 : Infinity })
+  return windows[left.indexOf(Math.min(...left))]
+}
+
 /** A new explicit check that cannot verify its account or a supported quota must not revive an earlier account's numbers.
  * Of a check and what solumd holds since, the newest number of a window counts, as it does for the order of Quota. */
 export function quotaReadings(stored: QuotaRow[], status?: QuotaStatus): QuotaRow[] {
@@ -62,7 +68,7 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
     const groups = quotaGroups(item.windows), parts = Math.max(1, groups.length), shown = Math.min(parts, room)
     room -= shown
     more += shown ? parts - shown : 1
-    return { ...item, groups, shown }
+    return { ...item, groups, shown, least: leastLeft(item.windows, Date.now()) }
   })
   const [, tick] = useState(0)
   // Update local age/reset display even when no new answer has arrived. No polling of a provider or the daemon.
@@ -74,7 +80,7 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
   const now = Date.now()
   return <div className="usage-dock" ref={dock}><button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
     <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
-    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status, groups, shown }) => <span className="compact-quota-provider" key={model.id} data-left-out={!shown || undefined}>
+    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status, groups, shown, least }) => <span className="compact-quota-provider" key={model.id} data-left-out={!shown || undefined}>
       <span className="compact-quota-name">{countedName(data.models,model.id,t)}</span>
       {status?.failed && windows.length>0 && <small className="compact-quota-reset">{t('The check failed')} · {t('Reported {ago}.',{ago:ago(locale,status.at,now)})}</small>}
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
@@ -87,7 +93,7 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
           : state.kind === 'reached' ? t('Limit reached') : t('Not reported')
         const detail = [amount?.text, limit.group&&quotaGroupName(locale,limit.group,group.title), Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
           limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) && t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})].filter(Boolean).join(' ')
-        return <span className="compact-quota-window" key={(limit.group ?? '')+':'+(limit.window ?? '')} title={detail || undefined}>
+        return <span className="compact-quota-window" key={(limit.group ?? '')+':'+(limit.window ?? '')} title={detail || undefined} data-least={limit === least || undefined}>
           <span className="compact-quota-line"><span className="compact-quota-label">{name}</span><strong aria-hidden={amount&&amount.compact!==amount.text?true:undefined}>{text}</strong>{amount&&amount.compact!==amount.text&&<span className="sr-only">{amount.text}</span>}</span>
           {state.kind === 'remaining' && <progress aria-hidden="true" max={100} value={state.percent}/>}
           {(state.kind === 'remaining' || state.kind === 'reached') && limit.resetsAt && <small className="compact-quota-reset">{t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})}</small>}

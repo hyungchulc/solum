@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDefaultDashboardLayout, HOME_WIDGET_TEXTS, SentLog, setDashboardCardHidden, setDashboardCardSpan, updateSettings, UsageLog, withWidgetCards, type ToolStep, type WidgetSpec } from "@solum/core";
+import { createDefaultDashboardLayout, HOME_WIDGET_TEXTS, placeDashboardCards, SentLog, setDashboardCardHidden, updateSettings, UsageLog, withWidgetCards, type ToolStep, type WidgetSpec } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -72,7 +72,7 @@ describe("asking for a card", () => {
     const match = (await look(second.widget, second.id)).data.match;
     expect(match).toMatchObject({ saved: { id: made.id, widget: { title: "Mine" } }, card: { id: card.id, hidden: true } });
     expect((await call("POST", "/api/widgets", { ...second, chat: true })).status).toBe(409);
-    const changed = setDashboardCardSpan(hidden, hidden.cards[0]!.id, 3);
+    const changed = placeDashboardCards(hidden, hidden.cards.map(({ id }, at) => ({ id, x: at % 2 / 2, width: 0.31, height: 120 + at })));
     changed.narrowOrder = changed.cards.map(item => item.id).reverse();
     await save(changed);
     const body = { widget: second.widget, widgetId: made.id, seen: made.updatedAt };

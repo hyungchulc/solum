@@ -35,6 +35,12 @@ export const shortMoment = (value:string,locale:SupportedLocale='en') => {
 }
 /** For days under each other. */
 export const weekdayDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intlLocale(locale),{weekday:'short',...nearDay(dateOf(value))})
+/** The time of day, here or in another zone. Its seconds stand apart, so that a small card can leave them out. */
+export function ClockTime({now,zone,className}:{now:Date;zone?:string;className?:string}) {
+  const {locale}=useI18n(),parts=new Intl.DateTimeFormat(intlLocale(locale),{hour:'numeric',minute:'numeric',second:'numeric',timeZone:zone}).formatToParts(now)
+  const at=parts.findIndex(({type})=>type==='second'),said=(from:number,to?:number)=>parts.slice(from,to).map(({value})=>value).join('')
+  return <time className={className}>{said(0,at-1)}<span className="clock-seconds">{said(at-1,at+1)}</span>{said(at+1)}</time>
+}
 /** For the user. `error.message` itself stays as solumd sent it, for code that goes by it. */
 export const errorMessage = (error:unknown) => error instanceof Error ? errorText(error.message,(error as {text?:SolumText}).text) : String(error)
 

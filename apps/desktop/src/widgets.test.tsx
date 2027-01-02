@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDefaultDashboardLayout, readDashboardLayout, restoreDashboardLayout } from '../../../packages/core/src/settings/dashboardLayout'
+import { createDefaultDashboardLayout, orderedDashboardCards, placeDashboardCards, readDashboardLayout, restoreDashboardLayout, withWidgetCards } from '../../../packages/core/src/settings/dashboardLayout'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { HOME_WIDGET_TEXTS } from '../../../packages/core/src/models/homeWidgets'
 import { api, type Bootstrap, type ToolStep, type WidgetSpec, type WidgetValues } from './api'
@@ -9,6 +9,7 @@ import { ChatAnswer } from './components/ChatAnswer'
 import { FirstScreen } from './components/FirstScreen'
 import { WidgetView } from './components/WidgetView'
 import { initializeI18n } from './i18n'
+import { layBoard } from './rowPointer'
 import { bills, mockWidgets, type Task } from './widgetTestFixture'
 import { widgetsForChat } from './widgets'
 
@@ -97,7 +98,7 @@ describe('on the first screen', () => {
     await show(); await press('Add a card'); await press(question)
     expect(askInChat).toHaveBeenLastCalledWith({ question })
     expect(made.add).not.toHaveBeenCalled()
-    await menuPress('My usage', 'Edit My usage')
+    await menuPress('My usage', 'Edit')
     const form = within(screen.getByRole('form', { name: 'Change “My usage”' }))
     fireEvent.change(form.getByRole('combobox', { name: 'Period' }), { target: { value: 'last_30_days' } })
     fireEvent.change(form.getByRole('combobox', { name: 'Group by' }), { target: { value: 'day' } })
@@ -132,20 +133,20 @@ describe('on the first screen', () => {
 
   it('is moved, hidden and shown like the others, and a hidden one is not looked up', async () => {
     const made = mockWidgets([saved()], tasks())
-    await show(); await menuPress('Bills', 'Move Bills up')
+    await show(); await menuPress('Bills', 'Move up')
     expect(cards().slice(-2)).toEqual(['Bills', 'Usage'])
-    await menuPress('Bills', 'Hide Bills on the first screen')
+    await menuPress('Bills', 'Hide')
     expect(cards()).not.toContain('Bills'); expect(made.widgets).toHaveBeenLastCalledWith(['w-1'])
     cleanup(); made.widgets.mockClear(); await show()
     expect(made.widgets.mock.calls).toEqual([[['w-1']]])
-    await press('Reset'); await press('Reset', within(screen.getByRole('group', { name: 'Reset' })))
-    expect(cards().at(-1)).toBe('Bills'); expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset' }).disabled).toBe(true)
+    await press('Reset the dashboard')
+    expect(cards().at(-1)).toBe('Bills'); expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset the dashboard' }).disabled).toBe(true)
   })
 
   it('is removed, and comes back at its place', async () => {
     const made = mockWidgets([saved()], tasks())
-    await show(); await menuPress('Bills', 'Move Bills up'); const order = cards()
-    await menuPress('Bills', 'Remove Bills')
+    await show(); await menuPress('Bills', 'Move up'); const order = cards()
+    await menuPress('Bills', 'Remove')
     expect(cards()).not.toContain('Bills'); expect(made.made).toEqual([])
     expect(screen.getByText('“Bills” is removed.')).toBeTruthy(); expect(document.activeElement!.textContent).toBe('Undo')
     await press('Undo')
@@ -153,8 +154,9 @@ describe('on the first screen', () => {
   })
 
   it('is changed by hand, shows what is more before it counts, and goes back', async () => {
+    layBoard({ width: 1088, height: () => 100 })
     const made = mockWidgets([saved(bills({ limit: 1 }))], tasks())
-    await show(); await menuPress('Bills', 'Edit Bills')
+    await show(); await menuPress('Bills', 'Edit')
     const form = () => within(screen.getByRole('form', { name: 'Change “Bills”' })), save = () => form().getByRole<HTMLButtonElement>('button', { name: 'Save' })
     await later(); expect(save().disabled).toBe(true); expect(form().queryByText(/more than before/)).toBeNull()
     fireEvent.change(form().getByLabelText('Name'), { target: { value: 'All bills' } }); fireEvent.click(form().getByRole('radio', { name: 'Large' })); fireEvent.change(form().getByLabelText('Lines at most'), { target: { value: '2' } })
@@ -163,10 +165,25 @@ describe('on the first screen', () => {
     expect(form().getByText('This shows or does more than before: more lines.')).toBeTruthy(); expect(within(form().getByRole('group', { name: 'Preview' })).getByText('Phone')).toBeTruthy()
     await act(async () => { fireEvent.click(save()) })
     expect(made.made[0]!.widget).toMatchObject({ title: 'All bills', size: 'large', parts: [{ query: { limit: 2 } }] })
-    expect(document.querySelector<HTMLElement>('[aria-label="All bills"]')!.style.gridColumn).toBe('span 4')
+    expect(document.querySelector<HTMLElement>('[aria-label="All bills"]')!.style.inlineSize).toBe('1088px')
     await press('Undo'); expect(made.made[0]!.widget).toEqual(bills({ limit: 1 })); expect(screen.getByText('That is taken back.')).toBeTruthy()
-    await menuPress('Bills', 'Edit Bills'); await press('Change it in the chat')
+    await menuPress('Bills', 'Edit'); await press('Change it in the chat')
     expect(askInChat).toHaveBeenLastCalledWith({ change: { id: 'w-1', title: 'Bills' } })
+  })
+
+  it('gives the form room in a card that was made small, and that card keeps its size', async () => {
+    layBoard({ width: 1086, height: () => 100 })
+    mockWidgets([saved()], tasks())
+    const all = withWidgetCards(createDefaultDashboardLayout(), ['w-1']), small = { x: 0.8, width: 0.2, height: 60 }
+    stored = placeDashboardCards(all, orderedDashboardCards(all).map(({ id, widgetId }) => ({ id, ...(widgetId ? small : { x: 0, width: 0.5 }) })))
+    const card = () => document.querySelector<HTMLElement>('[aria-label="Bills"]')!, size = () => [card().style.inlineSize, card().style.blockSize]
+    await show(); expect(size()).toEqual(['206px', '60px'])
+    await menuPress('Bills', 'Edit')
+    expect(size()).toEqual(['340px', '']); expect(screen.queryByRole('button', { name: 'Resize Bills' })).toBeNull()
+    // Nor does a change of another card keep the size that it has now.
+    await act(async () => { fireEvent.keyDown(screen.getByRole('button', { name: 'Resize Usage' }), { key: 'ArrowRight' }) })
+    expect((stored as ReturnType<typeof createDefaultDashboardLayout>).cards.find(({ widgetId }) => widgetId)!.place).toMatchObject(small)
+    await press('Cancel'); expect(size()).toEqual(['206px', '60px'])
   })
 
   it('starts from a ready one, with a date or a tag where it needs one', async () => {
@@ -214,7 +231,7 @@ describe('in the chat', () => {
     const made = mockWidgets([saved({ ...usage, title: 'Mine' })])
     await show(); await answer([step({ widget: usage })])
     expect(card().getByText('On the first screen')).toBeTruthy()
-    await menuPress('Mine', 'Hide Mine on the first screen')
+    await menuPress('Mine', 'Hide')
     expect(cards()).not.toContain('Mine')
     await press('Show Mine on the first screen', card())
     await waitFor(() => expect(cards()).toContain('Mine'))

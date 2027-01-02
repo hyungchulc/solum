@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from 'reac
 import type { Bootstrap, WidgetValues } from '../api'
 import { intlLocale, useI18n } from '../i18n'
 import { timeLeft } from '../schedule'
-import { dateOf, dayKey, longDate, shortDate, StatusDot } from './ui'
+import { ClockTime, dateOf, dayKey, longDate, shortDate, StatusDot } from './ui'
 import { ExampleBadge } from './Examples'
 import { LineTitle } from './LineTitle'
 
@@ -33,9 +33,9 @@ function useWhen() {
 }
 
 function Clock({ zone }: { zone?: string }) {
-  const { locale } = useI18n(), now = useTime(1000), at = { ...(zone && { timeZone: zone }) }
-  return <><time className="metric-value block">{now.toLocaleTimeString(intlLocale(locale), at)}</time>
-    <p className="metric-hint">{now.toLocaleDateString(intlLocale(locale), { ...at, weekday: 'long', month: 'long', day: 'numeric' })}{zone && ' · ' + zone.replaceAll('_', ' ')}</p></>
+  const { locale } = useI18n(), now = useTime(1000)
+  return <><ClockTime now={now} zone={zone} className="metric-value block"/>
+    <p className="metric-hint">{now.toLocaleDateString(intlLocale(locale), { timeZone: zone, weekday: 'long', month: 'long', day: 'numeric' })}{zone && ' · ' + zone.replaceAll('_', ' ')}</p></>
 }
 
 function Countdown({ part: { to, record }, open }: { part: Extract<Part, { kind: 'countdown' }>; open?: WidgetActs['open'] }) {
@@ -53,11 +53,11 @@ const Title = ({ record: { id, title, example }, open }: { record: Shown; open?:
 function Records({ part, acts, busy }: { part: Extract<Part, { records: unknown }>; acts: WidgetActs; busy: boolean }) {
   const { t } = useI18n(), when = useWhen(), boxes = part.kind === 'check_list'
   if (!part.records.length) return <p className="muted">{t('No matching records')}</p>
-  return <><ul className="first-list">{part.records.map(record => <li key={record.id} className="flex items-start gap-1">
+  return <><ul className="first-list" data-total={part.total}>{part.records.map(record => <li key={record.id} className="flex items-start gap-1">
     {boxes && record.check && <input type="checkbox" className="mt-2" checked={false} disabled={busy || !acts.checkOff} aria-label={t('Mark as done: {title}', { title: record.title })} title={t('Done')} onChange={() => void acts.checkOff?.(record)}/>}
     <button type="button" disabled={!acts.open} onClick={() => void acts.open?.(record.id)}>
       <LineTitle title={record.title} example={record.example}/>{record.at && <span className="first-meta">{when(record.at)}</span>}</button></li>)}</ul>
-    {part.total > part.records.length && <p className="muted">{t('{count} more', { count: part.total - part.records.length })}</p>}</>
+    {part.total > part.records.length && <p className="muted" data-more={part.total - part.records.length}>{t('{count} more', { count: part.total - part.records.length })}</p>}</>
 }
 
 /** What is on a button here is the person's own, so it can be a whole question. */

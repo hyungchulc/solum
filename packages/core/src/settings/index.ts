@@ -2,6 +2,7 @@
 export * from "./settings.js";
 export * from "./sidebarLayout.js";
 export * from "./dashboardLayout.js";
+export * from "./dashboardPlaces.js";
 export * from "./layoutStore.js";
 export * from "./layoutPresets.js";
 

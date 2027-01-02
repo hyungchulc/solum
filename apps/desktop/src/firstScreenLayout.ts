@@ -13,31 +13,59 @@ type State = { layout?: DashboardLayout; status: 'loading' | 'ready' | 'saving' 
 
 /**
  * How the first screen of this workspace is arranged. Until solumd has answered there is no layout, so that a hidden part does not load
- * anything first. Without an answer all parts are there, and nothing can be changed. As in the sidebar, a change counts once solumd has it.
+ * anything first. Without an answer all parts are there, and nothing can be changed.
+ *
+ * A change is on the screen at once. When solumd does not take it, what it had before is there again.
  */
 export function useFirstScreenLayout() {
   const api = useApi()
-  const [state, setState] = useState<State>({ status: 'loading' }), current = useRef<AbortController>(undefined)
-  const ask = useCallback(async (status: State['status'], to: (signal: AbortSignal) => Promise<{ layout: unknown }>, sent?: DashboardLayout) => {
-    current.current?.abort()
-    const mine = current.current = new AbortController()
-    setState(old => ({ ...old, status }))
+  const [state, setState] = useState<State>({ status: 'loading' })
+  const reading = useRef<AbortController>(undefined), open = useRef(false), kept = useRef<DashboardLayout>(undefined)
+  /** The newest change, and the one that is on its way. */
+  const newest = useRef<DashboardLayout>(undefined), sending = useRef<Promise<unknown>>(undefined)
+  const reload = useCallback(async () => {
+    reading.current?.abort()
+    const { signal } = reading.current = new AbortController()
+    open.current = false
+    setState(old => ({ ...old, status: 'loading' }))
     try {
-      const saved = readDashboardLayout((await to(mine.signal)).layout)
-      if (sent && serializeDashboardLayout(saved) !== serializeDashboardLayout(sent)) throw new Error('unverified layout')
-      if (mine.signal.aborted) return false
-      setState({ layout: completeDashboardLayout(saved), status: 'ready' })
+      const layout = completeDashboardLayout(readDashboardLayout((await api.dashboardLayout(signal)).layout))
+      if (signal.aborted) return false
+      open.current = true; kept.current = layout
+      setState({ layout, status: 'ready' })
       return true
     } catch {
-      if (!mine.signal.aborted) setState(({ layout }) => ({ layout: layout ?? createDefaultDashboardLayout(), status: 'unverified' }))
+      if (!signal.aborted) setState(({ layout }) => ({ layout: layout ?? createDefaultDashboardLayout(), status: 'unverified' }))
       return false
     }
+  }, [api])
+  useEffect(() => { void reload(); return () => reading.current?.abort() }, [reload])
+  const change = useCallback(async (layout: DashboardLayout, send: () => Promise<{ layout: unknown }>) => {
+    if (!open.current) return false
+    const { signal } = reading.current!
+    newest.current = layout
+    setState({ layout: completeDashboardLayout(layout), status: 'saving' })
+    // One at a time, so that they arrive in order. Of those that wait only the last one goes, because it has the others in it.
+    while (sending.current) await sending.current
+    if (newest.current !== layout) return open.current
+    const answer = send()
+    sending.current = answer.catch(() => undefined)
+    try {
+      const saved = readDashboardLayout((await answer).layout)
+      if (serializeDashboardLayout(saved) !== serializeDashboardLayout(layout)) throw new Error('unverified layout')
+      if (signal.aborted) return true
+      kept.current = completeDashboardLayout(saved)
+      if (newest.current === layout) setState({ layout: kept.current, status: 'ready' })
+      return true
+    } catch {
+      if (signal.aborted) return false
+      open.current = false; newest.current = undefined
+      setState({ layout: kept.current, status: 'unverified' })
+      return false
+    } finally { sending.current = undefined }
   }, [])
-  const reload = useCallback(() => ask('loading', signal => api.dashboardLayout(signal)), [api, ask])
-  useEffect(() => { void reload(); return () => current.current?.abort() }, [reload])
-  const { status } = state
-  const save = useCallback(async (layout: DashboardLayout) => status === 'ready' && ask('saving', signal => api.saveDashboardLayout(layout, signal), layout), [api, ask, status])
-  const reset = useCallback(async () => status === 'ready' && ask('saving', signal => api.resetDashboardLayout(signal), createDefaultDashboardLayout()), [api, ask, status])
+  const save = useCallback((layout: DashboardLayout) => change(layout, () => api.saveDashboardLayout(layout)), [api, change])
+  const reset = useCallback(() => change(createDefaultDashboardLayout(), () => api.resetDashboardLayout()), [api, change])
   return { ...state, reload, save, reset }
 }
 export type FirstScreenArrangement = ReturnType<typeof useFirstScreenLayout>

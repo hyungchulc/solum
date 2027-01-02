@@ -1575,34 +1575,65 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-memory-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-end: 14px; }
 .first-memory-choice > div:first-child { flex: 1 1 220px; min-inline-size: 0; }
 .first-memory-choice .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.first-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
-/* Cards fill the columns from above: each card's height spans that many one-pixel rows. */
-.first-grid[data-masonry] { grid-auto-rows: 1px; row-gap: 0; grid-auto-flow: dense; }
-.first-card { min-inline-size: 0; align-self: start; position: relative; container: first-card / inline-size; }
-.first-card > h3 { display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; min-block-size: 24px; }
-.first-card[data-card-id] > h3 { -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
-.first-card[data-card-id] > h3:active { cursor: grabbing; }
-.first-card > h3 svg { inline-size: 15px; block-size: 15px; }
-.first-card > h3 > span.first-card-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
-.first-card > h3 .first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
-.first-card > h3 .first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
-.first-grid:has(> [data-dragging]) { -webkit-user-select: none; user-select: none; cursor: grabbing; }
-.first-card[data-dragging] { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 5; box-shadow: 0 12px 32px var(--shadow-color); }
-.first-card-menu { position: absolute; z-index: 9; inset-block-start: 40px; inset-inline-end: 10px; display: flex; flex-direction: column; min-inline-size: 170px; padding: 6px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 10px; box-shadow: 0 12px 32px var(--shadow-color); }
-.first-card-menu button[role="menuitem"] { display: block; inline-size: 100%; padding: 6px 10px; border-radius: var(--radius-control); text-align: start; font: var(--type-callout); }
-.first-card-menu button[role="menuitem"]:enabled:hover, .first-card-menu button[role="menuitem"]:focus-visible { background: var(--fill-subtle); }
-.first-card-menu button[role="menuitem"]:disabled { color: var(--label-tertiary); }
-.first-card-menu button[role="menuitem"] + button[role="menuitem"] { margin-block-start: 1px; }
-.first-card-resize { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 20px; block-size: 20px; opacity: .45; cursor: nwse-resize; touch-action: none; }
-.first-card-resize:hover, .first-card-resize:focus-visible { opacity: 1; }
-.first-card-resize > span { position: absolute; inset-block-end: 4px; inset-inline-end: 4px; inline-size: 8px; block-size: 8px; border-inline-end: 2px solid var(--label-secondary); border-block-end: 2px solid var(--label-secondary); border-end-end-radius: 2px; }
-:root[dir="rtl"] .first-card-resize > span { transform: scaleX(-1); }
+/* Each card stands where cardBoard.ts puts it. Its place is a transform, so that it moves without a new layout of the page. */
+.first-grid { position: relative; }
+.first-card { position: absolute; inset-block-start: 0; inset-inline-start: 0; z-index: 0; min-inline-size: 0; padding: 0; container: first-card / inline-size; }
+/* Not lower than a name and a line below it (see SMALLEST_CARD), with larger text, too. */
+.first-card[data-sized] { container-type: size; min-block-size: calc(44px * var(--text-scale)); }
+/* One that was held stays over the others until it has arrived. */
+.first-grid[data-glide] > .first-card[data-placed] { transition: transform 160ms ease-out, z-index 0s 160ms; }
+.first-grid > .first-card[data-placed][data-dragging] { z-index: 5; box-shadow: 0 12px 32px var(--shadow-color); transition: none; will-change: transform; }
+.first-card-in { padding: 20px; }
+.first-card[data-sized] > .first-card-in { display: flex; flex-direction: column; block-size: 100%; overflow: hidden; }
+.first-card-in > h3 { flex: none; display: flex; align-items: center; gap: 6px; font: var(--type-headline); min-block-size: 24px; -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
+.first-card-in > h3 > svg { flex: none; inline-size: 15px; block-size: 15px; }
+.first-card-name { min-inline-size: 0; overflow-wrap: anywhere; hyphens: auto; }
+.first-card[data-sized] .first-card-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.first-card-total { display: none; flex: none; font-variant-numeric: tabular-nums; }
+.first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
+.first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
+/* What a card says, in whole lines (see CardFace.tsx). Its last line opens the rest, which scrolls here. */
+.first-card-body { min-inline-size: 0; }
+.first-card[data-sized] .first-card-body { flex: 1 1 0; min-block-size: 0; }
+.first-card-content { margin-block-start: 10px; }
+.first-card[data-sized] .first-card-content, .first-card-body[data-open] > .first-card-content { max-block-size: var(--first-card-most); }
+.first-card[data-sized] .first-card-body:not([data-open]) > .first-card-content { clip-path: inset(-8px -8px calc(-1 * var(--first-card-past))); }
+.first-card-body[data-open] > .first-card-content { overflow-y: auto; scroll-snap-type: y proximity; margin-inline: -8px; padding-inline: 8px; overscroll-behavior: contain; }
+.first-card-body[data-open] li { scroll-snap-align: start; }
+.first-card[data-sized] [data-out="over"], .first-card:not([data-sized]) .first-card-body:not([data-open]) [data-extra] { display: none; }
+.first-card[data-sized] [data-out="below"] { visibility: hidden; }
+.first-card-more { display: block; block-size: calc(24px * var(--text-scale)); margin-inline-start: -5px; padding-inline: 5px; border-radius: var(--radius-control); font: var(--type-callout); color: var(--label-secondary); white-space: nowrap; }
+.first-card-more:hover { background: var(--fill-subtle); color: var(--label-primary); }
+.first-card .evil-chart-fill { block-size: 140px; overflow: hidden; }
+.first-card[data-sized] .evil-chart-fill { block-size: clamp(40px, 40cqb, 140px); }
+/* A chart with a card of its own is as high as that card. */
+.first-card[data-sized] .first-card-body:has([data-part="chart"]:only-child) :is(.first-card-content, .space-y-3, [data-part], [data-part] > div, .evil-chart), .first-card[data-sized] .first-card-body:has([data-part="chart"]:only-child) { display: flex; flex-direction: column; flex: 1 1 0; min-block-size: 0; }
+.first-card[data-sized] [data-part="chart"]:only-child .evil-chart-fill { flex: 1 1 0; min-block-size: 14px; }
+.first-grid[data-held] { -webkit-user-select: none; user-select: none; }
+.first-grid[data-held="move"], .first-grid[data-held="move"] * { cursor: grabbing; }
+/* The edges and the corner of a card change its size. They lie over the gap between the cards, so they take no room in one. */
+.first-card-edge { position: absolute; z-index: 1; }
+.first-card-edge[data-edge="end"] { inset-block: 0; inset-inline-end: -10px; inline-size: 14px; }
+.first-card-edge[data-edge="bottom"] { inset-inline: 0; inset-block-end: -10px; block-size: 14px; }
+.first-card-edge[data-edge="end"], .first-grid[data-held="end"], .first-grid[data-held="end"] * { cursor: ew-resize; }
+.first-card-edge[data-edge="bottom"], .first-grid[data-held="bottom"], .first-grid[data-held="bottom"] * { cursor: ns-resize; }
+.first-card-resize, .first-grid[data-held="corner"], .first-grid[data-held="corner"] * { cursor: nwse-resize; }
+.first-card-resize { position: absolute; z-index: 2; inset-block-end: -4px; inset-inline-end: -4px; inline-size: 20px; block-size: 20px; border-radius: 6px; opacity: 0; transition: opacity 120ms; touch-action: none; }
+.first-card:hover > .first-card-resize, .first-card-resize:focus-visible { opacity: 1; }
+.first-grid[data-held] > .first-card > .first-card-resize { opacity: 0; }
+@media (hover: none) { .first-card > .first-card-resize { opacity: .6; } }
+.first-card-resize > span { position: absolute; inset-block-end: 7px; inset-inline-end: 7px; inline-size: 9px; block-size: 9px; border-inline-end: 2px solid var(--label-secondary); border-block-end: 2px solid var(--label-secondary); border-end-end-radius: 5px; }
+:root[dir="rtl"] .first-card-resize, :root[dir="rtl"] .first-grid[data-held="corner"], :root[dir="rtl"] .first-grid[data-held="corner"] * { cursor: nesw-resize; }
+/* Where the card that is held will be, and what it lines up with. */
+.first-landing, .first-line { position: absolute; pointer-events: none; }
+.first-landing { border: 1.5px dashed var(--label-tertiary); border-radius: var(--radius-card); background: var(--fill-subtle); }
+.first-line { z-index: 7; background: var(--accent); }
 .first-card h4 { font: var(--type-callout); margin-block: 10px 4px; }
 .first-card .live-activity { margin: 0; }
 .first-card .live-activity :is(h3, h4) { color: inherit; text-transform: none; letter-spacing: normal; }
 .first-card .live-activity .empty-state h3 { font: var(--type-headline); }
 .first-card .live-activity > h3 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
-.first-card[data-running] > h3::after { content: ""; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--accent); animation: first-alive 1.6s ease-in-out infinite; }
+.first-card[data-running] > .first-card-in > h3::after { content: ""; flex: none; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--accent); animation: first-alive 1.6s ease-in-out infinite; }
 .first-card[data-kind="usage"] .compact-usage { border: 0; background: transparent; padding: 0; margin: 0; }
 .first-card[data-kind="usage"] .compact-usage:hover { background: transparent; }
 .first-card[data-kind="usage"] .compact-usage-heading { display: none; }
@@ -1614,9 +1645,12 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin-block: 6px; }
 /* Metadata stays whole: a long title takes a second line and then an ellipsis, and a narrow card moves the date to its own line. */
 .first-list button:not(.icon) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
+.first-list button:has(> .status-dot) { flex-wrap: nowrap; }
 .first-list button:hover { background: var(--fill-subtle); }
 .first-list .status-dot { flex: none; }
 .first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; }
+/* In a card with a height of its own a short title stays beside its time. */
+.first-card[data-sized] .first-row-main { max-inline-size: max-content; }
 .first-row-main > .chip { flex: none; }
 .first-row-main > .line-clamp-2 { min-inline-size: 0; }
 .first-meta { flex: none; margin-inline-start: auto; white-space: nowrap; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
@@ -1628,6 +1662,131 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 }
 .first-list [data-over] button { color: var(--label-secondary); }
 .first-list [data-now] { border-block-start: 2px solid var(--accent); }
+.first-next { font: var(--type-callout); color: var(--label-secondary); }
+/* What was just done in it stays in view with its Undo, on one line: the last that can be taken back. */
+.first-card[data-sized] .first-card-content:has(> :is(.done-card, [role="alert"])) { display: flex; flex-direction: column; }
+.first-card[data-sized] .first-card-content > :is(.done-card, [role="alert"]) { order: -1; flex: none; margin: 0 0 4px; }
+.first-card[data-sized] .first-card-content > .done-card { align-items: center; column-gap: 7px; inline-size: auto; padding: 0; border: 0; background: none; }
+.first-card[data-sized] .first-card-content > .done-card .done-card-title { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.first-card[data-sized] .first-card-content > .done-card > .btn { max-inline-size: none; margin-block: 0; margin-inline-end: -8px; }
+.first-card[data-sized] .first-card-content > .done-card:has(> .btn) p.muted { display: none; }
+.first-card[data-sized] .first-card-body:not([data-open]) :is(.done-card:not(:has(> .btn, [role="alert"])), .done-card:has(> .btn) ~ .done-card) { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+/* A small card says the essential part: what it is about in one line, without second headings. Its menu comes with the pointer. `em` is the size of the text here. */
+@container first-card (max-height: 12em) or (max-width: 14em) {
+  .first-card-in { padding: 14px; }
+  .first-card-menu-button { position: absolute; z-index: 2; inset-block-start: 5px; inset-inline-end: 5px; background: var(--bg-elevated); opacity: 0; }
+  .first-card:hover .first-card-menu-button, .first-card-menu-button:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+  .first-card .live-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .first-card .live-row > svg { display: none; }
+}
+@container first-card (max-width: 14em) {
+  .first-card .metric-value { font-size: min(calc(24px * var(--text-scale)), 14cqi); }
+  .first-card[data-sized] .first-card-content > .done-card { grid-template-columns: minmax(0, 1fr) auto; }
+  .first-card[data-sized] .first-card-content > .done-card svg { display: none; }
+}
+@container first-card (max-height: 6.5em) or (max-width: 14em) {
+  .first-card .clock-seconds { display: none; }
+}
+@container first-card (max-height: 12em) {
+  .first-card-in { padding: clamp(1px, 50cqb - 21px * var(--text-scale), 10px) 14px; }
+  .first-card:where(:has([data-part="chart"]:only-child)) .first-card-in { padding-block-end: clamp(5px, 50cqb - 17px * var(--text-scale), 10px); }
+  .first-card-in > h3 { min-block-size: 0; }
+  .first-card[data-sized] .first-card-name { -webkit-line-clamp: 1; }
+  .first-card-total { display: inline; }
+  .first-card-content { --first-card-small: 1; margin-block-start: 4px; }
+  /* What an entry says begins below the name of the card. */
+  .first-card .first-list { margin: 0 -5px; }
+  .first-card .first-list button:not(.icon) { padding-block: 1px; }
+  .first-card .first-list li:has(> input) { padding-inline-start: 5px; }
+  .first-card .first-list input { margin-block-start: 4px; }
+  .first-card .metric-value { margin-block-start: 0; }
+  .first-card[data-kind="onedb-board"] h4, .first-card .live-activity > p, .first-card .live-activity > div > h4, .first-card .live-projects, .first-card .live-activity .empty-state :is(.icon-well, p), .first-card .chart-table, .first-card [data-part="usage"] p.text-xs { display: none; }
+  .first-card .live-activity .empty-state { padding: 0; align-items: flex-start; text-align: start; }
+  .first-card .live-activity .empty-state h3 { margin: 0; font: var(--type-callout); color: var(--label-secondary); }
+  .first-card .live-activity ul { margin-inline: -5px; }
+  .first-card .live-row { padding-block: 1px; }
+  /* The time of day and the programs say by themselves what these two are about. */
+  .first-card:is([data-kind="today-calendar"], [data-kind="usage"]) .first-card-name { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+  .first-card[data-kind="today-calendar"] .first-card-in > h3 > svg { display: none; }
+  .first-card:is([data-kind="today-calendar"], [data-kind="usage"]) .first-card-content { margin-block-start: 0; }
+  .first-clock { gap: 0 12px; }
+  .first-card .first-next ~ .first-list { margin-block-start: 3px; }
+  .first-next { display: flex; color: inherit; }
+  .first-next > :first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; }
+  .first-next > :last-child { flex: none; align-self: end; white-space: nowrap; }
+  .first-card[data-kind="usage"] .first-card-content { display: flex; flex-direction: column; gap: 4px; }
+  .first-card[data-kind="usage"] .usage-dock { order: -1; }
+  .first-card[data-kind="usage"] .first-week { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0; }
+  .first-card[data-kind="usage"] .first-week h4 { margin: 0; }
+  .first-card[data-kind="usage"] .compact-quota-list { margin: 0; gap: 2px 18px; }
+  .first-card[data-kind="usage"] .compact-quota-provider { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; padding: 0; border: 0; }
+  .first-card[data-kind="usage"] :is(.compact-quota-window:not([data-least]), .compact-quota-group-name, .compact-quota-label, .compact-quota-reset, progress) { display: none; }
+}
+@container first-card (max-height: 12em) and (max-width: 14em) {
+  .first-card :is(.first-clock > span, .first-lead, .metric-hint, .live-row .muted) { display: none; }
+  .first-next { flex-wrap: wrap; }
+}
+/* An entry has one line, and a number stands beside what it is of. */
+@container first-card (max-height: 7.5em) {
+  .first-card :is(.line-clamp-2, .live-row-title) { -webkit-line-clamp: 1; }
+  .first-card :is([data-part="usage"], [data-part$="_list"], [data-part="text"], [data-part="buttons"], [data-part="chart"]) h4, .first-card[data-kind="connections"] :has(> .btn:only-child) { display: none; }
+  .first-card :is([data-part="kpi"], [data-part="clock"]) { display: flex; align-items: baseline; gap: 0 8px; }
+  .first-card [data-part] > h4 { margin: 0; }
+}
+/* One to three lines. None of them goes to what opens the rest, and a longer text ends with an ellipsis. */
+@container first-card (max-height: 6.5em) {
+  .first-card-content { --first-card-lines: 1; margin-block-start: 0; }
+  .first-card .first-next > :first-child { -webkit-line-clamp: 1; }
+  .first-card .first-card-content > :is(.muted, [role="alert"]), .first-card .live-activity .empty-state h3, .first-card :is([data-part="text"], [data-part="usage"]) p:not(.text-xs) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--first-card-lines); overflow: hidden; }
+  /* With room for one line, that is what comes next. */
+  .first-card[data-sized] .first-card-content > .done-card { order: 0; margin: 0; }
+  .first-card[data-sized] .first-card-content > .done-card > .btn { min-block-size: 0; padding-block: 0; }
+  .first-card .first-list button:not(.icon) { flex-wrap: nowrap; }
+  .first-card .first-list [data-now] { border: 0; }
+  .first-card :is(.first-lead, .first-clock > span, .metric-hint, .live-row .muted), .first-card[data-kind="usage"]:has(.compact-quota-list) .first-week { display: none; }
+  .first-card[data-kind="today-calendar"] .first-card-content { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+  .first-card[data-kind="today-calendar"] .first-next { flex: 1 1 10em; flex-wrap: nowrap; min-inline-size: 0; }
+  .first-card[data-kind="today-calendar"] .first-list { flex: 1 0 100%; margin-block-start: 0; }
+  .first-card :is([data-part="countdown"], [data-part="progress"]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+  .first-card [data-part="usage"] p { margin: 0; }
+  .first-card [data-part="countdown"] > p { min-inline-size: 0; max-inline-size: 100%; }
+  .first-card [data-part="progress"] > div { flex: 1 1 10em; min-inline-size: 0; flex-wrap: nowrap; gap: 8px; }
+  .first-card .local-model-progress progress { inline-size: 0; min-inline-size: 0; }
+  .first-card .local-model-progress .muted { flex: none; }
+  .first-card :is(.metric-value, .local-model-progress .muted, [data-part="countdown"] > p > *) { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@container first-card (min-height: 6.05em) and (max-height: 6.5em) {
+  .first-card-content { --first-card-lines: 2; }
+  .first-card[data-sized] .first-card-content > .done-card { order: -1; }
+}
+@container first-card (max-height: 6.5em) and (max-width: 19em) {
+  /* What comes next is one of the entries. */
+  .first-card .first-next, .first-card .first-list:has([data-next]) li:not([data-next], [data-next] ~ li) { display: none; }
+}
+@container first-card (max-height: 6.5em) and (max-width: 14em) {
+  .first-card .first-list .first-when { min-inline-size: 0; }
+  .first-card .first-list .first-meta { display: none; }
+}
+/* What it says stands beside its name, where there is room for that. */
+@container first-card (max-height: 5.4em) and (min-width: 19em) {
+  .first-card[data-sized] > .first-card-in { flex-direction: row; align-items: center; gap: 14px; padding-block: 4px; }
+  .first-card .first-card-in > h3 { flex: 0 1 auto; max-inline-size: 60%; }
+  .first-card:is([data-kind="today-calendar"], [data-kind="usage"]) .first-card-in > h3 { margin-inline-end: -14px; }
+  .first-card[data-sized] .first-card-body { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+  .first-card :is([data-part="kpi"], [data-part="clock"], [data-part="countdown"], [data-part="progress"]) { align-items: center; }
+  .first-card[data-kind="usage"] .compact-quota-list { display: flex; flex-wrap: wrap; }
+}
+@container first-card (min-height: 3.6em) and (max-height: 5.4em) and (min-width: 19em) {
+  .first-card-content { --first-card-lines: 2; }
+  .first-card[data-sized] .first-card-content > .done-card { order: -1; }
+}
+@container first-card (max-height: 5.4em) and (max-width: 19em) {
+  .first-card .metric-value { font: var(--type-title3); }
+  /* A button says by itself what it is for. */
+  .first-card:has([data-part="buttons"]:only-child) .first-card-name { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+  .first-card[data-sized]:has([data-part="buttons"]:only-child) .first-card-body { display: flex; flex-direction: column; justify-content: center; }
+}
+@media (hover: none) { .first-card .first-card-menu-button { opacity: 1; } }
 .dashboard-chat-dock, .chat-place { display: contents; }
 .first-row[data-on] > .dashboard-chat-dock {
   position: absolute;
@@ -1671,7 +1830,6 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .chat-beside-heading strong { flex: 1; min-inline-size: 0; }
 .first-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
 .first-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 10px; }
-.first-confirm { margin-block-start: 12px; display: grid; gap: 10px; }
 .first-add-panel { margin-block-start: 14px; display: grid; gap: 10px; }
 .first-add-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .first-add-heading h3 { font: var(--type-headline); }
@@ -1679,7 +1837,6 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-add-list li { display: flex; align-items: center; gap: 8px; min-block-size: 32px; }
 .first-add-list li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 @keyframes first-alive { 50% { opacity: .25; } }
-@media (max-width: 1100px) { .first-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .first-grid > .first-card { grid-column: span 2 !important; } }
 /* The menus of the app on a right click (#950). The menu of the system stays only in text. */
 .context-menu { position: fixed; z-index: 2147483647; min-inline-size: 176px; max-inline-size: 320px; padding: 4px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); border-radius: var(--radius-control); box-shadow: 0 8px 24px var(--shadow-color), 0 1px 3px var(--shadow-color); font: var(--type-callout); }
 .context-menu:focus { outline: none; }
