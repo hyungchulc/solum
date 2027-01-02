@@ -288,9 +288,8 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | PUT | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Sets the selector (`{ target: "delegate", assignee }` / `{ target: "auto" }` / `local` / `cloud`), resolved under current conditions; kept on the record as `desktop_ui` and recorded in `task_routing_audit`. Returns `{ routing, audit }` |
 | DELETE | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Clears the selector (back to Auto) and records that decision in the audit log |
 | POST | `/api/task-runs` | yes (managed) | write | — | #385 | Admits a managed Task run |
-| GET | `/api/task-runs/reconciliation` | yes (managed) | read | — | #385 | Reconciliation blockers (eligible runs, uncertainty) |
 | GET | `/api/task-runs/:id` | yes (managed) | read | — | #385 | Inspects one Task run |
-| POST | `/api/task-runs/:id/reconcile` | yes (managed) | write | — | #385 | Reconciles a run after uncertainty |
+| POST | `/api/task-runs/:id/again` | yes (managed) | write | — | #385 | Runs again what was interrupted or failed |
 | POST | `/api/task-runs/:id/start` | yes (managed) | write | — | #385 | Starts a running Task |
 | POST | `/api/task-runs/:id/cancel` | yes (managed) | write | — | #385 | Cancels a Task run |
 | GET | `/api/inbox/tasks/:id` | — | read | — | #385 | One inbox task |

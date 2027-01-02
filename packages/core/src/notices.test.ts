@@ -410,9 +410,9 @@ it("tells once for each agent that asks for the memory, until it is answered, an
 
 describe("Tasks", () => {
   const now = new Date("2030-01-02T00:00:00Z");
-  function ended(title: string, state: "finished" | "uncertain" | "running", workers: string[], at: string | null = "2030-01-01T12:00:00.000Z") {
+  function ended(title: string, state: "finished" | "uncertain" | "running", workers: string[], at: string | null = "2030-01-01T12:00:00.000Z", admission = "admitted") {
     const { id } = db.createRecord({ type: "task", title, provenance: "user_direct" }), run = `run-${title}`;
-    db.sqlite.prepare("INSERT INTO task_admissions (id, submission_id, workspace_key, request_digest, record_id, policy_revision, state, created_at, updated_at) VALUES (?, ?, 'w', 'd', ?, 'p', 'admitted', '2030-01-01', '2030-01-01')").run(run, run, id);
+    db.sqlite.prepare("INSERT INTO task_admissions (id, submission_id, workspace_key, request_digest, record_id, policy_revision, state, created_at, updated_at) VALUES (?, ?, 'w', 'd', ?, 'p', ?, '2030-01-01', '2030-01-01')").run(run, run, id, admission);
     db.sqlite.prepare("INSERT INTO task_api_starts (run_id, workspace, state, reserved_cost, started_at, finished_at) VALUES (?, 'w', ?, 0, '2030-01-01', ?)").run(run, state, at);
     workers.forEach((worker, index) => db.sqlite.prepare("INSERT INTO task_dispatch_workers (run_id, worker_id, ordinal, state) VALUES (?, ?, ?, ?)").run(run, `${index}`, index, worker));
     return id;
@@ -424,21 +424,21 @@ describe("Tasks", () => {
     new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
     const good = ended("good", "finished", ["succeeded", "succeeded"]);
     ended("bad", "finished", ["succeeded", "failed"]);
-    ended("cut", "uncertain", ["succeeded", "sending"]);
+    ended("cut", "finished", ["succeeded", "held"]);
+    db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id = 'run-cut'");
     ended("going", "running", ["sending"], null);
-    ended("cancelled", "finished", ["succeeded", "cancelled"]);
-    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "unclear"], ["good", "done"]]);
+    ended("cancelled", "finished", ["succeeded", "cancelled"], undefined, "cancelled");
+    // As an older version left them: one that it had not seen the end of, and one that the user had cancelled.
+    ended("old", "uncertain", ["succeeded", "sending"]); ended("old cancelled", "uncertain", ["cancelled"], undefined, "cancelled");
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["good", "done"], ["old", "interrupted"]]);
     expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
     await notices.markSeen(["task:run-good"], now);
     expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
-    // Why it is unclear is told when Solum itself has stopped in the middle, and only then.
-    expect((await list(now)).find(({ id }) => id === "task:run-cut")).not.toHaveProperty("cutOff");
-    db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id IN ('run-cut', 'run-bad')");
-    expect((await list(now)).flatMap((notice) => "cutOff" in notice ? [notice.id] : [])).toEqual(["task:run-cut"]);
-    // The user has looked at the unclear one and said so.
-    db.sqlite.exec("UPDATE task_api_starts SET reconciled_at = '2030-01-01T13:00:00Z' WHERE run_id = 'run-cut'");
+    // One that was run again is told again when it ends.
+    db.sqlite.exec("UPDATE task_api_starts SET again = 1, cut_off = 0 WHERE run_id = 'run-good'");
+    expect((await list(now)).find((notice) => notice.kind === "task_ended" && notice.recordId === good)).toMatchObject({ id: "task:run-good:1", seen: false, outcome: "done" });
     db.deleteRecord(good);
-    expect(await tasks()).toEqual([["bad", "failed"]]);
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["old", "interrupted"]]);
     expect(await tasks(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
   });
 });

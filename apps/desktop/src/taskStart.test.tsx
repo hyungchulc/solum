@@ -10,7 +10,7 @@ const claude={model:'claude',place:{at:'provider',name:'Claude'}}, gemma={model:
 let work:RecordWork,plan:StartPlan,runs:Record<string,any>
 const run=(id:string,destination:object,cost:number)=>{
   const worker={id:'task',role:'Solum',instruction:'Do it',dependsOn:[],deadlineMs:1,destination,fallback:[],inputs:[],budget:{maxTokens:8000,maxCostMicros:cost}}
-  return {run:{id,recordId:record.id,state:'admitted',uncertain:false,ownTask:true,plan:{main:{destination},workers:[worker],budget:worker.budget}},dispatch:{workers:[],waiting:[]},start:'not_started',payloads:[{runId:id,workerId:'task',destination,digest:(id==='run-a'?'a':'b').repeat(64),system:'System',prompt:'Prompt of '+id}]}
+  return {run:{id,recordId:record.id,state:'admitted',ownTask:true,plan:{main:{destination},workers:[worker],budget:worker.budget}},dispatch:{workers:[],waiting:[]},start:'not_started',payloads:[{runId:id,workerId:'task',destination,digest:(id==='run-a'?'a':'b').repeat(64),system:'System',prompt:'Prompt of '+id}]}
 }
 const local=(id:string,model:string):StartPlan=>({target:'local',reason:'cloud_unavailable',onlyHere:false,models:[{id:'claude',name:'Claude Code',place:{at:'provider',name:'Claude'},why:{key:'Your subscriptions take turns.'}},{id:'ollama/gemma',name:'gemma (Ollama)',place:{at:'here'}}],proposal:{runId:id,model}})
 const refresh=vi.fn(async()=>{}),close=vi.fn()
@@ -49,7 +49,7 @@ it('brings back state and result, and leaves it to the user to call the task don
   expect(screen.queryByText(/have changed since the plan/)).toBeNull()
   expect((screen.getByRole('button',{name:'Prepare another run'}) as HTMLButtonElement).disabled).toBe(true)
   work={run:{runId:'run-a',state:'done',startedAt:'2026-12-30T00:00:00Z'},last:'run'}
-  runs['run-a']={...runs['run-a'],start:'finished',dispatch:{workers:[{workerId:'task',state:'succeeded',result:'The red one',reserved:{tokens:1,costMicros:1},overBudget:false,uncertain:false,late:false}],waiting:[]}}
+  runs['run-a']={...runs['run-a'],start:'finished',dispatch:{workers:[{workerId:'task',state:'succeeded',result:'The red one',reserved:{tokens:1,costMicros:1},overBudget:false,late:false}],waiting:[]}}
   await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
   expect(text()).toContain('The red one')
   const update=vi.spyOn(api,'update').mockResolvedValue({record});await click('Mark as done')

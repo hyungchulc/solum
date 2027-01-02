@@ -36,7 +36,7 @@ function inboxWork(ctx: SolumContext): { live: LiveWork[]; recent: LiveWork[] } 
     for (const task of inboxTasks(ctx, agent.id)) {
       const item: LiveWork = {
         id: "inbox-" + task.id, kind: "inbox", agent: agent.name, task: task.text, inboxTaskId:task.id,
-        status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "silent" ? "uncertain" : task.state === "failed" ? "failed" : task.state==="cancelled"?"cancelled":"done",
+        status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "silent" ? "silent" : task.state === "failed" ? "failed" : task.state==="cancelled"?"cancelled":"done",
         startedAt: task.createdAt, ...(task.state === "waiting" && { waits: { why: "agent" as const, name: agent.name, ...(agent.lastSeenAt && { seenAt: agent.lastSeenAt }) } }), ...(task.finishedAt && { finishedAt: task.finishedAt }),
       };
       if (["waiting", "claimed", "silent"].includes(task.state)) live.push(item);

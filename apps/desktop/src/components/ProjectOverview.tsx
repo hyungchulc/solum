@@ -9,7 +9,7 @@ import { ExampleBadge, isExample } from './Examples'
 
 const states = {
   waiting: 'Waiting for your approval', held: 'Task held', running: 'Running', finished: 'Task execution finished',
-  uncertain: 'Task outcome uncertain — no retry', cancelled: 'Cancelled',
+  interrupted: 'Interrupted', cancelled: 'Cancelled',
 } as const satisfies Record<ProjectDetail['runs'][number]['state'], MessageKey>
 
 /** What has happened in a project: its Tasks with their results, the messages that belong to it, and what their answers were given. */

@@ -9,8 +9,8 @@ import { placesOf, programsAtOnce, roomFreed, taskLane, taskPlaces, untilRoom } 
 import type { LiveWait } from "../activity/liveActivity.js";
 import { afterWorking, sinceStart, type Sleep, type WorkTime } from "./workTime.js";
 
-/** One attempt per worker. Claimed-before-launch survives a crash. Only what certainly went to nobody because the computer was
- * asleep is asked for a second time, see `complete`. */
+/** One attempt per worker, until the person wants it run again. Claimed-before-launch survives a crash. Only what certainly went to
+ * nobody because the computer was asleep is asked for a second time by itself, see `complete`. */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS task_dispatch_workers (
   run_id TEXT NOT NULL,
@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS task_dispatch_workers (
   usage_tokens INTEGER,
   usage_cost_micros INTEGER,
   over_budget INTEGER NOT NULL DEFAULT 0,
+  -- Older versions set it for what Solum had not seen the end of.
   uncertain INTEGER NOT NULL DEFAULT 0,
   result TEXT,
   late INTEGER NOT NULL DEFAULT 0,
@@ -38,8 +39,7 @@ CREATE TABLE IF NOT EXISTS task_dispatch_workers (
 CREATE INDEX IF NOT EXISTS task_dispatch_run_state ON task_dispatch_workers(run_id,state);
 CREATE TRIGGER IF NOT EXISTS task_dispatch_record_deleted AFTER DELETE ON records
 BEGIN
-  UPDATE task_dispatch_workers SET state='cancelled',reason='record_removed',result=NULL,
-    uncertain=CASE WHEN state IN ('claimed','sending') THEN 1 ELSE uncertain END,lease_until=NULL
+  UPDATE task_dispatch_workers SET state='cancelled',reason='record_removed',result=NULL,lease_until=NULL
   WHERE run_id IN (SELECT id FROM task_admissions WHERE record_id=OLD.id);
 END;`;
 
@@ -52,7 +52,7 @@ export class TaskWorkerNotSent extends Error {
 export interface WorkerReceipt {
   workerId: string; destination?: Destination; state: WorkerState; reason?: string; claimId?: string; leaseUntil?: number;
   sentAt?: number; finishedAt?: number; receiptAt?: number;
-  reserved: { tokens: number; costMicros: number }; usage?: WorkerUsage; overBudget: boolean; uncertain: boolean;
+  reserved: { tokens: number; costMicros: number }; usage?: WorkerUsage; overBudget: boolean;
   result?: string; late: boolean;
   /** The last time that the computer was asleep while this worker had its part. */
   asleep?: Sleep; askedAgain?: true;
@@ -80,12 +80,14 @@ export interface WorkerAdapter {
 export type CurrentTaskAuthority = () => TaskAdmissionAuthority;
 /** Minimal durable status projection; never expose worker result payloads to a live dashboard. */
 export interface TaskWorkerActivity {
-  workerId:string;state:WorkerState;leaseUntil?:number;sentAt?:number;finishedAt?:number;uncertain:boolean;overBudget:boolean;
+  workerId:string;state:WorkerState;reason?:string;leaseUntil?:number;sentAt?:number;finishedAt?:number;overBudget:boolean;
 }
 export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
 const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
 const same = (a: Destination,b: Destination) => a.model===b.model && a.place.at===b.place.at && ("name" in a.place ? a.place.name : undefined)===("name" in b.place ? b.place.name : undefined);
 const live = (state: unknown) => state === "claimed" || state === "sending";
+/** A worker only returns text, so one whose end Solum has not seen did nothing that could matter. It was interrupted. */
+const reasonOf = ({ state, reason, uncertain }: Record<string, unknown>) => (state === "held" && uncertain === 1 ? "interrupted" : reason) as string | null;
 const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 function resultOf(value: WorkerResult): WorkerResult {
   if (!value || (value.status !== "succeeded" && value.status !== "failed") || typeof value.text !== "string" || value.text.length > 20_000 || value.text.includes("\0")) throw new TypeError("Invalid worker receipt.");
@@ -93,19 +95,19 @@ function resultOf(value: WorkerResult): WorkerResult {
   return { text: value.text, status: value.status, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
 }
 function receipt(row: Record<string, unknown>,destination?:Destination): WorkerReceipt {
-  return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(row.reason !== null && { reason: row.reason as string }),
+  return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(reasonOf(row) !== null && { reason: reasonOf(row)! }),
     ...(row.claim_id !== null && { claimId: row.claim_id as string }), ...(row.lease_until !== null && {leaseUntil:row.lease_until as number}),
     ...(row.sent_at!==null&&{sentAt:row.sent_at as number}),...(row.finished_at!==null&&{finishedAt:row.finished_at as number}),...(row.receipt_at!==null&&{receiptAt:row.receipt_at as number}),
     reserved: {tokens:row.reserved_tokens as number,costMicros:row.reserved_cost_micros as number},
     ...((row.usage_tokens !== null || row.usage_cost_micros !== null) && {usage:{...(row.usage_tokens!==null&&{tokens:row.usage_tokens as number}),...(row.usage_cost_micros!==null&&{costMicros:row.usage_cost_micros as number})}}),
-    overBudget:row.over_budget===1,uncertain:row.uncertain===1,...(row.result!==null && {result:row.result as string}),late:row.late===1,
+    overBudget:row.over_budget===1,...(row.result!==null && {result:row.result as string}),late:row.late===1,
     ...(typeof row.asleep_from==="number"&&typeof row.asleep_to==="number"&&{asleep:{from:row.asleep_from,to:row.asleep_to}}),...(row.asked_again===1&&{askedAgain:true as const}) };
 }
 
 const pause=(ms:number)=>new Promise<void>(resolve=>{setTimeout(resolve,ms);});
 
-/** A bounded, adapter-injected coordinator. All claims/reservations are committed before any launch, with no replay
- * after crash, lease expiry, unknown outcome or revocation. Each run has its approved concurrency and budgets, and all
+/** A bounded, adapter-injected coordinator. All claims/reservations are committed before any launch. After a crash, a lease
+ * that is over or a revocation nothing begins again by itself. Each run has its approved concurrency and budgets, and all
  * of them share the places of `taskPlaces`. */
 export class TaskDispatch {
   private readonly admissions: TaskAdmissions;
@@ -127,23 +129,25 @@ export class TaskDispatch {
     const put=this.db.sqlite.prepare("INSERT OR IGNORE INTO task_dispatch_workers(run_id,worker_id,ordinal,state) VALUES(?,?,?,'queued')");
     workers.forEach((worker,index)=>put.run(runId,worker.id,index));
   }
-  /** Called in a transaction. Expiration is uncertainty, never an invitation to another worker/attempt. The clock on the wall ends
-   * only the lease of an owner that is gone. One that is there counts working time itself, see `runClaim`. */
+  /** Called in a transaction. A cancelled run is over at once, and so is one of another workspace. Any other that is held sends nothing
+   * more, and what is out already comes back to it. The clock on the wall ends only the lease of an owner that is gone. One that is
+   * there counts working time itself, see `runClaim`. */
   private settle(runId:string) {
     const now=this.now();
     this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='workspace_changed',updated_at=? WHERE id=? AND state='admitted' AND workspace_key<>?").run(new Date(now).toISOString(),runId,workspaceKey(this.db));
     const run=this.db.sqlite.prepare("SELECT state,reason,plan FROM task_admissions WHERE id=?").get(runId);
     const over=this.db.sqlite.prepare("SELECT worker_id,claim_id FROM task_dispatch_workers WHERE run_id=? AND state IN ('claimed','sending') AND lease_until<=?").all(runId,now)
       .filter(({claim_id})=>!this.active.has(String(claim_id)));
-    if(over.length&&!this.times.driven?.(runId))for(const {worker_id} of over)this.expire(runId,String(worker_id),now);
+    if(over.length&&!this.times.driven?.(runId))for(const {worker_id} of over)this.expire(runId,String(worker_id),"interrupted",now);
     if (!run || run.state!=="admitted") {
       const cancelled=run?.state==="cancelled", reason=run?.reason as string|undefined ?? "admission_missing";
-      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,uncertain=CASE WHEN state IN ('claimed','sending') THEN 1 ELSE uncertain END,lease_until=NULL,finished_at=?
-       WHERE run_id=? AND (state IN ('queued','claimed','sending') OR (?=1 AND state='held'))`).run(cancelled?"cancelled":"held",reason,now,runId,cancelled?1:0);
+      const over=["queued","claimed",...(cancelled||reason==="workspace_changed"?["sending"]:[]),...(cancelled?["held"]:[])];
+      this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state=?,reason=?,lease_until=NULL,finished_at=? WHERE run_id=? AND state IN (SELECT value FROM json_each(?))")
+        .run(cancelled?"cancelled":"held",reason,now,runId,JSON.stringify(over));
     }
   }
-  private expire(runId:string,workerId:string,now:number) {
-    this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='lease_expired',uncertain=1,lease_until=NULL,finished_at=? WHERE run_id=? AND worker_id=? AND state IN ('claimed','sending')").run(now,runId,workerId);
+  private expire(runId:string,workerId:string,reason:"lease_expired"|"interrupted",now:number) {
+    this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason=?,lease_until=NULL,finished_at=? WHERE run_id=? AND worker_id=? AND state IN ('claimed','sending')").run(reason,now,runId,workerId);
   }
   private get programs() {return this.times.programs??programsAtOnce();}
   private queue(runId:string,{workers,maxConcurrent}:TaskPlan) {
@@ -222,26 +226,23 @@ export class TaskDispatch {
       const row=this.row(claim);if(!row)return;
       const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(claim.runId);
       // The connection was gone after the sleep, and the adapter proves that nobody got the request. So it is asked for again, once, with
-      // the reservation that it had. Anything less certain stays unclear, because a second request could do the same thing twice.
+      // the reservation that it had.
       if(unsent&&slept&&live(row.state)&&row.asked_again===0&&run?.state==="admitted"&&!isIncognito(this.db)){
         this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,reserved_tokens=0,reserved_cost_micros=0,asked_again=1
           WHERE claim_id=?`).run(claim.claimId);
         return;
       }
-      const late=!live(row.state), valid=answer!==undefined&&checked;
+      const valid=answer!==undefined&&checked;
       // After its deadline, but the row is still that of this claim, so nobody else has the work. It counts, and what waits for it goes on.
-      const counts=late&&valid&&row.state==="held"&&row.reason==="lease_expired"&&row.receipt_at===null&&run?.state==="admitted";
-      const provenRefusal=(rejectedBeforeSend&&!checked&&answer===undefined)||unsent;
-      if(late&&provenRefusal&&(row.sent_at===null||unsent)&&row.receipt_at===null){this.db.sqlite.prepare("UPDATE task_dispatch_workers SET uncertain=0 WHERE claim_id=?").run(claim.claimId);return;}
-      if(late&&(!valid||row.receipt_at!==null))return;
-      // A removed projection has no retained worker payload, including a late receipt.
-      const keep=run?.plan!==null&&run!==undefined;
+      const late=valid&&row.state==="held"&&row.reason==="lease_expired"&&run?.state==="admitted";
+      // What comes after a worker was stopped or interrupted is nobody's any more.
+      if(!live(row.state)&&!late)return;
+      const refused=rejectedBeforeSend&&!checked&&answer===undefined;
       const usage=valid?answer?.usage:undefined, over=(usage?.tokens!==undefined&&usage.tokens>Number(row.reserved_tokens))||(usage?.costMicros!==undefined&&usage.costMicros>Number(row.reserved_cost_micros));
-      const state=late&&!counts?row.state:valid?answer!.status:"held";
-      const reason=late&&!counts?row.reason:valid?(over?"budget_overrun":answer!.status==="failed"?"worker_failed":null):provenRefusal?(unsent?"unsent":"pre_dispatch_refused"):"uncertain";
-      const uncertain=!counts&&(row.uncertain===1||(!valid&&!provenRefusal));
-      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,uncertain=?,result=?,usage_tokens=?,usage_cost_micros=?,over_budget=?,late=?,lease_until=NULL,finished_at=COALESCE(?,finished_at,?),receipt_at=?
-        WHERE claim_id=? AND owner_id=?`).run(state as string,reason as string|null,uncertain?1:0,keep&&valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,over?1:0,late?1:0,counts?this.now():null,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
+      const state=valid?answer!.status:unsent||refused?"held":"failed";
+      const reason=valid?(over?"budget_overrun":answer!.status==="failed"?"worker_failed":null):unsent?"unsent":refused?"pre_dispatch_refused":"no_answer";
+      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,result=?,usage_tokens=?,usage_cost_micros=?,over_budget=?,late=?,lease_until=NULL,finished_at=?,receipt_at=?
+        WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,over?1:0,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
       if(over) this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='budget',finished_at=? WHERE run_id=? AND state='queued'").run(this.now(),claim.runId);
     });
   }
@@ -263,11 +264,11 @@ export class TaskDispatch {
     try{
       const first=await Promise.race([finished,stopped]);
       if("stopped" in first){
-        if(timeUp)this.db.transaction(()=>{this.settle(claim.runId);this.expire(claim.runId,claim.worker.id,this.now());});
+        if(timeUp)this.db.transaction(()=>{this.settle(claim.runId);this.expire(claim.runId,claim.worker.id,"lease_expired",this.now());});
         else this.complete(claim,undefined,false,false);
         // A trusted adapter is expected to honour abort; one that is late cannot block unrelated work or rewrite
-        // a cancelled state. Keep only its first valid late receipt while the Task still exists.
-        const left=finished.then(({answer,unsent})=>{if(!violated&&(unsent||answer&&checked))this.complete(claim,answer,checked,false,unsent);}).catch(()=>{}).finally(()=>this.leaving.delete(left));
+        // a cancelled state.
+        const left=finished.then(({answer})=>{if(!violated&&answer&&checked)this.complete(claim,answer,checked,false);}).catch(()=>{}).finally(()=>this.leaving.delete(left));
         if(timeUp)this.leaving.set(left,claim.runId);
       } else {
         const unsent=first.unsent&&!violated,slept=time.slept(),rest=this.times.restMs??10_000;
@@ -288,7 +289,7 @@ export class TaskDispatch {
     while(mine().length===before&&before&&admitted()&&performance.now()<until)await Promise.race([...mine(),pause(100)]);
     return mine().length<before;
   }
-  /** Once nothing runs any more, a worker that needs one that did not succeed can never start. That is known, so it is no unclear end. */
+  /** Once nothing runs any more, a worker that needs one that did not succeed can never start. */
   private giveUpBlocked(runId:string) {
     if(isIncognito(this.db))return;
     this.db.transaction(()=>{
@@ -330,17 +331,31 @@ export class TaskDispatch {
   /** Cancel durable admission and signal only owned in-process attempts. Remote/other process completion may arrive late. */
   cancel(runId:string):DispatchSnapshot {
     this.admissions.cancel(runId);this.db.transaction(()=>this.settle(runId));
+    this.abort(runId);
+    return this.snapshot(runId);
+  }
+  /** Solum ends, or may not go on with it. Nobody has cancelled it, so what has not come back can be run again. */
+  interrupt(runId:string):void {
+    this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='interrupted',lease_until=NULL,finished_at=? WHERE run_id=? AND state IN ('queued','claimed','sending')").run(this.now(),runId);
+    this.abort(runId);
+  }
+  /** In the transaction that runs it again. Who has returned a result keeps it, and every other one begins anew. */
+  again(runId:string):void {
+    this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,finished_at=NULL,receipt_at=NULL,
+      reserved_tokens=0,reserved_cost_micros=0,usage_tokens=NULL,usage_cost_micros=NULL,over_budget=0,uncertain=0,result=NULL,late=0,asleep_from=NULL,asleep_to=NULL,asked_again=0
+      WHERE run_id=? AND state<>'succeeded'`).run(runId);
+  }
+  private abort(runId:string) {
     for(const active of this.active.values())if(active.runId===runId)active.controller.abort();
     roomFreed();
-    return this.snapshot(runId);
   }
   /** Read-only activity observation; expiry and owner identity are interpreted by the lifecycle owner.
    * This does not settle or reserve a row or read the worker result. */
   activity(runId:string):TaskWorkerActivity[]{
-    return this.db.sqlite.prepare("SELECT worker_id,state,lease_until,sent_at,finished_at,uncertain,over_budget FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({
-      workerId:row.worker_id as string,state:row.state as WorkerState,
+    return this.db.sqlite.prepare("SELECT worker_id,state,reason,uncertain,lease_until,sent_at,finished_at,over_budget FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({
+      workerId:row.worker_id as string,state:row.state as WorkerState,...(reasonOf(row)!==null&&{reason:reasonOf(row)!}),
       ...(typeof row.lease_until==="number"&&{leaseUntil:row.lease_until}),...(typeof row.sent_at==="number"&&{sentAt:row.sent_at}),
-      ...(typeof row.finished_at==="number"&&{finishedAt:row.finished_at}),uncertain:row.uncertain===1,overBudget:row.over_budget===1,
+      ...(typeof row.finished_at==="number"&&{finishedAt:row.finished_at}),overBudget:row.over_budget===1,
     }));
   }
   snapshot(runId:string):DispatchSnapshot {

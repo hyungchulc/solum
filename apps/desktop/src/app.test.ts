@@ -460,7 +460,6 @@ describe('HIG design contracts', () => {
     expect(rule('.chat-answer-actions')).toContain('display:flex')
     expect(rule('.chat-answer-actions')).toContain('flex-wrap:wrap')
     expect(css).toContain('.answer-rating, .chat-answer-details { flex:1 0 100%; min-width:0; }')
-    expect(css).toMatch(/\.task-reconciliation,\.task-reconciliation-detail,\.task-reconciliation-list \{[^}]*font:var\(--type-callout\)/)
     // A heading focused only for screen readers draws no box; keyboard controls keep theirs.
     expect(css).toContain(':is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus-visible { outline: none; }')
     // A list with lines has the same room in its first and last row as in the middle ones.

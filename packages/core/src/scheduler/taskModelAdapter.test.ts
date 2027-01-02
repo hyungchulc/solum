@@ -55,32 +55,32 @@ describe("trusted worker CLI adapter with isolated fake executables",()=>{
   const approved=authority(),run=admissions.admit(request([child("a",claude)]),approved);install("claude",output(claudeAnswer));
   const permit=vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
   const final=await dispatch.drive(run.id,()=>approved,taskModelAdapter(db,run.id,{acceptsSoftBudget:true,permits:permit}));
-  expect(final.workers[0]).toMatchObject({state:"held",reason:"unsent",uncertain:false});expect(existsSync(join(dir,"claude.json"))).toBe(false);expect(new SentLog(db).list({usedFor:"agent_task"}).entries).toEqual([]);
+  expect(final.workers[0]).toMatchObject({state:"held",reason:"unsent"});expect(existsSync(join(dir,"claude.json"))).toBe(false);expect(new SentLog(db).list({usedFor:"agent_task"}).entries).toEqual([]);
  });
  it("preserves actual shared runner proof of unsent versus ambiguous receipt without Solum retry",async()=>{
   const approved=authority(),run=admissions.admit(request(),approved);const allowed=grant(run.id,["a","b"]);
   install("claude",output({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));
   install("codex",output({type:"turn.failed",error:{message:"API Error: Unable to connect to API (ENOTFOUND)"}}));
   const adapter=taskModelAdapter(db,run.id,{acceptsSoftBudget:true,permits:p=>allowed.has(p.digest)}),final=await dispatch.drive(run.id,()=>approved,adapter);
-  expect(final.workers.map(x=>[x.state,x.uncertain])).toEqual([["held",false],["held",true]]);
+  expect(final.workers.map(x=>[x.state,x.reason])).toEqual([["held","unsent"],["failed","no_answer"]]);
   expect(new SentLog(db).list({usedFor:"agent_task"}).entries.map(x=>[x.name,x.status]).sort()).toEqual([["claude","unsent"],["codex","error"]]);
   const before=read("claude");await dispatch.drive(run.id,()=>approved,adapter);expect(read("claude")).toEqual(before);
  });
  it("does not route an unsupported local destination or unapproved data reference through a CLI",async()=>{
   const approved=authority(),local=request([child("a",ollama)]),run=admissions.admit(local,approved);install("claude",output(claudeAnswer));
   const result=await dispatch.drive(run.id,()=>approved,taskModelAdapter(db,run.id,{acceptsSoftBudget:true,permits:()=>true}));
-  expect(result.workers[0]).toMatchObject({state:"held",reason:"unsent",uncertain:false});expect(existsSync(join(dir,"claude.json"))).toBe(false);
+  expect(result.workers[0]).toMatchObject({state:"held",reason:"unsent"});expect(existsSync(join(dir,"claude.json"))).toBe(false);
  });
  it("refuses an approved record reference until a scoped input resolver is implemented",async()=>{
   const approved=authority(),spec=request([child("a",claude)]),recordRef={kind:"record" as const,id:"fixture-record",digest:createHash("sha256").update("fixture").digest("hex")};
   spec.plan.workers[0]!.inputs=[recordRef];approved.recipients.find(grant=>grant.destination.model==="claude")!.inputs.push(recordRef);
   const run=admissions.admit(spec,approved);install("claude",output(claudeAnswer));
-  expect((await dispatch.drive(run.id,()=>approved,taskModelAdapter(db,run.id,{acceptsSoftBudget:true,permits:()=>true}))).workers[0]).toMatchObject({state:"held",reason:"unsent",uncertain:false});
+  expect((await dispatch.drive(run.id,()=>approved,taskModelAdapter(db,run.id,{acceptsSoftBudget:true,permits:()=>true}))).workers[0]).toMatchObject({state:"held",reason:"unsent"});
   expect(existsSync(join(dir,"claude.json"))).toBe(false);
  });
  it("does not start a CLI without explicit acceptance of soft provider bounds",async()=>{
   const approved=authority(),run=admissions.admit(request([child("a",claude)]),approved);install("claude",output(claudeAnswer));
-  expect((await dispatch.drive(run.id,()=>approved,taskModelAdapter(db,run.id,{acceptsSoftBudget:false,permits:()=>true}))).workers[0]).toMatchObject({state:"held",reason:"unsent",uncertain:false});
+  expect((await dispatch.drive(run.id,()=>approved,taskModelAdapter(db,run.id,{acceptsSoftBudget:false,permits:()=>true}))).workers[0]).toMatchObject({state:"held",reason:"unsent"});
   expect(existsSync(join(dir,"claude.json"))).toBe(false);
  });
 });

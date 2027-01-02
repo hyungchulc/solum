@@ -41,8 +41,9 @@ export class TaskAnswers {
     this.closures = new HomeTaskClosures(db);
   }
 
-  /** In the transaction that starts the run. Without a digest the user approved the workers only. */
+  /** In the transaction that starts the run, also when it goes on after an earlier end. Without a digest the user approved the workers only. */
   expect(runId: string, digest: string | undefined): void {
+    this.closures.forget(runId);
     this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'due', answer_digest = ?, answer_owner = ? WHERE run_id = ?").run(digest ?? null, this.owner, runId);
   }
 
@@ -118,7 +119,7 @@ export class TaskAnswers {
     const { plan } = run;
     return forTask(this.db, run, () => askTaskAnswer(this.db, payload, plan, this.dispatch.snapshot(runId).workers, { signal, admit: () => {
       const goes = this.db.transaction(() => !signal.aborted && !isIncognito(this.db) && !this.refusal(runId) && !!run.conversationId && !!new Conversations(this.db).get(run.conversationId) &&
-        this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'sending' WHERE run_id = ? AND workspace = ? AND state IN ('finished', 'uncertain') AND answer_state = 'due' AND answer_owner = ? AND answer_digest = ?")
+        this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'sending' WHERE run_id = ? AND workspace = ? AND state <> 'running' AND answer_state = 'due' AND answer_owner = ? AND answer_digest = ?")
           .run(runId, workspaceKey(this.db), this.owner, payload.digest).changes === 1);
       if (!goes) throw new TaskWorkerNotSent();
     } }));
@@ -191,7 +192,7 @@ const WORDS: Record<Language, Words> = {
       not_approved: "You approved the workers, but not that step.", changed: "The settings or the Task changed after you approved it.", cancelled: "The Task was stopped.", budget: "A worker used more than was planned.",
       no_results: "No worker returned a result.", not_sent: "The model could not be asked.", no_answer: "The model was asked, but no answer arrived. Solum does not ask twice.", interrupted: "Solum was closed or incognito when the workers were done.",
     },
-    outcome: { done: "Done", failed: "Failed", unclear: "Unclear. It may have received its part, and is not asked again.", not_run: "Did not run", cancelled: "Cancelled" },
+    outcome: { done: "Done", failed: "Failed", interrupted: "Interrupted", not_run: "Did not run", cancelled: "Cancelled" },
     cut: "(shortened)", rest: "The full results are in the Task.",
   },
   ko: {
@@ -201,7 +202,7 @@ const WORDS: Record<Language, Words> = {
       not_approved: "작업자만 승인하시고 이 단계는 승인하지 않으셨습니다.", changed: "승인하신 뒤에 설정이나 작업이 바뀌었습니다.", cancelled: "작업이 중지되었습니다.", budget: "한 작업자가 계획보다 많이 사용했습니다.",
       no_results: "결과를 낸 작업자가 없습니다.", not_sent: "모델에 요청할 수 없었습니다.", no_answer: "모델에 요청했지만 답이 오지 않았습니다. Solum은 두 번 요청하지 않습니다.", interrupted: "작업자가 끝났을 때 Solum이 꺼져 있었거나 시크릿 상태였습니다.",
     },
-    outcome: { done: "완료", failed: "실패", unclear: "불확실합니다. 요청을 받았을 수 있으며 다시 요청하지 않습니다.", not_run: "실행되지 않음", cancelled: "취소됨" },
+    outcome: { done: "완료", failed: "실패", interrupted: "중단됨", not_run: "실행되지 않음", cancelled: "취소됨" },
     cut: "(줄임)", rest: "전체 결과는 작업에 있습니다.",
   },
   ja: {
@@ -211,7 +212,7 @@ const WORDS: Record<Language, Words> = {
       not_approved: "ワーカーだけが承認され、この手順は承認されていません。", changed: "承認の後に設定またはタスクが変わりました。", cancelled: "タスクは停止されました。", budget: "計画より多く使用したワーカーがあります。",
       no_results: "結果を返したワーカーはありません。", not_sent: "モデルに依頼できませんでした。", no_answer: "モデルに依頼しましたが、回答は届きませんでした。Solum は二度依頼しません。", interrupted: "ワーカーが終わったとき、Solum が終了していたか、シークレット中でした。",
     },
-    outcome: { done: "完了", failed: "失敗", unclear: "不明です。依頼を受け取った可能性があり、再度は依頼しません。", not_run: "実行されませんでした", cancelled: "キャンセル済み" },
+    outcome: { done: "完了", failed: "失敗", interrupted: "中断", not_run: "実行されませんでした", cancelled: "キャンセル済み" },
     cut: "(省略)", rest: "結果の全文はタスクにあります。",
   },
   "zh-Hans": {
@@ -226,7 +227,7 @@ const WORDS: Record<Language, Words> = {
       no_answer: "已请模型汇总结果，但没有收到回答。不会再次询问。",
       interrupted: "没有模型汇总结果，因为执行者完成时 Solum 已关闭或处于无痕模式。",
     },
-    outcome: { done: "完成", failed: "失败", unclear: "任务结果不确定，不会重试", not_run: "没有运行", cancelled: "已取消" },
+    outcome: { done: "完成", failed: "失败", interrupted: "已中断", not_run: "没有运行", cancelled: "已取消" },
     cut: "（已缩短）", rest: "完整结果在任务中。",
   },
   "zh-Hant": {
@@ -241,7 +242,7 @@ const WORDS: Record<Language, Words> = {
       no_answer: "已請模型彙整結果，但沒有收到回答。不會再次詢問。",
       interrupted: "沒有模型彙整結果，因為執行者完成時 Solum 已關閉或處於無痕模式。",
     },
-    outcome: { done: "完成", failed: "失敗", unclear: "任務結果不明，不會重試", not_run: "沒有執行", cancelled: "已取消" },
+    outcome: { done: "完成", failed: "失敗", interrupted: "已中斷", not_run: "沒有執行", cancelled: "已取消" },
     cut: "（已縮短）", rest: "完整結果在任務中。",
   },
   "es": {
@@ -256,7 +257,7 @@ const WORDS: Record<Language, Words> = {
       no_answer: "Se pidió al modelo que reuniera los resultados, pero no llegó ninguna respuesta. No se le vuelve a preguntar.",
       interrupted: "Ningún modelo reunió los resultados, porque Solum estaba cerrado o en incógnito cuando terminaron los agentes auxiliares.",
     },
-    outcome: { done: "Hecho", failed: "Fallida", unclear: "Resultado de la tarea incierto; no se reintenta", not_run: "No se ejecutó", cancelled: "Cancelada" },
+    outcome: { done: "Hecho", failed: "Fallida", interrupted: "Interrumpida", not_run: "No se ejecutó", cancelled: "Cancelada" },
     cut: "(abreviado)", rest: "La tarea contiene los resultados completos.",
   },
   "pt-BR": {
@@ -271,7 +272,7 @@ const WORDS: Record<Language, Words> = {
       no_answer: "O modelo recebeu o pedido de reunir os resultados, mas nenhuma resposta chegou. Ele não é consultado de novo.",
       interrupted: "Nenhum modelo reuniu os resultados, porque o Solum estava fechado ou no modo anônimo quando os executores terminaram.",
     },
-    outcome: { done: "Concluído", failed: "Falhou", unclear: "Resultado da tarefa incerto; sem nova tentativa", not_run: "Não foi executado", cancelled: "Cancelada" },
+    outcome: { done: "Concluído", failed: "Falhou", interrupted: "Interrompida", not_run: "Não foi executado", cancelled: "Cancelada" },
     cut: "(abreviado)", rest: "Os resultados completos estão na tarefa.",
   },
   "fr": {
@@ -286,7 +287,7 @@ const WORDS: Record<Language, Words> = {
       no_answer: "Le modèle a été chargé de rassembler les résultats, mais aucune réponse n’est arrivée. Il n’est pas interrogé à nouveau.",
       interrupted: "Aucun modèle n’a rassemblé les résultats, car Solum était fermé ou en mode incognito quand les exécutants ont terminé.",
     },
-    outcome: { done: "Terminé", failed: "Échec", unclear: "Résultat de la tâche incertain, pas de nouvel essai", not_run: "Non exécuté", cancelled: "Annulé" },
+    outcome: { done: "Terminé", failed: "Échec", interrupted: "Interrompu", not_run: "Non exécuté", cancelled: "Annulé" },
     cut: "(abrégé)", rest: "Les résultats complets figurent dans la tâche.",
   },
   "de": {
@@ -301,7 +302,7 @@ const WORDS: Record<Language, Words> = {
       no_answer: "Das Modell wurde gebeten, die Ergebnisse zusammenzuführen, aber es kam keine Antwort. Es wird nicht noch einmal gefragt.",
       interrupted: "Kein Modell hat die Ergebnisse zusammengeführt, weil Solum beendet oder im Inkognito-Modus war, als die Worker fertig waren.",
     },
-    outcome: { done: "Erledigt", failed: "Fehlgeschlagen", unclear: "Ausgang der Aufgabe unklar, kein neuer Versuch", not_run: "Lief nicht", cancelled: "Abgebrochen" },
+    outcome: { done: "Erledigt", failed: "Fehlgeschlagen", interrupted: "Unterbrochen", not_run: "Lief nicht", cancelled: "Abgebrochen" },
     cut: "(gekürzt)", rest: "Die vollständigen Ergebnisse stehen in der Aufgabe.",
   },
   "sv": {
@@ -316,7 +317,7 @@ const WORDS: Record<Language, Words> = {
       no_answer: "Modellen ombads sammanställa resultaten, men inget svar kom. Den tillfrågas inte igen.",
       interrupted: "Ingen modell sammanställde resultaten, eftersom Solum var stängt eller i inkognitoläge när utförarna var klara.",
     },
-    outcome: { done: "Klar", failed: "Misslyckades", unclear: "Uppgiftens resultat är osäkert, inget nytt försök görs", not_run: "Kördes inte", cancelled: "Avbruten" },
+    outcome: { done: "Klar", failed: "Misslyckades", interrupted: "Avbruten", not_run: "Kördes inte", cancelled: "Avbruten" },
     cut: "(förkortat)", rest: "Alla resultat finns i uppgiften.",
   },
 };

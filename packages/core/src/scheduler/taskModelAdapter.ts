@@ -27,11 +27,11 @@ export function taskModelPayload(db:OneDb,runId:string,workerId:string):TaskMode
   if(!run||run.state!=="admitted"||!worker||!record||record.type!=="task")throw new TaskWorkerNotSent();
   const destination=worker.destination;
   if(run.plan!.localOnly?!taskWorkerHere(destination):!taskWorkerProvider(destination))throw new TaskWorkerNotSent();
-  const inputs=[] as ({kind:"direct_request";text:string}|{kind:"record";title:string;text:string})[];
+  const inputs=[] as ({kind:"direct_request";text:string}|{kind:"record";title:string;text:string})[],{title,text}=run.plan!.order??{title:record.title,text:record.body};
   for(const ref of worker.inputs){
-    if(ref.kind==="record"&&run.ownTask&&ref.id===record.id&&ref.digest===recordInputDigest(record)){inputs.push({kind:ref.kind,title:record.title,text:record.body});continue;}
-    if(ref.kind!=="direct_request"||ref.id!==run.submissionId||ref.digest!==hash(record.body))throw new TaskWorkerNotSent();
-    inputs.push({kind:ref.kind,text:record.body});
+    if(ref.kind==="record"&&run.ownTask&&ref.id===record.id&&ref.digest===recordInputDigest({title,body:text})){inputs.push({kind:ref.kind,title,text});continue;}
+    if(ref.kind!=="direct_request"||ref.id!==run.submissionId||ref.digest!==hash(text))throw new TaskWorkerNotSent();
+    inputs.push({kind:ref.kind,text});
   }
   const prompt=JSON.stringify({instruction:worker.instruction,inputs}),sent=sentText(db,run,SYSTEM,prompt);
   const identity={runId,workerId,destination,digest:hash(JSON.stringify([runId,workerId,destination,SYSTEM,prompt,worker.budget,worker.thinking,...(sent?[sent.system,sent.prompt]:[])]))};

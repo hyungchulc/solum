@@ -9,7 +9,7 @@ export interface OwnWork {
   chat?: {runId:string; pending:boolean};
   /** A plan that waits for the user's yes. */
   proposal?:{runId:string;model:string};
-  run?:{runId:string;state:"running"|"done"|"failed"|"cancelled"|"uncertain"|"reviewed";startedAt:string};
+  run?:{runId:string;state:"running"|"done"|"failed"|"cancelled"|"interrupted";startedAt:string};
 }
 export interface StartModel { id: string; name: string; place: Destination["place"]; /** What the last known limits say about it. */ why?: SolumText }
 export interface StartAgent { id: string; name: string; kind: InboxKind; /** A yes counts for this agent, this text and this moment. */ digest: string }

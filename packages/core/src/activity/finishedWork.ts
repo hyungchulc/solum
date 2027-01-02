@@ -1,5 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
+import { wasCutOff } from "../scheduler/taskLifecycleSchema.js";
 import { clipTask, type LiveStatus, type LiveWork } from "./liveActivity.js";
 
 /** Work that is over, with what is needed to open its details. */
@@ -17,11 +18,11 @@ export function finishedWork(db: OneDb, { before = LAST, limit = 20 }: { before?
   const there = (table: string) => !!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
   const found: FinishedWork[] = [];
   if (there("task_api_starts") && there("task_admissions") && there("task_dispatch_workers")) {
-    found.push(...db.sqlite.prepare(`SELECT s.run_id, a.record_id, a.state AS admission, s.state, s.started_at, s.finished_at, r.title,
+    found.push(...db.sqlite.prepare(`SELECT s.*, a.record_id, a.state AS admission, r.title,
         COUNT(w.worker_id) AS workers, COALESCE(SUM(w.state = 'succeeded'), 0) AS done, COUNT(w.sent_at) AS sent
       FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
       LEFT JOIN task_dispatch_workers w ON w.run_id = s.run_id
-      WHERE s.workspace = ? AND s.state IN ('finished', 'uncertain') AND s.finished_at < ?
+      WHERE s.workspace = ? AND s.state <> 'running' AND s.finished_at < ?
       GROUP BY s.run_id ORDER BY s.finished_at DESC, s.run_id LIMIT ?`).all(workspaceKey(db), before, limit + 1).map(taskWork));
   }
   if (there("inbox_tasks") && there("inbox_agents")) {
@@ -47,7 +48,7 @@ export function finishedWork(db: OneDb, { before = LAST, limit = 20 }: { before?
 /** One row for the whole Task. Which worker did what is in its receipt. */
 function taskWork(row: Row): FinishedWork {
   const { workers, done, sent } = row as { workers: number; done: number; sent: number };
-  const status: LiveStatus = row.state === "uncertain" ? "uncertain" : row.admission === "cancelled" ? "cancelled"
+  const status: LiveStatus = row.admission === "cancelled" ? "cancelled" : wasCutOff(row) ? "interrupted"
     : done > 0 ? "done" : sent > 0 ? "failed" : "held";
   return {
     id: `task-${row.run_id}`, kind: "task", agent: "Solum", task: clipTask(row.title as string), taskRunId: row.run_id as string, taskRecordId: row.record_id as string,

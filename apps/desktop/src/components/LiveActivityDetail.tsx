@@ -13,7 +13,7 @@ type Job=Awaited<ReturnType<Api['jobRun']>>['detail']
 type Detail={kind:'task';receipt:Receipt}|{kind:'inbox';task:Inbox}|{kind:'job';job:Job}
 
 /** The live row is only a pointer. Read exact local records on user click,
- * never automatically send work, and never retry uncertain execution. */
+ * and never send work by themselves. */
 export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRecord}:{item:LiveWork;modelName:(id:string)=>string;onOpenModelSettings?:()=>void;onOpenRecord?:(id:string)=>Promise<unknown>|void}){
   const api=useApi(),{t,locale}=useI18n(),[detail,setDetail]=useState<Detail>(),[problem,setProblem]=useState(''),[valid,setValid]=useState(false),[busy,setBusy]=useState(false),[actionError,setActionError]=useState('')
   const translate=useRef(t);translate.current=t

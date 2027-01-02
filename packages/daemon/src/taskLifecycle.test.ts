@@ -184,35 +184,32 @@ it("projects actual heterogeneous workers and linked parallel projects; tray is 
     db.deleteRecord(two.recordId);expect(api.activity(projects).recent.some(item=>item.taskRunId===two.id)).toBe(false);
   }finally{tray.closeAllConnections();await new Promise<void>(resolve=>tray.close(()=>resolve()));}
 });
-it("unowned restarted or expired durable dispatch is uncertain, never a phantom agent or retry",async()=>{
+it("what nobody drives any more is interrupted, never a phantom worker, and only whoever has the lock writes that down",async()=>{
   const run=api.admit(fixture("orphan")),other=api.admit(fixture("new"));
   const now=Date.now();
   db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(run.id,run.workspace,3000,new Date(now).toISOString());
   db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state,claim_id,owner_id,lease_until,sent_at) VALUES(?,? ,0,'sending','claim','prior-owner',?,?)").run(run.id,"0",now+60000,now);
   db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state) VALUES(?,?,1,'queued')").run(run.id,"1");
-  const reopened=new TaskLifecycle(db);
+  const reopened=new TaskLifecycle(db),rows=()=>db.sqlite.prepare("SELECT state,reason FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(run.id);
   const before=reopened.activity([],now),shown=assembleLiveActivity(before.live,before.recent,[]);
-  expect(shown.running).toBe(0);expect(shown.attention).toBe(1);expect(reopened.hasRunningWorkers()).toBe(false);
-  expect(shown.items.find(item=>item.taskRunId===run.id)).toMatchObject({status:"uncertain",taskPhase:"uncertain",model:"claude"});
-  expect(reopened.inspect(run.id)).toMatchObject({start:"uncertain",dispatch:{workers:[{workerId:"0",state:"held",uncertain:true},{workerId:"1",state:"held",reason:"not_started"}]}});
-  // Activity polling is read-only and never claims or rewrites even an expired prior owner.
-  expect(reopened.activity([],now+70000).live.some(item=>item.status==="uncertain")).toBe(true);
-  expect(db.sqlite.prepare("SELECT state FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)?.state).toBe("sending");
-  // Nor does a look at it, as long as nobody has said that the owner is gone: the time of a worker is counted by its owner.
+  expect(shown.running).toBe(0);expect(shown.items.some(item=>item.taskRunId===run.id)).toBe(false);expect(reopened.hasRunningWorkers()).toBe(false);
+  expect(reopened.inspect(run.id)).toMatchObject({start:"finished",interrupted:true,again:true,dispatch:{workers:[{workerId:"0",state:"held",reason:"interrupted"},{workerId:"1",state:"held",reason:"interrupted"}]}});
+  expect(reopened.ownWork(run.recordId).chat).toMatchObject({runId:run.id});expect(reopened.stateOf(run.recordId)).toMatchObject({state:"interrupted"});
+  // A look changes nothing, also when the time of a worker is over by the clock: its owner counts that.
   db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until=? WHERE run_id=? AND worker_id='0'").run(now-60000,run.id);
-  reopened.inspect(run.id);expect(db.sqlite.prepare("SELECT state FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)?.state).toBe("sending");
-  db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until=? WHERE run_id=? AND worker_id='0'").run(now+60000,run.id);
+  reopened.inspect(run.id);expect(rows()).toEqual([{state:"sending",reason:null},{state:"queued",reason:null}]);
   expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
-  // With the lock: one step, the lease and what was reserved stay, and the other Task can start.
   expect(reopened.settleCutOff()).toBe(1);expect(reopened.settleCutOff()).toBe(0);
-  expect(db.sqlite.prepare("SELECT state,reserved_cost,cut_off,reconciled_at FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"uncertain",reserved_cost:3000,cut_off:1,reconciled_at:null});
-  expect(db.sqlite.prepare("SELECT state,lease_until FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)).toEqual({state:"sending",lease_until:now+60000});
+  expect(db.sqlite.prepare("SELECT state,cut_off FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:1});
+  expect(rows()).toEqual([{state:"held",reason:"interrupted"},{state:"held",reason:"interrupted"}]);
+  expect(reopened.activity([]).recent.filter(item=>item.taskRunId===run.id).map(item=>[item.status,item.taskPhase])).toEqual([["interrupted","interrupted"],["interrupted","interrupted"]]);
   expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
-  reopened.cancel(run.id);expect(reopened.activity([]).live.some(item=>item.taskRunId===run.id&&item.status==="uncertain")).toBe(true);
-  expect(reopened.hasRunningWorkers()).toBe(false);expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  // There is nothing to stop any more, so a late press on Cancel does not rename it.
+  reopened.cancel(run.id);expect(reopened.inspect(run.id)).toMatchObject({interrupted:true,again:true});
+  expect(existsSync(join(dir,"claude.started"))).toBe(false);
   await reopened.close();
 });
-it("reserved but unsent is waiting, not running; cancelled in-flight model retains uncertain receipt",async()=>{
+it("reserved but unsent is waiting, not running; what the user cancels is cancelled and nothing else",async()=>{
   const run=api.admit(fixture("cancel-live"));
   install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"A"}))',true);
   install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}))',true);
@@ -221,91 +218,48 @@ it("reserved but unsent is waiting, not running; cancelled in-flight model retai
   expect(api.activity([]).live.filter(item=>item.taskRunId===run.id).every(item=>item.status==="waiting")).toBe(true);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
   expect(api.hasRunningWorkers()).toBe(true);expect(api.works()).toBe(true);
-  api.cancel(run.id);await pending;
+  api.cancel(run.id);const ended=await pending;
   expect(api.hasRunningWorkers()).toBe(false);expect(api.works()).toBe(false);
-  const activity=api.activity([]);expect(activity.live.some(item=>item.taskRunId===run.id&&item.status==="uncertain")).toBe(true);
-  expect(activity.live.some(item=>item.status==="running")).toBe(false);
-  expect(activity.recent.some(item=>item.taskRunId===run.id&&item.status==="done")).toBe(false);
+  expect(ended.run.state).toBe("cancelled");expect(ended.dispatch.workers.map(({state})=>state)).toEqual(["cancelled","cancelled"]);
+  expect(ended).not.toHaveProperty("again");expect(ended).not.toHaveProperty("interrupted");
+  const activity=api.activity([]);expect(activity.live.some(item=>item.taskRunId===run.id)).toBe(false);
+  expect(activity.recent.filter(item=>item.taskRunId===run.id).map(item=>item.status)).toEqual(["cancelled","cancelled"]);
+  expect(api.stateOf(run.recordId)).toMatchObject({state:"cancelled"});
+  // Who stopped it knows that, so the bell says nothing.
+  expect((await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices).toEqual([]);
+  expect(()=>api.again(run.id)).toThrow("nothing in this task to run again");
 });
-
-
-it("reconciles only the exact terminal unknown receipt without replay, clearing reservations or pretending non-delivery",async()=>{
-  await api.close();let unknownId="";const sent:{runId:string;worker:string}[]=[];
-  api=new TaskLifecycle(db,(_db,runId)=>({run:async(worker,{check})=>{
-    check(worker.destination);sent.push({runId,worker:worker.id});
-    if(runId===unknownId)throw Error("Invented receipt lost after pre-send");
-    return {text:"Synthetic completion",status:"succeeded"};
+it("runs again what has not come back, as it was ordered, and who has returned a result is not asked again",async()=>{
+  await api.close();const sent:string[]=[];let broken=true;
+  api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{
+    check(worker.destination);sent.push(worker.id);
+    if(worker.id==="1"&&broken)throw Error("The program ended without an answer");
+    return {text:"Answer "+worker.id,status:"succeeded"};
   }}));
-  const prior=api.admit(fixture("unknown-reconcile"));unknownId=prior.id;
-  const uncertain=await api.start(prior.id,approve(api,prior.id),signal());
-  expect(uncertain.start).toBe("uncertain");expect(uncertain.dispatch.workers.every(w=>w.uncertain&&w.state==="held")).toBe(true);
-  const oldReserved=db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(prior.id);
-  const oldTokens=db.sqlite.prepare("SELECT * FROM task_api_tokens WHERE run_id=? ORDER BY model").all(prior.id);
-  const pending=api.admit(fixture("next-independent")),exact=approve(api,pending.id);
-  // It holds up nobody else, also before anybody has looked at it.
-  expect(api.inspect(pending.id).startBlocker).toBeUndefined();
-  const before=api.reconciliationBlockers().blockers[0]!;
-  expect(before).toMatchObject({runId:prior.id,eligible:true,reason:"ready",reservedCostMicros:3000,reservedTokens:[{model:"claude",tokens:100},{model:"codex",tokens:100}]});
-  expect(before.workers.every(w=>w.possiblySent&&w.uncertain)).toBe(true);
-  expect(()=>api.reconcile(prior.id,{receiptDigest:before.digest,acknowledgesPossibleDelivery:false})).toThrow("Explicit acknowledgement");
-  expect(()=>api.reconcile(prior.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
-  // An invented late receipt changes evidence AFTER preview; the stale digest must not acknowledge it.
-  const peerDb=new OneDb({workspaceDir:db.workspaceDir});
-  try{peerDb.sqlite.prepare("UPDATE task_dispatch_workers SET receipt_at=?,result=?,late=1 WHERE run_id=? AND worker_id='0'").run(Date.now(),"Invented late receipt",prior.id);}finally{peerDb.close();}
-  expect(()=>api.reconcile(prior.id,{receiptDigest:before.digest,acknowledgesPossibleDelivery:true})).toThrow("Review it again");
-  const fresh=api.reconciliationBlockers().blockers[0]!;expect(fresh.digest).not.toBe(before.digest);
-  const retained=db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(prior.id);
-  const grant={receiptDigest:fresh.digest,acknowledgesPossibleDelivery:true};
-  const acknowledged=api.reconcile(prior.id,grant).reconciliation;
-  expect(acknowledged).toMatchObject({eligible:false,reason:"acknowledged",digest:fresh.digest,acknowledgedAt:expect.any(String)});
-  expect(api.reconcile(prior.id,grant).reconciliation).toEqual(acknowledged);
-  const reviewDb=new OneDb({workspaceDir:db.workspaceDir}),reviewApi=new TaskLifecycle(reviewDb);
-  try{expect(reviewApi.reconcile(prior.id,grant).reconciliation).toEqual(acknowledged);}finally{await reviewApi.close();reviewDb.close();}
-  expect(api.reconciliationBlockers().blockers).toEqual([]);
-  expect(api.inspect(prior.id)).toMatchObject({start:"uncertain",run:{state:"held",uncertain:true},payloads:[],reconciliation:{reason:"acknowledged"}});
-  expect(db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(prior.id)).toEqual(retained);
-  expect(db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(prior.id)).toEqual(oldReserved);
-  expect(db.sqlite.prepare("SELECT * FROM task_api_tokens WHERE run_id=? ORDER BY model").all(prior.id)).toEqual(oldTokens);
-  await expect(api.start(prior.id,{payloadDigests:[],acceptsSoftBudget:true},signal())).rejects.toThrow("changed");
-  expect((await api.start(pending.id,exact,signal())).start).toBe("finished");
-  expect(sent.filter(item=>item.runId===prior.id)).toHaveLength(2);expect(sent.filter(item=>item.runId===pending.id)).toHaveLength(2);
-  // Both durable monthly reservations count, including the acknowledged unknown.
-  updateSettings(db,{models:{monthlyBudgetUsd:0.007}});const another=api.admit(fixture("budget-after-ack"));
-  await expect(api.start(another.id,approve(api,another.id),signal())).rejects.toThrow("monthly budget");
+  const run=api.admit(fixture("again"));
+  expect(()=>api.again(run.id)).toThrow("nothing in this task to run again");
+  const first=await api.start(run.id,approve(api,run.id),signal());
+  expect(first).toMatchObject({start:"finished",again:true,dispatch:{workers:[{state:"succeeded"},{state:"failed",reason:"no_answer"}]}});
+  // The user has edited the record since then. The order stays the one that was given.
+  db.updateRecord(run.recordId,{title:"Another title",body:"Another text"});broken=false;
+  expect(api.again(run.id)).toMatchObject({start:"running"});
+  expect(()=>api.again(run.id)).toThrow("nothing in this task to run again");
+  await vi.waitFor(()=>expect(api.inspect(run.id).start).toBe("finished"));
+  expect(sent.sort()).toEqual(["0","1","1"]);
+  const second=api.inspect(run.id);expect(second.dispatch.workers.map(({result})=>result)).toEqual(["Answer 0","Answer 1"]);expect(second).not.toHaveProperty("again");
+  expect(db.sqlite.prepare("SELECT state,cut_off,again FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:0,again:1});
+  // Each end of it is news of its own.
+  const bell=(await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices;expect(bell.map(({id})=>id)).toEqual([`task:${run.id}:1`]);
 });
-
-it("will not reconcile a running/unverified owner or an unknown start with live claims; old workspace evidence is not exposed",async()=>{
-  const old=api.admit(fixture("unowned"));db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(old.id,old.workspace,3000,new Date().toISOString());
-  for(const model of ["claude","codex"])db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,model,100);
-  expect(api.inspect(old.id)).toMatchObject({start:"uncertain",reconciliation:{eligible:false,reason:"owner_unverified"}});expect(api.inspect(old.id).reconciliation).not.toHaveProperty("cutOff");
-  expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
-  api.cancel(old.id);expect(api.inspect(old.id).reconciliation?.reason).toBe("owner_unverified");
-  db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain' WHERE run_id=?").run(old.id);
-  db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state,lease_until) VALUES(?,? ,0,'sending',?)").run(old.id,"0",Date.now()+60000);
-  // Read-only global preview must not settle the live claim or allow acknowledgement.
-  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"worker_still_claimed",waitUntil:expect.any(Number)});
-  expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
-  db.setSetting("workspace.generation","reconciled-other-workspace");
-  expect(api.reconciliationBlockers()).toEqual({blockers:[],otherWorkspace:1,truncated:false});
-  expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("not found");
-});
-
-
-it("reconciliation list and explicit acknowledgment require managed same-socket workspace/user proof",async()=>{
-  const old=api.admit(fixture("managed-unknown"));
+it("runs again after a stop of Solum, over the same route as every other press, and only then",async()=>{
+  const old=api.admit(fixture("route"));let sent=0;
   db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at,finished_at) VALUES(?,?,'uncertain',?,?,?)").run(old.id,old.workspace,3000,new Date().toISOString(),new Date().toISOString());
-  // An incomplete prior reservation must not be acknowledged. This synthetic
-  // row is repaired only to the exact approved test-plan totals before review.
-  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"evidence_unavailable"});
-  db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,"claude",99);
-  db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,"codex",100);
-  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"evidence_unavailable"});
-  db.sqlite.prepare("UPDATE task_api_tokens SET reserved_tokens=100 WHERE run_id=? AND model='claude'").run(old.id);
-  const context={db,workspaceKey:workspaceKey(db),chatQueue:{consent:()=>""},followSettings:async()=>{}} as unknown as SolumContext;
+  const context={db,workspaceKey:workspaceKey(db),chatQueue:{consent:()=>""},followSettings:async()=>{},
+    taskLifecycle:new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);sent++;return {text:"done",status:"succeeded"};}}))} as unknown as SolumContext;
   const challenge=randomBytes(32).toString("hex"),token=createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
   const server=createSolumServer(context,http.createServer(),managedHttpVerifier(Buffer.from(challenge)));
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const port=(server.address() as import("node:net").AddressInfo).port;
-  const send=async(path:string,method:string,body:unknown,extra:Record<string,string>)=>{
+  const send=async(extra:Record<string,string>)=>{
     const agent=new http.Agent({keepAlive:true,maxSockets:1});
     const request=(path:string,method:string,headers:Record<string,string>,text?:string)=>new Promise<{status?:number;data:any}>((resolve,reject)=>{
       const req=http.request({host:"127.0.0.1",port,path,method,headers,agent},res=>{
@@ -313,27 +267,18 @@ it("reconciliation list and explicit acknowledgment require managed same-socket 
       });req.on("error",reject);req.end(text);
     });
     try{expect((await request("/api/managed-proof","GET",{[MANAGED_NONCE_HEADER]:randomBytes(32).toString("hex")})).status).toBe(204);
-      const text=body===undefined?undefined:JSON.stringify(body);
-      return await request(path,method,{[MANAGED_HTTP_HEADER]:token,...(text!==undefined&&{"Content-Type":"application/json","Content-Length":String(Buffer.byteLength(text))}),...extra},text);
+      return await request(`/api/task-runs/${old.id}/again`,"POST",{[MANAGED_HTTP_HEADER]:token,"Content-Type":"application/json","Content-Length":"2",...extra},"{}");
     }finally{agent.destroy();}
   };
-  const header={"X-Solum-Request":"1","X-Solum-Workspace":context.workspaceKey},path="/api/task-runs/reconciliation",ackPath=`/api/task-runs/${old.id}/reconcile`;
   try{
-    expect((await fetch(`http://127.0.0.1:${port}${path}`)).status).toBe(401);
-    expect((await send(path,"GET",undefined,{"X-Solum-Workspace":context.workspaceKey})).status).toBe(403);
-    const listed=await send(path,"GET",undefined,header);expect(listed.status).toBe(200);expect(listed.data.blockers[0]).toMatchObject({runId:old.id,eligible:true});
-    const receiptDigest=listed.data.blockers[0].digest,ack={receiptDigest,acknowledgesPossibleDelivery:true};
-    expect((await send(ackPath,"POST",ack,{"X-Solum-Workspace":context.workspaceKey})).status).toBe(403);
-    expect((await send(ackPath,"POST",ack,{...header,"X-Solum-Workspace":"wrong"})).status).toBe(409);
-    expect((await send(ackPath,"POST",{...ack,acknowledgesPossibleDelivery:false},header)).status).toBe(400);
-    expect((await send(path,"GET",undefined,header)).data.blockers).toHaveLength(1);
-    const done=await send(ackPath,"POST",ack,header);expect(done.status).toBe(200);expect(done.data.reconciliation.reason).toBe("acknowledged");
-    expect((await send(path,"GET",undefined,header)).data.blockers).toEqual([]);
-    expect(existsSync(join(dir,"claude.started"))).toBe(false);
+    expect((await send({"X-Solum-Workspace":context.workspaceKey})).status).toBe(403);
+    expect((await send({"X-Solum-Request":"1","X-Solum-Workspace":"wrong"})).status).toBe(409);expect(sent).toBe(0);
+    const header={"X-Solum-Request":"1","X-Solum-Workspace":context.workspaceKey};
+    expect((await send(header)).status).toBe(200);
+    await vi.waitFor(()=>expect(context.taskLifecycle!.inspect(old.id)).toMatchObject({start:"finished",workerSummary:{succeeded:2}}));
+    expect((await send(header)).status).toBe(409);expect(sent).toBe(2);
   }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await context.taskLifecycle?.close();}
 });
-
-
 it("a run that this process drives is never settled from elsewhere, and a late receipt does not bring one back that was",async()=>{
   await api.close();const answers:(()=>void)[]=[];
   api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);await new Promise<void>(resolve=>answers.push(resolve));return {text:"Late "+worker.id,status:"succeeded"};}}));
@@ -344,12 +289,12 @@ it("a run that this process drives is never settled from elsewhere, and a late r
   const otherDb=new OneDb({workspaceDir:db.workspaceDir}),other=new TaskLifecycle(otherDb);
   try{
     const rows=()=>[db.sqlite.prepare("SELECT * FROM task_api_starts WHERE run_id=?").get(run.id),db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=?").all(run.id)],before=rows();
-    other.inspect(run.id);other.activity([]);other.reconciliationBlockers();other.stateOf(run.recordId);
-    expect(()=>other.reconcile(run.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
+    other.inspect(run.id);other.activity([]);other.stateOf(run.recordId);
     expect(rows()).toEqual(before);expect(api.hasRunningWorkers()).toBe(true);expect(api.activity([]).live.filter(item=>item.status==="running")).toHaveLength(2);
     // Then a new owner has the workspace, and the old one, which could only have lost the lock by ending, reports after all.
     other.settleCutOff();answers.forEach(answer=>answer());await pending;
-    expect(db.sqlite.prepare("SELECT state,cut_off FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"uncertain",cut_off:1});
+    expect(db.sqlite.prepare("SELECT state,cut_off FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:1});
+    expect(api.inspect(run.id).dispatch.workers.map(({state,reason})=>[state,reason])).toEqual([["held","interrupted"],["held","interrupted"]]);
   }finally{await other.close();otherDb.close();}
 });
 it("only a setting that has to do with it makes a waiting Task stale",async()=>{
@@ -365,18 +310,27 @@ it("marks what an ordinary quit has cut off, and what the user stopped not",asyn
   for(const quit of [true,false]){
     api=hang();const run=api.admit(fixture("quit-"+quit)),pending=api.start(run.id,approve(api,run.id),signal());await vi.waitFor(()=>expect(api.hasRunningWorkers()).toBe(true));
     if(quit)await api.close();else api.cancel(run.id);
-    await pending;expect(db.sqlite.prepare("SELECT state,cut_off,reserved_cost FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"uncertain",cut_off:Number(quit),reserved_cost:3000});
+    await pending;expect(db.sqlite.prepare("SELECT state,cut_off,reserved_cost FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:Number(quit),reserved_cost:3000});
   }
 });
 
-it("migrates an old start ledger without manufacturing a finish or an acknowledgment",async()=>{
+it("opens an old start ledger without making up a finish, and reads what it called uncertain as interrupted",async()=>{
   const legacy=new OneDb({workspaceDir:join(dir,"legacy")});
-  legacy.sqlite.exec("CREATE TABLE task_api_starts(run_id TEXT PRIMARY KEY,workspace TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','finished','uncertain')),reserved_cost INTEGER NOT NULL,started_at TEXT NOT NULL)");
-  legacy.sqlite.prepare("INSERT INTO task_api_starts VALUES(?,?,'uncertain',?,?)").run("legacy",workspaceKey(legacy),3000,new Date().toISOString());
+  legacy.sqlite.exec("CREATE TABLE task_api_starts(run_id TEXT PRIMARY KEY,workspace TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','finished','uncertain')),reserved_cost INTEGER NOT NULL,started_at TEXT NOT NULL,reconciled_at TEXT,reconciliation_digest TEXT)");
   const lifecycle=new TaskLifecycle(legacy);
   try{
-    expect(legacy.sqlite.prepare("SELECT state,reserved_cost,finished_at,reconciled_at,reconciliation_digest FROM task_api_starts WHERE run_id='legacy'").get()).toEqual({state:"uncertain",reserved_cost:3000,finished_at:null,reconciled_at:null,reconciliation_digest:null});
-    expect(lifecycle.reconciliationBlockers().blockers[0]).toMatchObject({runId:"legacy",eligible:false,reason:"evidence_unavailable"});
+    const [lost,stopped]=["lost","stopped"].map(id=>lifecycle.admit(fixture(id)));
+    for(const {id} of [lost!,stopped!]){
+      legacy.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'uncertain',?,?)").run(id,workspaceKey(legacy),3000,new Date().toISOString());
+      for(const worker of [0,1])legacy.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state,reason,uncertain,sent_at,finished_at) VALUES(?,?,?,'held','lease_expired',1,?,?)").run(id,String(worker),worker,Date.now(),Date.now());
+    }
+    legacy.sqlite.prepare("UPDATE task_admissions SET state='cancelled' WHERE id=?").run(stopped!.id);
+    expect(legacy.sqlite.prepare("SELECT finished_at,cut_off,again FROM task_api_starts WHERE run_id=?").get(lost!.id)).toEqual({finished_at:null,cut_off:0,again:0});
+    expect(lifecycle.inspect(lost!.id)).toMatchObject({start:"finished",interrupted:true,again:true,dispatch:{workers:[{state:"held",reason:"interrupted"},{state:"held",reason:"interrupted"}]}});
+    expect(lifecycle.inspect(stopped!.id)).toMatchObject({start:"finished",run:{state:"cancelled"}});expect(lifecycle.inspect(stopped!.id)).not.toHaveProperty("again");
+    expect([lost!,stopped!].map(({recordId})=>lifecycle.stateOf(recordId)?.state)).toEqual(["interrupted","cancelled"]);
+    // It holds up nothing and asks for nothing.
+    expect(()=>lifecycle.requireFree(lost!.recordId)).not.toThrow();expect(lifecycle.activity([]).live).toEqual([]);
   }finally{await lifecycle.close();legacy.close();}
 });
 
@@ -426,13 +380,12 @@ it("stops at the per-worker dispatch boundary when Solum goes incognito in the m
   const run=api.admit(dependent),exact=approve(api,run.id);
   const done=await api.start(run.id,exact,signal());
   expect(entered).toBe(true);
-  // The worker that was already out reports honestly; the one that depended on it never goes out: the run reads it as
-  // held (not started), the durable row stays queued, and the run is uncertain rather than finished.
+  // The worker that was already out reports; the one that depended on it never goes out, and the run is interrupted.
   expect(sent.map(item=>item.worker)).toEqual(["0"]);
   expect(done.dispatch.workers.map(worker=>[worker.workerId,worker.state,worker.sentAt===undefined])).toEqual([["0","succeeded",false],["1","held",true]]);
-  expect(done.dispatch.workers[1]!.reason).toBe("not_started");
-  expect(done.start).toBe("uncertain");
-  expect(db.sqlite.prepare("SELECT state,sent_at FROM task_dispatch_workers WHERE run_id=? AND worker_id='1'").get(run.id)).toEqual({state:"queued",sent_at:null});
+  expect(done.dispatch.workers[1]!.reason).toBe("interrupted");
+  expect(done).toMatchObject({start:"finished",interrupted:true});
+  expect(db.sqlite.prepare("SELECT state,sent_at FROM task_dispatch_workers WHERE run_id=? AND worker_id='1'").get(run.id)).toEqual({state:"held",sent_at:null});
   endIncognito(db);
   // Nothing is sent afterwards by itself: no replay, no retry of the worker that never went out.
   expect(sent).toHaveLength(1);
@@ -532,7 +485,7 @@ it("stops a Task that waits for a place, asks nobody for it then, and closes wit
   const first=start(a);await vi.waitFor(()=>expect(open.size).toBe(2));
   const second=start(b);
   await vi.waitFor(()=>expect(api.activity([]).live.filter(item=>item.taskRunId===b).map(({waits})=>waits)).toEqual([{why:"room",most:2},{why:"room",most:2}]));
-  api.cancel(b);expect((await second).run.state).toBe("cancelled");expect(api.inspect(b).run.uncertain).toBe(false);
+  api.cancel(b);expect((await second).run.state).toBe("cancelled");
   const third=start(c).catch(()=>undefined);
   await api.close();await Promise.all([first.catch(()=>undefined),third]);
   expect(sent.every(id=>id.startsWith(a))).toBe(true);expect(sent).toHaveLength(2);

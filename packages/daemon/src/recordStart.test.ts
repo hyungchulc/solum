@@ -127,7 +127,7 @@ it("shows who gets exactly what before anything starts, starts it once at the ye
   answer();
   expect((await Promise.all(both)).map(({ status }) => status).sort()).toEqual([200, 409]);
   expect(await work(id)).toMatchObject({ last: "run", run: { runId: run, state: "done" } });
-  expect((await look(run)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "The red one", uncertain: false }]);
+  expect((await look(run)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "The red one" }]);
   // Whether it is done is for the user to say.
   expect(await status(id)).toBe("in_progress");
   expect((await go()).status).toBe(409);
@@ -231,21 +231,20 @@ it("gives nothing away in private mode, incognito or safe mode, to a person, or 
   expect([asked(), disk((_, inbox) => inbox.ofRecord(id))]).toEqual([[], []]);
 });
 
-it.each([["auto", () => asked()], ["local", () => heard]] as const)("does not start a task again whose end nobody knows, until the user has looked at it: %s", async (target, requests) => {
+it.each([["auto", () => asked()], ["local", () => heard]] as const)("a stop of Solum interrupts a task, which nothing begins again but the user: %s", async (target, requests) => {
   here = ["gemma:2b"]; holds = true;
   const id = await task({ target }), run = (await plan(id)).proposal!.runId;
   void (await yes(run))().catch(() => {});
   await vi.waitFor(() => expect(requests()).toHaveLength(1));
-  // Its worker still has its time after a stop, and then only the user can say that it is over.
-  disk((db) => db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until = 1 WHERE run_id = ?").run(run));
   await end("SIGKILL"); await start();
-  expect((await work(id)).run).toMatchObject({ runId: run, state: "uncertain" });
-  expect(await refused(id)).toContain("not clear how the last try");
+  expect((await work(id)).run).toMatchObject({ runId: run, state: "interrupted" });
+  expect(await look(run)).toMatchObject({ start: "finished", interrupted: true, again: true, dispatch: { workers: [{ state: "held", reason: "interrupted" }] } });
   expect((await (await yes(run))()).status).toBe(409);
-  const { reconciliation } = await look(run);
-  expect(reconciliation).toMatchObject({ eligible: true, cutOff: true });
-  await ok("POST", `/api/task-runs/${run}/reconcile`, { receiptDigest: reconciliation.digest, acknowledgesPossibleDelivery: true });
-  expect((await work(id)).run.state).toBe("reviewed");
+  // It holds up no new plan for the task, and nothing was sent by itself.
   expect((await plan(id)).proposal!.runId).not.toBe(run);
   expect(requests()).toHaveLength(1);
+  holds = false; answer();
+  expect(await ok("POST", `/api/task-runs/${run}/again`, {})).toMatchObject({ start: "running" });
+  await vi.waitFor(async () => expect((await work(id)).run).toMatchObject({ runId: run, state: "done" }), { timeout: 10_000 });
+  expect(requests()).toHaveLength(2);
 });

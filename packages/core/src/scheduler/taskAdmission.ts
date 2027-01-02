@@ -21,11 +21,12 @@ CREATE TABLE IF NOT EXISTS task_admissions (
   plan TEXT,
   state TEXT NOT NULL CHECK(state IN ('admitted','held','cancelled')),
   reason TEXT,
+  -- Older versions set it. Nothing reads it any more.
   uncertain INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   -- 1 for a run of a task that the user had before. Such a task can have several, one after the other. begun is set with its start:
-  -- from then on the user can go on writing in their task, because the worker has what they approved.
+  -- from then on the user can go on writing in their task, because the plan keeps what was ordered.
   own_task INTEGER NOT NULL DEFAULT 0,
   begun INTEGER NOT NULL DEFAULT 0,
   -- 1 when the request came of a private message, so all that goes out for it is covered.
@@ -50,17 +51,16 @@ END;`;
 /**
  * A Task is a user-editable projection, not execution authority. Editing the request or marking the task done/archived
  * cannot silently change admitted work. Trash/restore must never revive it, and the plan payload is removed on deletion.
- * A record change holds an admitted run only while it has not begun and is not over: once the run has finished (or its
- * end is unclear), the closing of its Task or a later edit does not take back what it was admitted for. The closing of a
- * Task happens only after its run is over, so an edit during a run still holds it. `task_api_starts` is not in a
- * workspace that never started a Task, so the trigger names it only once the table is there (`installTaskAdmissionTriggers`).
+ * A record change holds an admitted run only while it has not begun. Runs of older versions did not say that they had, so
+ * the trigger looks for their start too. `task_api_starts` is not in a workspace that never started a Task, so the
+ * trigger names it only once the table is there (`installTaskAdmissionTriggers`).
  */
 const recordChangedTrigger = (starts: boolean) => `CREATE TRIGGER task_admission_record_changed AFTER UPDATE OF type,title,body,status ON records
 WHEN OLD.type <> NEW.type OR OLD.title <> NEW.title OR OLD.body <> NEW.body OR OLD.status <> NEW.status
 BEGIN
   UPDATE task_admissions SET state='held',reason='record_changed',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
   WHERE record_id=OLD.id AND state='admitted' AND begun=0${starts ? `
-    AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id=task_admissions.id AND s.state IN ('finished','uncertain'))` : ""};
+    AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id=task_admissions.id AND s.state<>'running')` : ""};
 END`;
 
 /** Written again when its wording is not the one this version makes (it was IF NOT EXISTS, so an older workspace has the older one). */
@@ -114,6 +114,8 @@ export interface TaskWorkerPlan extends TaskModelPlan {
 }
 /** The last step: `main` puts what all workers returned together, in one request and within its own budget. */
 export interface TaskAnswerStep { deadlineMs: number }
+/** The Task as it was when its run began. Its record can change after that, and the run still is about this. */
+export interface TaskOrder { title: string; text: string }
 export interface TaskPlan {
   /** Model/role responsible for coordinating; workers may have different identities. */
   main: TaskModelPlan;
@@ -123,6 +125,8 @@ export interface TaskPlan {
   maxConcurrent: number;
   budget: TaskBudget;
   localOnly: boolean;
+  /** Missing until the run has begun. */
+  order?: TaskOrder;
 }
 /** Must be produced by the trusted direct-user admission boundary, never parsed from a model or a Home body.
  * This is a snapshot/upper bound, not an execution grant; the future dispatcher must recheck current policy. */
@@ -143,13 +147,13 @@ export interface TaskAdmissionRequest {
   plan: TaskPlan;
 }
 export type TaskAdmissionState = "admitted" | "held" | "cancelled";
-export type TaskAdmissionReason = "policy_changed" | "workspace_changed" | "record_changed" | "record_removed" | "uncertain" | "user";
+export type TaskAdmissionReason = "policy_changed" | "workspace_changed" | "record_changed" | "record_removed" | "user";
 export interface TaskAdmission {
   id: string; recordId: string; workspace: string; policyRevision: string; submissionId: string; requestDigest: string;
   conversationId?: string;
   /** The record is a task of the user's own, and was there before. */
   ownTask?: true;
-  state: TaskAdmissionState; reason?: TaskAdmissionReason; uncertain: boolean;
+  state: TaskAdmissionState; reason?: TaskAdmissionReason;
   /** Removed permanently when its Task is trashed/deleted; never restored from record properties. */
   plan: TaskPlan | null;
   /** It came of a private message, so all that goes out for it is covered. */
@@ -208,7 +212,7 @@ function modelOf(row: Json): TaskModelPlan {
 }
 const modelFields = ["destination", "fallback", "inputs", "budget"] as const;
 function planOf(value: unknown): TaskPlan {
-  const row = object(value, ["main", "workers", "maxConcurrent", "budget", "localOnly"], ["answer"]);
+  const row = object(value, ["main", "workers", "maxConcurrent", "budget", "localOnly"], ["answer", "order"]);
   const main = modelOf(object(row.main, modelFields, ["thinking"])), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
     const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["thinking"]);
     const dependsOn = array(worker.dependsOn, TASK_ADMISSION_LIMITS.workers).map(id);
@@ -224,7 +228,9 @@ function planOf(value: unknown): TaskPlan {
   if (graph.waiting.some(({ reason }) => reason === "dependency_missing" || reason === "dependency_cycle")) throw new TypeError("Invalid task dependency graph.");
   const answer = row.answer === undefined ? undefined : { deadlineMs: bounded(object(row.answer, ["deadlineMs"]).deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1) };
   if (answer && (main.fallback.length || !main.budget.maxTokens || !main.budget.maxCostMicros)) throw new TypeError("The last step of a task needs one model and a budget.");
-  return { main, workers, maxConcurrent, budget: cap, localOnly: flag(row.localOnly), ...(answer && { answer }) };
+  const order = row.order === undefined ? undefined : object(row.order, ["title", "text"]);
+  if (order && (typeof order.title !== "string" || typeof order.text !== "string")) throw new TypeError("Invalid task order.");
+  return { main, workers, maxConcurrent, budget: cap, localOnly: flag(row.localOnly), ...(answer && { answer }), ...(order && { order: order as unknown as TaskOrder }) };
 }
 function authorityOf(value: unknown): TaskAdmissionAuthority {
   const row = object(value, ["provenance", "workspace", "policyRevision", "localOnly", "recipients", "maxWorkers", "maxConcurrent", "budget"]);
@@ -251,7 +257,7 @@ function validatePlan(plan: TaskPlan, authority: TaskAdmissionAuthority, request
 function fromRow(row: Record<string, unknown>): TaskAdmission {
   return { id: row.id as string, recordId: row.record_id as string, workspace: row.workspace_key as string, policyRevision: row.policy_revision as string,
     submissionId: row.submission_id as string, requestDigest: row.request_digest as string, ...(row.conversation_id !== null && {conversationId: row.conversation_id as string}),
-    ...(row.own_task === 1 && { ownTask: true as const }), state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), uncertain: row.uncertain === 1, ...(row.private_mode === 1 && { privateMode: true }),
+    ...(row.own_task === 1 && { ownTask: true as const }), state: row.state as TaskAdmissionState, ...(row.reason !== null && { reason: row.reason as TaskAdmissionReason }), ...(row.private_mode === 1 && { privateMode: true }),
     plan: row.plan === null ? null : planOf(JSON.parse(row.plan as string)), createdAt: row.created_at as string, updatedAt: row.updated_at as string };
 }
 
@@ -333,8 +339,15 @@ export class TaskAdmissions {
   withdrawOwn(recordId: string): void {
     this.db.sqlite.prepare("UPDATE task_admissions SET state='cancelled',reason='user',updated_at=? WHERE record_id=? AND own_task=1 AND begun=0 AND state IN ('admitted','held')").run(this.at(),recordId);
   }
-  /** In the transaction that starts it. */
-  begin(id: string): void { this.db.sqlite.prepare("UPDATE task_admissions SET begun=1 WHERE id=? AND own_task=1").run(id); }
+  /** In the transaction that starts it. From here on its record is the user's alone to change. */
+  begin(id: string): void {
+    const { recordId, plan } = fromRow(this.row(id)!), record = this.db.getRecord(recordId)!;
+    this.db.sqlite.prepare("UPDATE task_admissions SET begun=1,plan=? WHERE id=?").run(JSON.stringify({ ...plan, order: { title: record.title, text: record.body } }), id);
+  }
+  /** In the transaction that runs it again. That is a new yes, so it counts under the settings of now. */
+  again(id: string, policyRevision: string): void {
+    this.db.sqlite.prepare("UPDATE task_admissions SET state='admitted',reason=NULL,policy_revision=?,updated_at=? WHERE id=? AND state<>'cancelled'").run(policyRevision, this.at(), id);
+  }
   /** Internal dispatcher boundary: fresh policy and immutable Task identity are checked under the same transaction as
    * a claim or last pre-dispatch transition. `use` performs database work only, never I/O or an asynchronous call. */
   withCurrent<T>(id: string, currentAuthority: () => TaskAdmissionAuthority, use: (run: TaskAdmission & { plan: TaskPlan }) => T): T | null {
@@ -342,13 +355,13 @@ export class TaskAdmissions {
       const workspace = workspaceKey(this.db); this.settle(workspace);
       const row = this.row(id); if (!row || row.state !== "admitted") return null;
       const run = fromRow(row), record = this.db.getRecord(run.recordId), plan = run.plan;
-      if (!record || record.type !== "task" || !plan || hash(JSON.stringify([run.conversationId ?? null, record.title, record.body, plan])) !== run.requestDigest) {
+      if (!record || record.type !== "task" || !plan || !plan.order && hash(JSON.stringify([run.conversationId ?? null, record.title, record.body, plan])) !== run.requestDigest) {
         this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='record_changed',updated_at=? WHERE id=?").run(this.at(),id); return null;
       }
       try {
         const authority = authorityOf(currentAuthority());
         if (authority.workspace !== workspace || authority.policyRevision !== run.policyRevision) throw new TypeError("Task policy changed.");
-        validatePlan(plan,authority,record.body,run.submissionId);
+        validatePlan(plan,authority,plan.order?.text??record.body,run.submissionId);
       } catch {
         this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='policy_changed',updated_at=? WHERE id=?").run(this.at(),id); return null;
       }
@@ -363,14 +376,6 @@ export class TaskAdmissions {
   }
   read(id: string): TaskAdmission | null {
     return this.db.transaction(() => { this.settle(workspaceKey(this.db)); const row = this.row(id); return row ? fromRow(row) : null; });
-  }
-  /** A future caller may record uncertainty, but this store never claims or retries work. */
-  holdUncertain(id: string): TaskAdmission | null {
-    return this.db.transaction(() => {
-      this.settle(workspaceKey(this.db));
-      this.db.sqlite.prepare("UPDATE task_admissions SET uncertain=1,state=CASE WHEN state='cancelled' THEN state ELSE 'held' END,reason=CASE WHEN state='cancelled' THEN reason ELSE 'uncertain' END,updated_at=? WHERE id=?").run(this.at(),id);
-      const row = this.row(id); return row ? fromRow(row) : null;
-    });
   }
   cancel(id: string): TaskAdmission | null {
     return this.db.transaction(() => {

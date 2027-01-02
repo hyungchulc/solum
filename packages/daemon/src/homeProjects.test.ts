@@ -265,7 +265,7 @@ it("knows the project, its messages and its Task after a restart, and shows noth
   expect((await place(made, null)).data).toMatchObject({ removed: false });
   // A run whose program is gone.
   ctx.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',1,?)").run(answer.data.taskProposal.runId, ctx.workspaceKey, new Date().toISOString());
-  expect(ctx.taskLifecycle!.stateOf(answer.data.taskProposal.recordId)!.state).toBe("uncertain");
+  expect(ctx.taskLifecycle!.stateOf(answer.data.taskProposal.recordId)!.state).toBe("interrupted");
 });
 
 it("shows what the answers of a project were given, once each", async () => {

@@ -322,11 +322,11 @@ it("one selected model dispatch answers ordinary and context-dependent turns; on
 
 /** Replace the planning fake only AFTER the actual Home tool created the inert Task.
  * The independent real processes wait for one another; no model/network is used. */
-function installNamedWorkers(mode:"success"|"uncertain"|"cancel"){
+function installNamedWorkers(mode:"success"|"failure"|"cancel"){
   for(const provider of ["claude","codex"] as const){
     const other=provider==="claude"?"codex":"claude",marker=join(dir,provider+"-worker"),otherMarker=join(dir,other+"-worker");
     const response=provider==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,result:"Claude synthetic worker result",usage:{input_tokens:12,output_tokens:3},total_cost_usd:0.000025}));':
-      mode==="uncertain"?'console.log(JSON.stringify({type:"turn.failed",error:{message:"Synthetic uncertain failure"}}));process.exitCode=1;':'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Codex synthetic worker result"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:2}}));';
+      mode==="failure"?'console.log(JSON.stringify({type:"turn.failed",error:{message:"Synthetic failure"}}));process.exitCode=1;':'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Codex synthetic worker result"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:2}}));';
     runnable(join(bin,provider),`#!${process.execPath}
 if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'\\n--effort <level>  low medium high xhigh max");process.exit(0);}
 const fs=require("node:fs");const raw=fs.readFileSync(0,"utf8"),system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
@@ -359,7 +359,7 @@ it("runs exact named Claude and Codex workers concurrently through Home's durabl
   const pending=call("POST","/api/task-runs/"+id+"/start",body);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude-worker"))&&existsSync(join(dir,"codex-worker"))).toBe(true),{timeout:5000});
   const live=await call("GET","/api/task-runs/"+id);
-  expect(live.data).toMatchObject({start:"running",workerSummary:{planned:2,sending:2,succeeded:0,uncertain:0}});
+  expect(live.data).toMatchObject({start:"running",workerSummary:{planned:2,sending:2,succeeded:0}});
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
   const ca=JSON.parse(readFileSync(join(dir,"claude-worker"),"utf8")),co=JSON.parse(readFileSync(join(dir,"codex-worker"),"utf8"));
   expect(ca.args).toContain("sonnet");expect(co.args).toContain("fixture-codex");
@@ -369,7 +369,7 @@ it("runs exact named Claude and Codex workers concurrently through Home's durabl
   expect(co.raw).toBe(inspect.payloads[1].system+"\n\n"+inspect.payloads[1].prompt);
   writeFileSync(join(dir,"workers-release"),"go");
   const done=await pending;expect(done.status,JSON.stringify(done.data)).toBe(200);
-  expect(done.data).toMatchObject({start:"finished",workerSummary:{planned:2,succeeded:2,sending:0,uncertain:0},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"succeeded",result:"Codex synthetic worker result"}]}});
+  expect(done.data).toMatchObject({start:"finished",workerSummary:{planned:2,succeeded:2,sending:0},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"succeeded",result:"Codex synthetic worker result"}]}});
   expect(ctx.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(id)).toEqual([{model:"claude",reserved_tokens:100},{model:"codex",reserved_tokens:100}]);
   const home=await call("GET","/api/home/conversation");expect(home.data.conversation.id).toBe(conversationId);
   expect(home.data.turns[0].tools[0].taskProposal.runId).toBe(id);
@@ -389,7 +389,7 @@ it("default zero monthly cap permits only exact approved finite named worker pla
   const pending=call("POST","/api/task-runs/"+id+"/start",body);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude-worker"))&&existsSync(join(dir,"codex-worker"))).toBe(true),{timeout:5000});
   writeFileSync(join(dir,"workers-release"),"go");
-  const done=await pending;expect(done.status).toBe(200);expect(done.data.workerSummary).toMatchObject({succeeded:2,uncertain:0});
+  const done=await pending;expect(done.status).toBe(200);expect(done.data.workerSummary).toMatchObject({succeeded:2});
   expect(ctx.db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(id)?.reserved_cost).toBe(inspect.run.plan.budget.maxCostMicros);
   expect(ctx.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(id)).toEqual([{model:"claude",reserved_tokens:100},{model:"codex",reserved_tokens:100}]);
   install();
@@ -415,13 +415,13 @@ it("a positive monthly cost cap smaller than a micro-dollar remains a cap",async
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
   expect(existsSync(join(dir,"codex-called"))).toBe(false);
 });
-it("named worker failure remains held with durable uncertainty and another exact worker result, never replayed",async()=>{
-  const {id,body}=await makeNamedTask();installNamedWorkers("uncertain");
+it("a named worker that fails is failed beside the result of the other one, and is never asked again by itself",async()=>{
+  const {id,body}=await makeNamedTask();installNamedWorkers("failure");
   const pending=call("POST","/api/task-runs/"+id+"/start",body);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude-worker"))&&existsSync(join(dir,"codex-worker"))).toBe(true),{timeout:5000});
   writeFileSync(join(dir,"workers-release"),"go");
   const done=await pending;expect(done.status).toBe(200);
-  expect(done.data).toMatchObject({start:"uncertain",workerSummary:{succeeded:1,held:1,uncertain:1},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"held",uncertain:true}]}});
+  expect(done.data).toMatchObject({start:"finished",workerSummary:{succeeded:1,failed:1},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"failed",reason:"no_answer"}]}});
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
 },15000);
 it("explicit cancel reaches concurrent workers and durable receipt never reports fabricated successful results",async()=>{
@@ -448,7 +448,7 @@ it("accepted Task outlives the requesting view and completes through a fresh aut
   expect(workers).toHaveLength(2);
   for(const worker of workers)expect(worker).toMatchObject({taskRecordId:expect.any(String),actuallyStarted:true,status:"running",taskPhase:"sending"});
   writeFileSync(join(dir,"workers-release"),"go");
-  await vi.waitFor(async()=>expect((await call("GET","/api/task-runs/"+id)).data).toMatchObject({start:"finished",workerSummary:{succeeded:2,uncertain:0}}),{timeout:5000});
+  await vi.waitFor(async()=>expect((await call("GET","/api/task-runs/"+id)).data).toMatchObject({start:"finished",workerSummary:{succeeded:2}}),{timeout:5000});
   expect((await call("GET","/api/home/conversation")).data.conversation.id).toBe(conversationId);
   const recent=(await call("GET","/api/activity")).data.recent.filter((item:{taskRunId?:string;kind:string})=>item.taskRunId===id&&item.kind==="task_worker");
   expect(recent).toHaveLength(2);

@@ -9,22 +9,10 @@ import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuth
 export type { DeletedPage, PageVersion, VersionAuthor }
 import type { KeptProject, ProjectView } from '../../../packages/core/src/db/projects'
 import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
-/** A run is what became of a Task of the project. `uncertain` also stands for one that nobody drives any more. */
+/** A run is what became of a Task of the project. `interrupted` also stands for one that nobody drives any more. */
 export type { ProjectRules }
-export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'held'|'running'|'finished'|'uncertain'|'cancelled'; at:string }[]; rules:ProjectRules }
+export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'held'|'running'|'finished'|'interrupted'|'cancelled'; at:string }[]; rules:ProjectRules }
 export type { HomeConversationState, HomeDraft, HomeActive, HomeNext, HomeLive } from '../../../packages/core/src/db/homeConversationState'
-/** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
-export interface TaskReconciliationPreview {
-  runId:string;recordId?:string;admissionState?:string;startedAt?:string;finishedAt?:string;
-  eligible:boolean;reason:'ready'|'acknowledged'|'running'|'owner_unverified'|'worker_still_claimed'|'evidence_unavailable';
-  /** When the last worker that may still be at work has run out of time. */
-  waitUntil?:number;
-  /** Solum stopped while it ran. */
-  cutOff?:true;
-  digest?:string;acknowledgedAt?:string;reservedCostMicros?:number;reservedTokens:{model:string;tokens:number}[];
-  workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
-}
-export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[];otherWorkspace:number;truncated:boolean}
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { FirstDayDefaultsNotice } from '../../../packages/core/src/settings/settings'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
@@ -949,16 +937,16 @@ export const api = {
   sendHomeNext: (next:string) => request<unknown>('home/next/'+id(next)+'/send','POST',{},undefined,ASKED),
   /** Waits until there is more than `after`, for 20 seconds at most. */
   homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
-  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'same_task_running'|'policy_changed'|'project_limits';/** What the message and the projects of the Task say. */limits?:ProjectRules&{projects:string[]};workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:'not_started'|'running'|'finished';/** Solum stopped while it ran. */interrupted?:true;/** A part of it did not come back, and the user can have that run again. */again?:true;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'same_task_running'|'policy_changed'|'project_limits';/** What the message and the projects of the Task say. */limits?:ProjectRules&{projects:string[]};workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
   recordWork: async (key:string,signal?:AbortSignal) => (await request<{work:RecordWork}>('task-runs/for/'+id(key),'GET',undefined,signal,ASKED)).work,
   /** Starts nothing: a plan waits for its own yes. */
   planRecordStart: async (key:string,model?:string) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','POST',{...(model&&{model})},undefined,ASKED)).plan,
   /** Ends a plan that nobody has said yes to. One that has started goes on. */
   dropRecordPlan: async (key:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/plan','DELETE',undefined,undefined,ASKED)).work,
   giveRecordToAgent: async (key:string,agent:string,digest:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/agent','POST',{agent,digest},undefined,ASKED)).work,
-  taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
-  reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
+  /** Only what has not come back. Who has returned a result is not asked again. */
+  runTaskAgain: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/again','POST',{},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   /** `where` belongs to a question about where the user is, or about a picture of the screen going to a model elsewhere (#520). */
   decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}|{pictureChoice:PictureConsentAnswer}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),

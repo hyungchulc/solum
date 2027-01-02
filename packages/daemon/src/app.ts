@@ -4661,19 +4661,18 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/access", managedTask((_,{ctx})=>previewHomeTaskAccess(ctx.db))),
-  route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
   route("GET", "/api/task-runs/for/:id", managedTask(recordWork)),
   route("POST", "/api/task-runs/for/:id/plan", managedTask(planRecordStart)),
   route("DELETE", "/api/task-runs/for/:id/plan", managedTask((task,call)=>{task.withdrawOwn(call.params[0]!);return recordWork(task,call);})),
   route("POST", "/api/task-runs/for/:id/agent", managedTask((task,call)=>giveRecordToAgent(task,call,name=>authorizeUserAction(call.ctx,"agent_service_call",`a task for ${name}`)))),
   route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
-  route("POST", "/api/task-runs/:id/reconcile", managedTask((task,{params,body})=>task.reconcile(params[0]!,body))),
   route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>{
     // The exact approved start is accepted by the daemon, not owned by the requesting view.
     // Disconnect before admission refuses; after reservation only explicit cancel / daemon close stops workers.
     if(signal.aborted)throw new HttpError(409,"Task approval was interrupted before start.");
     return task.start(params[0]!,body,new AbortController().signal);
   })),
+  route("POST", "/api/task-runs/:id/again", managedTask((task,{params})=>task.again(params[0]!))),
   route("POST", "/api/task-runs/:id/cancel", managedTask((task,{params,body})=>{
     if(Object.keys(body).length)throw new HttpError(400,"Cancel takes no other fields.");
     return task.cancel(params[0]!);

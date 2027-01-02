@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerHere,taskWorkerProvider,workspaceKey,isAccountProgram,ledgerOf,withoutAccount,
+  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerHere,taskWorkerProvider,wasCutOff,workspaceKey,ledgerOf,
   budgetStatus, getSettings, taskAnswerPayload, settingsIn, assertNotIncognito, isIncognito, isSafeMode,
   type ToolStep,type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,type DispatchTimes,taskPolicyRevision,
@@ -13,26 +13,10 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 const MAX_CONCURRENT = 4;
 const MAX_PROVIDER_WORKERS = 2;
 // Tasks run beside each other, and their workers wait for a place in `TaskDispatch`. Only what came of the same record waits for its end:
-// it would do the same work twice. An unclear one holds up nobody, and what it reserved still counts against every budget.
+// it would do the same work twice.
 const SAME_RUNS="SELECT 1 FROM task_api_starts s JOIN task_admissions a ON a.id=s.run_id WHERE s.state='running' AND a.record_id=?";
-// What waits for the user to look at it. An acknowledged terminal unknown is still uncertain and only leaves this list.
-const UNREVIEWED="(state='running' OR (state='uncertain' AND (reconciled_at IS NULL OR datetime(reconciled_at) IS NULL OR reconciliation_digest IS NULL OR length(reconciliation_digest)<>64 OR reconciliation_digest GLOB '*[^0-9a-f]*')))";
-const RUN_UNRESOLVED="s.run_id IS NOT NULL AND "+UNREVIEWED.replaceAll("state=","s.state=");
-const digestValid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
-const whenValid=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value));
-const nonnegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
+const open=(state:string)=>state==="queued"||state==="claimed"||state==="sending";
 export type TaskStartBlocker="budget_configuration_invalid"|"monthly_budget_insufficient"|"token_budget_insufficient"|"same_task_running"|"policy_changed"|"project_limits";
-export type TaskReconciliationReason="ready"|"acknowledged"|"running"|"owner_unverified"|"worker_still_claimed"|"evidence_unavailable";
-export interface TaskReconciliationPreview {
-  runId:string; recordId?:string; admissionState?:string; startedAt?:string;finishedAt?:string;
-  eligible:boolean; reason:TaskReconciliationReason; digest?:string; acknowledgedAt?:string;
-  reservedCostMicros?:number; reservedTokens:{model:string;tokens:number}[];
-  workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
-  /** When the last worker that may still be at work has run out of time, so that the Task can be reviewed. */
-  waitUntil?:number;
-  /** Solum stopped while it ran. */
-  cutOff?:true;
-}
 
 const strings = (raw: unknown): string[] => {
   if (!Array.isArray(raw) || raw.length > 16 || raw.some(v => typeof v !== "string" || !/^[a-f0-9]{64}$/.test(v)) || new Set(raw).size !== raw.length)
@@ -79,8 +63,8 @@ function grants(plan:TaskPlan):TaskRecipientGrant[] {
 
 export interface ProjectTaskRun {
   runId:string; recordId:string; workers:number;
-  /** `uncertain` also stands for a run that nobody drives any more, so nothing is shown as running that is not. */
-  state:"waiting"|"held"|"running"|"finished"|"uncertain"|"cancelled";
+  /** `interrupted` also stands for a run that nobody drives any more, so nothing is shown as running that is not. */
+  state:"waiting"|"held"|"running"|"finished"|"interrupted"|"cancelled";
   at:string;
 }
 
@@ -104,11 +88,20 @@ export class TaskLifecycle {
   settleAnswers() {
     try{this.answers.settle();}catch(error){console.error(`The results of a Task: ${(error as Error).message}`);}
   }
-  /** Only for the solumd that has just got the lock of this workspace, before its first Task: whoever else drove a Task is gone then. A
-   * program that they had started can have gone on, so its worker stays unclear until its time is over. Nothing is sent again, and what
-   * was reserved stays reserved. */
+  /** Only for the solumd that has just got the lock of this workspace, before its first Task: whoever else drove a Task is gone then.
+   * Nothing begins again by itself. */
   settleCutOff():number {
-    return this.db.transaction(()=>this.db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain',finished_at=?,cut_off=1 WHERE state='running'").run(new Date().toISOString()).changes as number);
+    return this.db.transaction(()=>{
+      const runs=this.db.sqlite.prepare("SELECT run_id FROM task_api_starts WHERE state='running'").all();
+      for(const {run_id} of runs)this.finish(String(run_id));
+      return runs.length;
+    });
+  }
+  /** A run is over. What has not come back by now is interrupted, and the user can have it run again. */
+  private finish(runId:string) {
+    const workers=this.dispatch.activity(runId),cutOff=!workers.length||workers.some(({state,reason})=>open(state)||reason==="interrupted");
+    if(cutOff)this.dispatch.interrupt(runId);
+    this.db.sqlite.prepare("UPDATE task_api_starts SET state='finished',finished_at=?,cut_off=? WHERE run_id=? AND state='running'").run(new Date().toISOString(),Number(cutOff),runId);
   }
   private requireOpen() {
     if(this.closing) throw new HttpError(409,"Task execution is closing.");
@@ -143,27 +136,29 @@ export class TaskLifecycle {
     return this.admissions.admitOwn(recordId,plan,this.authority(plan),()=>{assertNotIncognito(this.db);this.requireFree(recordId);free();});
   }
   withdrawOwn(recordId:string):void {this.admissions.withdrawOwn(recordId);}
-  /** Whether nothing of this task is at work, or may still be. Called in the transaction of what comes next. */
+  /** Whether nothing of this task is at work. Called in the transaction of what comes next. */
   requireFree(recordId:string):void {
-    const rows=this.db.sqlite.prepare(`SELECT a.own_task,a.state AS admission,a.policy_revision,s.state,s.answer_state,${RUN_UNRESOLVED} AS open
+    const rows=this.db.sqlite.prepare(`SELECT a.own_task,a.state AS admission,a.policy_revision,s.state,s.answer_state
       FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=?`).all(recordId,workspaceKey(this.db));
-    if(rows.some(({state,open,answer_state})=>open===1&&state==="running"||answer_state==="due"||answer_state==="sending"))throw refuse(409,"This task is being worked on already.");
-    if(rows.some(({open})=>open===1))throw refuse(409,"It is not clear how the last try of this task ended. Look at it first.");
+    if(rows.some(({state,answer_state})=>state==="running"||answer_state==="due"||answer_state==="sending"))throw refuse(409,"This task is being worked on already.");
     if(rows.some(({own_task,admission,state,policy_revision})=>own_task===0&&admission==="admitted"&&state===null&&policy_revision===this.policy().policyRevision))
       throw refuse(409,"A proposal from the chat waits for this task. Approve or cancel that one first.");
+  }
+  /** How a run that was started stands. What nobody drives any more is over, whatever its row says. */
+  private stands({id,state,start_state,cut_off}:Record<string,unknown>):"running"|"finished"|"interrupted"|"cancelled" {
+    return state==="cancelled"?"cancelled":start_state==="running"?this.active.has(String(id))?"running":"interrupted":wasCutOff({state:start_state,cut_off})?"interrupted":"finished";
   }
   /** What waits for a yes, and the last run that the user has started from this task. */
   ownWork(recordId:string):OwnWork {
     const {workspace,policyRevision}=this.policy();
-    const rows=this.db.sqlite.prepare(`SELECT a.id,a.own_task,a.state,a.policy_revision,a.plan,a.begun,s.state AS start_state,s.answer_state,${RUN_UNRESOLVED} AS open,s.started_at,s.finished_at,s.reconciled_at,
+    const rows=this.db.sqlite.prepare(`SELECT a.id,a.own_task,a.state,a.policy_revision,a.plan,a.begun,s.state AS start_state,s.cut_off,s.answer_state,s.started_at,
       (SELECT count(*) FROM task_dispatch_workers w WHERE w.run_id=a.id AND w.state='succeeded') AS done
       FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=? ORDER BY a.rowid DESC`).all(recordId,workspace);
     const chat=rows.find(row=>row.own_task===0),own=rows.filter(row=>row.own_task===1);
-    const pending=!!chat&&(chat.state==="admitted"&&chat.start_state===null&&chat.policy_revision===policyRevision||chat.open===1||chat.answer_state==="due"||chat.answer_state==="sending");
+    const pending=!!chat&&(chat.state==="admitted"&&chat.start_state===null&&chat.policy_revision===policyRevision||chat.start_state==="running"||chat.answer_state==="due"||chat.answer_state==="sending");
     const waits=own.find(({begun,state,policy_revision,plan})=>begun===0&&state==="admitted"&&policy_revision===policyRevision&&typeof plan==="string"&&!this.barred(JSON.parse(plan) as TaskPlan));
     const last=own.find(({start_state})=>start_state!==null);
-    const state=last&&(last.start_state==="uncertain"||last.start_state==="running"&&!this.active.has(String(last.id))?last.reconciled_at===null?"uncertain":"reviewed":last.start_state==="running"?"running":
-      Number(last.done)>0?"done":last.state==="cancelled"?"cancelled":"failed");
+    const stands=last&&this.stands(last),state=stands==="finished"?Number(last!.done)>0?"done":"failed":stands;
     return {...(chat&&{chat:{runId:String(chat.id),pending}}),...(waits&&{proposal:{runId:String(waits.id),model:(JSON.parse(String(waits.plan)) as TaskPlan).workers[0]!.destination.model}}),
       ...(last&&state&&{run:{runId:String(last.id),state,startedAt:String(last.started_at)}})};
   }
@@ -228,91 +223,6 @@ export class TaskLifecycle {
     return this.start(runId,{payloadDigests:run.payloads.map(({digest})=>digest),acceptsSoftBudget:true},signal,
       payload=>bound.allowCreate===true&&bound.localOnly===false&&current(bound)&&grant.acceptsSoftBudget===true&&grant.permits(payload)===true);
   }
-  /** Read the exact durable evidence, without exposing worker result/payload text
-   * or borrowing another workspace's authority. Call only inside a transaction. */
-  private reconciliationEvidence(runId:string):TaskReconciliationPreview|null {
-    const start=this.db.sqlite.prepare("SELECT * FROM task_api_starts WHERE run_id=?").get(runId);
-    if(!start||start.workspace!==workspaceKey(this.db)||!(start.state==="running"||start.state==="uncertain"))return null;
-    const admission=this.db.sqlite.prepare("SELECT id,record_id,workspace_key,request_digest,state,reason,uncertain,plan,updated_at,own_task FROM task_admissions WHERE id=?").get(runId);
-    const workers=this.db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal,worker_id").all(runId);
-    const tokens=this.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(runId);
-    const optionalNumber=(value:unknown)=>value===null||nonnegative(value);
-    const optionalText=(value:unknown)=>value===null||typeof value==="string";
-    const workerEvidence=workers.every(row=>typeof row.worker_id==="string"&&nonnegative(row.ordinal)&&
-      ["queued","claimed","sending","succeeded","failed","held","cancelled"].includes(String(row.state))&&
-      [row.lease_until,row.sent_at,row.finished_at,row.receipt_at,row.usage_tokens,row.usage_cost_micros].every(optionalNumber)&&
-      nonnegative(row.reserved_tokens)&&nonnegative(row.reserved_cost_micros)&&[row.over_budget,row.uncertain,row.late].every(value=>value===0||value===1)&&
-      [row.reason,row.claim_id,row.owner_id,row.result].every(optionalText));
-    // The acknowledgement may not make corrupted/missing reservation evidence
-    // disappear from the next budget check. Actual starts reserve all workers
-    // and plan cost atomically. Deleted projections retain the token rows.
-    let reserved=nonnegative(start.reserved_cost)&&start.reserved_cost>0&&tokens.length>0&&
-      tokens.every(row=>isAccountProgram(withoutAccount(String(row.model)))&&nonnegative(row.reserved_tokens)&&row.reserved_tokens>0);
-    // What stays on this computer costs nothing and uses up no limit, so nothing was reserved for it.
-    if(start.reserved_cost===0&&!tokens.length){
-      try{reserved=typeof admission?.plan==="string"?(JSON.parse(admission.plan) as TaskPlan).localOnly===true:admission?.state==="cancelled";}catch{reserved=false;}
-    }
-    else if(reserved&&typeof admission?.plan==="string"){
-      try{
-        const plan=JSON.parse(admission.plan) as TaskPlan;allowed(plan,admission.own_task===1);
-        const planned=new Map<string,number>(),add=(ledger:string,amount:number)=>planned.set(ledger,(planned.get(ledger)??0)+amount);
-        for(const worker of plan.workers)add(ledgerOf(worker.destination.model),worker.budget.maxTokens);
-        if(start.answer_digest!==null&&plan.answer)add(ledgerOf(plan.main.destination.model),plan.main.budget.maxTokens);
-        if([...planned.values()].some(total=>!nonnegative(total)||total===0))throw Error("Invalid reservation");
-        reserved=plan.budget.maxCostMicros===start.reserved_cost&&planned.size===tokens.length&&tokens.every(row=>planned.get(String(row.model))===row.reserved_tokens);
-      }catch{reserved=false;}
-    }else if(reserved&&!(admission?.plan===null&&admission.state==="cancelled"))reserved=false;
-    const known=!!admission&&admission.workspace_key===start.workspace&&digestValid(admission.request_digest)&&["admitted","held","cancelled"].includes(String(admission.state))&&
-      reserved&&whenValid(start.started_at)&&(start.finished_at===null||whenValid(start.finished_at))&&workerEvidence;
-    const acknowledged=start.state==="uncertain"&&whenValid(start.reconciled_at)&&digestValid(start.reconciliation_digest);
-    const live=workers.some(row=>row.state==="claimed"||row.state==="sending");
-    // A partial/invalid marker is not a prior acknowledgement; fail closed.
-    const markerPresent=start.reconciled_at!==null||start.reconciliation_digest!==null;
-    const reason:TaskReconciliationReason=acknowledged?"acknowledged":!known||markerPresent?"evidence_unavailable":this.active.has(runId)?"running":start.state==="running"?"owner_unverified":live?"worker_still_claimed":"ready";
-    const receiptDigest=reason==="ready"?hash({domain:"solum-task-uncertainty-v1",runId,workspace:start.workspace,state:start.state,reservedCost:start.reserved_cost,startedAt:start.started_at,finishedAt:start.finished_at,
-      admission:admission&&{...admission,plan:admission.plan===null?null:hash(admission.plan)},
-      workers:workers.map(row=>({...row,result:row.result===null?null:hash(row.result)})),tokens}):undefined;
-    const leases=workers.flatMap(row=>(row.state==="claimed"||row.state==="sending")&&nonnegative(row.lease_until)?[row.lease_until]:[]);
-    return {runId,...(reason==="worker_still_claimed"&&leases.length&&{waitUntil:Math.max(...leases)}),...(start.state==="uncertain"&&start.cut_off===1&&{cutOff:true as const}),...(typeof admission?.record_id==="string"&&{recordId:admission.record_id}),...(typeof admission?.state==="string"&&{admissionState:admission.state}),
-      ...(whenValid(start.started_at)&&{startedAt:start.started_at}),...(whenValid(start.finished_at)&&{finishedAt:start.finished_at}),eligible:reason==="ready",reason,
-      ...(receiptDigest&&{digest:receiptDigest}),...(acknowledged&&{digest:start.reconciliation_digest as string,acknowledgedAt:start.reconciled_at as string}),
-      ...(nonnegative(start.reserved_cost)&&{reservedCostMicros:start.reserved_cost}),reservedTokens:tokens.flatMap(row=>typeof row.model==="string"&&nonnegative(row.reserved_tokens)?[{model:row.model,tokens:row.reserved_tokens}]:[]),
-      workers:workers.map(row=>({workerId:String(row.worker_id),state:String(row.state),possiblySent:row.sent_at!==null||row.uncertain===1||row.state==="claimed"||row.state==="sending",uncertain:row.uncertain===1,
-        ...(nonnegative(row.sent_at)&&{sentAt:row.sent_at}),...(nonnegative(row.receipt_at)&&{receiptAt:row.receipt_at})}))};
-  }
-  /** Bounded current-workspace list for the native client's review UI, even if
-   * the old Task projection was deleted. Do not reveal other workspace IDs. */
-  reconciliationBlockers() {
-    return this.db.transaction(()=>{
-      const workspace=workspaceKey(this.db);
-      const rows=this.db.sqlite.prepare(`SELECT run_id FROM task_api_starts WHERE workspace=? AND ${UNREVIEWED} ORDER BY started_at,run_id LIMIT 64`).all(workspace);
-      const other=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace<>? AND ${UNREVIEWED}`).get(workspace)!.n);
-      const total=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace=? AND ${UNREVIEWED}`).get(workspace)!.n);
-      return {blockers:rows.flatMap(row=>{const preview=this.reconciliationEvidence(String(row.run_id));return preview?[preview]:[]}),otherWorkspace:other,truncated:total>rows.length};
-    });
-  }
-  /** Explicit acknowledgement of a terminal unknown only. It does not establish
-   * worker non-delivery, release any reservation, repeat work or clear a living
-   * owner. No other Task waits for it. Exact reviewed evidence is compared under the same SQLite write lock. */
-  reconcile(runId:string,raw:unknown) {
-    this.requireOpen();
-    const body=object(raw,["receiptDigest","acknowledgesPossibleDelivery"]),receiptDigest=body.receiptDigest;
-    if(body.acknowledgesPossibleDelivery!==true||!digestValid(receiptDigest))throw new HttpError(400,"Explicit acknowledgement of possible Task delivery and the exact receipt are required.");
-    return this.db.transaction(()=>{
-      const preview=this.reconciliationEvidence(runId);
-      if(!preview)throw new HttpError(404,"Task reconciliation not found.");
-      if(preview.reason==="acknowledged"&&preview.digest===receiptDigest)return {reconciliation:preview};
-      if(!preview.eligible||preview.digest!==receiptDigest)throw new HttpError(409,"Task reconciliation evidence or owner changed. Review it again; nothing was acknowledged.");
-      const at=new Date().toISOString();
-      // Do not erase state or any worker receipt. Inert admission remains held
-      // (or cancelled), protecting even a direct internal dispatcher from reuse.
-      const changed=this.db.sqlite.prepare("UPDATE task_api_starts SET reconciled_at=?,reconciliation_digest=? WHERE run_id=? AND workspace=? AND state='uncertain' AND reconciled_at IS NULL AND reconciliation_digest IS NULL").run(at,receiptDigest,runId,workspaceKey(this.db)).changes;
-      if(changed!==1)throw new HttpError(409,"Task reconciliation receipt changed.");
-      if(this.db.sqlite.prepare("UPDATE task_admissions SET state=CASE WHEN state='cancelled' THEN state ELSE 'held' END,reason=CASE WHEN state='admitted' THEN 'uncertain' ELSE COALESCE(reason,'uncertain') END,uncertain=1,updated_at=? WHERE id=? AND workspace_key=?").run(at,runId,workspaceKey(this.db)).changes!==1)
-        throw new HttpError(409,"Task admission changed during reconciliation.");
-      return {reconciliation:this.reconciliationEvidence(runId)!};
-    });
-  }
   private reservedTokens(plan:TaskPlan,answer:boolean){
     if(plan.localOnly)return new Map<string,number>();
     const tokens=new Map<string,number>(),add=(ledger:string,amount:number)=>tokens.set(ledger,(tokens.get(ledger)??0)+amount);
@@ -359,24 +269,21 @@ export class TaskLifecycle {
   inspect(runId:string) {
     const run=this.admissions.read(runId);
     if(!run||run.workspace!==workspaceKey(this.db)) throw new HttpError(404,"Task not found.");
-    const state=this.db.sqlite.prepare("SELECT state FROM task_api_starts WHERE run_id=?").get(runId)?.state;
+    const row=this.db.sqlite.prepare("SELECT state,cut_off,answer_state FROM task_api_starts WHERE run_id=?").get(runId),stands=row&&this.stands({id:runId,state:run.state,start_state:row.state,cut_off:row.cut_off});
     const current=run.plan&&run.state==="admitted"&&run.policyRevision===this.authority(run.plan).policyRevision&&!this.barred(run.plan);
-    const payloads=current&&!state?run.plan!.workers.map(worker=>taskModelPayload(this.db,runId,worker.id)):[];
-    const snapshot=this.dispatch.snapshot(runId),start=state==="running"&&!this.active.has(runId)?"uncertain":state??"not_started";
-    // An unowned start or a terminal run cannot have a currently running/queued worker. Preserve the durable receipt,
-    // but expose a conservative terminal/unknown view instead of stale live state from a prior process.
-    const dispatch=start==="uncertain"||start==="finished"?{workers:snapshot.workers.map(worker=>
-      worker.state==="claimed"||worker.state==="sending"?{...worker,state:"held" as const,reason:"owner_unverified",uncertain:true,leaseUntil:undefined}:
-      worker.state==="queued"?{...worker,state:"held" as const,reason:"not_started"}:worker),waiting:[]}:snapshot;
-    const reconciliation=state==="running"||state==="uncertain"?this.db.transaction(()=>this.reconciliationEvidence(runId)):null;
+    const payloads=current&&!row?run.plan!.workers.map(worker=>taskModelPayload(this.db,runId,worker.id)):[];
+    const snapshot=this.dispatch.snapshot(runId),start=!row?"not_started" as const:row.state==="running"&&this.active.has(runId)?"running" as const:"finished" as const;
+    // Nothing of a run that is over can still be at work, whoever left it like that.
+    const dispatch=start==="finished"?{workers:snapshot.workers.map(worker=>open(worker.state)?{...worker,state:"held" as const,reason:"interrupted",leaseUntil:undefined}:worker),waiting:[]}:snapshot;
     const startBlocker:TaskStartBlocker|undefined=start!=="not_started"?undefined:!current?"policy_changed":!this.withinProjects(run.recordId,run.plan!)?"project_limits":
       this.db.sqlite.prepare(SAME_RUNS).get(run.recordId)?"same_task_running":this.budgetBlocker(run.plan!,this.reservedTokens(run.plan!,true));
     const workerSummary={planned:run.plan?.workers.length??dispatch.workers.length,notStarted:Math.max(0,(run.plan?.workers.length??0)-dispatch.workers.length),
-      queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0,uncertain:0};
-    for(const worker of dispatch.workers){workerSummary[worker.state]++;if(worker.uncertain)workerSummary.uncertain++;}
-    const answer=this.answerView(run,!!current&&!state);
+      queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0};
+    for(const worker of dispatch.workers)workerSummary[worker.state]++;
+    const again=start==="finished"&&!!run.plan&&run.state!=="cancelled"&&workerSummary.succeeded<run.plan.workers.length&&row?.answer_state!=="due"&&row?.answer_state!=="sending";
+    const answer=this.answerView(run,!!current&&!row);
     const {projects,programs}=rulesForTask(this.db,run.recordId),limits={privateMode:isPrivateTask(this.db,run),projects,...(programs&&{programs})};
-    return {run,dispatch,start,payloads,limits,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker}),...(reconciliation&&{reconciliation})};
+    return {run,dispatch,start,...(stands==="interrupted"&&{interrupted:true as const}),...(again&&{again:true as const}),payloads,limits,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker})};
   }
   /** The last step: before the start what would be asked for and approved, and after it what became of it. A Task that no chat
    * began has nobody to tell. */
@@ -409,16 +316,11 @@ export class TaskLifecycle {
     this.db.transaction(()=>{
       // Asked again under the write lock: a session that began during the work above starts nothing.
       assertNotIncognito(this.db);
-      const current=authority(), now=new Date(), budget=budgetStatus(this.db,now);
-      if(this.barred(plan)||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
-        current.policyRevision!==before.policyRevision)
+      const current=authority(), now=new Date();
+      if(current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||current.policyRevision!==before.policyRevision)
         throw new HttpError(409,"The policy changed. Nothing started.");
-      if(this.db.sqlite.prepare(SAME_RUNS).get(inspected.run.recordId))throw refuse(409,"This task is being worked on already.");
-      if(!this.withinProjects(inspected.run.recordId,plan))throw new HttpError(409,"A project of this Task does not let these programs work on it. Nothing started.");
-      const tokens=this.reservedTokens(plan,!!answerDigest),blocker=this.budgetBlocker(plan,tokens,now,budget);
-      if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
-      if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
-      if(blocker==="token_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured provider token budget or aggregate token budget.");
+      const tokens=this.reservedTokens(plan,!!answerDigest);
+      this.requireStart(inspected.run.recordId,plan,tokens,now);
       const row=this.db.sqlite.prepare("SELECT state,request_digest FROM task_admissions WHERE id=?").get(runId);
       if(row?.state!=="admitted"||row.request_digest!==inspected.run.requestDigest) throw new HttpError(409,"Task changed.");
       this.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(runId,current.workspace,reserved,now.toISOString());
@@ -426,30 +328,61 @@ export class TaskLifecycle {
       for(const [model,amount] of tokens)this.db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(runId,model,amount);
       if(inspected.run.conversationId)this.answers.expect(runId,answerDigest);
     });
-    const exact=new Map(inspected.payloads.map(({runId,workerId,destination,digest})=>[workerId,hash({runId,workerId,destination,digest})]));
-    const approval:TaskModelApproval={acceptsSoftBudget:true,permits:(payload:TaskPayloadIdentity)=>
-      !this.closing&&!signal.aborted&&!isIncognito(this.db)&&exact.get(payload.workerId)===hash(payload)&&(!currentGrant||currentGrant(payload)===true)&&authority().policyRevision===before.policyRevision&&
-      !this.barred(plan)&&authority().workspace===before.workspace};
-    return ()=>this.drive(runId,signal,approval,authority);
+    return ()=>this.drive(runId,signal,this.approval(plan,inspected.payloads,before,signal,currentGrant),authority);
+  }
+  /** What has to be so at any start, asked in the transaction that starts it. */
+  private requireStart(recordId:string,plan:TaskPlan,tokens:Map<string,number>,now:Date) {
+    if(isSafeMode(this.db.workspaceDir))throw refuse(409,"Solum is in safe mode, so no task starts.");
+    if(this.barred(plan))throw new HttpError(409,"The policy changed. Nothing started.");
+    if(this.db.sqlite.prepare(SAME_RUNS).get(recordId))throw refuse(409,"This task is being worked on already.");
+    if(!this.withinProjects(recordId,plan))throw new HttpError(409,"A project of this Task does not let these programs work on it. Nothing started.");
+    const blocker=this.budgetBlocker(plan,tokens,now);
+    if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
+    if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
+    if(blocker==="token_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured provider token budget or aggregate token budget.");
+  }
+  /** What has not come back once more, as it was ordered: after a stop of Solum, or when a worker failed. Who has returned a result keeps it. */
+  again(runId:string) {
+    this.requireOpen();
+    assertNotIncognito(this.db);
+    const {run,again}=this.inspect(runId),plan=run.plan;
+    if(!again||!plan)throw refuse(409,"There is nothing in this task to run again.");
+    allowed(plan,run.ownTask);
+    this.db.transaction(()=>{
+      assertNotIncognito(this.db);
+      const now=new Date(),joins=this.db.sqlite.prepare("SELECT 1 FROM task_api_starts WHERE run_id=? AND answer_digest IS NOT NULL").get(runId)!==undefined;
+      this.requireStart(run.recordId,plan,this.reservedTokens(plan,joins),now);
+      this.admissions.again(runId,this.policy().policyRevision);
+      this.dispatch.again(runId);
+      this.db.sqlite.prepare("UPDATE task_api_starts SET state='running',started_at=?,finished_at=NULL,cut_off=0,again=again+1 WHERE run_id=?").run(now.toISOString(),runId);
+      if(run.conversationId)this.answers.expect(runId,joins?taskAnswerPayload(this.db,this.admissions.peek(runId)!)?.digest:undefined);
+    });
+    const authority=()=>this.authority(plan),signal=new AbortController().signal;
+    const payloads=plan.workers.map(worker=>taskModelPayload(this.db,runId,worker.id));
+    void this.drive(runId,signal,this.approval(plan,payloads,authority(),signal),authority).catch(()=>{/* it is in its receipt */});
+    return this.inspect(runId);
+  }
+  /** A yes to exactly these payloads, for as long as the settings are the ones that it was given under. */
+  private approval(plan:TaskPlan,payloads:readonly TaskPayloadIdentity[],before:TaskAdmissionAuthority,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean):TaskModelApproval {
+    const exact=new Map(payloads.map(({runId,workerId,destination,digest})=>[workerId,hash({runId,workerId,destination,digest})]));
+    return {acceptsSoftBudget:true,permits:(payload:TaskPayloadIdentity)=>{
+      const now=this.authority(plan);
+      return !this.closing&&!signal.aborted&&!isIncognito(this.db)&&exact.get(payload.workerId)===hash(payload)&&(!currentGrant||currentGrant(payload)===true)&&now.policyRevision===before.policyRevision&&
+        !this.barred(plan)&&now.workspace===before.workspace;
+    }};
   }
   private async drive(runId:string,signal:AbortSignal,approval:TaskModelApproval,authority:()=>TaskAdmissionAuthority) {
-    const cancel=()=>this.dispatch.cancel(runId);
     // An abort event cannot throw into Node's event loop; final permission already rejects an aborted signal.
-    const onAbort=()=>{try{cancel();}catch{/* keep the durable start unresolved; it cannot be replayed */}};
+    const onAbort=()=>{try{this.dispatch.interrupt(runId);}catch{/* the end of the run below settles it */}};
     signal.addEventListener("abort",onAbort,{once:true});
     const work=(async()=>{
       try{
-        if(signal.aborted||this.closing)cancel();
-        const snapshot=await this.dispatch.drive(runId,authority,this.adapter(this.db,runId,approval));
-        // A worker still queued when the run ends never went out (a session or a budget stopped it): the run is not
-        // finished, it is uncertain, and nothing of it is replayed.
-        const uncertain=snapshot.workers.some(row=>row.uncertain||row.state==="claimed"||row.state==="sending"||row.state==="queued");
-        this.db.sqlite.prepare("UPDATE task_api_starts SET state=?,finished_at=?,cut_off=? WHERE run_id=? AND state='running'").run(uncertain?"uncertain":"finished",new Date().toISOString(),Number(uncertain&&this.closing),runId);
-        return this.inspect(runId);
-      }catch{
-        this.db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain',finished_at=?,cut_off=? WHERE run_id=?").run(new Date().toISOString(),Number(this.closing),runId);
-        throw new HttpError(409,"Task execution outcome is uncertain. It will not retry.");
-      }finally{signal.removeEventListener("abort",onAbort);}
+        if(signal.aborted||this.closing)this.dispatch.interrupt(runId);
+        await this.dispatch.drive(runId,authority,this.adapter(this.db,runId,approval));
+      }catch(error){console.error(`A Task: ${(error as Error).message}`);}
+      finally{signal.removeEventListener("abort",onAbort);}
+      this.finish(runId);
+      return this.inspect(runId);
     })();
     this.active.set(runId,work);
     // From here on the answer in the chat has a life of its own, so whoever started the Task hears at once that the workers are done.
@@ -459,28 +392,27 @@ export class TaskLifecycle {
    * over is counted by its owner, in working time, and not by the clock on the wall. */
   hasRunningWorkers():boolean {
     return [...this.active.keys()].some(id=>{
-      try{const run=this.admissions.peek(id);return run?.state==="admitted"&&run.workspace===workspaceKey(this.db)&&this.dispatch.activity(id).some(worker=>worker.state==="sending"&&
-        worker.uncertain===false);}
+      try{const run=this.admissions.peek(id);return run?.state==="admitted"&&run.workspace===workspaceKey(this.db)&&this.dispatch.activity(id).some(({state})=>state==="sending");}
       catch{return false;}
     });
   }
   /** Whether a Task works, which is a worker of it or the answer from what they brought. */
   works():boolean { return this.hasRunningWorkers()||this.answers.anyAsking(); }
   /** Bounded read-only durable projection. LiveBoard's ephemeral chat entries and these stable Task ids are disjoint.
-   * An unowned persisted running start (restart/crash) is uncertain, never a phantom live worker. */
+   * What nobody drives any more is over, never a phantom live worker. */
   activity(projects:readonly LiveProject[],now=Date.now()):{live:LiveWork[];recent:LiveWork[]} {
     const live:LiveWork[]=[],recent:LiveWork[]=[],policy=this.policy(),since=now-10*60_000,cutoff=new Date(since).toISOString();
     const select=`SELECT a.id,r.title,r.id AS record_id,s.state AS start_state,s.started_at,s.finished_at
       FROM task_admissions a JOIN records r ON r.id=a.record_id AND r.type='task'
       LEFT JOIN task_api_starts s ON s.run_id=a.id
       WHERE a.workspace_key=? AND a.plan IS NOT NULL AND (a.own_task=0 OR a.begun=1)`;
-    // Keep current/uncertain starts ahead of proposal history. Recent terminals get a separate bounded lane,
+    // Keep what runs ahead of proposal history. Recent terminals get a separate bounded lane,
     // so a large pending queue cannot hide the most recent actual completions.
-    const open=this.db.sqlite.prepare(select+` AND (s.state IN ('running','uncertain') OR (s.state IS NULL AND a.state='admitted'))
-      ORDER BY CASE WHEN s.state IN ('running','uncertain') THEN 0 ELSE 1 END,a.updated_at DESC,a.id LIMIT 128`).all(policy.workspace);
+    const going=this.db.sqlite.prepare(select+` AND (s.state='running' OR (s.state IS NULL AND a.state='admitted'))
+      ORDER BY CASE WHEN s.state='running' THEN 0 ELSE 1 END,a.updated_at DESC,a.id LIMIT 128`).all(policy.workspace);
     const ended=this.db.sqlite.prepare(select+` AND (a.updated_at>=? OR s.finished_at>=? OR EXISTS(SELECT 1 FROM task_dispatch_workers w WHERE w.run_id=a.id AND w.finished_at>=?))
       ORDER BY COALESCE(s.finished_at,a.updated_at) DESC,a.id LIMIT 32`).all(policy.workspace,cutoff,cutoff,since);
-    const rows=[...new Map([...ended,...open].map(row=>[row.id,row])).values()];
+    const rows=[...new Map([...ended,...going].map(row=>[row.id,row])).values()];
     const date=(ms:unknown)=>typeof ms==="number"&&ms>=0&&Number.isFinite(new Date(ms).getTime())?new Date(ms).toISOString():undefined;
     const recentAt=(at:string|undefined)=>!!at&&Date.parse(at)>=since&&Date.parse(at)<=now;
     for(const row of rows){
@@ -489,7 +421,6 @@ export class TaskLifecycle {
       try{run=this.admissions.peek(id);}catch{continue;} // malformed plan is not an authority or a live claim
       if(!run||!run.plan||run.workspace!==policy.workspace)continue;
       const owned=start==="running"&&this.active.has(id);
-      const unresolved=start==="uncertain"||start==="running"&&!owned;
       const current=run.state==="admitted"&&run.policyRevision===policy.policyRevision&&!this.barred(run.plan);
       const born=typeof row.started_at==="string"?row.started_at:run.createdAt;
       const finished=typeof row.finished_at==="string"?row.finished_at:undefined;
@@ -507,10 +438,10 @@ export class TaskLifecycle {
       }
       if(this.answers.asking(id))live.push({...summary("running","sending"),id:"task-answer-"+id,model:run.plan.main.destination.model});
       const workers=this.dispatch.activity(id),planWorkers=new Map(run.plan.workers.map(worker=>[worker.id,worker]));
-      let doubts=0,represented=0;
+      let represented=0;
       for(const worker of workers){
         const planned=planWorkers.get(worker.workerId);if(!planned)continue;
-        const uncertain=worker.uncertain||!owned&&(worker.state==="sending"||worker.state==="claimed");
+        const interrupted=worker.reason==="interrupted"||!owned&&open(worker.state);
         const finishedAt=date(worker.finishedAt)??finished;
         const item=(status:LiveWork["status"],taskPhase:LiveWork["taskPhase"],at?:string):LiveWork=>({
           ...base,id:"task-worker-"+id+":"+worker.workerId,kind:"task_worker",workerId:worker.workerId,
@@ -519,49 +450,45 @@ export class TaskLifecycle {
           ...(at&&{finishedAt:at}),...(worker.overBudget&&{overBudget:true}),
           ...{actuallyStarted:typeof worker.sentAt==="number"},
         });
-        if(uncertain){
-          doubts++;live.push(item("uncertain","uncertain",finishedAt));represented++;continue;
-        }
         if(owned&&run.state==="admitted"&&worker.state==="sending"){live.push(item("running","sending"));represented++;continue;}
         if(owned&&run.state==="admitted"&&worker.state==="claimed"){live.push(item("waiting","reserved"));represented++;continue;}
         if(owned&&run.state==="admitted"&&worker.state==="queued"){
           const waits=this.dispatch.waitOf(id,worker.workerId);
           live.push({...item("waiting","queued"),...(waits&&{waits})});represented++;continue;}
-        if(worker.state==="succeeded"&&recentAt(finishedAt))recent.push(item("done","succeeded",finishedAt));
+        if(interrupted){if(recentAt(finishedAt))recent.push(item("interrupted","interrupted",finishedAt));}
+        else if(worker.state==="succeeded"&&recentAt(finishedAt))recent.push(item("done","succeeded",finishedAt));
         else if(worker.state==="failed"&&recentAt(finishedAt))recent.push(item("failed","failed",finishedAt));
         else if(worker.state==="cancelled"&&recentAt(finishedAt))recent.push(item("cancelled","cancelled",finishedAt));
-        else if((worker.state==="held"||worker.state==="queued"&&!owned)&&recentAt(finishedAt))recent.push(item("held","held",finishedAt));
-        else if((worker.state==="sending"||worker.state==="claimed")&&run.state!=="admitted"){
-          doubts++;live.push(item("uncertain","uncertain",finishedAt));represented++;
-        }
+        else if(worker.state==="held"&&recentAt(finishedAt))recent.push(item("held","held",finishedAt));
       }
-      if(unresolved&&!doubts)live.push(summary("uncertain","uncertain",finished));
-      else if(owned&&!represented&&!workers.length)live.push(summary("waiting","queued"));
-      else if(!owned&&!workers.length&&recentAt(finished))recent.push(summary(run.state==="cancelled"?"cancelled":"held",run.state==="cancelled"?"cancelled":"held",finished));
+      if(owned&&!represented&&!workers.length)live.push(summary("waiting","queued"));
+      else if(!owned&&!workers.length&&recentAt(finished)){const how=run.state==="cancelled"?"cancelled" as const:"interrupted" as const;recent.push(summary(how,how,finished));}
     }
     return {live,recent:recent.sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12)};
   }
   /** What has become of the Task of a record, for the project that it is part of. Read only, and nothing of its payloads or results. */
   stateOf(recordId:string):ProjectTaskRun|undefined {
-    const policy=this.policy(),row=this.db.sqlite.prepare(`SELECT a.id,a.state,a.policy_revision,a.updated_at,s.state AS start_state,s.started_at,s.finished_at,
+    const policy=this.policy(),row=this.db.sqlite.prepare(`SELECT a.id,a.state,a.policy_revision,a.updated_at,s.state AS start_state,s.cut_off,s.started_at,s.finished_at,
       coalesce(json_array_length(a.plan,'$.workers'),(SELECT count(*) FROM task_dispatch_workers w WHERE w.run_id=a.id)) AS workers
       FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=? AND (a.own_task=0 OR a.begun=1) ORDER BY a.rowid DESC`).get(recordId,policy.workspace);
     if(!row)return;
-    const runId=String(row.id),start=row.start_state as string|null;
-    const state:ProjectTaskRun["state"]=start==="uncertain"||start==="running"&&!this.active.has(runId)?"uncertain":start==="running"?"running":start==="finished"?"finished":row.state==="cancelled"?"cancelled":
+    const runId=String(row.id);
+    const state:ProjectTaskRun["state"]=row.start_state!==null?this.stands(row):row.state==="cancelled"?"cancelled":
       row.state==="admitted"&&row.policy_revision===policy.policyRevision&&!policy.localOnly?"waiting":"held";
     return {runId,recordId,workers:Number(row.workers),state,at:String(row.finished_at??row.started_at??row.updated_at)};
   }
   cancel(runId:string) {
     this.requireOpen();
-    this.inspect(runId);
+    // What is over already ended as it did.
+    const seen=this.inspect(runId);
+    if(seen.start==="finished"&&seen.answer?.state!=="due"&&seen.answer?.state!=="sending")return seen;
     this.answers.stop(runId);
     this.dispatch.cancel(runId);
     return this.inspect(runId);
   }
   async close() {
     this.closing=true;
-    for(const runId of this.active.keys())this.dispatch.cancel(runId);
+    for(const runId of this.active.keys())this.dispatch.interrupt(runId);
     await Promise.allSettled(this.active.values());
     await this.answers.close();
   }

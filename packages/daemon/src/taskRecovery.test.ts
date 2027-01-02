@@ -113,7 +113,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
-it("settles a Task that was cut off by a crash: told once, reviewed when its time is over, nothing sent twice, and others start", async () => {
+it("settles a Task that was cut off by a crash: interrupted, told once, nothing sent twice, others start, and the user can have it run again", async () => {
   const old = await admit("old", 9_000, true), running = begin(old).catch(() => "gone");
   await vi.waitFor(() => expect(asked()).toEqual(["old one"]), { timeout: 10_000 });
   await end("SIGKILL");
@@ -123,7 +123,7 @@ it("settles a Task that was cut off by a crash: told once, reviewed when its tim
 
   await start();
   const seen = await look(old);
-  expect(seen).toMatchObject({ start: "uncertain", reconciliation: { eligible: false, reason: "worker_still_claimed", cutOff: true, waitUntil: before.workers[0]!.lease_until }, workerSummary: { sending: 0, uncertain: 1 } });
+  expect(seen).toMatchObject({ start: "finished", interrupted: true, again: true, workerSummary: { sending: 0, held: 2 }, dispatch: { workers: [{ state: "held", reason: "interrupted" }, { state: "held", reason: "interrupted" }] } });
   // The notice about the crash names it, so it has none of its own.
   const [stop, ...more] = await told();
   expect(stop).toMatchObject({ kind: "stopped", seen: false, work: [{ kind: "task", title: "Synthetic task old" }] });
@@ -139,25 +139,29 @@ it("settles a Task that was cut off by a crash: told once, reviewed when its tim
   // What the old program still says reaches nobody.
   writeFileSync(join(bin, "go-old"), "");
   await vi.waitFor(() => expect(lives(pids()[0]!)).toBe(false), { timeout: 5_000 });
-  expect((await look(old)).start).toBe("uncertain");
+  expect(await look(old)).toMatchObject({ interrupted: true, workerSummary: { succeeded: 0 } });
 
   // The app shows the notice about the crash, and the user closes it.
   for (const as of ["told", "closed"]) expect((await call("PUT", "/api/recovery/stop", { id: stop.id.slice("stop:".length), as })).status).toBe(200);
   await call("POST", "/api/notices/seen", { ids: [`task:${next}`] });
   await end("SIGKILL");
   const after = rows(old);
-  expect(after.start).toMatchObject({ state: "uncertain", cut_off: 1, reserved_cost: 3000 });
+  expect(after.start).toMatchObject({ state: "finished", cut_off: 1, reserved_cost: 3000 });
   expect(after.tokens).toEqual(before.tokens);
   expect(after.workers.map(({ reserved_tokens, reserved_cost_micros }) => [reserved_tokens, reserved_cost_micros])).toEqual(before.workers.map(({ reserved_tokens, reserved_cost_micros }) => [reserved_tokens, reserved_cost_micros]));
   await start();
   // The second stop has cut nothing off and takes the place of the first. The old Task is in the bell now, and no news.
   expect((await told()).filter(({ seen }: any) => !seen)).toMatchObject([{ kind: "stopped", work: [] }]);
-  expect((await told()).find(({ id }: any) => id === `task:${old}`)).toMatchObject({ outcome: "unclear", cutOff: true, seen: true, at: after.start.finished_at });
+  expect((await told()).find(({ id }: any) => id === `task:${old}`)).toMatchObject({ outcome: "interrupted", seen: true, at: after.start.finished_at });
 
-  const ready = await vi.waitFor(async () => { const now = await look(old); expect(now.reconciliation.eligible).toBe(true); return now; }, { timeout: 12_000, interval: 200 });
-  expect((await call("POST", `/api/task-runs/${old}/reconcile`, { receiptDigest: ready.reconciliation.digest, acknowledgesPossibleDelivery: true })).data.reconciliation.reason).toBe("acknowledged");
-  expect((await told()).filter(({ kind }: any) => kind === "task_ended").map(({ id }: any) => id)).toEqual([`task:${next}`]);
   expect(asked()).toEqual(["old one", "new one"]);
+  // Two stops one after the other have Solum ask about safe mode, in which no Task starts.
+  expect((await call("POST", `/api/task-runs/${old}/again`, {})).data.error).toContain("safe mode");
+  await call("PUT", "/api/recovery/safe-mode", { on: false });
+  expect((await call("POST", `/api/task-runs/${old}/again`, {})).data).toMatchObject({ start: "running" });
+  await vi.waitFor(async () => expect(await look(old)).toMatchObject({ start: "finished", workerSummary: { succeeded: 2 } }), { timeout: 10_000 });
+  expect((await told()).filter(({ kind }: any) => kind === "task_ended").map(({ id, outcome }: any) => [id, outcome]).sort()).toEqual([[`task:${next}`, "done"], [`task:${old}:1`, "done"]].sort());
+  expect(asked()).toEqual(["old one", "new one", "old one", "old two"]);
 });
 
 it("says the same after an ordinary quit while a program ignores that it should end, and leaves no program behind", async () => {
@@ -167,8 +171,8 @@ it("says the same after an ordinary quit while a program ignores that it should 
   await running;
   await vi.waitFor(() => expect(lives(pids()[0]!)).toBe(false), { timeout: 5_000 });
   await start();
-  expect(await look(old)).toMatchObject({ start: "uncertain", reconciliation: { eligible: true, cutOff: true, reservedCostMicros: 3000 } });
-  expect(await told()).toMatchObject([{ id: `task:${old}`, outcome: "unclear", cutOff: true }]);
+  expect(await look(old)).toMatchObject({ start: "finished", interrupted: true, again: true });
+  expect(await told()).toMatchObject([{ id: `task:${old}`, outcome: "interrupted" }]);
   writeFileSync(join(bin, "go-new"), "");
   expect((await begin(await admit("new"))).data.start).toBe("finished");
   expect(asked()).toEqual(["old one", "new one"]);
@@ -186,7 +190,7 @@ it("goes on after an hour of sleep, and a program without the lock changes nothi
     mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } }) + "\n");
     await vi.waitFor(() => expect(said).toContain('"id":1'), { timeout: 20_000 });
     expect(rows(run).start).toMatchObject({ state: "running", cut_off: 0 });
-    expect(rows(run).workers[0]).toMatchObject({ state: "sending", uncertain: 0 });
+    expect(rows(run).workers[0]).toMatchObject({ state: "sending" });
   } finally { const gone = once(mcp, "exit"); mcp.kill("SIGKILL"); await gone; }
   expect((await look(run)).dispatch.workers[0].state).toBe("sending");
   writeFileSync(join(bin, "go-night"), "");
@@ -205,7 +209,7 @@ it("asks again after a sleep only when the name of the service was not found, an
     writeFileSync(join(bin, "go-" + name), "");
     return (await running).data;
   };
-  expect(await lost("nobody", "API Error: Unable to connect to API (ENOTFOUND)")).toMatchObject({ start: "finished", dispatch: { workers: [{ state: "succeeded", askedAgain: true, uncertain: false, reserved: { tokens: 100, costMicros: 1000 } }] } });
-  expect(await lost("maybe", "API Error: Connection error (ECONNRESET)")).toMatchObject({ start: "uncertain", dispatch: { workers: [{ state: "held", reason: "uncertain", uncertain: true, asleep: { from: expect.any(Number) } }] } });
+  expect(await lost("nobody", "API Error: Unable to connect to API (ENOTFOUND)")).toMatchObject({ start: "finished", dispatch: { workers: [{ state: "succeeded", askedAgain: true, reserved: { tokens: 100, costMicros: 1000 } }] } });
+  expect(await lost("maybe", "API Error: Connection error (ECONNRESET)")).toMatchObject({ start: "finished", again: true, dispatch: { workers: [{ state: "failed", reason: "no_answer", asleep: { from: expect.any(Number) } }] } });
   expect(asked()).toEqual(["nobody one", "nobody one", "maybe one"]);
 });

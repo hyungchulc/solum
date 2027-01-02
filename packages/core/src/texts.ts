@@ -1045,7 +1045,7 @@ export const ERROR_TEXTS = [
   "Model discovery settings changed. Nothing was recorded. Check again.",
   // recordStart.ts and taskLifecycle.ts of solumd
   "This task is being worked on already.",
-  "It is not clear how the last try of this task ended. Look at it first.",
+  "There is nothing in this task to run again.",
   "A proposal from the chat waits for this task. Approve or cancel that one first.",
   "An agent has this task already. Wait for its answer, or cancel it there first.",
   "The task, the agent or your settings have changed since this was shown. Nothing was given away. Look at it again.",

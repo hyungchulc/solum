@@ -71,7 +71,7 @@ function useWords(memory:MemorySystemKind) {
         return left.length ? {title:t('A meeting has something to follow up'),detail:[...left,notice.title].join(' · ')} : {title:t('Meeting summary saved on this computer'),detail:notice.title}
       }
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
-        detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
+        detail:notice.title+(notice.outcome==='interrupted'?' · '+t('Solum stopped while it ran. Open it to run it again.'):'')}
       case 'task_waiting': return {title:t('A task waits for your yes'),detail:notice.title+' · '+t('Nothing of it begins before that. Open it to see what goes to which model.')}
       case 'job_failed': {
         const all=[notice.job,...notice.others??[]].map(({id,type,name})=>jobName(id,type,name,t))

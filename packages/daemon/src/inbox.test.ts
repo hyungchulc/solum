@@ -515,7 +515,7 @@ describe("the inbox for agents outside", () => {
       expect([got, (await outside("POST", "/v1/inbox/reply", { token, body: { claim, text: "Done", status: "done" } })).status]).toEqual([text, 200]);
     }
     const now = Object.fromEntries(liveActivity(ctx).items.map(({ task, status, waits }) => [task, [status, waits]]));
-    expect(now).toEqual({ "Takes days": ["uncertain", undefined], Later: ["waiting", { why: "agent", name: expect.any(String), seenAt: expect.any(String) }] });
+    expect(now).toEqual({ "Takes days": ["silent", undefined], Later: ["waiting", { why: "agent", name: expect.any(String), seenAt: expect.any(String) }] });
   });
 
   it("leaves a task with an agent that has gone silent, tells the user, and gives it to the next run only on the user's word", async () => {
@@ -526,7 +526,7 @@ describe("the inbox for agents outside", () => {
     ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);
     expect([await ask("third"), (await outside("GET", "/v1/inbox/count", { token })).data]).toEqual([null, { count: 0 }]);
     expect((await ok("GET", "")).agents[0].tasks[0]).toMatchObject({ state: "silent", claims: 1 }); expect(await api("tray-status")).toMatchObject({ agents: false });
-    expect(liveActivity(ctx)).toMatchObject({ running: 0, waiting: 0, attention: 1, items: [{ kind: "inbox", status: "uncertain" }] });
+    expect(liveActivity(ctx)).toMatchObject({ running: 0, waiting: 0, items: [{ kind: "inbox", status: "silent" }] });
     // It was slow: its next word counts, and it has the task again.
     expect((await outside("POST", "/v1/inbox/progress", { token, body: { claim, text: "On hold" } })).status).toBe(200); expect(await ask("fourth")).toBeNull();
     ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);

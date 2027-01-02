@@ -6,14 +6,14 @@ import {ChatAnswer,answerText} from './components/ChatAnswer'
 import {homeTurnFixture} from './homeTestFixture'
 import {TaskReceipt,TaskReceiptList} from './components/TaskReceipt'
 import {WorkspaceApi} from './workspace'
-import type {Api,ToolStep,TaskReconciliationPreview} from './api'
+import type {Api,ToolStep} from './api'
 import {initializeI18n} from './i18n'
 
 type Inspection=Awaited<ReturnType<Api['taskRun']>>
 const proposal={runId:'run-fixture',recordId:'record-fixture',title:'Fixture analysis',workers:1,state:'admitted',start:'not_started'} as const
 const worker={id:'worker-1',role:'Review',thinking:'high',instruction:'Synthetic only',dependsOn:[],deadlineMs:10000,destination:{model:'claude',place:{at:'provider',name:'Claude'}},fallback:[],inputs:[],budget:{maxTokens:1000,maxCostMicros:12345}} as const
-const fixture=()=>({run:{id:proposal.runId,recordId:proposal.recordId,state:'admitted',uncertain:false,plan:{workers:[worker],budget:{maxTokens:1000,maxCostMicros:12345}}},dispatch:{workers:[],waiting:[]},start:'not_started',payloads:[{runId:proposal.runId,workerId:worker.id,destination:worker.destination,digest:'a'.repeat(64),system:'Synthetic system text',prompt:'Synthetic request exact text'}]}) as unknown as Inspection
-const apiFixture=()=>({taskRun:vi.fn().mockResolvedValue(fixture()),startTaskRun:vi.fn().mockResolvedValue({}),cancelTaskRun:vi.fn().mockResolvedValue({}),reconcileTaskRun:vi.fn().mockResolvedValue({})})
+const fixture=()=>({run:{id:proposal.runId,recordId:proposal.recordId,state:'admitted',plan:{workers:[worker],budget:{maxTokens:1000,maxCostMicros:12345}}},dispatch:{workers:[],waiting:[]},start:'not_started',payloads:[{runId:proposal.runId,workerId:worker.id,destination:worker.destination,digest:'a'.repeat(64),system:'Synthetic system text',prompt:'Synthetic request exact text'}]}) as unknown as Inspection
+const apiFixture=()=>({taskRun:vi.fn().mockResolvedValue(fixture()),startTaskRun:vi.fn().mockResolvedValue({}),cancelTaskRun:vi.fn().mockResolvedValue({})})
 afterEach(()=>{cleanup();vi.useRealTimers();initializeI18n().setPreference('en')})
 const setup=(api=apiFixture(),props:Partial<Parameters<typeof TaskReceipt>[0]>={})=>render(<WorkspaceApi value={api as unknown as Api}><TaskReceipt proposal={proposal} {...props}/></WorkspaceApi>)
 const button=(name:string)=>screen.getByRole('button',{name})
@@ -124,8 +124,8 @@ describe('durable Task receipt',()=>{
   })
   it('shows real running receipts, actual usage and explicit cancellation with no automatic retry',async()=>{
     const api=apiFixture(),running=fixture();running.start='running';running.payloads=[]
-    running.dispatch.workers=[{workerId:worker.id,state:'sending',reserved:{tokens:1000,costMicros:12345},usage:{tokens:17},overBudget:false,uncertain:false,late:false}]
-    const cancelled={...running,run:{...running.run,state:'cancelled' as const},start:'finished'}
+    running.dispatch.workers=[{workerId:worker.id,state:'sending',reserved:{tokens:1000,costMicros:12345},usage:{tokens:17},overBudget:false,late:false}]
+    const cancelled={...running,run:{...running.run,state:'cancelled' as const},start:'finished' as const}
     api.taskRun.mockResolvedValueOnce(running).mockResolvedValue(cancelled)
     setup(api);await screen.findByText('Tokens: 17');expect(screen.getAllByText('Running').length).toBeGreaterThan(0)
     fireEvent.click(button('Cancel task'));await waitFor(()=>expect(api.cancelTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId))
@@ -140,7 +140,7 @@ describe('durable Task receipt',()=>{
   it('reads a Task that finished as finished, also when its admission was held after its record changed',async()=>{
     const api=apiFixture(),state=fixture() as any
     state.start='finished';state.payloads=[];state.run.state='held'
-    state.workerSummary={planned:1,notStarted:0,queued:0,claimed:0,sending:0,succeeded:1,failed:0,held:0,cancelled:0,uncertain:0}
+    state.workerSummary={planned:1,notStarted:0,queued:0,claimed:0,sending:0,succeeded:1,failed:0,held:0,cancelled:0}
     api.taskRun.mockResolvedValue(state);setup(api)
     await screen.findByText('Task execution finished')
     expect(screen.queryByText('Task held')).toBeNull()
@@ -153,82 +153,42 @@ describe('durable Task receipt',()=>{
 })
 
 
-const uncertain=(digest='b'.repeat(64)):Inspection=>{
-  const state=fixture();state.start='uncertain';state.payloads=[];state.run.state='held';state.run.uncertain=true;
-  state.reconciliation={runId:proposal.runId,recordId:proposal.recordId,admissionState:'held',startedAt:'2026-12-29T12:00:00Z',finishedAt:'2026-12-29T12:01:00Z',eligible:true,reason:'ready',digest,reservedCostMicros:12345,reservedTokens:[{model:'claude',tokens:1000}],workers:[{workerId:worker.id,state:'held',possiblySent:true,uncertain:true,sentAt:1798545600000}]} satisfies TaskReconciliationPreview;
-  return state
-}
-const acknowledged=()=>{const state=uncertain();state.reconciliation={...state.reconciliation!,eligible:false,reason:'acknowledged',acknowledgedAt:'2026-12-29T12:02:00Z'};return state}
-
-describe('uncertain Task acknowledgement',()=>{
-  it('shows exact retained reservations and possible delivery, focuses review and requires explicit acknowledgement without retry',async()=>{
-    const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());setup(api)
-    await screen.findByText('Task outcome uncertain — no retry');const review=button('Review uncertain task');fireEvent.click(review)
-    await waitFor(()=>expect(screen.getByRole('heading',{name:'Review uncertain task'})).toBe(document.activeElement))
-    expect(screen.getByText('Retained cost reservation: USD 0.012345')).toBeTruthy();expect(screen.getByText('claude: 1,000 reserved tokens')).toBeTruthy()
-    expect(screen.getByText(/Possibly sent/)).toBeTruthy();expect(screen.getByText(/SHA-256: b{64}/)).toBeTruthy()
-    expect(screen.getByText(/does not prove delivery, stop external work, retry this Task or release its reservations/)).toBeTruthy()
-    await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false))
-    expect((button('Acknowledge uncertainty') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(button('Back'));await waitFor(()=>expect(document.activeElement).toBe(button('Review uncertain task')))
-    fireEvent.click(button('Review uncertain task'));await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false))
-    fireEvent.click(screen.getByRole('checkbox'));api.reconcileTaskRun.mockImplementation(async()=>{api.taskRun.mockResolvedValue(acknowledged());return {}})
-    fireEvent.click(button('Acknowledge uncertainty'))
-    await screen.findByText('Uncertainty acknowledged — no retry');expect(api.reconcileTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId,'b'.repeat(64),true)
-    expect(screen.getByText('Task outcome uncertain — no retry')).toBeTruthy();expect(screen.getByText('The outcome remains uncertain. The original receipts and reservations are kept.')).toBeTruthy()
-    expect(api.startTaskRun).not.toHaveBeenCalled();expect(api.cancelTaskRun).not.toHaveBeenCalled();expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull()
+describe('a run that did not go to its end',()=>{
+  const ended=(more:object,state:Inspection['dispatch']['workers'][number]['state'],reason?:string)=>{
+    const one=fixture() as any
+    Object.assign(one,{start:'finished',payloads:[],workerSummary:{planned:1,notStarted:0,queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0,[state]:1}},more)
+    one.dispatch.workers=[{workerId:worker.id,state,...(reason&&{reason}),reserved:{tokens:1000,costMicros:12345},overBudget:false,late:false}]
+    return one as Inspection
+  }
+  it('is cancelled when the user stopped it, and nothing else is asked or offered',async()=>{
+    const api=apiFixture(),state=ended({},'cancelled');state.run.state='cancelled';api.taskRun.mockResolvedValue(state);const {container}=setup(api)
+    await waitFor(()=>expect(screen.getByRole('status').textContent).toBe('Cancelled'))
+    expect(screen.queryAllByRole('button')).toEqual([]);expect(container.textContent).not.toMatch(/uncertain|retry|need review|acknowledge/i)
   })
-  it('discards acceptance when a late receipt changes the digest and refreshes after conflict without automatic resubmit',async()=>{
-    vi.useFakeTimers();const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());setup(api);await act(async()=>{await Promise.resolve()})
-    fireEvent.click(button('Review uncertain task'));await act(async()=>{await Promise.resolve()});screen.getByRole('checkbox').focus();fireEvent.click(screen.getByRole('checkbox'))
-    api.taskRun.mockResolvedValue(uncertain('c'.repeat(64)));await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
-    expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull();expect(document.activeElement).toBe(button('Review uncertain task'));expect(screen.getByText('Task evidence changed. Review the current receipt before acknowledging.')).toBeTruthy();expect(api.reconcileTaskRun).not.toHaveBeenCalled()
-    fireEvent.click(button('Review uncertain task'));await act(async()=>{await Promise.resolve()});expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
-    fireEvent.click(screen.getByRole('checkbox'));api.reconcileTaskRun.mockImplementation(async()=>{api.taskRun.mockResolvedValue(uncertain('d'.repeat(64)));throw Object.assign(new Error('stale'),{status:409})})
-    fireEvent.click(button('Acknowledge uncertainty'));await act(async()=>{await Promise.resolve()});await act(async()=>{await Promise.resolve()})
-    expect(api.reconcileTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId,'c'.repeat(64),true);expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull()
-    expect(screen.getByText('Task evidence changed. Review the current receipt before acknowledging.')).toBeTruthy();expect(api.startTaskRun).not.toHaveBeenCalled()
+  it.each([['interrupted','held','interrupted','Interrupted'],['failed','failed','no_answer','Failed']] as const)('offers to run it again when it was %s, once for each press',async(_name,state,reason,said)=>{
+    const api=apiFixture(),running=fixture();running.start='running';running.payloads=[]
+    api.taskRun.mockResolvedValue(ended({again:true,...(reason==='interrupted'&&{interrupted:true})},state,reason))
+    let done!:(value:object)=>void;const runTaskAgain=vi.fn(()=>new Promise<object>(resolve=>{done=resolve}));setup({...api,runTaskAgain} as typeof api)
+    const press=await screen.findByRole('button',{name:'Run again'});expect(screen.getByRole('status').textContent).toBe(said)
+    expect(screen.queryByRole('button',{name:'Cancel task'})).toBeNull()
+    fireEvent.click(press);fireEvent.click(press);expect(runTaskAgain).toHaveBeenCalledExactlyOnceWith(proposal.runId)
+    api.taskRun.mockResolvedValue(running);await act(async()=>done({}))
+    await waitFor(()=>expect(screen.getByRole('status').textContent).toBe('Running'));expect(screen.queryByRole('button',{name:'Run again'})).toBeNull()
   })
-  it('never shows acknowledgement from POST alone without a fresh matching receipt',async()=>{
-    const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());api.reconcileTaskRun.mockResolvedValue({reconciliation:acknowledged().reconciliation});setup(api)
-    fireEvent.click(await screen.findByRole('button',{name:'Review uncertain task'}));await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false))
-    fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(button('Acknowledge uncertainty'))
-    await waitFor(()=>expect(api.reconcileTaskRun).toHaveBeenCalledOnce());await screen.findByRole('button',{name:'Review uncertain task'})
-    expect(screen.queryByText('Uncertainty acknowledged — no retry')).toBeNull();expect(screen.getByText('Task outcome uncertain — no retry')).toBeTruthy();expect(api.startTaskRun).not.toHaveBeenCalled()
+  it('says why it could not run again, and keeps the button',async()=>{
+    const api=apiFixture();api.taskRun.mockResolvedValue(ended({again:true},'failed','no_answer'))
+    setup({...api,runTaskAgain:vi.fn().mockRejectedValue(new Error('Solum is in safe mode, so no task starts.'))} as typeof api)
+    fireEvent.click(await screen.findByRole('button',{name:'Run again'}))
+    expect((await screen.findByRole('alert')).textContent).toBe('Solum is in safe mode, so no task starts.');expect(button('Run again')).toBeTruthy()
   })
-  it('refuses malformed, missing, mismatched or unverified evidence and never acknowledges a running/claimed worker',async()=>{
-    for(const mutate of [(state:Inspection)=>{state.reconciliation!.runId='another'},(state:Inspection)=>{state.reconciliation!.reservedTokens=[]},(state:Inspection)=>{state.reconciliation!.digest='bad'},(state:Inspection)=>{state.reconciliation!.workers[0]!.state='sending'},(state:Inspection)=>{state.reconciliation!.eligible=false;state.reconciliation!.reason='owner_unverified';state.reconciliation!.digest=undefined},(state:Inspection)=>{state.reconciliation=undefined}]){
-      const api=apiFixture(),state=uncertain();mutate(state);api.taskRun.mockResolvedValue(state);setup(api)
-      await screen.findByText('Task outcome uncertain — no retry');expect(screen.queryByRole('button',{name:'Review uncertain task'})).toBeNull();expect(api.reconcileTaskRun).not.toHaveBeenCalled();cleanup()
-    }
-  })
-  it('discards review on workspace API change even when the next receipt has the same run and digest',async()=>{
-    const api=apiFixture(),other=apiFixture();api.taskRun.mockResolvedValue(uncertain());other.taskRun.mockResolvedValue(uncertain());const {rerender}=setup(api)
-    await screen.findByRole('button',{name:'Review uncertain task'});fireEvent.click(button('Review uncertain task'));await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false));fireEvent.click(screen.getByRole('checkbox'))
-    rerender(<WorkspaceApi value={other as unknown as Api}><TaskReceipt proposal={proposal}/></WorkspaceApi>);await waitFor(()=>expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull())
-    expect(api.reconcileTaskRun).not.toHaveBeenCalled();expect(other.reconcileTaskRun).not.toHaveBeenCalled()
-  })
-  it.each([['ko','불확실한 작업 검토','불확실성 확인'],['ja','結果不明のタスクを確認','不確実性を確認']] as const)('localizes review and explicit action in %s',async(locale,review,confirm)=>{
-    act(()=>initializeI18n().setPreference(locale));const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());setup(api)
-    fireEvent.click(await screen.findByRole('button',{name:review}));const action=await screen.findByRole('button',{name:confirm});expect((action as HTMLButtonElement).disabled).toBe(true)
-  })
-})
-
-it('says that Solum stopped in the middle, until when a worker can still be at work, and that others do not wait',async()=>{
-  const api=apiFixture(),state=uncertain();state.reconciliation={...state.reconciliation!,cutOff:true,eligible:false,reason:'worker_still_claimed',digest:undefined,waitUntil:Date.parse('2026-12-29T12:30:00Z')}
-  api.taskRun.mockResolvedValue(state);const {unmount}=setup(api)
-  await screen.findByText(/^Solum stopped while this Task was running\. It may have done a part of its work/)
-  expect(screen.getByText(/^A worker can still be at work until .*Dec 29.*After that you can review this Task\.$/)).toBeTruthy();expect(screen.queryByRole('button',{name:'Review uncertain task'})).toBeNull()
-  unmount();const ready=uncertain();ready.reconciliation!.cutOff=true;api.taskRun.mockResolvedValue(ready);setup(api)
-  fireEvent.click(await screen.findByRole('button',{name:'Review uncertain task'}));await screen.findByText('Other Tasks do not wait for this one. What it reserved still counts against your budgets.')
 })
 it('tells of each worker what a sleep of the computer did to it, and no more than is known',async()=>{
   const asleep={from:Date.parse('2026-12-29T03:10:00Z'),to:Date.parse('2026-12-29T04:25:00Z')},base={workerId:worker.id,reserved:{tokens:1000,costMicros:12345},overBudget:false,late:false,asleep}
   for(const [more,words] of [
-    [{state:'held',reason:'uncertain',uncertain:true},/^This computer was asleep from .* to .*, and no answer came after that\. The worker may have received its part, so Solum does not ask it again/],
-    [{state:'held',reason:'unsent',uncertain:false,askedAgain:true},/After that there was no connection, also not on a second try\. The worker has received nothing\.$/],
-    [{state:'succeeded',uncertain:false,askedAgain:true},/Nothing had been sent by then, so Solum asked a second time\./],
-    [{state:'sending',uncertain:false},/That does not count as working time\.$/],
+    [{state:'failed',reason:'no_answer'},/^This computer was asleep from .* to .*, and no answer came after that\.$/],
+    [{state:'held',reason:'unsent',askedAgain:true},/After that there was no connection, also not on a second try\. The worker has received nothing\.$/],
+    [{state:'succeeded',askedAgain:true},/Nothing had been sent by then, so Solum asked a second time\./],
+    [{state:'sending'},/That does not count as working time\.$/],
   ] as const){
     const api=apiFixture(),state=fixture();state.start='finished';state.payloads=[];state.dispatch.workers=[{...base,...more} as Inspection['dispatch']['workers'][number]]
     api.taskRun.mockResolvedValue(state);const {unmount}=setup(api);await screen.findByText(words);unmount()

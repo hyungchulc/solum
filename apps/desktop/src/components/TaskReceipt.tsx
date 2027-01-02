@@ -3,7 +3,6 @@ import type {Api,ToolStep} from '../api'
 import {formatMoment,useI18n,type MessageKey} from '../i18n'
 import {useApi} from '../workspace'
 import {errorMessage} from './ui'
-import {TaskReconciliation} from './TaskReconciliation'
 import {TaskThinking,WHY} from './TaskAnswerReceipt'
 import {HiddenKinds} from './PrivateModeTry'
 
@@ -27,7 +26,7 @@ function hasPreview(state:Inspection) {
 /** Approval is bound to the precise preview shown, not a mutable live response.
  * Reject malformed/mismatched snapshots instead of offering an execution control. */
 function approvalKey(state:Inspection|undefined,proposal:Proposal):string|undefined {
-  if(proposal.authorization||!state||state.run.id!==proposal.runId||state.run.recordId!==proposal.recordId||state.run.state!=='admitted'||state.start!=='not_started'||state.run.uncertain||state.startBlocker||!state.run.plan)return
+  if(proposal.authorization||!state||state.run.id!==proposal.runId||state.run.recordId!==proposal.recordId||state.run.state!=='admitted'||state.start!=='not_started'||state.startBlocker||!state.run.plan)return
   const plan=state.run.plan,payloads=state.payloads
   if(!payloads.length||!hasPreview(state)||payloads.length!==plan.workers.length||!positive(plan.budget?.maxTokens)||!plan.workers.every(({destination})=>costs(plan.budget.maxCostMicros,destination)))return
   const seenWorkers=new Set<string>(),seenDigests=new Set<string>()
@@ -79,7 +78,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   const {t,locale}=useI18n(),api=useApi()
   const destination=(value:{model:string;place:{at:string;name?:string}})=>`${value.place.name??(value.place.at==='here'?t('This computer'):value.place.at)} (${value.model})`
   const [state,setState]=useState<Inspection>(),[failure,setFailure]=useState(''),[readOk,setReadOk]=useState(false)
-  const [review,setReview]=useState<string>(),[accepted,setAccepted]=useState(false),[starting,setStarting]=useState(false),[cancelling,setCancelling]=useState(false)
+  const [review,setReview]=useState<string>(),[accepted,setAccepted]=useState(false),[starting,setStarting]=useState(false),[cancelling,setCancelling]=useState(false),[again,setAgain]=useState(false)
   const alive=useRef(false),readSeq=useRef(0),readLock=useRef<number|undefined>(undefined),startLock=useRef(false),cancelLock=useRef(false),readFailed=useRef(false)
   const translateNow=useRef(t);translateNow.current=t
   const timeline=!!onReviewHome
@@ -117,8 +116,15 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
     try{await api.startTaskRun(proposal.runId,digests,true)}catch(error){if(alive.current)setFailure(errorMessage(error))}
     finally{startLock.current=false;if(alive.current){setStarting(false);await refresh(true)}}
   }
+  const runAgain=async()=>{
+    if(startLock.current||cancelLock.current||!readOk||!state?.again)return
+    startLock.current=true;setAgain(true);setFailure('')
+    try{await api.runTaskAgain(proposal.runId)}catch(error){if(alive.current)setFailure(errorMessage(error))}
+    finally{startLock.current=false;if(alive.current){setAgain(false);await refresh(true)}}
+  }
+  const canCancel=readOk&&!!state&&state.run.state!=='cancelled'&&(state.start!=='finished'||telling)
   const cancel=async()=>{
-    if(cancelLock.current||!readOk||!state||state.start==='finished'||state.start==='uncertain'||state.run.state==='cancelled')return
+    if(cancelLock.current||!canCancel)return
     cancelLock.current=true;setCancelling(true);setReadOk(false);readSeq.current++;readLock.current=undefined;setFailure('');setAccepted(false);setReview(undefined)
     try{await api.cancelTaskRun(proposal.runId)}catch(error){if(alive.current)setFailure(errorMessage(error))}
     finally{cancelLock.current=false;if(alive.current){setCancelling(false);await refresh(true)}}
@@ -126,11 +132,10 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   /** Only what is known: when nothing of this computer ran, and what came of the worker's part after that. */
   const asleep=({asleep,askedAgain,reason}:Worker)=>{
     const {from,to}=asleep!,times={from:formatMoment(locale,new Date(from).toISOString()),to:formatMoment(locale,new Date(to).toISOString())}
-    if(reason==='uncertain')return t('This computer was asleep from {from} to {to}, and no answer came after that. The worker may have received its part, so Solum does not ask it again by itself.',times)
+    if(reason==='no_answer')return t('This computer was asleep from {from} to {to}, and no answer came after that.',times)
     if(reason==='unsent')return t(askedAgain?'This computer was asleep from {from} to {to}. After that there was no connection, also not on a second try. The worker has received nothing.':'This computer was asleep from {from} to {to}. The worker has received nothing.',times)
     return t(askedAgain?'This computer was asleep from {from} to {to}. Nothing had been sent by then, so Solum asked a second time. The sleep does not count as working time.':'This computer was asleep from {from} to {to}. That does not count as working time.',times)
   }
-  const refreshReconciliation=useCallback(()=>refresh(true),[refresh])
   const openRecord=async()=>{try{await onOpenRecord?.(proposal.recordId)}catch(error){if(alive.current)setFailure(errorMessage(error))}}
   const label=t(proposal.authorization?'Full access · {count} workers':'Task proposed ({count} workers)',{count:proposal.workers})
   if(onReviewHome)return <section className="task-receipt" aria-label={t('Task proposal')}>
@@ -138,7 +143,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
     <button type="button" className="btn" onClick={()=>void onReviewHome()}>{t('Review task in Home')}</button>
   </section>
   const summary=state?.workerSummary,partly=!!summary&&summary.succeeded>0&&summary.succeeded<summary.planned
-  const status:MessageKey=!state||!readOk?'Task status not verified':state.run.uncertain||state.start==='uncertain'?'Task outcome uncertain — no retry':state.run.state==='cancelled'?'Cancelled':state.start==='finished'?partly?'Partly done':'Task execution finished':state.run.state==='held'?'Task held':state.start==='running'?'Running':key?'Waiting for your approval':'Task cannot start now'
+  const status:MessageKey=!state||!readOk?'Task status not verified':state.run.state==='cancelled'?'Cancelled':state.interrupted?'Interrupted':state.start==='finished'?partly?'Partly done':summary&&!summary.succeeded?summary.failed?'Failed':'Did not run':'Task execution finished':state.run.state==='held'?'Task held':state.start==='running'?'Running':key?'Waiting for your approval':'Task cannot start now'
   const blockers={budget_configuration_invalid:'Task budget settings could not be verified.',monthly_budget_insufficient:'This Task exceeds the remaining monthly budget.',token_budget_insufficient:'This Task exceeds an available model token budget.',same_task_running:'This task is being worked on already.',project_limits:'A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too.',policy_changed:'Task permissions or model settings changed. Ask again to create a fresh proposal.'} as const satisfies Record<NonNullable<Inspection['startBlocker']>,MessageKey>
   const blocker=readOk&&state?.startBlocker
   const last=state?.answer?.payload,told=state?.answer
@@ -153,7 +158,6 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   const reviewingNow=!!review&&review===key
   const request=key&&requestSummary(state?.payloads[0])
   const showReview=()=>{setFailure('');setReview(key);setAccepted(false)}
-  const canCancel=readOk&&state&&state.start!=='finished'&&state.start!=='uncertain'&&state.run.state!=='cancelled'
   return <section className="task-receipt" aria-label={t('Task proposal')}>
     <header className="flex gap-2 items-center justify-between"><strong className="break-words">{proposal.title}</strong><span role="status" className="muted text-xs">{t(status)}</span></header>
     {proposal.workers>0&&<p className="muted">{label} · {t('Stored in One DB')}</p>}
@@ -163,17 +167,16 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       {(blocker==='budget_configuration_invalid'||blocker==='monthly_budget_insufficient'||blocker==='token_budget_insufficient')&&<><p>{t('After changing the budget, ask again for a fresh Task proposal. No budget is changed automatically.')}</p>{onOpenModelSettings&&<button className="btn" type="button" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>}</>}
     </div>}
     {readOk&&state?.run.plan?.budget&&(detailed||state.start==='not_started')&&<p className="muted">{t('Planned total: {tokens} tokens, {cost}',{tokens:state.run.plan.budget.maxTokens,cost:money(state.run.plan.budget.maxCostMicros)})}</p>}
-    {state?.workerSummary&&detailed&&state.start!=='not_started'&&<p className="muted">{t('Not started')}: {state.workerSummary.notStarted} · {t('{count} running',{count:state.workerSummary.sending})} · {t('{count} waiting',{count:state.workerSummary.queued+state.workerSummary.claimed})} · {t('Done')}: {state.workerSummary.succeeded} · {t('Failed')}: {state.workerSummary.failed} · {t('Task held')}: {state.workerSummary.held} · {t('Cancelled')}: {state.workerSummary.cancelled} · {t('Outcome uncertain')}: {state.workerSummary.uncertain}</p>}
+    {state?.workerSummary&&detailed&&state.start!=='not_started'&&<p className="muted">{t('Not started')}: {state.workerSummary.notStarted} · {t('{count} running',{count:state.workerSummary.sending})} · {t('{count} waiting',{count:state.workerSummary.queued+state.workerSummary.claimed})} · {t('Done')}: {state.workerSummary.succeeded} · {t('Failed')}: {state.workerSummary.failed} · {t('Task held')}: {state.workerSummary.held} · {t('Cancelled')}: {state.workerSummary.cancelled}</p>}
     {state&&!readOk&&<p className="muted">{t('Last known worker receipts')}</p>}
     {!!state?.run.plan&&<ul className="task-receipt-workers">{state.run.plan.workers.map(worker=>{
       const actual=state.dispatch.workers.find(item=>item.workerId===worker.id)
-      return <li key={worker.id}><strong>{worker.role}</strong> <span className="muted">{destination(worker.destination)} · {t(actual?workerLabels[actual.state]:'Not started')}</span> <TaskThinking value={worker.thinking}/>
+      return <li key={worker.id}><strong>{worker.role}</strong> <span className="muted">{destination(worker.destination)} · {t(!actual?'Not started':actual.reason==='interrupted'?'Interrupted':workerLabels[actual.state])}</span> <TaskThinking value={worker.thinking}/>
         {detailed&&state.start!=='not_started'&&<details className="task-worker-detail"><summary>{t('Instructions')}</summary><pre className="whitespace-pre-wrap break-words">{worker.instruction}</pre>
           {actual?.sentAt!==undefined&&<p>{t('Dispatched at')}: {new Date(actual.sentAt).toLocaleString()}</p>}
           {actual?.finishedAt!==undefined&&<p>{t('Finished')}: {new Date(actual.finishedAt).toLocaleString()}</p>}
           {actual?.receiptAt!==undefined&&<p>{t('Receipt received')}: {new Date(actual.receiptAt).toLocaleString()}</p>}
         </details>}
-        {actual?.uncertain&&<p className="muted">{t('Task outcome uncertain — no retry')}</p>}
         {actual?.asleep&&<p className="muted">{asleep(actual)}</p>}
         {actual?.overBudget&&<p className="muted">{t('Reported usage exceeded the planned budget.')}</p>}
         {actual?.usage&&<p className="muted">{actual.usage.tokens!==undefined&&t('Tokens: {count}',{count:actual.usage.tokens})}{actual.usage.costMicros!==undefined&&' · '+money(actual.usage.costMicros)}</p>}
@@ -181,7 +184,6 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       </li>
     })}</ul>}
     {state?.run.plan?.answer&&state.run.plan.main&&<p className="task-receipt-final"><strong>{t('Last step: put the results together')}</strong> <span className="muted">{destination(state.run.plan.main.destination)}</span> <TaskThinking value={state.run.plan.main.thinking}/></p>}
-    {state?.start==='uncertain'&&<TaskReconciliation runId={proposal.runId} recordId={proposal.recordId} preview={state.reconciliation} readOk={readOk} visible={visible} refresh={refreshReconciliation}/>}
     {readOk&&!approvable&&(detailed||blocker)&&!!state?.payloads.length&&hasPreview(state)&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.sent?.system??payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.sent?.prompt??payload.prompt}</pre>{payload.sent&&<TakenOut hidden={payload.sent.hidden}/>}</div>)}{lastStep}</details>}
     {!!told?.state&&state?.start!=='running'&&told.state!=='none'&&(telling||detailed)&&<div className="muted">
       <p role="status">{told.state==='sending'?t('Putting the results together…'):told.state==='model'?t('The results were put together in Home.'):told.state==='plain'?t(told.why?WHY[told.why]:'The results were listed in Home.'):t('The results come to Home next.')}</p>
@@ -205,6 +207,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
         <button type="button" className="btn" aria-expanded={reviewingNow} onClick={()=>{if(reviewingNow){setReview(undefined);setAccepted(false)}else showReview()}}>{t(reviewingNow?'Back':'Review exact task payloads')}</button></>}
       {onOpenRecord&&readOk&&state&&state.start!=='not_started'&&<button type="button" className="btn" onClick={()=>void openRecord()}>{t('Open task in One DB')}</button>}
       {!readOk&&!starting&&<button type="button" className="btn" onClick={()=>{setFailure('');void refresh()}}>{t('Check task status')}</button>}
+      {readOk&&state?.again&&<button type="button" className="btn" disabled={again} onClick={()=>void runAgain()}>{t('Run again')}</button>}
       {canCancel&&!(reviewing&&state.start==='not_started')&&<button type="button" className="btn" disabled={cancelling} onClick={()=>void cancel()}>{t('Cancel task')}</button>}
     </div>
     {starting&&<p role="status">{t('Start requested — waiting for confirmed status.')}</p>}

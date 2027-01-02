@@ -123,15 +123,23 @@ describe("durable Task admission (no dispatch)",()=>{
   db.updateRecord(result.recordId,{body:directive,status:"todo"});
   expect(store.admit(request(),approved)).toMatchObject({state:"held",reason:"record_changed"});
  });
- it("cancellation and uncertain completion stay terminal for redispatch across restart; later cancel preserves uncertainty",()=>{
+ it("keeps a cancelled Task cancelled across a restart, also when it is wanted again",()=>{
   const approved=authority(), result=store.admit(request(),approved);
-  expect(store.holdUncertain(result.id)).toMatchObject({state:"held",reason:"uncertain",uncertain:true});
-  db.close();db=new OneDb({workspaceDir:join(root,"workspace")});store=new TaskAdmissions(db);
-  expect(store.admit(request(),approved)).toMatchObject({state:"held",reason:"uncertain",uncertain:true});
-  expect(store.cancel(result.id)).toMatchObject({state:"cancelled",reason:"user",uncertain:true});
+  expect(store.cancel(result.id)).toMatchObject({state:"cancelled",reason:"user"});
   expect(db.getRecord(result.recordId)?.status).toBe("archived");
-  expect(store.admit(request(),approved)).toMatchObject({state:"cancelled",uncertain:true});
-  expect(store.holdUncertain(result.id)).toMatchObject({state:"cancelled",reason:"user",uncertain:true});
+  db.close();db=new OneDb({workspaceDir:join(root,"workspace")});store=new TaskAdmissions(db);
+  expect(store.admit(request(),approved)).toMatchObject({state:"cancelled",reason:"user"});
+  store.again(result.id,"policy-2");expect(store.read(result.id)).toMatchObject({state:"cancelled",policyRevision:"policy-1"});
+ });
+ it("keeps what was ordered from its start on, so that a later change of the record is about nothing but the record",()=>{
+  const approved=authority(), run=store.admit(request(),approved), title=db.getRecord(run.recordId)!.title;
+  store.begin(run.id);db.updateRecord(run.recordId,{title:"Another title",body:"Other instructions",status:"done"});
+  expect(store.read(run.id)).toMatchObject({state:"admitted",plan:{...request().plan,order:{title,text:directive}}});
+  expect(store.withCurrent(run.id,()=>approved,({plan})=>plan.order)).toEqual({title,text:directive});
+  // What a change of the settings has held is run again under the settings of now.
+  const next={...approved,policyRevision:"policy-2"};
+  expect(store.withCurrent(run.id,()=>next,()=>true)).toBeNull();expect(store.read(run.id)).toMatchObject({state:"held",reason:"policy_changed"});
+  store.again(run.id,"policy-2");expect(store.withCurrent(run.id,()=>next,({plan})=>plan.order?.text)).toBe(directive);
  });
  it("holds on policy-generation change, and trash/restore never recreates the plan",()=>{
   const approved=authority(), run=store.admit(request(),approved);

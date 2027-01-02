@@ -8,7 +8,8 @@ export function TaskThinking({ value }: { value: Told['thinking'] }) {
   const label = value === 'default' ? 'Provider default' : value === 'unsupported' ? 'Not supported' : value && EFFORT_NAMES[value]
   return <span className="task-thinking">{label ? t('Thinking: {level}', { level: t(label) }) : t('Thinking levels: not stated')}</span>
 }
-const OUTCOMES = { done: 'Done', failed: 'Failed', unclear: 'Outcome uncertain', not_run: 'Did not run', cancelled: 'Cancelled' } as const satisfies Record<Told['workers'][number]['state'], MessageKey>
+/** Receipts of earlier versions say `unclear` of what had not come back. */
+const OUTCOMES = { done: 'Done', failed: 'Failed', interrupted: 'Interrupted', unclear: 'Interrupted', not_run: 'Did not run', cancelled: 'Cancelled' } as const satisfies Record<Told['workers'][number]['state'] | 'unclear', MessageKey>
 export const WHY = {
   not_approved: 'No model put the results together, because only the workers were approved.',
   changed: 'No model put the results together, because the settings or the Task changed after the approval.',

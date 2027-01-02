@@ -168,26 +168,24 @@ it("puts the results of two providers together once, in the chat that began the 
   expect(second!.data.results[0]).toContain('"worker":2,"role":"Part b","model":"codex","outcome":"done","result":"The bridge is 95 m long."');
 }, 60_000);
 
-it("says honestly what is unclear, and one slow or broken lane does not hold the others", async () => {
+it("says what has failed, and one slow or broken lane does not hold the others", async () => {
   set({ a: { after: "slow", says: "Slow result" }, b: { fails: true }, c: { says: "Quick result" }, answer: { says: "Two of three." } },
     [{ id: "a", by: "claude" }, { id: "b", by: "codex" }, { id: "c", by: "codex" }]);
   const { runId, approve } = await propose(), pending = approve();
   await vi.waitFor(async () => {
     const now = await look(runId);
-    expect(now).toMatchObject({ start: "running", workerSummary: { sending: 1, succeeded: 1, uncertain: 1 } });
+    expect(now).toMatchObject({ start: "running", workerSummary: { sending: 1, succeeded: 1, failed: 1 } });
     expect(now.dispatch.workers[2].result).toBe("Quick result");
   }, { timeout: 15_000, interval: 50 });
   // Nothing is put together, and nobody is asked, while one still works.
   expect(asked("answer")).toEqual([]);
   release("slow");
-  expect((await pending).data.start).toBe("uncertain");
+  expect((await pending).data.start).toBe("finished");
   const { turn, receipt } = await told(runId);
   expect(turn.reply).toBe("Two of three.");
-  expect(receipt.workers.map(({ state }: { state: string }) => state)).toEqual(["done", "unclear", "done"]);
-  expect(asked("answer")[0]!.data.workers.map(({ outcome, result }: { outcome: string; result?: string }) => [outcome, result])).toEqual([["done", "Slow result"], ["unclear", undefined], ["done", "Quick result"]]);
+  expect(receipt.workers.map(({ state }: { state: string }) => state)).toEqual(["done", "failed", "done"]);
+  expect(asked("answer")[0]!.data.workers.map(({ outcome, result }: { outcome: string; result?: string }) => [outcome, result])).toEqual([["done", "Slow result"], ["failed", undefined], ["done", "Quick result"]]);
   expect(asked("worker")).toHaveLength(3);
-  // What the last step may use is reserved with the workers, and the unclear end can be looked at and closed as before.
-  expect((await look(runId)).reconciliation).toMatchObject({ reason: "ready", reservedCostMicros: 78_000, reservedTokens: [{ model: "claude", tokens: 24_100 }, { model: "codex", tokens: 200 }] });
 }, 60_000);
 
 it("asks nobody for a plan that was approved without that step, and says so with the results", async () => {
@@ -266,14 +264,14 @@ it("tells after a restart what was known when solumd died while the workers ran"
   await vi.waitFor(async () => expect((await look(runId)).workerSummary).toMatchObject({ succeeded: 1, sending: 1 }), { timeout: 15_000 });
   await stop("SIGKILL"); await start();
   const { receipt } = await told(runId);
-  expect(receipt).toMatchObject({ why: "interrupted", workers: [{ state: "done" }, { state: "unclear" }] });
+  expect(receipt).toMatchObject({ why: "interrupted", workers: [{ state: "done" }, { state: "interrupted" }] });
   expect(asked("worker")).toHaveLength(2);
   expect(asked("answer")).toEqual([]);
   // A part is missing, so the Task stays open and says which part.
   const open = await record(recordId);
   expect(open.status).toBe("todo");
   expect(String(open.properties.taskMissing)).toContain("Part b");
-  expect(String(open.properties.taskMissing)).toContain("unclear");
+  expect(String(open.properties.taskMissing)).toContain("interrupted");
 }, 60_000);
 
 it("does not send when a worker used more than was planned, or when the user stopped the Task", async () => {
@@ -288,7 +286,7 @@ it("does not send when a worker used more than was planned, or when the user sto
   await call("POST", `/api/task-runs/${stopped.runId}/cancel`, {});
   release("stopped");
   await pending;
-  expect((await told(stopped.runId)).receipt).toMatchObject({ why: "cancelled", workers: [{ state: "done" }, { state: "unclear" }] });
+  expect((await told(stopped.runId)).receipt).toMatchObject({ why: "cancelled", workers: [{ state: "done" }, { state: "cancelled" }] });
   expect(asked("answer")).toEqual([]);
 }, 60_000);
 
@@ -346,15 +344,15 @@ it("closes the Task that Home made once its answer is in the chat, and an undo k
 it("keeps the Task open and names what is missing when one of its workers failed", async () => {
   set({ a: { says: "Result A" }, b: { fails: true }, answer: { says: "Only part a." } });
   const { runId, recordId, approve } = await propose();
-  expect((await approve()).data.start).toBe("uncertain");
+  expect((await approve()).data.start).toBe("finished");
   await told(runId);
   const open = await record(recordId);
   expect(open.status).toBe("todo");
   expect(String(open.properties.taskMissing)).toContain("Part b");
-  expect(String(open.properties.taskMissing)).toContain("unclear");
+  expect(String(open.properties.taskMissing)).toContain("failed");
 }, 60_000);
 
-it("does not call a Task unclear when a part could not start because the one before it never ran", async () => {
+it("says of a part that could not start, because the one before it never ran, that it did not run", async () => {
   set({ b: { says: "Result B" }, answer: { says: "Only part b." } }, [{ id: "a", by: "claude/sonnet" }, { id: "b", by: "codex" }, { id: "c", by: "codex", dependsOn: ["a"] }]);
   const { runId, approve } = await propose();
   // The model of part a is gone by the time it is asked, so it is certain that nobody got it.
