@@ -28,6 +28,8 @@ private struct Reply: Encodable {
     var sample:NativeWireSample? = nil
     var frame:NativeWireFrame? = nil
     var unchanged:Bool? = nil
+    /// It may, but macOS did not do it.
+    var failed:Bool? = nil
 }
 /// JSON lines over the pipes that this process was started with. Lines of the sound of a call are written from another thread.
 final class OwnedChannel: @unchecked Sendable {
@@ -80,7 +82,17 @@ public protocol NativeCaptureProtocolOwner:AnyObject {
     func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome
 }
 
+/// Until its picture is there, or none will come, one request has the screen and the pipe for itself.
+@MainActor private final class Turn {
+    private var waiting:CheckedContinuation<Void,Never>?
+    private var over=false
+    func end() { over=true;waiting?.resume();waiting=nil }
+    func wait() async { if !over { await withCheckedContinuation { waiting=$0 } } }
+}
+
 /// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands or paths. It ends with the pipe.
+/// The text of a picture takes longer than the picture. The next request is taken while it is still read, so that one process is
+/// enough for everything: macOS would throw this one out of its screen service when a second one of the same file came.
 @MainActor
 public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) async {
     let channel=OwnedChannel()
@@ -96,28 +108,38 @@ public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) asyn
             try? await Task.sleep(for:.seconds(1))
             guard channel.send(Reply(type:"asked",id:request.id,permitted:owner.permitted())) else{return}
         case "warm":
-            do { try await owner.warm() } catch { return }
-            guard channel.send(Reply(type:"ready",id:request.id,permitted:owner.permitted())) else{return}
+            Task { @MainActor in
+                var failed:Bool?
+                do { try await owner.warm() } catch { failed=true }
+                _=channel.send(Reply(type:"ready",id:request.id,permitted:owner.permitted(),failed:failed))
+            }
         case "prepare":
             guard let policy=request.privacy else{return}
             let context=await owner.prepare(policy:policy,for:request.purpose)
             guard channel.send(Reply(type:"prepared",id:request.id,permitted:owner.permitted(),context:context)) else{return}
         case "capture":
             guard let policy=request.privacy else{return}
-            let outcome=await owner.capture(policy:policy,fresh:request.fresh==true,authorize:{ context in
-                guard channel.send(Reply(type:"revalidate",id:request.id,permitted:owner.permitted(),context:context)),
-                      let grant=await channel.next(),grant.type=="grant",grant.id==request.id else{return false}
-                return grant.allowed==true
-            },frame:{ frame in
-                channel.send(Reply(type:"frame",id:request.id,permitted:owner.permitted(),frame:frame))
-            })
-            var reply=Reply(type:"sample",id:request.id,permitted:owner.permitted())
-            switch outcome {
-            case .taken(let sample): reply.sample=sample
-            case .unchanged: reply.unchanged=true
-            case .skipped: break
+            let turn=Turn()
+            Task { @MainActor in
+                let outcome=await owner.capture(policy:policy,fresh:request.fresh==true,authorize:{ context in
+                    guard channel.send(Reply(type:"revalidate",id:request.id,permitted:owner.permitted(),context:context)),
+                          let grant=await channel.next(),grant.type=="grant",grant.id==request.id else{return false}
+                    return grant.allowed==true
+                },frame:{ frame in
+                    defer { turn.end() }
+                    return channel.send(Reply(type:"frame",id:request.id,permitted:owner.permitted(),frame:frame))
+                })
+                var reply=Reply(type:"sample",id:request.id,permitted:owner.permitted())
+                switch outcome {
+                case .taken(let sample): reply.sample=sample
+                case .unchanged: reply.unchanged=true
+                case .failed: reply.failed=true
+                case .skipped: break
+                }
+                _=channel.send(reply)
+                turn.end()
             }
-            guard channel.send(reply) else{return}
+            await turn.wait()
         default:return
         }
     }

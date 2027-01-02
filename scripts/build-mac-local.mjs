@@ -15,10 +15,11 @@ import {
 export { resolveTauriCommand } from './package-parts.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-// The two small Swift programs of the Mac app, which solumd starts itself.
+// The two small Swift programs of the Mac app, which solumd starts itself. The second one lies in the app once for the screen and once
+// for the sound of a call, because both can run at the same time and macOS takes two processes of one file for the same program.
 const helpers = {
-  speech: { product: 'solum-local-speech-file', source: 'native/macos-speech' },
-  capture: { product: 'solum-native-capture', source: 'native/macos-capture' },
+  speech: { product: 'solum-local-speech-file', source: 'native/macos-speech', files: ['solum-local-speech-file'] },
+  capture: { product: 'solum-native-capture', source: 'native/macos-capture', files: ['solum-native-screen', 'solum-native-meeting'] },
 };
 const helperMaxBytes = 64 * 1024 * 1024;
 const macParts = [...PARTS, ...Object.keys(helpers)];
@@ -59,7 +60,8 @@ export function captureSigningPlan(env = process.env) {
     // Nested binaries before the enclosing app; not resource-only copying.
     code: [
       { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
-      { path: 'Contents/Resources/capture/bin/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+      { path: 'Contents/Resources/capture/bin/solum-native-screen', identifier: 'dev.solum.app.capture-helper' },
+      { path: 'Contents/Resources/capture/bin/solum-native-meeting', identifier: 'dev.solum.app.meeting-helper' },
       { path: 'Contents/Resources/speech/bin/solum-local-speech-file', identifier: 'dev.solum.app.local-speech' },
       { path: '.', identifier: 'dev.solum.app' },
     ],
@@ -88,7 +90,7 @@ export function parseArgs(argv, env = process.env) {
 // A thin 64-bit executable for the selected architecture is required; no
 // ambient executable lookup, prebuilt download or alternate architecture.
 async function stageHelper(name, { repoDir, stagedDir, arch, run, env }) {
-  const { product, source: folder } = helpers[name], scratch = join(stagedDir, `${name}-build`);
+  const { product, source: folder, files } = helpers[name], scratch = join(stagedDir, `${name}-build`);
   await mkdir(scratch, { mode: 0o700 });
   const args = ['build', '--package-path', join(repoDir, folder),
     '--scratch-path', scratch, '--configuration', 'release', '--triple',
@@ -113,14 +115,14 @@ async function stageHelper(name, { repoDir, stagedDir, arch, run, env }) {
   verifyMachO(bytes, arch);
   const dest = join(stagedDir, name, 'bin');
   await mkdir(dest, { recursive: true, mode: 0o755 });
-  await writeFile(join(dest, product), bytes, { flag: 'wx', mode: 0o755 });
+  for (const file of files) await writeFile(join(dest, file), bytes, { flag: 'wx', mode: 0o755 });
 }
 
 /** The parts of every system, and the two helpers. */
 async function resourceManifest(root) {
   const entries = await partsManifest(root, 'darwin', macParts);
-  for (const [name, { product }] of Object.entries(helpers)) {
-    const helper = entries.get(`${name}/bin/${product}`);
+  for (const [name, { files }] of Object.entries(helpers)) for (const file of files) {
+    const helper = entries.get(`${name}/bin/${file}`);
     if (!helper?.size || !helper.executable) throw new Error(`Required staged ${name} helper is missing or invalid.`);
   }
   return entries;
@@ -171,10 +173,10 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     assertManifest(expected, await resourceManifest(join(stagedApp, 'Contents', 'Resources')));
     if(capture) {
       await signCaptureCopy({app:stagedApp,stage:captureStage,plan:capture,run});
-      // Signing intentionally changes exactly Node and the two helpers;
+      // Signing intentionally changes exactly Node and the helpers;
       // all other resource bytes must survive the signing operation untouched.
       const signed = await resourceManifest(join(stagedApp,'Contents','Resources'));
-      for(const key of ['runtime/bin/node',...Object.entries(helpers).map(([name,{product}])=>`${name}/bin/${product}`)]) expected.set(key,signed.get(key));
+      for(const key of ['runtime/bin/node',...Object.entries(helpers).flatMap(([name,{files}])=>files.map(file=>`${name}/bin/${file}`))]) expected.set(key,signed.get(key));
       assertManifest(expected,signed);
     }
     await symlink('/Applications', join(dmgStageDir, 'Applications'));

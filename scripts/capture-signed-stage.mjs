@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function captureSigningRequirement(id, team, profile) {
-  if (!['dev.solum.app','dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.local-speech'].includes(id) ||
+  if (!['dev.solum.app','dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.meeting-helper','dev.solum.app.local-speech'].includes(id) ||
       !/^[A-Z0-9]{10}$/.test(team) || !['developer-id','local-development'].includes(profile)) throw Error('Invalid capture signing requirement.');
   const cert = profile === 'developer-id' ?
     'certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' :

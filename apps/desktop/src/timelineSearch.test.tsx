@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api, showWorkspace } from './api'
@@ -60,6 +60,39 @@ it('finds a moment in the window over the other apps, and asks for exactly what 
   const searches=asked.filter(({path})=>path.startsWith('/api/search'))
   expect(searches.map(({method,path,body})=>({method,path,body:JSON.parse(body!)}))).toEqual(known.map(({body,...rest})=>({...rest,body:JSON.parse(body)})))
   expect(searches.map(({workspace,confirmed})=>[workspace,!!confirmed])).toEqual([['fixture',false]])
+})
+
+it('keeps what it found until the next answer is there, also while a syllable is being written',async()=>{
+  mockHome('fixture')
+  const hit=(title:string)=>({hits:[{at:new Date(at).toISOString(),excerpt:'Example',inText:true,score:1,type:'capture' as const,recordId:title,title}]})
+  let answer!:(value:ReturnType<typeof hit>)=>void
+  const find=vi.spyOn(api,'searchWords').mockImplementation(async words=>words==='ma'?new Promise(resolve=>{answer=resolve}):words==='m'?hit('First'):words==='ma 예산'?hit('Budget'):{hits:[]})
+  render(<TimelineConversation nativeOverlay={false} workspaceKey="fixture" beforeClose={{current:undefined}}
+    go={vi.fn()} onExpandHome={vi.fn()} modelDefault="auto" modelChoices={[]}/>)
+  const input=screen.getByRole('textbox',{name:'Message Solum'}),type=(value:string)=>fireEvent.change(input,{target:{value}})
+  const shown=()=>within(screen.getByRole('listbox')).getByRole('option')
+  const asked=(words:string)=>waitFor(()=>expect(find).toHaveBeenLastCalledWith(words,expect.anything(),expect.anything()))
+  await waitFor(()=>expect(document.activeElement).toBe(input))
+  type('m');await screen.findByRole('option',{name:/First/})
+  const box=document.querySelector('.timeline-lookup-list')
+  type('ma');expect(shown().textContent).toContain('First')
+  // What is still shown belongs to the words before, so it cannot be opened with the keys.
+  fireEvent.keyDown(input,{key:'ArrowDown'});expect(shown().getAttribute('aria-selected')).toBe('false')
+  await asked('ma');expect(shown().textContent).toContain('First')
+  await act(async()=>answer(hit('Second')));expect(shown().textContent).toContain('Second')
+  fireEvent.compositionStart(input)
+  type('ma ㅇ');await asked('ma');await act(async()=>answer(hit('Second')))
+  for(const [value,words] of [['ma 예','ma 예'],['ma 옛','ma 옛']] as const){
+    type(value);await asked(words);await act(async()=>{})
+    expect(shown().textContent).toContain('Second')
+  }
+  type('ma 예산');await screen.findByRole('option',{name:/Budget/})
+  expect(document.querySelector('.timeline-lookup-list')).toBe(box)
+  fireEvent.compositionEnd(input)
+  // A word that is written to its end and that nothing has is told as such, in the same place.
+  type('ma 예산 x');expect(await screen.findByText('No capture has “ma 예산 x”.')).toBeTruthy()
+  expect(document.querySelector('.timeline-lookup-list')).toBe(box)
+  type('');expect(document.querySelector('.timeline-lookup-list')).toBeNull()
 })
 
 it('puts matching captures first in the main window, then opens a selected record without asking',async()=>{

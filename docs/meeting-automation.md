@@ -10,7 +10,7 @@ sound of the call app under the microphone. Everything of it is off at first.
 
 | Part | What it does |
 |---|---|
-| The helper (`solum-native-capture --meeting-v1` in [`native/macos-capture`](../native/macos-capture/README.md)) | Tells which of the named programs have the microphone open (Core Audio, macOS 14.2 or later, no permission), and whether the screen is locked or dark. After `listen` it gives the sound of one program through ScreenCaptureKit. It is the file that also looks at the screen, in another role and as another process, and checks who started it in the same way. |
+| The helper (`solum-native-meeting --meeting-v1` in [`native/macos-capture`](../native/macos-capture/README.md)) | Tells which of the named programs have the microphone open (Core Audio, macOS 14.2 or later, no permission), and whether the screen is locked or dark. After `listen` it gives the sound of one program through ScreenCaptureKit. It is the program that also looks at the screen, in a file of its own because macOS takes [two processes of one file](native-capture-ingest.md#who-does-what) for the same one, and it checks who started it in the same way. |
 | `callApps.ts`, `meetingWatch.ts` in the core | The apps that Solum knows, what the user has allowed, and when the use of a microphone counts as a call. |
 | `nativeMeetingRuntime.ts` in solumd | Looks every three seconds, decides about each call once, and hears the call app for a recording that is being made. |
 | `callSound.ts` | Puts the sound of the program under the microphone. |

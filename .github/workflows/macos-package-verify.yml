@@ -116,18 +116,18 @@ jobs:
           test -z "$links"
           test -z "$foreign"
           test -z "$writable"
-          for path in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/runtime/bin/node" "$app/Contents/Resources/speech/bin/solum-local-speech-file" "$app/Contents/Resources/capture/bin/solum-native-capture"; do
+          for path in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/runtime/bin/node" "$app/Contents/Resources/speech/bin/solum-local-speech-file" "$app/Contents/Resources/capture/bin/solum-native-screen" "$app/Contents/Resources/capture/bin/solum-native-meeting"; do
             test -f "$path"
             test -x "$path"
             test "$(lipo -archs "$path")" = arm64
           done
           test -f "$app/Contents/Resources/daemon/daemon/dist/server.js"
-          # The helper refuses to run for anything but Solum's own service: from this shell it must end with 3.
+          # The helpers refuse to run for anything but Solum's own service: from this shell they must end with 3.
           code=0
-          "$app/Contents/Resources/capture/bin/solum-native-capture" --owned-capture-v3 </dev/null || code=$?
+          "$app/Contents/Resources/capture/bin/solum-native-screen" --owned-capture-v3 </dev/null || code=$?
           test "$code" = 3
           code=0
-          "$app/Contents/Resources/capture/bin/solum-native-capture" --meeting-v1 </dev/null || code=$?
+          "$app/Contents/Resources/capture/bin/solum-native-meeting" --meeting-v1 </dev/null || code=$?
           test "$code" = 3
           codesign --verify --deep --strict "$app"
           codesign -d --verbose=4 "$app" 2>&1 | grep -Fx 'Signature=adhoc'

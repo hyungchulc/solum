@@ -12,7 +12,7 @@ import { windowName } from '../limits'
 import { failureText, lateReason, lateText } from '../runText'
 import { brandNameOf } from './ProgramBrand'
 import { formatBytes, SpaceUsed } from './StoragePanel'
-import { FIRST_CAPTURE, NEEDS_PERMISSION, SCREEN_HOW } from './ScreenRecording'
+import { FIRST_CAPTURE, NEEDS_PERMISSION, NO_ANSWER, SCREEN_HOW } from './ScreenRecording'
 import { useOnline } from './OfflineNotice'
 import { workName } from './AfterStop'
 import { askedBy, wishes } from './memoryLayers'
@@ -72,7 +72,7 @@ function useWords(memory:MemorySystemKind,assistant='') {
   return (notice:Notice):{title:string;detail:string} => {
     switch (notice.kind) {
       case 'capture_delayed':
-        return notice.permission ? {title:t(NEEDS_PERMISSION),detail:t(SCREEN_HOW)} : {title:t('No captures'),detail:t(FIRST_CAPTURE)}
+        return notice.permission ? {title:t(NEEDS_PERMISSION),detail:t(SCREEN_HOW)} : {title:t('No captures'),detail:t(notice.failed?NO_ANSWER:FIRST_CAPTURE)}
       case 'due': {
         const {when,records} = notice, [one] = records, names = DUE[when]
         // While Solum is incognito it says that something is due, and not what.

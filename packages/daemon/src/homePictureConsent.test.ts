@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getSettings, updateSettings, type AttachmentMeta } from "@solum/core";
+import { getSettings, MARK_ANSWER_INSTRUCTION, updateSettings, type AttachmentMeta } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -102,6 +102,20 @@ it("asks the first time with the picture, the model and the company that gets it
     const again = await ask("ollama/seer:1b", ids);
     expect(again.data.waiting).toMatchObject({ tool: "picture_consent" });
     await call("DELETE", `home/calls/${again.data.waiting.id}`);
+  } finally { await stub.close(); }
+});
+
+it("tells the model of a marked part that its answer can be a drawing, and says nothing of it with any other message (#954)", async () => {
+  const stub = await ollamaStub({ tags: () => LOCAL });
+  try {
+    stub.use();
+    const { ids } = await moment(), told = () => stub.chats().filter((body) => body.messages?.some(({ content }) => content.includes(MARK_ANSWER_INSTRUCTION)));
+    expect((await ask("ollama/seer:1b", ids)).data.reply).toContain("Invented answer");
+    expect(told()).toEqual([stub.chats().at(-1)]);
+    const before = stub.chats().length;
+    expect((await ask("ollama/seer:1b", [], "Good morning")).data.reply).toContain("Invented answer");
+    expect(stub.chats().length).toBeGreaterThan(before);
+    expect(told()).toHaveLength(1);
   } finally { await stub.close(); }
 });
 

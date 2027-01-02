@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AppWindow, ArrowUpRight, FileText, History, Search } from 'lucide-react'
 import type { RecordSearchHit } from '../api'
 import { isImeEvent } from '../commandPalette'
@@ -9,6 +9,7 @@ import { StillIndexing } from './StillIndexing'
 import { errorMessage } from './ui'
 
 type Result = QuickAskApp | RecordSearchHit
+type Typed = { text:string; /** The last letters are still being made, as a Korean syllable is. */ composing?:boolean }
 type Results = { rows:Result[]; indexing?:number; failure?:string }
 type OverlaySearch = {
   go?:(hit:RecordSearchHit)=>void
@@ -16,18 +17,34 @@ type OverlaySearch = {
   launch?:(id:string,signal:AbortSignal)=>Promise<void>
 }
 
+/** It never asks for less room while somebody types on, and goes away with the last result. */
+function Found({children}:{children:ReactNode}) {
+  const box=useRef<HTMLDivElement>(null),most=useRef(0)
+  useLayoutEffect(()=>{
+    const node=box.current!
+    node.style.flexBasis=''
+    most.current=Math.max(most.current,node.offsetHeight)
+    node.style.flexBasis=most.current+'px'
+  })
+  return <div ref={box} className="timeline-lookup-list">{children}</div>
+}
+
 /** Only typing starts a lookup. Restoring a draft or receiving one from another
- * window never searches it. The native Timeline may read captures only. */
+ * window never searches it. The native Timeline may read captures only.
+ * What was found last stays until the next answer is there, so nothing jumps with every letter. */
 export function useOverlaySearch(value:string,{go,openRecord,launch}:OverlaySearch) {
   const api=useApi(), {t,locale}=useI18n(), list=useId()
-  const [typed,setTyped]=useState({text:''}),[found,setFound]=useState<Results>()
+  const [typed,setTyped]=useState<Typed>({text:''}),[found,setFound]=useState<Results&{of:Typed}>()
   const [active,setActive]=useState(-1)
   const request=useRef<AbortController>(undefined)
   const words=typed.text===value?typed.text.trim():'', apps=!!launch, records=!!openRecord
-  const term=apps ? /^[^\p{Cc}]{2,80}$/u.test(words)?words:'' : go&&words.length<=1024?words:''
-  const change=(text:string)=>{
+  // A letter that has not become a syllable yet is in no text.
+  const whole=typed.composing?words.replace(/[\u3131-\u318e]+$/,'').trim():words
+  const term=apps ? /^[^\p{Cc}]{2,80}$/u.test(whole)?whole:'' : go&&whole.length<=1024?whole:''
+  const change=(text:string,composing=false)=>{
     request.current?.abort()
-    setTyped({text});setActive(-1);setFound(undefined)
+    setTyped({text,composing});setActive(-1)
+    if(!text.trim())setFound(undefined)
   }
   const dismiss=()=>change('')
   useEffect(()=>{
@@ -42,9 +59,10 @@ export function useOverlaySearch(value:string,{go,openRecord,launch}:OverlaySear
       return {rows,indexing}
     }
     const timer=setTimeout(()=>void find().then(next=>{
-      if(!mine.signal.aborted)setFound(next)
+      // That nothing has a word which is only half written says nothing.
+      if(!mine.signal.aborted&&(next.rows.length||!typed.composing))setFound({...next,of:typed})
     },error=>{
-      if(!mine.signal.aborted)setFound({rows:[],failure:errorMessage(error)})
+      if(!mine.signal.aborted)setFound({rows:[],failure:errorMessage(error),of:typed})
     }),45)
     return()=>{clearTimeout(timer);mine.abort()}
   },[api,apps,records,term,typed,value])
@@ -60,7 +78,7 @@ export function useOverlaySearch(value:string,{go,openRecord,launch}:OverlaySear
     }
     const opening='recordId' in item?openRecord?.(item.recordId,signal):launch?.(item.id,signal)
     void opening?.catch(error=>{
-      if(!signal.aborted)setFound({rows:[],failure:errorMessage(error)})
+      if(!signal.aborted)setFound({rows:[],failure:errorMessage(error),of:typed})
     })
   }
   const keyDown=(event:KeyboardEvent)=>{
@@ -71,17 +89,18 @@ export function useOverlaySearch(value:string,{go,openRecord,launch}:OverlaySear
     }else if(event.key==='Enter'&&selected){
       event.preventDefault()
       if(!event.repeat)choose(selected)
-    }else if(rows.length&&(event.key==='ArrowDown'||event.key==='ArrowUp'&&active>=0)){
+    }else if(rows.length&&found?.of===typed&&(event.key==='ArrowDown'||event.key==='ArrowUp'&&active>=0)){
       event.preventDefault()
       setActive(Math.min(rows.length-1,active+(event.key==='ArrowDown'?1:-1)))
     }else return false
     return true
   }
   const time=useMemo(()=>new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short'}),[locale])
-  const results=term&&found?<div className="timeline-lookup-list">
+  // Most of what is written in Quick Ask is a question, and no name of an app.
+  const results=term&&found&&(!apps||rows.length||found.failure)?<Found>
     {found.failure?<p role="alert">{found.failure}</p>:<>
       <StillIndexing count={found.indexing}/>
-      {!rows.length&&<p role="status">{apps?t('No matching apps'):records?t('No matching records'):t('No capture has “{query}”.',{query:term})}</p>}
+      {!rows.length&&<p role="status">{records?t('No matching records'):t('No capture has “{query}”.',{query:term})}</p>}
       {!!rows.length&&<div id={list} role="listbox" aria-label={apps?t('Apps'):t('Find a moment')}>
         {rows.map((item,index)=>{
           const hit='recordId' in item?item:undefined
@@ -97,8 +116,8 @@ export function useOverlaySearch(value:string,{go,openRecord,launch}:OverlaySear
         })}
       </div>}
     </>}
-  </div>:null
-  return {change,dismiss,keyDown,results,selected,editing:!!words,fieldProps:{
+  </Found>:null
+  return {change,dismiss,keyDown,results,selected,editing:!!whole,fieldProps:{
     'aria-autocomplete':'list' as const,
     'aria-controls':rows.length?list:undefined,
     'aria-activedescendant':selected?optionId(active):undefined
@@ -117,9 +136,9 @@ export function TimelineSearch({go}:{go:(hit:RecordSearchHit)=>void}) {
       <div className="overlay-field"><Search aria-hidden="true"/>
         <input ref={field} type="search" maxLength={1024} aria-label={t('Words that were on the screen or were said')} placeholder={t('Words that were on the screen or were said')}
           {...search.fieldProps} value={query}
-          onCompositionStart={()=>{composing.current=true;search.dismiss()}}
+          onCompositionStart={()=>{composing.current=true}}
           onCompositionEnd={event=>{composing.current=false;search.change(event.currentTarget.value)}}
-          onChange={event=>{setQuery(event.target.value);if(!composing.current)search.change(event.target.value)}}
+          onChange={event=>{setQuery(event.target.value);search.change(event.target.value,composing.current)}}
           onKeyDown={event=>{if(composing.current||isImeEvent(event))event.stopPropagation();else search.keyDown(event)}}/>
       </div>
     </form>

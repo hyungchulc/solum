@@ -277,11 +277,10 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
           aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')}
           placeholder={go?t('Find a moment'):identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')}
           disabled={!ready||pending||sending} value={draft.value} {...search.fieldProps}
-          onCompositionStart={()=>{canonical.composerEvents.onCompositionStart();search.dismiss()}}
           onCompositionEnd={event=>{canonical.composerEvents.onCompositionEnd(event);search.change(event.currentTarget.value)}}
           onChange={event=>{
             const value=event.target.value
-            if(!canonical.composing.current)search.change(value)
+            search.change(value,canonical.composing.current)
             if(!value.trim())setOptions(false)
             if(currentExchange)setDismissed(exchangeId)
             editDraft({value,...(localOnly&&{onDevice:true})})
@@ -311,7 +310,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {snapshot?.privateMode!=='settings'&&<PrivateModeNote canonical={canonical}/>}
       {(details||draft.value.trim())&&models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':!draft.modelId&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
       {(details||draft.value.trim())&&model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
-      {details&&(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
+      {options&&(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="sr-only">{t('Saving…')}</span>}
       {(failure||error||uploads.error)&&<p role="alert">{failure||error||uploads.error}</p>}

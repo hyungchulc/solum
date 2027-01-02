@@ -22,11 +22,14 @@ import SolumScreenOCR
     private static let heic=Data(base64Encoded:"AAAAGGZ0eXBoZWlj")!, jpeg=Data(base64Encoded:"/9j/4AAAAAAAAAAA")!
     func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome {
         guard prepared,policy.enabled else{return .skipped};prepared=false
+        let question=self.question
         guard await authorize(context)else{return .skipped}
         let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
         let at=time.string(from:Date())
         let bytes=question ? Self.jpeg : Self.heic
         guard frame(NativeWireFrame(context:context,capturedAt:at,picture:bytes.base64EncodedString())) else{return .skipped}
+        // Reading the text takes longer than the picture, and the next request comes meanwhile.
+        if !question {try? await Task.sleep(for:.seconds(1))}
         return .taken(NativeWireSample(context:context,text:"Synthetic nightjar fixture 예산안",capturedAt:at))
     }
 }

@@ -81,6 +81,9 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
   const ended = active?.phase === 'interrupted' ? active.end === 'stopped' ? t('Cancelled') : [t('Interrupted'), homeReason(active.problem, locale)].filter(Boolean).join(' · ')
     : done?.unfinished ? t(done.unfinished === 'stopped' ? 'Cancelled' : 'This answer is not complete.') : ''
   const said = now || ended, there = !busy && !!words, home = t('Continue in Home chat')
+  // Where the answer is longer than its room, what is drawn is in sight.
+  const answer = useRef<HTMLDivElement>(null), onCard = picture?.place === 'card'
+  useEffect(() => { if (onCard && busy) answer.current?.querySelector('figure')?.scrollIntoView?.({ block: 'nearest' }) }, [onCard, place.height])
   return <form className="draw-question" aria-label={t('Ask about the marked part')} data-away={away || undefined} data-up={place.top === undefined || undefined} onSubmit={submit}
     style={{ width: QUESTION_WIDTH, left: place.left, top: place.top, bottom: place.bottom, maxHeight: place.height }}>
     <div className="draw-question-field" data-seen={spoken.note === 'The words are in the message.' || undefined}>
@@ -92,11 +95,11 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
       <button type={busy ? 'button' : 'submit'} className="icon primary" disabled={busy ? sending || question.stopping || active?.phase === 'cancelling' : !!blocked || nothing} aria-label={t(busy ? 'Stop' : 'Ask')} title={t(busy ? 'Stop' : 'Ask')}
         onClick={event => { if (busy && event.detail < 2) void question.stop() }}>{busy ? <Square aria-hidden="true"/> : <ArrowUp aria-hidden="true"/>}</button>
     </div>
-    {(said || words || problem || blocked) && <div className="draw-question-answer" role="region" aria-label={t('Answer')} tabIndex={0}>
+    {(said || words || problem || blocked) && <div ref={answer} className="draw-question-answer" role="region" aria-label={t('Answer')} tabIndex={0}>
       {words && <Written text={words} writing={busy}/>}
-      {picture && (picture.place === 'picture' ? <AnswerDrawingParts drawing={picture}/> : <AnswerDrawing drawing={picture}/>)}
+      {picture && (picture.place === 'picture' ? <AnswerDrawingParts drawing={picture}/> : <AnswerDrawing drawing={picture} live/>)}
       {active && call && <AllowCall call={call} model={question.named(call.position?.model ?? call.picture?.model ?? active.modelId ?? '')} busy={question.deciding(active)} decide={decision => void question.decide(active, decision)}/>}
-      {said && <p role="status" className="muted">{said}</p>}
+      {said && <p role="status" className={call ? 'sr-only' : 'muted'}>{said}</p>}
       {problem && <p role="alert">{problem}</p>}
       {blocked && <p role="status" className="muted">{blocked}</p>}
       {choice && <HomeModelControls {...choice} disabled={busy}/>}

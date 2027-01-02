@@ -5,7 +5,8 @@ export interface Edges { top: number; right: number; bottom: number; left: numbe
 /** Where the question stands on the display. `top` or `bottom` holds its field in place, and the answer grows away from it, up to `height`. */
 export interface Place { left: number; top?: number; bottom?: number; height: number }
 
-export const QUESTION_WIDTH = 384
+/** Wide enough for the words in a drawing to be read. */
+export const QUESTION_WIDTH = 440
 /** To what was marked, and to the edges. */
 const GAP = 12
 /** Less than this is no room for an answer. */
