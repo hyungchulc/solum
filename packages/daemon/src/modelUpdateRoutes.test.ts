@@ -497,11 +497,11 @@ describe("suggestion comparison and change reason (#527 Slice 4)", () => {
 
   it("reports why nothing can be compared: not manual, or the default model itself changed", async () => {
     await suggestions();
-    expect((await call("PATCH", "/api/settings", { models: { routingMode: "auto" } })).status).toBe(200);
+    expect((await call("PATCH", "/api/settings", { models: { routingMode: "quota" } })).status).toBe(200);
     tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
-    const [auto] = await compared();
-    expect(auto!.comparison).toEqual({ defaultModel: "auto", comparison: null, unavailable: "not-manual" });
-    expect(getSettings(ctx.db).models.routingMode).toBe("auto");
+    const [quota] = await compared();
+    expect(quota!.comparison).toEqual({ defaultModel: "quota", comparison: null, unavailable: "not-manual" });
+    expect(getSettings(ctx.db).models.routingMode).toBe("quota");
 
     expect((await call("PATCH", "/api/settings", { models: { routingMode: "manual", defaultProvider: "ollama/qwen3:32b" } })).status).toBe(200);
     tags[0]!.context = 16384;

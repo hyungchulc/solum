@@ -187,9 +187,9 @@ describe("asking from a phone", () => {
     const phone = await pair(), ask = (to: string) => phone.send("POST", "/v1/chat", { text: "Hello", key: "k", to });
     expect(await ask("codex")).toMatchObject({ status: 409, data: { why: "who", who: { id: "claude", name: "Claude" } } });
     expect((await phone.send("POST", "/v1/chat", { text: "Hello", key: "k" })).status).toBe(400);
-    updateSettings(desk.ctx!.db, { models: { routingMode: "auto" } });
-    expect((await phone.chat()).who).toMatchObject({ id: "auto", name: "Auto", may: expect.stringContaining("Claude") });
-    expect((await ask("claude")).data).toMatchObject({ why: "who", who: { id: "auto" } });
+    updateSettings(desk.ctx!.db, { models: { routingMode: "quota" } });
+    expect((await phone.chat()).who).toMatchObject({ id: "quota", name: "Quota", may: expect.stringContaining("Claude") });
+    expect((await ask("claude")).data).toMatchObject({ why: "who", who: { id: "quota" } });
     // What is picked in Home counts for the phone too.
     const { draft } = await desk.state();
     await desk.send("PATCH", "/api/home/draft", { value: "", onDevice: false, modelId: "solum-local", attachmentIds: [], expectedRevision: draft.revision });
@@ -275,7 +275,7 @@ describe("hearing from Home", () => {
   it("gives of a turn only what is on the list", () => {
     const turn: ConversationTurn & { device: string } = {
       id: 7, message: "Q", reply: "A [R1] [M1] [1]", modelUsed: "claude", onDevice: false, device: "Phone", createdAt: "2030-01-01T00:00:00.000Z", unfinished: "stopped", files: [{ id: "SECRET-id", name: "plan.pdf" }], context: ["SECRET context"],
-      routing: { mode: "auto", reason: "SECRET reason" } as never, rules: [123456], pages: ["SECRET/path.md"], web: { searched: ["SECRET words"], pages: [{ number: 1, cited: true, title: "Herons", url: "https://secret.example" }] },
+      routing: { mode: "quota", reason: "SECRET reason" } as never, rules: [123456], pages: ["SECRET/path.md"], web: { searched: ["SECRET words"], pages: [{ number: 1, cited: true, title: "Herons", url: "https://secret.example" }] },
       tools: [{ server: "SECRET server", tool: "SECRET tool", input: { a: "SECRET input" }, outcome: "answered", text: "SECRET text", jobProposal: { id: "SECRET", job: "SECRET" as never } }],
       recordContext: { sources: [{ recordId: "SECRET", type: "note", title: "My note", at: "SECRET at", updatedAt: "SECRET", cited: true }] }, memoryContext: { revision: "SECRET", sources: [{ system: "SECRET", instance: "SECRET", path: "SECRET.md", line: 1, title: "My page" }] } as never,
     };

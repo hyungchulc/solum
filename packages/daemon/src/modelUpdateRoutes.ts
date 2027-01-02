@@ -179,7 +179,7 @@ async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal, checkSc
  *
  * Each suggestion carries additive comparison metadata (#527, Slice 4): `comparison` with the current manual
  * default model, and — when the model was recorded before with other verified facts — `previousFingerprint` and
- * `changedFields` (#527, Slice 4). Nothing is switched, and no default, role or Auto route changes.
+ * `changedFields` (#527, Slice 4). Nothing is switched, and no default, role or order changes.
  */
 export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestionsAnswer> {
   const { ctx, signal, workspaceSeen } = call, check = scopeOf(call);
@@ -233,7 +233,7 @@ export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
  * #302 terms consent first. It runs the same read-only check as `GET /api/models/suggestions` but never records it,
  * so a badge that keeps asking cannot swallow a notice: the next `GET /api/models/suggestions` of this workspace
  * still announces what is new. It also counts the persisted `pending` suggestions that are present in the eligible
- * current catalogs (#527, Slice FQ) without changing them. No setting, default, role or Auto route is changed here either.
+ * current catalogs (#527, Slice FQ) without changing them. No setting, default, role or order is changed here either.
  */
 export async function modelSuggestionSummary(call: Pick<ModelCall, "ctx" | "signal" | "workspaceSeen">): Promise<ModelSuggestionSummaryAnswer> {
   const { ctx, signal } = call, check = scopeOf(call);
@@ -426,7 +426,7 @@ export async function trySuggestion(call: ModelCall): Promise<{ modelId: string 
  * `POST /api/models/suggestions/use`: "Use it". Puts the new model where the body says, which is what the user has seen: `from`
  * stands in these places now and `to` comes there. The places are worked out again from the settings of this moment, and the model
  * has to be in what its provider lists now, as it was when it was shown. Anything else is refused and nothing changes. No other
- * choice, no order of Auto and no other setting is touched. Terms of a model that learns are asked about by the app before this,
+ * choice, no order and no other setting is touched. Terms of a model that learns are asked about by the app before this,
  * as for every other choice of a model, and Solum asks no such model without that yes.
  */
 export async function useSuggestion(call: ModelCall): Promise<{ settings: SolumSettings }> {

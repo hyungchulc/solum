@@ -170,8 +170,8 @@ it("gives the text to a local model without vision for a chat that stays on this
     updateSettings(ctx.db, { privacy: { pictureOutside: "local_only" } });
     const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
     const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
-    // The chat stays on this computer and Auto has no model there that certainly sees pictures: the text goes, not blocked.
-    const { reply, error } = await askHome("auto", [data.attachment.id, data.picture!.id], true);
+    // The chat stays on this computer and Quota has no model there that certainly sees pictures: the text goes, not blocked.
+    const { reply, error } = await askHome("quota", [data.attachment.id, data.picture!.id], true);
     expect(error).toBeUndefined();
     expect(reply).toContain("Invented answer");
     expect(stub.asked.length).toBeGreaterThan(0);
@@ -396,8 +396,8 @@ it("gives the text to a local model without vision when the chat stays on this c
     updateSettings(ctx.db, { privacy: { pictureOutside: "always" } });
     const { id } = capture("Words on the screen"), picture = Buffer.concat([jpeg, Buffer.from("PICTURE-OF-THE-MARKED-PART")]);
     const { data } = await call("POST", "home/moment", { id, region, picture: picture.toString("base64") });
-    // The chat stays on this computer and Auto picks there: a local model without vision gets the text, not a picture it would refuse.
-    const { reply, error } = await askHome("auto", [data.attachment.id, data.picture!.id], true);
+    // The chat stays on this computer and Quota picks there: a local model without vision gets the text, not a picture it would refuse.
+    const { reply, error } = await askHome("quota", [data.attachment.id, data.picture!.id], true);
     expect(error).toBeUndefined();
     expect(reply).toContain("Invented answer");
     expect(stub.asked.length).toBeGreaterThan(0);

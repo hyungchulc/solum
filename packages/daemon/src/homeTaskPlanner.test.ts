@@ -18,6 +18,7 @@ const splitQuestion="아래 표의 요금을 뽑고 의견을 비교하는 일�
 const install=(more=false)=>{
   writeFileSync(join(bin,"claude"),`#!${process.execPath}
 if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'${more?" 'haiku' 'opus'":""}\\n--effort <level>  low medium high xhigh max");process.exit(0);}
+if(process.argv[2]==="auth")process.exit(0);
 const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={answerInput:text}};
 const system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
@@ -189,9 +190,9 @@ it.each([true,false])("after declining a text Task, only an enabled Home search 
     expect(logs()).toHaveLength(2);
   }
 },15000);
-it.each(["auto","auto_quota"] as const)("explains an unavailable search in Korean without asking %s for an offline guess",async mode=>{
-  updateSettings(ctx.db,{models:{providerPriority:["claude"],routingMode:mode},general:{language:"en"}});
-  const result=await call("POST","/api/home/ask",await draft("최신 자료가 필요해.",mode));
+it("explains an unavailable search in Korean without asking anybody that Quota may choose for an offline guess",async()=>{
+  updateSettings(ctx.db,{models:{providerPriority:["claude"],routingMode:"quota"},general:{language:"en"}});
+  const result=await call("POST","/api/home/ask",await draft("최신 자료가 필요해.","quota"));
   expect(result.status,result.data.error).toBe(200);
   expect(result.data.reply).toContain("웹 검색이 필요해");
   expect(logs()).toHaveLength(1);

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  taskPolicyRevision,privateMode,sameDestination,accountIn,accountPlace,atAccount,detectAvailableModels,namedModelRows,withoutAccount,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,workspaceKey,
+  taskPolicyRevision,privateMode,sameDestination,connectedPrograms,programOrder,accountIn,accountPlace,atAccount,detectAvailableModels,namedModelRows,withoutAccount,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,workspaceKey,
   type OneDb,type Destination,type TaskPlannerScope,type CurrentPlannerScope,type ModelProviderInfo,
 } from "@solum/core";
 import { projectChoices } from "./homeProjects.js";
@@ -55,7 +55,7 @@ async function configuredRecipients(db:OneDb) {
   const before=getSettings(db).models,revision=taskPolicyRevision(db);
   const installed=await detectAvailableModels({includeOllama:false}),exact=await namedModelRows(installed);
   if(revision!==taskPolicyRevision(db)||JSON.stringify(before)!==JSON.stringify(getSettings(db).models))return [];
-  return taskRecipients(before.providerPriority,installed,exact);
+  return taskRecipients(programOrder(before,connectedPrograms(installed)),installed,exact);
 }
 /** Discovery only. No account is signed in or sent a prompt. */
 export async function previewHomeTaskAccess(db:OneDb) {

@@ -130,9 +130,9 @@ const fits = (got: { system: string; prompt: string }[], share = 0.9) => {
 
 it("gives a model of this computer only what it can take of a long file, whoever has picked it", () => withOllama(async (desk, got) => {
   const attachmentIds = await uploaded(desk);
-  // By Auto, by Auto for a message that stays here, in private mode, and by name.
-  updateSettings(desk.ctx!.db, { models: { providerPriority: ["ollama"] } });
-  for (const [private_, more] of [[false, { modelId: "auto" }], [false, { modelId: "auto_quota" }], [false, { modelId: "auto", onDevice: true }], [true, { modelId: "auto" }], [false, { modelId: "ollama/small:latest", onDevice: true }]] as const) {
+  // By Quota, by what could be chosen once, for a message that stays here, in private mode, and by name.
+  updateSettings(desk.ctx!.db, { models: { providerPriority: ["ollama"], providersOff: ["claude"] } });
+  for (const [private_, more] of [[false, { modelId: "quota" }], [false, { modelId: "auto_quota" }], [false, { modelId: "quota", onDevice: true }], [true, { modelId: "quota" }], [false, { modelId: "ollama/small:latest", onDevice: true }]] as const) {
     updateSettings(desk.ctx!.db, { privacy: { privateMode: private_, privateLocalOnly: private_ } });
     got().length = 0;
     const { status, data } = await (await desk.ask("무슨 계약이야?", { ...more, attachmentIds })).reply;
@@ -143,24 +143,24 @@ it("gives a model of this computer only what it can take of a long file, whoever
   }
 }), 60_000);
 
-it("gives all of it to a service that Auto picks although a model of this computer is in the list, and less to that one when the service cannot answer", () => withOllama(async (desk, got) => {
+it("gives all of it to a service that Quota picks although a model of this computer is in the list, and less to that one when the service cannot answer", () => withOllama(async (desk, got) => {
   const attachmentIds = await uploaded(desk), ask = async (body: object) => { const { status, data } = await desk.send("POST", "/api/chat", { message: "무슨 계약이야?", attachmentIds, ...body }); expect(status, JSON.stringify(data)).toBe(200); return data; };
   updateSettings(desk.ctx!.db, { models: { providerPriority: ["claude", "ollama"], whenOffline: "local" } });
-  expect((await ask({ modelId: "auto" })).modelUsed).toBe("claude");
+  expect((await ask({ modelId: "quota" })).modelUsed).toBe("claude");
   expect(tokensOf(desk.runs().at(-1)!.input)).toBeGreaterThan(15_000); expect(got()).toEqual([]);
   // It has its limit, so the next one of the list answers.
   desk.play([{ when: "", error: "You've hit your session limit · resets 3am (UTC)" }]);
-  expect((await ask({ modelId: "auto" })).modelUsed).toBe("ollama/small:latest"); fits(got());
+  expect((await ask({ modelId: "quota" })).modelUsed).toBe("ollama/small:latest"); fits(got());
   // It was picked by name and cannot be reached, and a model here stands in for it.
   got().length = 0; desk.play([{ when: "", refused: true }]);
   expect((await ask({ modelId: "claude" })).modelUsed).toBe("ollama/small:latest"); fits(got());
 }), 60_000);
 
 it("does the same in incognito", () => withOllama(async (desk, got) => {
-  updateSettings(desk.ctx!.db, { models: { providerPriority: ["ollama"] } });
+  updateSettings(desk.ctx!.db, { models: { providerPriority: ["ollama"], providersOff: ["claude"] } });
   expect((await desk.send("PUT", "/api/incognito", {})).status).toBe(200);
   const attachmentIds = await uploaded(desk);
-  for (const more of [{ modelId: "auto" }, { modelId: "auto", onDevice: true }]) {
+  for (const more of [{ modelId: "quota" }, { modelId: "quota", onDevice: true }]) {
     got().length = 0;
     const { status, data } = await desk.send("POST", "/api/chat", { message: "무슨 계약이야?", attachmentIds, ...more });
     expect(status, JSON.stringify(data)).toBe(200); fits(got());

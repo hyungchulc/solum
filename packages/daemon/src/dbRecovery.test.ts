@@ -253,7 +253,7 @@ describe("startup database integrity and recovery (#240)", () => {
     add(initial, "known-backed-up");
     updateSettings(initial, {
       connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true, tailscaleBridgeEnabled: true },
-      models: { routingMode: "auto", defaultProvider: "claude", providerPriority: ["claude"], autoTaskProposals: true, autoFallbackOnRateLimit: true, whenOffline: "wait", taskOverrides: { chat: "claude" } },
+      models: { routingMode: "quota", defaultProvider: "claude", providerPriority: ["claude"], autoTaskProposals: true, autoFallbackOnRateLimit: true, whenOffline: "wait", taskOverrides: { chat: "claude" } },
       privacy: { gateStrictness: "standard", homeLocalOnly: false, homeWebSearch: true, skipSecureFields: false, scrubCaptures: false, keepSentText: true },
       scheduler: { enabled: true }, advanced: { dataRetentionDays: 30, soundRetentionDays: 7, trashRetentionDays: 7, versionRetentionDays: 7 },
     });

@@ -14,19 +14,19 @@ describe("canonical home conversation",()=>{
  it("keeps a safe interruption on the exact turn across windows, not in durable history",()=>{
   const context={db,workspaceKey:"workspace",chatQueue:{of:queue}} as unknown as SolumContext;
   const owner=homeConversation(context);
-  const draft=owner.store.saveDraft("Follow up",false,[],0,{modelId:"auto"},true);
-  const claim=owner.store.claim("Follow up",false,[],draft.revision,"auto","auto",undefined,true);
-  const error=told(ModelError,"No model in your Auto list could answer. {reasons}",{reasons:[
+  const draft=owner.store.saveDraft("Follow up",false,[],0,{modelId:"quota"},true);
+  const claim=owner.store.claim("Follow up",false,[],draft.revision,"quota","quota",undefined,true);
+  const error=told(ModelError,"No program could answer. {reasons}",{reasons:[
    {key:"{name}: {reason}",params:{name:"CLI",reason:"Not logged in\nstderr /private/fixture/secret"}},
   ]});
   owner.end(owner.begin(claim.id,""),false,error);
   const state=owner.state();
   expect(state.active).toMatchObject({id:claim.id,phase:"interrupted",problem:{params:{reasons:[{params:{reason:{key:"It is not signed in."}}}]}}});
-  expect(state.draft).toMatchObject({value:"Follow up",modelId:"auto",privateMode:true});
+  expect(state.draft).toMatchObject({value:"Follow up",modelId:"quota",privateMode:true});
   expect(JSON.stringify(state)).not.toContain("fixture/secret");
   expect(owner.state().active?.problem).toEqual(state.active?.problem);
   expect(new HomeConversationStore(other,"workspace").state(queue).active?.problem).toBeUndefined();
-  const retry=owner.store.claim("Follow up",false,[],state.draft.revision,"auto","auto",undefined,true);
+  const retry=owner.store.claim("Follow up",false,[],state.draft.revision,"quota","quota",undefined,true);
   const attempt=owner.begin(retry.id,"");
   expect(owner.state().active?.problem).toBeUndefined();
   attempt.controller.abort();owner.end(attempt,false,error);

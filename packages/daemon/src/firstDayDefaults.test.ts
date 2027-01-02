@@ -106,7 +106,7 @@ describe("an older workspace gets the defaults of today, once (#939)", () => {
     expect(accepted.defaultsNotice.offers.map((offer: { path: string }) => offer.path)).toEqual(["advanced.dataRetentionDays"]);
     const kept = await ok("POST", "/api/settings/first-day-defaults", { keep: "advanced.dataRetentionDays" });
     expect(kept.settings.advanced.dataRetentionDays).toBe(365);
-    expect(kept.settings.models).toMatchObject({ routingMode: "auto", defaultProvider: "codex", reasoningEffort: "auto" });
+    expect(kept.settings.models).toMatchObject({ routingMode: "quota", defaultProvider: "codex", reasoningEffort: "auto" });
     expect(kept.settings.models.taskOverrides.local_private).toBe("ollama");
     expect(kept.defaultsNotice).toBeUndefined();
     expect(settingRows().map(({ key }) => key)).toEqual(["advanced.dataRetentionDays", "models.defaultProvider", "models.routingMode", "models.taskOverrides"]);
