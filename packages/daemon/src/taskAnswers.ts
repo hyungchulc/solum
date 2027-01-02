@@ -50,8 +50,8 @@ export class TaskAnswers {
     this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'due', answer_why = NULL, answer_owner = ? WHERE run_id = ?").run(this.owner, runId);
   }
 
-  anyAsking(): boolean { return [...this.open.keys()].some((runId) => this.asking(runId)); }
-  asking(runId: string): boolean { return this.open.has(runId) && this.row(runId)?.answer_state === "sending"; }
+  /** The runs whose workers are done and whose answer is on its way. */
+  answering(): string[] { return [...this.open.keys()]; }
   stop(runId: string): void { this.open.get(runId)?.controller.abort(); }
   async close(): Promise<void> {
     if (this.retry) clearTimeout(this.retry);

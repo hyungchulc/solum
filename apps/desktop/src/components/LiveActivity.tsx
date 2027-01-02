@@ -15,12 +15,12 @@ export { emptyLiveActivity }
 export type { LiveActivityData }
 
 const tones = { running: 'info', waiting: 'warning', done: 'success', failed: 'destructive', held:'warning',cancelled:'neutral',interrupted:'warning',silent:'warning' } as const satisfies Record<LiveStatus, StatusTone>
-const labels = { running: 'Running', waiting: 'Waiting', done: 'Done', failed: 'Failed',held:'Task held',cancelled:'Cancelled',interrupted:'Interrupted',silent:'No word from the agent' } as const satisfies Record<LiveStatus, MessageKey>
+const labels = { running: 'Running', waiting: 'Waiting', done: 'Done', failed: 'Failed',held:'Did not run',cancelled:'Cancelled',interrupted:'Interrupted',silent:'No word from the agent' } as const satisfies Record<LiveStatus, MessageKey>
 
 export function ActivityRow({ item, modelName, open, when }: {item:LiveWork;modelName:(id:string)=>string;open:()=>void;/** Shown in a list that goes back for days. */when?:string}) {
   const {t,locale}=useI18n()
-  const who=item.model?modelName(item.model):item.agent
-  const state:MessageKey=item.taskPhase==="reserved"?'Reserved (not sent)':item.taskPhase==="queued"?'Queued':item.partial?'Partly done':labels[item.status]
+  const who=item.workers?t('{count} workers',{count:item.workers}):item.model?modelName(item.model):item.agent
+  const state:MessageKey=item.partial?'Partly done':labels[item.status]
   return <li><button type="button" className="live-row live-row-button" aria-label={t('Open activity: {task}',{task:item.task})} onClick={open}>
     <StatusDot tone={item.partial?'warning':tones[item.status]} label={t(state)}/>
     <span className="min-w-0 live-row-copy"><span className="live-row-title">{item.incognito ? t('Incognito') : item.task}</span>
@@ -45,8 +45,8 @@ export function LiveActivity({activity,models,onOpenModelSettings,onOpenRecord}:
   // An incognito chat is shown only as "Incognito" with its model; other foreground chats belong to Home.
   const background=(item:LiveWork)=>item.incognito===true||!['chat','tool','queue'].includes(item.kind)
   const groups=activity.groups.map(group=>({...group,items:group.items.filter(background)})).filter(group=>group.items.length)
-  const recent=activity.recent.filter(item=>item.kind==='inbox'||item.kind==='job'||item.kind==='task_worker'&&item.actuallyStarted===true)
-  const projects=activity.projects.filter(project=>activity.items.some(item=>item.projectId===project.id&&item.projectMatch==='link'&&item.status==='running'&&['task_worker','job','inbox'].includes(item.kind)))
+  const delegated=(item:LiveWork)=>['task','job','inbox'].includes(item.kind),recent=activity.recent.filter(delegated)
+  const projects=activity.projects.filter(project=>activity.items.some(item=>item.projectId===project.id&&item.projectMatch==='link'&&item.status==='running'&&delegated(item)))
   const work=selection&&(activity.items.find(item=>item.id===selection.item.id)??activity.recent.find(item=>item.id===selection.item.id)??selection.item)
   return <section className="live-activity" aria-label={t('Live activity')}>
     <h3 ref={activityHeading} tabIndex={-1}>{t('Live activity')}</h3>

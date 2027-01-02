@@ -138,7 +138,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} message={answer.message} visible={visible} modelName={nameOf} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
-    <TaskAnswerReceipts steps={answer.tools} onOpenRecord={onOpenRecord}/>
+    <TaskAnswerReceipts steps={answer.tools} reply={answer.reply} onOpenRecord={onOpenRecord}/>
     <JobProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome}/>
     <WidgetProposals steps={answer.tools} visible={visible} onReviewHome={onReviewHome} onOpenRecord={onOpenRecord}/>
     <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>

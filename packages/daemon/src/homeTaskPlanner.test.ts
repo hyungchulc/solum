@@ -417,14 +417,12 @@ it("explicit cancel reaches concurrent workers and durable receipt never reports
 it("a Task goes on without the one who asked for it, and every client sees it at work and when it is over",async()=>{
   hold();const {id,conversationId}=await named();await bothAtWork();
   const live=await call("GET","/api/activity");
-  const atWork=live.data.items.filter((item:{taskRunId?:string;kind:string})=>item.taskRunId===id&&item.kind==="task_worker");
-  expect(atWork).toHaveLength(2);
-  for(const worker of atWork)expect(worker).toMatchObject({taskRecordId:expect.any(String),actuallyStarted:true,status:"running",taskPhase:"sending"});
+  const mine=(item:{taskRunId?:string})=>item.taskRunId===id;
+  expect(live.data.items.filter(mine)).toMatchObject([{kind:"task",taskRecordId:expect.any(String),workers:2,status:"running"}]);
   letGo();await over(id);
   expect((await call("GET","/api/home/conversation")).data.conversation.id).toBe(conversationId);
-  const recent=(await call("GET","/api/activity")).data.recent.filter((item:{taskRunId?:string;kind:string})=>item.taskRunId===id&&item.kind==="task_worker");
-  expect(recent).toHaveLength(2);
-  expect(recent.every((item:{status:string;actuallyStarted?:boolean})=>item.status==="done"&&item.actuallyStarted)).toBe(true);
+  // It is at work until its answer is in the chat.
+  await vi.waitFor(async()=>expect((await call("GET","/api/activity")).data.recent.filter(mine)).toMatchObject([{kind:"task",status:"done"}]));
   // One row for the whole Task, and nothing for the chat that began it.
   const finished=await call("GET","/api/activity/finished");
   expect(finished.data.items.filter((item:{kind:string})=>item.kind!=="job")).toMatchObject([{kind:"task",taskRunId:id,status:"done"}]);

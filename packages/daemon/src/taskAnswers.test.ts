@@ -255,7 +255,7 @@ it.each(["SIGKILL", "SIGTERM"] as const)("puts the results together after the ne
   const route = "/api/task-runs/for/" + recordId;
   expect((await call("GET", route)).data.work.chat).toEqual({ runId, pending: true });
   expect((await call("POST", route + "/start", {})).status).toBe(409);
-  expect((await call("GET", "/api/activity")).data.items).toMatchObject([{ id: "task-answer-" + runId, model: "claude", status: "running" }]);
+  expect((await call("GET", "/api/activity")).data.items).toMatchObject([{ id: "task-" + runId, kind: "task", status: "running" }]);
   set({ answer: { says: "In time" } });
   await stop(signal); await start();
   const { turn, receipt } = await told(runId);

@@ -78,10 +78,6 @@ export interface WorkerResult { text: string; status: "succeeded" | "failed"; us
 export interface WorkerAdapter {
   run(worker: TaskWorkerPlan, options: { signal: AbortSignal; check: (actual: Destination) => void }): Promise<WorkerResult>;
 }
-/** Minimal durable status projection; never expose worker result payloads to a live dashboard. */
-export interface TaskWorkerActivity {
-  workerId:string;state:WorkerState;reason?:string;leaseUntil?:number;sentAt?:number;finishedAt?:number;
-}
 export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
 const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
 const same = (a: Destination,b: Destination) => a.model===b.model && a.place.at===b.place.at && ("name" in a.place ? a.place.name : undefined)===("name" in b.place ? b.place.name : undefined);
@@ -170,16 +166,13 @@ export class TaskDispatch {
     return planQueue(workers.map(({id,destination,dependsOn})=>({id,lane:taskLane(destination.model),dependsOn,state:queueState(rows.get(id)!.state as WorkerState)})),
       taskPlaces(this.db,runId,workers.map(({destination})=>destination.model),maxConcurrent,{programs:this.programs,now:this.now(),chats:this.times.chats?.()}));
   }
-  /** Why a queued worker of a run that goes on has not begun. */
-  waitOf(runId:string,workerId:string):LiveWait|undefined {
+  /** What a whole Task waits for while nobody is at work on it, which is a free place. */
+  waitOf(runId:string):LiveWait|undefined {
     return this.db.transaction(()=>{
-      const run=this.db.sqlite.prepare("SELECT plan FROM task_admissions WHERE id=?").get(runId),rows=this.rows(runId);
-      if(typeof run?.plan!=="string"||!rows.length)return;
-      const plan=JSON.parse(run.plan) as TaskPlan,wait=this.queue(runId,plan).waiting.find(({id})=>id===workerId),model=plan.workers.find(({id})=>id===workerId)?.destination.model;
-      if(!wait||!model)return;
-      if("waitingFor" in wait)return {why:"after",names:wait.waitingFor.map(other=>plan.workers.find(({id})=>id===other)?.role??other)};
-      const running=rows.filter(({state})=>live(state)).length;
-      return {why:"room",most:wait.reason==="lane_capacity"?placesOf(taskLane(model)):running>=plan.maxConcurrent?plan.maxConcurrent:this.programs};
+      const plan=this.admissions.peek(runId)?.plan,rows=this.rows(runId);
+      if(!plan||!rows.length||rows.some(({state})=>live(state)))return;
+      const wait=this.queue(runId,plan).waiting.find(({reason})=>reason==="lane_capacity"||reason==="global_capacity"),worker=wait&&plan.workers.find(({id})=>id===wait.id);
+      return worker&&{why:"room" as const,most:wait!.reason==="lane_capacity"?placesOf(taskLane(worker.destination.model)):this.programs};
     });
   }
   /** Whether nothing but a place is missing for one of its workers. */
@@ -360,14 +353,9 @@ export class TaskDispatch {
     for(const active of this.active.values())if(active.runId===runId)active.controller.abort();
     roomFreed();
   }
-  /** Read-only activity observation; expiry and owner identity are interpreted by the lifecycle owner.
-   * This does not settle a row or read the worker result. */
-  activity(runId:string):TaskWorkerActivity[]{
-    return this.db.sqlite.prepare("SELECT worker_id,state,reason,uncertain,lease_until,sent_at,finished_at FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({
-      workerId:row.worker_id as string,state:row.state as WorkerState,...(reasonOf(row)!==null&&{reason:reasonOf(row)!}),
-      ...(typeof row.lease_until==="number"&&{leaseUntil:row.lease_until}),...(typeof row.sent_at==="number"&&{sentAt:row.sent_at}),
-      ...(typeof row.finished_at==="number"&&{finishedAt:row.finished_at}),
-    }));
+  /** How each part stands, without what it returned. Unlike a snapshot it settles nothing. */
+  activity(runId:string):Pick<WorkerReceipt,"state"|"reason">[] {
+    return this.db.sqlite.prepare("SELECT state,reason,uncertain FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({state:row.state as WorkerState,reason:reasonOf(row)??undefined}));
   }
   snapshot(runId:string):DispatchSnapshot {
     return this.db.transaction(()=>{

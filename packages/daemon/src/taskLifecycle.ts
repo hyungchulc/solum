@@ -2,7 +2,7 @@ import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskWorkerHere,taskWorkerProvider,taskWorkersFor,wasCutOff,workspaceKey,whyFull,
   assertNotIncognito, isSafeMode,
   type OneDb,type Destination,type TaskAdmission,type TaskPermission,type TaskPlan,type TaskPlannerScope,type CurrentPlannerScope,type TaskAnswerWhy,
-  clipTask,projectOf,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,type DispatchTimes,type SolumText,
+  clipTask,finishedTasks,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,type DispatchTimes,type SolumText,
 } from "@solum/core";
 import { HttpError,refuse } from "./refuse.js";
 import { TaskAnswers,type TaskAnswerState } from "./taskAnswers.js";
@@ -252,62 +252,21 @@ export class TaskLifecycle {
     });
   }
   /** Whether a Task works, which is a worker of it or the answer from what they brought. */
-  works():boolean { return this.hasRunningWorkers()||this.answers.anyAsking(); }
-  /** Bounded read-only durable projection. LiveBoard's ephemeral chat entries and these stable Task ids are disjoint.
-   * What nobody drives any more is over, never a phantom live worker. */
+  works():boolean { return this.hasRunningWorkers()||this.answers.answering().length>0; }
+  /** What is at work in this process and what has just ended, one row for each Task. What nobody drives any more is in neither. */
   activity(projects:readonly LiveProject[],now=Date.now()):{live:LiveWork[];recent:LiveWork[]} {
-    const live:LiveWork[]=[],recent:LiveWork[]=[],workspace=workspaceKey(this.db),since=now-10*60_000,cutoff=new Date(since).toISOString();
-    const select=`SELECT a.id,r.title,r.id AS record_id,s.state AS start_state,s.started_at,s.finished_at
-      FROM task_admissions a JOIN records r ON r.id=a.record_id AND r.type='task'
-      JOIN task_api_starts s ON s.run_id=a.id
-      WHERE a.workspace_key=? AND a.plan IS NOT NULL`;
-    const going=this.db.sqlite.prepare(select+` AND s.state='running' ORDER BY s.started_at DESC,a.id LIMIT 128`).all(workspace);
-    const ended=this.db.sqlite.prepare(select+` AND (a.updated_at>=? OR s.finished_at>=? OR EXISTS(SELECT 1 FROM task_dispatch_workers w WHERE w.run_id=a.id AND w.finished_at>=?))
-      ORDER BY COALESCE(s.finished_at,a.updated_at) DESC,a.id LIMIT 32`).all(workspace,cutoff,cutoff,since);
-    const rows=[...new Map([...ended,...going].map(row=>[row.id,row])).values()];
-    const date=(ms:unknown)=>typeof ms==="number"&&ms>=0&&Number.isFinite(new Date(ms).getTime())?new Date(ms).toISOString():undefined;
-    const recentAt=(at:string|undefined)=>!!at&&Date.parse(at)>=since&&Date.parse(at)<=now;
-    for(const row of rows){
-      const id=String(row.id),title=clipTask(String(row.title??"Task"));
-      let run:TaskAdmission|null;
-      try{run=this.admissions.peek(id);}catch{continue;} // malformed plan is not an authority or a live claim
-      if(!run||!run.plan||run.workspace!==workspace)continue;
-      const owned=row.start_state==="running"&&this.active.has(id);
-      const born=typeof row.started_at==="string"?row.started_at:run.createdAt;
-      const finished=typeof row.finished_at==="string"?row.finished_at:undefined;
-      const links=this.db.sqlite.prepare("SELECT whole_id FROM record_links WHERE part_id=? ORDER BY created_at,whole_id").all(run.recordId);
-      const linked=links.map(link=>projects.find(item=>item.id===link.whole_id)).find(Boolean),project=linked??projectOf(title,projects);
-      const base={taskRunId:id,taskRecordId:run.recordId,agent:"Solum",task:title,startedAt:born,...(project&&{projectId:project.id,projectTitle:project.title,projectMatch:linked?"link" as const:"name" as const})};
-      const summary=(status:LiveWork["status"],taskPhase:LiveWork["taskPhase"],at?:string):LiveWork=>({id:"task-"+id,kind:"task",...base,status,taskPhase,...(at&&{finishedAt:at})});
-      if(this.answers.asking(id))live.push({...summary("running","sending"),id:"task-answer-"+id,model:run.plan.main.destination.model});
-      const workers=this.dispatch.activity(id),planWorkers=new Map(run.plan.workers.map(worker=>[worker.id,worker]));
-      let represented=0;
-      for(const worker of workers){
-        const planned=planWorkers.get(worker.workerId);if(!planned)continue;
-        const interrupted=worker.reason==="interrupted"||!owned&&open(worker.state);
-        const finishedAt=date(worker.finishedAt)??finished;
-        const item=(status:LiveWork["status"],taskPhase:LiveWork["taskPhase"],at?:string):LiveWork=>({
-          ...base,id:"task-worker-"+id+":"+worker.workerId,kind:"task_worker",workerId:worker.workerId,
-          model:planned.destination.model,agent:planned.destination.model,
-          task:clipTask(title+" · "+planned.role),startedAt:date(worker.sentAt)??born,status,taskPhase,
-          ...(at&&{finishedAt:at}),
-          ...{actuallyStarted:typeof worker.sentAt==="number"},
-        });
-        if(owned&&run.state==="admitted"&&worker.state==="sending"){live.push(item("running","sending"));represented++;continue;}
-        if(owned&&run.state==="admitted"&&worker.state==="claimed"){live.push(item("waiting","reserved"));represented++;continue;}
-        if(owned&&run.state==="admitted"&&worker.state==="queued"){
-          const waits=this.dispatch.waitOf(id,worker.workerId);
-          live.push({...item("waiting","queued"),...(waits&&{waits})});represented++;continue;}
-        if(interrupted){if(recentAt(finishedAt))recent.push(item("interrupted","interrupted",finishedAt));}
-        else if(worker.state==="succeeded"&&recentAt(finishedAt))recent.push(item("done","succeeded",finishedAt));
-        else if(worker.state==="failed"&&recentAt(finishedAt))recent.push(item("failed","failed",finishedAt));
-        else if(worker.state==="cancelled"&&recentAt(finishedAt))recent.push(item("cancelled","cancelled",finishedAt));
-        else if(worker.state==="held"&&recentAt(finishedAt))recent.push(item("held","held",finishedAt));
-      }
-      if(owned&&!represented&&!workers.length)live.push(summary("waiting","queued"));
-      else if(!owned&&!workers.length&&recentAt(finished)){const how=run.state==="cancelled"?"cancelled" as const:"interrupted" as const;recent.push(summary(how,how,finished));}
-    }
-    return {live,recent:recent.sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12)};
+    const answers=this.answers.answering(),live=[...new Set([...this.active.keys(),...answers])].flatMap(id=>this.atWork(id,answers.includes(id),projects)).sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
+    const recent=finishedTasks(this.db,{after:new Date(now-10*60_000).toISOString(),limit:12}).filter(({id})=>!live.some(item=>item.id===id));
+    return {live,recent};
+  }
+  private atWork(id:string,answers:boolean,projects:readonly LiveProject[]):LiveWork[] {
+    const run=this.admissions.peek(id),record=run&&this.db.getRecord(run.recordId),start=this.db.sqlite.prepare("SELECT started_at FROM task_api_starts WHERE run_id=?").get(id);
+    if(!run?.plan||!record||!start||run.workspace!==workspaceKey(this.db))return [];
+    const {workers}=run.plan,waits=answers?undefined:this.dispatch.waitOf(id);
+    const links=this.db.sqlite.prepare("SELECT whole_id FROM record_links WHERE part_id=? ORDER BY created_at,whole_id").all(run.recordId);
+    const project=links.map(link=>projects.find(item=>item.id===link.whole_id)).find(Boolean);
+    return [{id:"task-"+id,kind:"task",agent:"Solum",...(workers.length>1?{workers:workers.length}:{model:workers[0]!.destination.model}),task:clipTask(record.title),taskRunId:id,taskRecordId:record.id,
+      status:waits?"waiting":"running",...(waits&&{waits}),startedAt:String(start.started_at),...(project&&{projectId:project.id,projectTitle:project.title,projectMatch:"link" as const})}];
   }
   /** What has become of the Task of a record, for the project that it is part of. Read only, and nothing of its payloads or results. */
   stateOf(recordId:string):ProjectTaskRun|undefined {

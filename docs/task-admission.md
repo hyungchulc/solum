@@ -181,8 +181,9 @@ the agent has not finished is cancelled.
 
 ## Live activity
 
-The live board shows what works and what waits, from the same rows as the card. What waits says what for, and is counted apart. What nobody drives any more is
-interrupted, never a row that seems to run. The tray of the Mac gets only whether something works.
+One row for each Task, with the number of its workers. Who does which part is in the card, which opens from the row. A Task runs until its answer is in the
+chat. It waits only while nobody is at work on it, because every place is taken. What nobody drives any more is no row that seems to run. What has ended stays
+for ten minutes, and everything from before is under **Earlier**. The tray of the Mac gets only whether something works.
 
 A Task that is part of a project is shown with it. Without such a link, the longest title of a project that the title of the Task names counts.
 
