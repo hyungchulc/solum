@@ -3,7 +3,8 @@ import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
 
 // No Node modules here: the app filters and counts with this too.
 
-export const VIEW_MODES = ["Table", "Board", "Gallery", "Calendar"] as const;
+/** In the order of the tabs. The first one is how One DB opens until somebody chooses another. */
+export const VIEW_MODES = ["Board", "Table", "Gallery", "Calendar"] as const;
 export const VIEW_DUE = ["any", "overdue", "today", "week", "none"] as const;
 export const VIEW_GROUPS = ["status", "priority", "type"] as const;
 // One DB has no capture: a capture of the screen is a moment, in the Timeline and in the search, not a record (#957).
@@ -39,7 +40,7 @@ export interface RecordViewSpec {
 }
 
 export const DEFAULT_VIEW: Readonly<RecordViewSpec> = Object.freeze({
-  mode: "Table", text: "", type: "", status: "", priority: "", source: "", tags: [], bookmarked: false, due: "any", properties: [], sort: null, group: "status",
+  mode: "Board", text: "", type: "", status: "", priority: "", source: "", tags: [], bookmarked: false, due: "any", properties: [], sort: null, group: "status",
 });
 
 const oneOf = <T extends string>(all: readonly T[]) => (value: unknown): value is T => all.includes(value as T);

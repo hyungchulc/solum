@@ -45,7 +45,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     // Nothing is heard, read or inserted in another app before the user turns it on, and no text of a model lands there unseen.
     quickWrite: false, quickWriteDictateShortcut: "Control+Shift+D", quickWriteAskShortcut: "Control+Shift+W", quickWriteTypeShortcut: "Control+Shift+T",
     quickWriteCleanUp: false, quickWriteContext: true, quickWritePreview: "always", quickWriteHistory: true,
-    onboardingCompleted: false, memoryChoiceOffered: false, defaultRecordView: "Table",
+    onboardingCompleted: false, memoryChoiceOffered: false, defaultRecordView: "last",
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",

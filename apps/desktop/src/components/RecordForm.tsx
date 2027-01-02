@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Eye, History, Pencil, Trash2 } from 'lucide-react'
+import { Eye, History, Paperclip, Pencil, Trash2 } from 'lucide-react'
 import { type CalendarChangeInfo, type CalendarEventFacts, type CalendarTaskFacts, type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
@@ -27,6 +27,7 @@ import { begins, daysBetween, endIn, endsAt, endsBefore, endsOn, later, spanOf, 
 import { usualEnd } from '../../../../packages/core/src/calendar/eventEnd'
 import { dialogPart } from './Part'
 import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
+import { useUploads } from './uploads'
 import { ExampleBadge, isExample } from './Examples'
 
 // One DB has no capture (issue 957): what the screen showed is a moment in the Timeline, not a record here.
@@ -40,6 +41,8 @@ interface Props {
   open:(record:OneDbRecord)=>void
   /** Shows Home, after a project was put into its draft. */
   openHome?:()=>void
+  /** Gets a new record once it is stored. */
+  made?:(record:OneDbRecord)=>void
 }
 /** A date field takes a year of six digits without it, and Solum has days of four. */
 const LAST_DAY='9999-12-31'
@@ -71,7 +74,7 @@ export const RecordForm = dialogPart(function RecordForm(props:Props) {
   return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))}/>
 })
 
-function Form({record,records,flagDirectives,close,open,openHome,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
+function Form({record,records,flagDirectives,close,open,openHome,made,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const fieldText=useFieldText(true)
@@ -108,6 +111,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const [leaving,setLeaving]=useState<{go:()=>void}>()
   const before=useRef<Element|null>(null)
   const {run,busy,error,clear}=useAction(refresh)
+  const uploads=useUploads(undefined,refresh)
+  /** As they are stored now, because files can come while the form is open. */
+  const attachments=record?(records.find(({id})=>id===record.id)??record).attachments:[]
   /** The record as the user has seen it here. A draft is what differs from it. A ticked box is in both. */
   const seen=useRef(record&&seenOf(record))
   /**
@@ -123,9 +129,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   }
   async function tick(line:number,done:boolean) {
     const next=setTask(body,line,done), base=seen.current
-    if(next===null||!record||!base) return
-    // Notes that were changed here and not saved yet are saved with the form.
-    if(body!==base.body) {setBody(next);setChanged(true);return}
+    if(next===null) return
+    // Notes of a new record, and notes that were changed here and not saved yet, are saved with the form.
+    if(!record||body!==base?.body) {setBody(next);setChanged(true);return}
     setBody(next)
     let saved=false
     await run('tick',async()=>{
@@ -208,7 +214,10 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     const isEvent=type==='event', endAt=date&&endIn(span)
     if(!record||!seen.current) {
       const chosen=type==='task'&&target.target!=='auto'?{taskExecutionTarget:serializeTaskExecutionTarget(target)}:{}, own={...properties,...chosen}
-      if(await run('save',()=>api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(repeat&&{repeat}),...(isEvent?{startAt:date,...(endAt&&{endAt})}:{dueAt:date})}))) close()
+      if(await run('save',async()=>{
+        const {record:stored}=await api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(repeat&&{repeat}),...(isEvent?{startAt:date,...(endAt&&{endAt})}:{dueAt:date})})
+        made?.(stored)
+      })) close()
       return
     }
     const base=seen.current
@@ -248,7 +257,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setDeleting(false)}>{t('Cancel')}</button>
         <button className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>{t('Delete record')}</button></div>
     </div>}
-    <form className="space-y-4" hidden={deleting||!!heard} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
+    <form className="space-y-4" hidden={deleting||!!heard} {...(record&&uploads.dropProps(record.id))} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
       {record&&<div className="flex flex-wrap items-center gap-2"><RecordOriginLine record={record} records={records} open={changed?undefined:open}/>{isExample(record)&&<ExampleBadge/>}</div>}
       {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
@@ -280,7 +289,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} blocked={changed||!!conflict} busy={!!busy} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})}/>}
       {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
       <RecordProperties values={Object.fromEntries(Object.entries(properties).filter(([key])=>!hidden.includes(key)))} change={values=>{setProperties({...values,...Object.fromEntries(Object.entries(properties).filter(([key])=>hidden.includes(key)))});change()}} records={records} fixed={record?.type==='capture'} reserved={hidden}/>
-      {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
+      {record&&<div className="space-y-2">{attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
+        <label className={'btn'+(uploads.pending?' upload-disabled':'')}><Paperclip/>{t(uploads.pending?'Uploading…':'Attach files')}<input className="sr-only" type="file" multiple disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),record.id);e.target.value=''}}/></label>
+        {uploads.error&&<p role="alert">{uploads.error}</p>}</div>}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
       {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
         <dl className="muted break-words whitespace-pre-wrap max-h-64 overflow-y-auto" tabIndex={0} aria-label={t('What is stored now')}>{conflict.names.map(name=><div key={name}><dt className="inline font-medium">{t(fields[name])}: </dt><dd className="inline">{fieldText(name,conflict.stored[name])}</dd></div>)}</dl>

@@ -84,7 +84,7 @@ export function ViewBar({view,change,saved,current,open,busy,run,records}:{
     if(made) open(made)
   }
   return <div className="space-y-3">
-    <div className="flex flex-wrap gap-2 items-center">
+    <div className="flex flex-wrap gap-2 items-stretch">
       <select className="field !w-auto max-w-60" aria-label={t('Saved view')} value={current?.id??''} disabled={busy} onChange={e=>{setNaming(undefined);setDeleting(false);open(saved.find(({id})=>id===e.target.value))}}>
         <option value="">{t('All records')}</option>{saved.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
@@ -97,7 +97,7 @@ export function ViewBar({view,change,saved,current,open,busy,run,records}:{
       <button className="btn" disabled={busy} onClick={()=>{setName('');setNaming('new')}}><Plus/>{t('Save as a view')}</button>
       <button className="btn ml-auto" aria-expanded={filters} onClick={()=>setFilters(!filters)}><SlidersHorizontal/>{count?t('Filters: {count}',{count}):t('Filters')}</button>
     </div>
-    {naming&&<form className="flex flex-wrap gap-2 items-center" onSubmit={e=>{e.preventDefault();void save()}}>
+    {naming&&<form className="flex flex-wrap gap-2 items-stretch" onSubmit={e=>{e.preventDefault();void save()}}>
       <input autoFocus required maxLength={80} className="field !w-auto" aria-label={t('Name of the view')} placeholder={t('Name of the view')} value={name} onChange={e=>setName(e.target.value)}/>
       <button className="btn primary" disabled={busy||!name.trim()}>{t('Save')}</button><button type="button" className="btn" disabled={busy} onClick={()=>setNaming(undefined)}>{t('Cancel')}</button>
     </form>}

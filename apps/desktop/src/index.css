@@ -86,6 +86,7 @@
   --composer-shadow: 0 6px 24px rgba(26, 25, 24, 0.055), 0 1px 2px rgba(26, 25, 24, 0.04);
   --scrim: rgba(26, 25, 24, 0.24);
   --toggle-thumb: #FFFFFF;
+  --list-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371706F' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --accent-mix: black;
 }
 
@@ -112,6 +113,7 @@
   --composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 10px 32px rgba(0, 0, 0, 0.42);
   --scrim: rgba(0, 0, 0, 0.56);
   --toggle-thumb: #FFFFFF;
+  --list-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239B9B9D' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --accent-mix: white;
 }
 
@@ -310,9 +312,12 @@
   .inspector-property { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font: var(--type-callout); }
   .inspector-property > span { color: var(--label-secondary); }
 
-  .view-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px 24px 0; }
+  /* Its buttons end where the page below them ends. */
+  .view-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px max(28px, calc((100% - 1120px) / 2)) 0; }
   .page { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; contain: paint; padding: 24px 28px; }
   .page > * { max-width: 1120px; margin-inline: auto; }
+  /* A whole page takes files too. A thin line says so, and what is on the page stays as it is. */
+  .page[data-dragging="true"] { outline: 1.5px dashed var(--accent); outline-offset: -10px; border-radius: 18px; background: none; }
   .page > * + * { margin-top: 20px; }
   .card, .table-wrap { min-width: 0; background: var(--bg-elevated); border-radius: var(--radius-card); border: 1px solid var(--separator); box-shadow: var(--card-shadow); }
   .card { padding: 20px; overflow-wrap: anywhere; }
@@ -322,6 +327,14 @@
   .memory-system-card[data-active-memory] { border-color: var(--label-secondary); }
   /* Read words rather than squeezing every column into a narrow pane; the wrapper owns horizontal scroll. */
   .one-db-table table { min-inline-size: max(100%, 760px); }
+  /* The columns of a board stay beside each other. Where they do not fit, the board scrolls sideways in its own area, as the table does. */
+  .record-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(calc(164px * var(--text-scale)), 1fr); gap: 12px; align-items: start; overflow-x: auto; }
+  .record-card { position: relative; display: flex; flex-direction: column; gap: 5px; }
+  .record-card > p:empty { display: none; }
+  /* A card can be dragged. The buttons that do the same come with the pointer or the keyboard, and take no line of their own. */
+  .record-card-steps { position: absolute; inset-block-end: 7px; inset-inline-end: 7px; display: flex; border-radius: var(--radius-control); background: var(--bg-elevated); opacity: 0; }
+  .record-card:is(:hover, :focus-within) > .record-card-steps { opacity: 1; }
+  @media (hover: none) { .record-card-steps { opacity: 1; } }
   .one-db-table th button, .one-db-table td .chip, .scheduler-run-button { white-space: nowrap; }
   .scheduler-run-button svg { flex-shrink: 0; }
   .scheduler-jobs-table { container-type: inline-size; font-size: calc(13px * var(--text-scale)); }
@@ -378,6 +391,10 @@
 
   .field { display: block; min-width: 0; width: 100%; padding: 6px 10px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--bg-elevated); color: var(--label-primary); font: var(--type-body); font-weight: 400; }
   label > .field { margin-top: 6px; }
+  /* A text box, a list and a date beside each other are equally high. WebKit draws its own list lower, so a list gets the same box and an arrow. */
+  :is(input, select).field { min-height: calc(20px * var(--text-scale) + 14px); }
+  select.field:not(:is(.composer, .timeline-conversation-compose) *) { appearance: none; padding-inline-end: 28px; background: var(--bg-elevated) var(--list-arrow) no-repeat right 9px center / 14px; text-overflow: ellipsis; }
+  :root[dir="rtl"] select.field { background-position-x: 9px; }
   .field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--fill-subtle); color: var(--label-secondary); padding: 3px 8px; font: 500 calc(11.5px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); border-radius: 6px; white-space: nowrap; }
   .chip svg { width: 13px; height: 13px; }
@@ -489,10 +506,7 @@
   .markdown-table th, .markdown-table td { border: 1px solid var(--separator); padding: 5px 9px; text-align: start; vertical-align: top; }
   .drop-overlay { display: none; position: absolute; inset: 0; z-index: 3; border: 2px solid var(--accent); border-radius: 16px; background: var(--surface-toolbar); backdrop-filter: blur(8px); color: var(--accent); pointer-events: none; align-items: center; justify-content: center; gap: 12px; font: var(--type-title3); }
   .composer[data-dragging="true"] .drop-overlay { display: flex; }
-  .upload-bar { display: flex; align-items: center; gap: 12px; border: 1px dashed var(--separator); border-radius: 9px; padding: 11px 14px; color: var(--label-secondary); flex-wrap: wrap; }
-  .upload-bar .upload-target { width: auto; flex: 1; min-width: 140px; max-width: 280px; margin-inline-start: auto; }
   .upload-disabled { opacity: .45; cursor: not-allowed; }
-  .upload-hint { flex-basis: 100%; font: var(--type-caption); }
 
   .score-parts { display: grid; gap: 4px; margin: 8px 0; max-width: 420px; }
   .score-parts > div { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: center; }
@@ -527,6 +541,7 @@
   .metric-grid { gap: 10px; }
   .metric-value { font-size: calc(22px * var(--text-scale)); }
   .page { padding: 20px; }
+  .view-actions { padding-inline: 20px; }
 }
 @media (max-width: 900px) {
   .inspector { position: absolute; inset-block: var(--toolbar-height) 0; inset-inline-end: 0; z-index: 20; box-shadow: calc(-8px * var(--panel-shadow-direction)) 0 32px var(--shadow-color); }
@@ -538,9 +553,9 @@
   .unified-toolbar { gap: 8px; }
   .toolbar-heading > span { display: none; }
   .page, .compose-area, .chat-thread-inner { padding: 16px; }
-  .home-actions, .view-actions { padding-inline-end: 16px; }
+  .home-actions { padding-inline-end: 16px; }
+  .view-actions { padding-inline: 16px; }
   .metric-grid { grid-template-columns: 1fr; }
-  .upload-bar { flex-wrap: wrap; }
 }
 /* The system setting applies unless the user picked Off; On applies it even when the system does not ask for less. */
 @media (prefers-reduced-motion: reduce) {

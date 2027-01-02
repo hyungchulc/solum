@@ -1842,20 +1842,6 @@ describe('redesign regression cases', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('requires a record destination for the upload bar and uploads to that record', async () => {
-    const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
-    const { container } = render(h(OneDbView, { data: fixture(), refresh, setSavedId: () => {} }))
-    expect((screen.getByLabelText('Upload files to One DB') as HTMLInputElement).disabled).toBe(true)
-    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
-    fireEvent.drop(container.querySelector('.upload-bar')!, { dataTransfer: { types: ['Files'], items: [], files: [file] } })
-    expect(upload).not.toHaveBeenCalled()
-    fireEvent.change(screen.getByLabelText('Upload destination record'), { target: { value: 'task-1' } })
-    expect((screen.getByLabelText('Upload files to One DB') as HTMLInputElement).disabled).toBe(false)
-    fireEvent.drop(container.querySelector('.upload-bar')!, { dataTransfer: { types: ['Files'], items: [], files: [file] } })
-    await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt' }), 'task-1'))
-    await waitFor(() => expect(refresh).toHaveBeenCalled())
-  })
-
   it('preserves nested folder uploads and their manifest', async () => {
     const upload = vi.spyOn(api, 'upload').mockImplementation(async input => ({ attachment: { ...input, id: input.name, sizeBytes: 5, relativePath: 'files/' + input.name, uploadedAt: '' } }))
     const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
