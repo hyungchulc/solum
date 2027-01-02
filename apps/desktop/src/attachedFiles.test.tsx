@@ -46,14 +46,16 @@ it.each(places)('says at a file in %s that it is read or written down, and then 
 })
 
 it('says before a message is sent what cannot be read, and reads it again', async () => {
-  mockHome('key', withFiles(file('locked.pdf'), file('scene.blend', 'application/octet-stream'), file('broken.pdf'), file('noise.wav', 'audio/wav')))
-  reading({ 'locked.pdf': { kind: 'pdf', why: 'locked' }, 'scene.blend': { kind: 'other', why: 'unknown' }, 'broken.pdf': { kind: 'pdf', why: 'failed' }, 'noise.wav': { kind: 'sound', why: 'empty' } })
+  mockHome('key', withFiles(file('locked.pdf'), file('scene.blend', 'application/octet-stream'), file('broken.pdf'), file('noise.wav', 'audio/wav'), file('clip.mp4', 'video/mp4')))
+  reading({ 'locked.pdf': { kind: 'pdf', why: 'locked' }, 'scene.blend': { kind: 'other', why: 'unknown' }, 'broken.pdf': { kind: 'pdf', why: 'failed' }, 'noise.wav': { kind: 'sound', why: 'empty' }, 'clip.mp4': { kind: 'film', why: 'empty' } })
   const again = vi.spyOn(api, 'readFileAgain').mockResolvedValue({ kind: 'pdf' })
   show('Home'); await field()
   const note = (words: string) => screen.findByText((_, at) => at?.className === 'file-note' && at.textContent!.startsWith(words))
   await note('locked.pdf: It is locked with a password. The model gets only its name.')
   await note('scene.blend: Solum cannot read this kind of file. The model gets only its name.')
   await note('noise.wav: Nobody speaks in it. The model gets only its name.')
+  // A few pictures of it go along.
+  expect((await note('clip.mp4: ')).textContent).toBe('clip.mp4: Nobody speaks in it.')
   const broken = await note('broken.pdf: It could not be read. The model gets only its name.')
   expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1)
   fireEvent.click(within(broken).getByRole('button', { name: 'Try again' }))
@@ -66,7 +68,7 @@ it('offers the yes of macOS where a sound waits only for that', async () => {
   reading({ 'memo.m4a': { kind: 'sound', why: 'unheard', speech: 'authorizationNotDetermined' } })
   show('Home'); await field()
   await screen.findByText(/macOS asks once whether Solum may recognize speech/)
-  expect(screen.getByRole('button', { name: 'Allow speech recognition' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Allow speech recognition' })).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
 })
 
 it('shows in Home the picture, or the text that the model gets', async () => {

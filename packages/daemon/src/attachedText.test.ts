@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tokensOf, updateSettings } from "@solum/core";
 import { expect, it, vi } from "vitest";
 import { attachedFiles, roomFor, shares, snippetOf, type SeenFile } from "./attachedText.js";
-import { madePdf, madePicture, readingProgram } from "./fileHelper.testProgram.js";
+import { madePdf, madePicture, readingProgram, smallPng } from "./fileHelper.testProgram.js";
 import { HomeDesk } from "./homeTurns.testProgram.js";
 
 const seen = (name: string, text: string, more: Partial<SeenFile> = {}): SeenFile => ({ meta: { name, kind: "file" }, kind: "text", text, pictures: [], looks: async () => [], ...more });
@@ -204,6 +204,16 @@ onMac("shows Claude Code an attached photo and the pages of a scan with nothing 
   expect(input).not.toContain("Hafen 7");
   const { entries } = (await desk.send("GET", "/api/sent?limit=1")).data;
   expect(entries[0].parts).toContainEqual(expect.objectContaining({ kind: "pictures", names: ["boat.heic", "scan.pdf"] }));
+}));
+
+onMac("gives every window a picture that it can show, and as it is only where nothing can make another one of it", () => withOllama(async (desk) => {
+  const picture = (start: string, shows: string) => Buffer.concat([Buffer.from(start, "latin1"), madePicture({ shows }).subarray(8)]), shown = async (id: string) => { const { status, data } = await desk.send("GET", `/api/attachments/${id}/image`); return data.dataUrl?.split(",") ?? status; };
+  const files = [picture("\0\0\0\x18ftypheic", "a boat"), picture("BM\0\0\0\0\0\0\0\0", "a tent"), smallPng()], [boat, tent, dot] = [await upload(desk, "boat.heic", files[0]!, "image/heic"), await upload(desk, "tent.bmp", files[1]!, "image/bmp"), await upload(desk, "dot.png", files[2]!, "image/png")];
+  // Only macOS can show this one.
+  expect(await shown(boat)).toEqual(["data:image/heic;base64", files[0]!.toString("base64")]); expect(await shown(tent)).toBe(415);
+  withReader(desk);
+  expect([await shown(boat), await shown(tent)]).toEqual([["data:image/jpeg;base64", made("Upright: a boat")], ["data:image/jpeg;base64", made("Upright: a tent")]]);
+  expect(await shown(dot)).toEqual(["data:image/png;base64", files[2]!.toString("base64")]);
 }));
 
 onMac("keeps its promise about what stays here: no service gets the picture then, and private mode sends only its words", () => withOllama(async (desk, got) => {

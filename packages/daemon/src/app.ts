@@ -1308,16 +1308,19 @@ const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
 /** For <img>. Every other kind of file, SVG with its scripts included, is refused. */
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
-/** An attached picture, by what the file is and not by what its name or the upload said. One that a window cannot show is made anew where that is possible. */
+/** An attached picture, by what the file is and not by what its name or the upload said. One that only some windows can show is made anew where that is possible. */
 async function attachedImage({ ctx, params }: RouteCall) {
   const file = found(attachedFile(ctx, params[0]!), "Attachment");
-  try {
-    return file.bytes ? shownImage(file.bytes) : await readAttachedImage(ctx, file.meta);
-  } catch (error) {
-    const dataUrl = error instanceof HttpError && error.status === 415 ? await ctx.fileReading.shown(file) : undefined;
-    if (dataUrl) return { dataUrl };
+  const asItIs = (file.bytes ? Promise.resolve(file.bytes).then(shownImage) : readAttachedImage(ctx, file.meta)).catch((error: unknown) => {
+    if (error instanceof HttpError && error.status === 415) return error;
     throw error;
-  }
+  });
+  const shown = await asItIs;
+  if (!(shown instanceof HttpError) && !shown.dataUrl.startsWith("data:image/heic")) return shown;
+  const dataUrl = await ctx.fileReading.shown(file);
+  if (dataUrl) return { dataUrl };
+  if (shown instanceof HttpError) throw shown;
+  return shown;
 }
 
 async function readAttachedImage(ctx: SolumContext, file: AttachmentMeta) {

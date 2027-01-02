@@ -6,6 +6,7 @@ import { PART_BREAK } from '../../../../packages/core/src/files/blocks'
 import { isHeard, type FileState, type FileWords, type Unseen } from '../../../../packages/core/src/files/state'
 import { clockOf } from '../../../../packages/core/src/meetings/transcript'
 import type { AttachmentMeta } from '../api'
+import { appleConnectionClient } from '../appleConnections'
 import { useI18n, type MessageKey } from '../i18n'
 import { WHY_NOT, whyOf } from '../macSpeech'
 import { useApi } from '../workspace'
@@ -29,7 +30,7 @@ export function screenPictures(files: readonly Attached[]): readonly Attached[] 
   return files.filter((_, index) => marked.includes(named[index]!) || marked.some(crop => annotationWholePicture([named[index]!], crop)))
 }
 
-const ICON: Partial<Record<FileState['kind'], typeof File>> = { picture: Image, sound: AudioLines, film: Film, folder: Folder, pdf: FileText, office: FileText, document: FileText, text: FileText }
+const ICON: Partial<Record<FileState['kind'], typeof File>> = { picture: Image, sound: AudioLines, film: Film, folder: Folder, pdf: FileText, office: FileText, archive: FileText, document: FileText, text: FileText }
 const WHY: Partial<Record<Unseen, MessageKey>> = {
   unknown: 'Solum cannot read this kind of file.', locked: 'It is locked with a password.', damaged: 'It is damaged.', tooLarge: 'It is too large to read.', empty: 'There is no text in it.',
   elsewhere: 'Only the Solum app on a Mac can read this kind of file.', incognito: 'It can only be read from the disk, and Solum keeps nothing there while it is incognito.',
@@ -66,9 +67,10 @@ function Reading({ state }: { state?: FileState }) {
 /** Why nothing of a file can be read, and what helps. */
 function WhyUnread({ state: { kind, why = 'failed', speech }, readAgain }: { state: FileState; readAgain: () => void }) {
   const { t } = useI18n(), not = why === 'unheard' && whyOf(speech), sentence = not ? WHY_NOT[not] : why === 'empty' && isHeard(kind) ? 'Nobody speaks in it.' : WHY[why] ?? 'It could not be read.'
-  return <>{t(sentence)} {t('The model gets only its name.')}
+  // Of a film it gets a few pictures, whatever is heard in it. The yes of macOS reads it again by itself.
+  return <>{t(sentence)}{!(kind === 'film' && (why === 'unheard' || why === 'empty')) && <> {t('The model gets only its name.')}</>}
     {not && <SpeechHelp note={WHY_NOT[not]} tell={readAgain}/>}
-    {(why === 'failed' || why === 'unheard') && <> <button type="button" className="btn" onClick={readAgain}>{t('Try again')}</button></>}</>
+    {(why === 'failed' || why === 'unheard' && (not !== 'permission' || appleConnectionClient.here())) && <> <button type="button" className="btn" onClick={readAgain}>{t('Try again')}</button></>}</>
 }
 
 /** The files of the message that is being written. What is wrong with one is said before it is sent. */
