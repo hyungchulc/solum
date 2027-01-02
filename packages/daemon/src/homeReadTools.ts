@@ -184,18 +184,12 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     if(!offered)return;
     const {offer,projects}=offered,names=projects.projects.map(({title})=>title);
     const ask=async(tools:string[],rules:string,more:object,about?:SentPart[])=>(await askAlone(tools,rules,{question:question.message,...more},about)).reply;
-    // What is planned here starts at once, and the name or the goal of a project can be somebody else's words. So a plan counts only from
-    // a request that has seen none of them. Once it is certain who gets the message, the project is decided at the same time.
-    const plan=()=>ask(["plan_task"],HOME_TASK_RULES,{offer}),listed:SentPart[]=names.length?[{kind:"records",names}]:[];
-    let reply:string,place:ProjectDecision|undefined;
-    if(names.length&&destination!==undefined){
-      const kept=ask(["keep_project"],PROJECT_ALONE,projects,listed);
-      [reply,place]=await Promise.all([plan(),kept.then(said=>projectIn(jsonOf(said),projects).project)]);
-    }else{
-      reply=await ask(["plan_task","keep_project"],HOME_TASK_RULES+PROJECT_TOO,{offer,...projects},listed);
-      place=projectIn(jsonOf(reply),projects).project;
-      if(names.length&&isPlan(jsonOf(reply)))reply=await plan();
-    }
+    // What is planned here starts at once, and the name or the goal of a project can be somebody else's words. So the plan comes from a
+    // request that has seen none of them, and the project is decided in another one at the same time.
+    const [reply,kept]=names.length
+      ?await Promise.all([ask(["plan_task"],HOME_TASK_RULES,{offer}),ask(["keep_project"],PROJECT_ALONE,projects,[{kind:"records",names}])])
+      :[await ask(["plan_task","keep_project"],HOME_TASK_RULES+PROJECT_TOO,{offer,...projects})];
+    const place=projectIn(jsonOf(kept??reply),projects).project;
     if(!onDevice&&actualDestination?.place.at!=="here")project=place;
     if(parseHomeReadCall(reply)?.tool==="needs_web"){needsWeb=true;return;}
     const raw=projectIn(jsonOf(reply),projects).rest;
@@ -259,8 +253,6 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   };
   // This catch covers the entire intra-turn planner, not only its last attempt.
   try {
-  const earlyTask=question.directReply?undefined:await considerTask();
-  if(earlyTask)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history:[],webRequested,taskProposal:earlyTask,project,current,revalidate,guard:bind};
   // The user has chosen which widget the message changes, so nobody is asked what it is about.
   const chosenWidget=question.directReply?question.widgetOffer?.():undefined,early=chosenWidget?.chosen?await considerWidget(chosenWidget):undefined;
   if(early)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history:[],webRequested,...("proposal" in early?{widgetProposal:early.proposal}:{directReply:early.directReply}),current,revalidate,guard:bind};

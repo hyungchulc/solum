@@ -46,7 +46,8 @@ Nothing starts by itself later. What is ordered only counts for the moment in wh
    to a plan: the names and goals of the projects of the user are not in it. Which project the message belongs to is asked in a
    request of its own at the same time.
 3. Solum picks who does each part.
-4. Task, record, receipt and start are stored in one transaction. Then the workers begin.
+4. Task, record, receipt and start are stored in one transaction. Then the workers begin. So two answers of a model come one after the
+   other before the first worker starts, and no more: what was asked in the chat anyway, and the plan.
 5. When all of them are done, the results are put together in one answer in the same chat.
 
 Without the switch **Tasks from Home** (Settings → Models) none of this happens, and the chat answers itself. It also answers itself

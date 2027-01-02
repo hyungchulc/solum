@@ -26,6 +26,9 @@ const install=(more=false)=>{
 if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'${more?" 'haiku' 'opus'":""}\\n--effort <level>  low medium high xhigh max");process.exit(0);}
 const fs=require("node:fs"),text=fs.readFileSync(0,"utf8"),raw=text;
 let data;try{data=JSON.parse(text)}catch{data={answerInput:text}};
+const beside=${JSON.stringify(join(dir,"beside-"))};
+/** Answers only once the other request is there as well. */
+const meet=(mine,other,answer)=>{fs.writeFileSync(beside+mine,"");const until=Date.now()+4000,timer=setInterval(()=>{if(fs.existsSync(beside+other)||Date.now()>until){clearInterval(timer);say(fs.existsSync(beside+other)?answer:'{"done":true}');}},10);};
 const system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
 fs.appendFileSync(${JSON.stringify(join(dir,"prompts.jsonl"))},JSON.stringify({...data,__web:process.argv.includes("WebSearch"),__args:process.argv.slice(2),__system:system,__bytes:Buffer.byteLength(text)+Buffer.byteLength(system)})+"\\n");
 const say=result=>console.log(JSON.stringify({type:"result",is_error:false,result,usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
@@ -44,12 +47,14 @@ if(process.argv.includes("WebSearch")){
  }
  if(q==="Timed real work")plan.due=Number(data.offer.now.slice(0,4))+1+"-03-04T17:00";
  if(q==="Late real work")plan.due="2020-01-01";
+ if(data.question==="Named parallel work of a project"){meet("plan","project",JSON.stringify(plan));return;}
  if(q==="SLOW real work"){
    fs.writeFileSync(${JSON.stringify(join(dir,"waiting"))},"waiting");
    const deadline=Date.now()+12000,timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,"release"))})||Date.now()>deadline){clearInterval(timer);say(JSON.stringify(plan))}},20);
  }else if(q==="Explicit real work"||q==="작업을 나눠서 해 줘"||q==="UNAPPROVED real work"||q==="Timed real work"||q==="Late real work"||named)say(JSON.stringify(plan));
  else say('{"done":true}');
-}else if(data.projects&&!data.offer)say(JSON.stringify({tool:"keep_project",project:{id:data.projects[0].id}}));
+}else if(data.question==="Named parallel work of a project"&&data.projects)meet("project","plan",JSON.stringify({tool:"keep_project",project:{id:data.projects[0].id}}));
+else if(data.projects&&!data.offer)say(JSON.stringify({tool:"keep_project",project:{id:data.projects[0].id}}));
 else if(data.instruction&&data.inputs){${atWork("claude",'say("Claude synthetic worker result")')}}
 else if(data.question&&data.capabilities?.considerTask&&([${JSON.stringify(splitQuestion)},${JSON.stringify(freshQuestion)},"Explicit real work","작업을 나눠서 해 줘","UNAPPROVED real work","SLOW real work","Timed real work","Late real work","Quoted request only"].includes(data.question)||data.question.startsWith("Named parallel")))say('{"tool":"consider_task"}');
 else if(data.question===${JSON.stringify(freshQuestion)})say(data.capabilities.web?'{"tool":"search_web"}':'{"done":true}');
@@ -278,6 +283,13 @@ it("plans from a request that has seen no project, and holds what the project of
   expect(decisions()).toHaveLength(1);expect(decisions()[0].projects).toBeUndefined();
   expect(logs().filter(row=>row.projects&&!row.offer)).toHaveLength(1);
   expect(workers()).toEqual([]);
+});
+it("waits for two answers one after the other before the workers begin: the plan and the project are decided side by side",async()=>{
+  const project=ctx.db.createRecord({type:"project",title:"Project Alpha",provenance:"user_direct"});
+  const {runId,recordId}=(await ask("Named parallel work of a project")).data.taskProposal;
+  expect(await over(runId)).toMatchObject({workerSummary:{succeeded:2}});
+  expect(ctx.db.sqlite.prepare("SELECT whole_id FROM record_links WHERE part_id=?").all(recordId)).toEqual([{whole_id:project.id}]);
+  expect(logs().filter(row=>row.question&&!row.instruction)).toHaveLength(3);
 });
 it("gives the work of a project only to the programs that it allows, whoever holds the chat",async()=>{
   const project=ctx.db.createRecord({type:"project",title:"Project Alpha",provenance:"user_direct"});
