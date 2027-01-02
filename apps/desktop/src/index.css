@@ -967,6 +967,16 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .timeline-dock-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .timeline-panels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .timeline-dock-bar .btn { min-height: 28px; padding: 4px 9px; font: var(--type-caption); }
+/* The day button opens the calendar popover above the dock; the dock rises over the header while it is open. */
+.timeline-dock:has(.timeline-calendar) { z-index: 6; }
+.timeline-day-anchor { position: relative; display: inline-flex; }
+.timeline-day-anchor .btn { gap: 5px; font-variant-numeric: tabular-nums; }
+.timeline-day-anchor .btn svg { width: 14px; height: 14px; }
+.timeline-day-anchor .timeline-calendar { position: absolute; z-index: 7; bottom: calc(100% + 8px); inset-inline-end: 0; }
+/* The rail of the continuous timeline sits between the dock bar and the strip. */
+.timeline-dock > .timeline-rail { border-top: 1px solid var(--separator); }
+/* The edge glow lies over the whole Timeline window and takes no clicks. */
+.timeline > .timeline-edge-glow { z-index: 6; }
 .timeline-panels .btn svg { width: 14px; height: 14px; }
 .timeline-panels .btn[aria-pressed="true"] { background: var(--fill-active); color: var(--label-primary); box-shadow: inset 0 0 0 1px var(--accent); }
 .timeline-strip { position: relative; height: 124px; overflow: hidden; border-top: 1px solid var(--separator); cursor: grab; touch-action: none; user-select: none; }

@@ -138,20 +138,82 @@ describe('Timeline', () => {
     key('ArrowLeft', true); expect(title()).toBe('Window 297')
   })
 
-  it('goes to a day, or says that it has nothing of it', async () => {
+  it('goes to a day from the calendar, or says that it has nothing of it', async () => {
     await show()
-    const day = screen.getByLabelText('Go to a day') as HTMLInputElement
-    expect(day.value).toBe('2026-12-02')
-    // While the year is typed, nothing is asked for.
-    fireEvent.change(day, { target: { value: '0002-12-01' } })
-    expect([asked, day.value]).toEqual([['newest'], '0002-12-01'])
-    fireEvent.change(day, { target: { value: '2026-12-01' } })
-    await waitFor(() => expect(title()).toBe('Window 0'))
-    fireEvent.change(day, { target: { value: '2026-12-09' } })
+    const opener = () => screen.getByRole('button', { name: 'Go to a day' })
+    // The day button names the day of the capture in the middle and opens the calendar over it.
+    expect(opener().textContent).toBe('2026-12-02')
+    fireEvent.click(opener())
+    expect(screen.getByRole('dialog', { name: 'Calendar' })).toBeTruthy()
+    // The days and hours that hold a capture carry a mark in the calendar.
+    expect(screen.getByRole('button', { name: 'Wednesday, December 2, 2026' }).hasAttribute('data-recorded')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Wednesday, December 9, 2026' }).hasAttribute('data-recorded')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Tuesday, December 1, 2026' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Memory' }))
+    await waitFor(() => expect(title()).toBe('Window 300'))
+    expect(screen.queryByRole('dialog', { name: 'Calendar' })).toBeNull()
+    // A day on which nothing was captured goes to the nearest moment and says so.
+    fireEvent.click(opener())
+    fireEvent.click(screen.getByRole('button', { name: 'Wednesday, December 9, 2026' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Memory' }))
     await screen.findByText('Nothing was captured on that day. This is the nearest moment.')
     expect(title()).toBe('Window 499')
     key('Home'); await waitFor(() => expect(title()).toBe('Window 0'))
     key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
+  })
+
+  it('closes the calendar on Escape or a press outside, before closing the Timeline', async () => {
+    await show()
+    const opener = () => screen.getByRole('button', { name: 'Go to a day' })
+    const calendar = () => screen.queryByRole('dialog', { name: 'Calendar' })
+    fireEvent.click(opener())
+    expect(calendar()).toBeTruthy()
+    expect(opener().getAttribute('aria-expanded')).toBe('true')
+    // Escape closes only the calendar, and the day button has the focus again.
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Calendar' }), { key: 'Escape' })
+    expect(calendar()).toBeNull()
+    expect(close).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(opener())
+    // A press on the picture closes it too.
+    fireEvent.click(opener())
+    fireEvent.pointerDown(document.querySelector('.timeline-stage')!)
+    expect(calendar()).toBeNull()
+    expect(close).not.toHaveBeenCalled()
+    // The arrow keys move the chosen day in the calendar, not the capture behind it.
+    fireEvent.click(opener())
+    const before = title()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Wednesday, December 2, 2026' }), { key: 'ArrowLeft' })
+    expect(title()).toBe(before)
+    expect(screen.getByRole('dialog', { name: 'Calendar' }).textContent).toContain('Tuesday, December 1')
+  })
+
+  it('draws the continuous rail over the strip and scrubs the loaded captures with it', async () => {
+    vi.stubGlobal('PointerEvent', MouseEvent)
+    await show()
+    const rail = document.querySelector<HTMLElement>('[data-timeline-rail]')!
+    expect(rail).not.toBeNull()
+    // The strip stays the one slider of the Timeline; the rail is a group beside it.
+    expect([rail.getAttribute('role'), screen.getAllByRole('slider')]).toEqual(['group', [strip()]])
+    expect(rail.querySelectorAll('[data-rail-segment]').length).toBeGreaterThan(0)
+    expect(rail.querySelector('[data-rail-center]')).not.toBeNull()
+    // A tap on the rail goes to the capture nearest to the moment tapped: ten points is forty seconds.
+    rail.getBoundingClientRect = () => ({ left: 0, right: 1400, top: 0, bottom: 96, width: 1400, height: 96, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+    fireEvent.pointerDown(rail, { button: 0, clientX: 700, pointerId: 1 })
+    fireEvent.pointerUp(rail, { clientX: 690, pointerId: 1 })
+    expect(title()).toBe('Window 495')
+  })
+
+  it('glows around the edge for the first 1.8 seconds after it opens', async () => {
+    vi.useFakeTimers()
+    try {
+      render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+      await act(async () => {})
+      expect(document.querySelector('.memory-edge-glow')).not.toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1799) })
+      expect(document.querySelector('.memory-edge-glow')).not.toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(document.querySelector('.memory-edge-glow')).toBeNull()
+    } finally { vi.useRealTimers() }
   })
 
   it('counts only the last place that was asked for', async () => {

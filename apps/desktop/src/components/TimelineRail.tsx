@@ -35,6 +35,8 @@ export interface TimelineRailProps {
   valueText?: string
   /** What a screen reader reads for a recording lane; the caller translates it. */
   recordingLabel?: (segment: TimelineSegment) => string
+  /** The role of the rail itself. A second slider inside the Timeline would clash with its strip, so there it is a group. */
+  railRole?: 'slider' | 'group'
   /** Colors for an app run, in order. One color when the app has only one (Reprise TimelineArtwork.palette). */
   look?: (segment: Pick<TimelineSegment, 'appName' | 'bundleID' | 'kind'>) => readonly string[]
 }
@@ -47,7 +49,7 @@ export interface TimelineRailProps {
  */
 export function TimelineRail({
   entries, current, width: givenWidth, locale, captureIntervalMs = 3_000, onScrub, onWidth, onOpenRecording,
-  openRecordingId, onStep, label, valueText, recordingLabel, look,
+  openRecordingId, onStep, label, valueText, recordingLabel, look, railRole = 'slider',
 }: TimelineRailProps) {
   const gradientBase = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const host = useRef<HTMLDivElement>(null)
@@ -138,9 +140,12 @@ export function TimelineRail({
   const markStroke = 'var(--label-secondary)'
 
   return (
-    <div ref={host} className="timeline-rail" data-timeline-rail="" role="slider" tabIndex={0}
-      aria-label={label} aria-valuetext={valueText} aria-valuenow={current}
-      aria-valuemin={first ? Math.min(first.timestamp, current) : current} aria-valuemax={last ? Math.max(last.timestamp, current) : current}
+    <div ref={host} className="timeline-rail" data-timeline-rail="" role={railRole} tabIndex={0}
+      aria-label={label}
+      {...(railRole === 'slider' ? {
+        'aria-valuetext': valueText, 'aria-valuenow': current,
+        'aria-valuemin': first ? Math.min(first.timestamp, current) : current, 'aria-valuemax': last ? Math.max(last.timestamp, current) : current,
+      } : {})}
       style={{ position: 'relative', width: '100%', height: RAIL_HEIGHT_PX, overflow: 'hidden', touchAction: 'none', userSelect: 'none', cursor: 'grab' }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onKeyDown={onKeyDown}>
       <svg width={width} height={RAIL_HEIGHT_PX} viewBox={`0 0 ${Math.max(1, width)} ${RAIL_HEIGHT_PX}`} aria-hidden="true" focusable="false"

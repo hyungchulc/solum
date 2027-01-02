@@ -5,7 +5,7 @@ import {TimelineConversation} from './TimelineConversation'
 import { TimelineSearch } from './TimelineSearch'
 import {TimelineDraw,type Drawing} from './TimelineDraw'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { Bookmark, ChevronLeft, ChevronRight, MessageSquareQuote, Pencil, Search, Scan, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Bookmark, CalendarDays, ChevronLeft, ChevronRight, MessageSquareQuote, Pencil, Search, Scan, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react'
 import {
   appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type SpacePause, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
 } from '../../../../packages/core/src/timeline/timeline'
@@ -30,6 +30,10 @@ import { useContextMenu } from '../contextMenu'
 import { copyText } from '../contextMenus'
 import { createTimelinePlayback, reducedMotionPreferred, type PlaybackDirection, type TimelinePlayback } from '../timelinePlayback'
 import { CopyTextButton, PlaybackButton, RecordingControls, TimelineMoreMenu } from './TimelineToolbarExtras'
+import { MemoryEdgeGlow } from './MemoryEdgeGlow'
+import { TimelineCalendarPopover } from './TimelineCalendarPopover'
+import { TimelineRail } from './TimelineRail'
+import { entryOfFrame } from '../repriseTimelineMath'
 import { useRecorder } from './RecordingBar'
 import { recorder } from '../recorder'
 
@@ -183,11 +187,16 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   const [note, setNote] = useState('')
   /** What was said, when somebody went to that. The capture in the middle is only the nearest one then. */
   const [heard, setHeard] = useState<Moment>()
-  /** A date that is being typed. */
-  const [day, setDay] = useState<string>()
+  /** Whether the calendar over the day button is open. */
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  /** The edge glows for the first 1.8 s after the Timeline opens, as Reprise's explorer does. */
+  const [openingGlow, setOpeningGlow] = useState(true)
+  /** An answer is on its way in the conversation, and the edge keeps glowing while it waits. */
+  const [answering, setAnswering] = useState(false)
   const [moving, setMoving] = useState(false)
   const [width, setWidth] = useState(1400)
   const dialog = useRef<HTMLDialogElement>(null), strip = useRef<HTMLDivElement>(null)
+  const calendarAnchor = useRef<HTMLSpanElement>(null), dayButton = useRef<HTMLButtonElement>(null)
   /** `adding` is the part that is being loaded at an end. Going somewhere else forgets it. */
   const asked = useRef(0), adding = useRef<object>(undefined), open = useRef(true)
   const drag = useRef<{ x: number; far: number } | undefined>(undefined)
@@ -212,6 +221,18 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   const stage=useRef<HTMLDivElement>(null)
   const dragging=useRef<{x:number;y:number;view:PictureView}|undefined>(undefined)
   const tryClose=()=>{const guard=beforeClose.current;if(!guard)close();else void guard().then(ok=>{if(ok)close()})}
+  useEffect(() => { const timer = setTimeout(() => setOpeningGlow(false), 1800); return () => clearTimeout(timer) }, [])
+  // A press outside the calendar closes it and leaves the Timeline open; the same for Escape in the key handler.
+  useEffect(() => {
+    if (!calendarOpen) return
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && calendarAnchor.current?.contains(event.target)) return
+      setCalendarOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('mousedown', outside)
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('mousedown', outside) }
+  }, [calendarOpen])
   useEffect(()=>{
     if(!capture||typeof api.capture!=='function')return
     let live=true,wait:ReturnType<typeof setTimeout>|undefined
@@ -366,6 +387,8 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
       return all?.length ? { ...now!, shift: 0, index: Math.min(Math.max(find(now!.index, all), 0), all.length - 1) } : now
     })
   }
+  /** A moment chosen on the rail: the nearest capture that is loaded. */
+  const scrubRail = (at: number) => { playback.current?.interrupt('drag'); select((_, all) => nearestFrame(all, at)) }
   /** One capture further for the playback; false at the end of the loaded window, which stops it. */
   playStep.current = direction => {
     const by = direction === 'older' ? -1 : 1
@@ -411,15 +434,14 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
     setPlace(now => now && { ...now, ...moveStrip(now.history.frames, now.index, now.shift + pixels, { ...SIZES, pauses: now.history.pauses }) })
   }
   const settle = () => { setMoving(false); setPlace(now => now && { ...now, shift: 0 }) }
-  const goToDay = (value: string) => {
-    setDay(value)
-    const start = new Date(value + 'T00:00'), end = new Date(start)
-    // Also while a year is being typed, which goes through the years 2 and 20.
-    if (!(start.getFullYear() >= 1970)) return
-    end.setDate(end.getDate() + 1)
-    goTo(start.getTime(), found => {
-      const { index, found: any } = frameOfDay(found, start.getTime(), end.getTime())
-      return { index, note: any ? '' : t('Nothing was captured on that day. This is the nearest moment.') }
+  /** Goes to the moment the calendar chose, and says when nothing was captured on that day. */
+  const goToMoment = (at: number) => {
+    const date = new Date(at)
+    const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+    const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime()
+    goTo(at, found => {
+      const { found: any } = frameOfDay(found, start, end)
+      return { index: nearestFrame(found, at), note: any ? '' : t('Nothing was captured on that day. This is the nearest moment.') }
     })
   }
 
@@ -448,6 +470,9 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   }, [nativeOverlay])
 
   const items = useMemo(() => place ? stripAround(place.history.frames, place.index, place.shift, width / 2, { ...SIZES, pauses: place.history.pauses }) : [], [place, width])
+  /** The loaded captures on the continuous axis of the rail, and the moments the calendar marks. */
+  const railEntries = useMemo(() => frames.map(entryOfFrame), [frames])
+  const recorded = useMemo(() => frames.map(frame => frame.at), [frames])
   const onPointerDown = (event: PointerEvent) => {
     if (event.button) return
     playback.current?.interrupt('drag')
@@ -496,6 +521,11 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
+    // The calendar keeps the keys that move around it, and Escape closes it before the Timeline.
+    if (calendarOpen) {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setCalendarOpen(false); dayButton.current?.focus(); return }
+      if (event.target instanceof Element && event.target.closest('[data-timeline-calendar-anchor]')) return
+    }
     // Not for Settings or anything else behind this.
     if (pressed(event,'timelineSearch')) {
       event.preventDefault();event.stopPropagation()
@@ -509,7 +539,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
       return
     }
     if (localShortcut && matchesShortcut(event.nativeEvent,shortcut,isApplePlatform())) { event.preventDefault(); event.stopPropagation(); if(!event.repeat)tryClose(); return }
-    if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input,[data-timeline-conversation]') || !current) return
+    if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input,[data-timeline-conversation],[data-timeline-rail]') || !current) return
     // A picture made larger is moved with the arrow keys, while the picture itself has the focus.
     if (!drawing && view.zoom > 1 && event.target instanceof Element && event.target.closest('[data-timeline-pan]')) {
       const by: Record<string, readonly [number, number]> = { ArrowLeft: [-60, 0], ArrowRight: [60, 0], ArrowUp: [0, -60], ArrowDown: [0, 60] }
@@ -552,7 +582,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   const spokenControl = <button type="button" className="btn" aria-pressed={hasSaid} onClick={() => togglePanel('said')}><MessageSquareQuote aria-hidden="true"/>{t('What was said')}</button>
   const findMoment = <button type="button" className="btn" aria-pressed={hasChat} aria-label={t('Find a moment')} title={t('Find a moment')+' ('+fixedKey('timelineSearch')+')'} onClick={() => togglePanel('conversation')}><Search aria-hidden="true"/></button>
 
-  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); back() }}>
+  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); if (calendarOpen) { setCalendarOpen(false); dayButton.current?.focus(); return } back() }}>
     {/* The picture lies over the whole window, in the place and the size the screen had. Everything else lies over it and takes no room from it. */}
     <div ref={stage} className="timeline-stage" data-has-picture={current ? '' : undefined} data-timeline-pan={zoomed ? '' : undefined}
       role={zoomed ? 'group' : undefined} tabIndex={zoomed ? 0 : undefined} aria-label={zoomed ? t('Move the picture while zoomed') : undefined}
@@ -604,7 +634,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
       {chatHere?<TimelineConversation workspaceKey={workspaceKey!} onExpandHome={onExpandHome!} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} pictureChoice={pictureChoice}
         visible={hasChat} go={foundMoment} openRecord={nativeOverlay?undefined:openRecord} openSource={door}
         takeMark={takeMark} drawing={drawing} onDraw={setDrawing}
-        moment={display&&{id:display.id,text:!!display.text.trim(),picture:shown===display.id,name:[time.format(display.at),display.app].filter(Boolean).join(' · ')}}/>:hasChat&&<TimelineSearch go={foundMoment}/>}
+        moment={display&&{id:display.id,text:!!display.text.trim(),picture:shown===display.id,name:[time.format(display.at),display.app].filter(Boolean).join(' · ')}} onAsking={setAnswering}/>:hasChat&&<TimelineSearch go={foundMoment}/>}
     </div>
     <div className="timeline-dock" hidden={!current}>
       <div className="timeline-dock-bar">
@@ -614,13 +644,19 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
           <button type="button" className="btn" aria-pressed={hasText} onClick={() => togglePanel('text')}><ScanText aria-hidden="true"/>{t('Text on this screen')}</button>
         </span>
         <span className="timeline-tools">
-          <input className="field" type="date" aria-label={t('Go to a day')} value={day ?? (current ? localDay(current.at) : '')} onChange={event => goToDay(event.target.value)} onBlur={() => setDay(undefined)}/>
+          <span ref={calendarAnchor} className="timeline-day-anchor" data-timeline-calendar-anchor="">
+            <button ref={dayButton} type="button" className="btn" aria-label={t('Go to a day')} aria-haspopup="dialog" aria-expanded={calendarOpen} onClick={() => setCalendarOpen(open => !open)}>
+              <CalendarDays aria-hidden="true"/>{current ? localDay(current.at) : ''}
+            </button>
+            {calendarOpen && <TimelineCalendarPopover value={current?.at ?? Date.now()} recorded={recorded} onJump={at => { setCalendarOpen(false); goToMoment(at) }}/>}
+          </span>
           <button type="button" className="btn" onClick={() => jump(-JUMP_MS)} aria-disabled={!current} title={t('30 seconds back') + ' (' + fixedKey('jumpBack') + ')'}><ChevronLeft/>{t('30 s')}</button>
           <PlaybackButton playing={playing} disabled={!current} onToggle={() => { playback.current?.toggle() }}/>
           <button type="button" className="btn" onClick={() => jump(JUMP_MS)} aria-disabled={!current} title={t('30 seconds on') + ' (' + fixedKey('jumpOn') + ')'}>{t('30 s')}<ChevronRight/></button>
           <button type="button" className="btn" onClick={() => { playback.current?.pause('user'); goToNewest() }}>{t('Newest')}</button>
         </span>
       </div>
+    {current && <TimelineRail entries={railEntries} current={current.at} width={width} locale={locale} railRole="group" label={t('Timeline')} onScrub={scrubRail} onStep={direction => select(at => at + direction)}/>}
     <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = undefined; settle() }}>
@@ -635,5 +671,6 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
     </div>
     <footer className="muted"><span><kbd>←</kbd> <kbd>→</kbd> {t('one capture')}</span><span><kbd>{fixedKey('jumpBack')}</kbd> <kbd>{fixedKey('jumpOn')}</kbd> {t('30 seconds')}</span><span><kbd>{formatShortcut(shortcut, isApplePlatform())}</kbd> {t('Close')}</span></footer>
     </div>
+    <MemoryEdgeGlow active={openingGlow || answering} className="timeline-edge-glow"/>
   </dialog>
 }
