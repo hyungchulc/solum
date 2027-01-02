@@ -1274,6 +1274,16 @@ fn capture_switch(request: &NativeRequest) -> bool {
         ("POST", "/api/capture/permission", Some(r#"{"ask":true}"# | r#"{"ask":false}"#)) => {
             confirmed
         }
+        // One picture of the screen for a mark, and letting go of one that was not asked about (#954).
+        ("POST", "/api/capture/freeze", Some(r#"{"ask":true}"# | r#"{"ask":false}"#)) => {
+            confirmed
+        }
+        ("DELETE", path, None) => {
+            confirmed
+                && path
+                    .strip_prefix("/api/capture/freeze/")
+                    .is_some_and(transport::valid_request_id)
+        }
         _ => false,
     }
 }
@@ -1342,6 +1352,82 @@ fn rules_of_answer(query: &str) -> bool {
             .split(',')
             .all(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
+/// One whole WAV of at most two minutes, base64: the same bound that solumd reads for a spoken message.
+const SPOKEN_BYTES: usize = 44 + 120 * 32_000;
+const SPOKEN_REQUEST_BYTES: usize = (SPOKEN_BYTES + 2) / 3 * 4 + 1024;
+
+/// A language as speech recognition names it, such as `ko-KR`.
+fn spoken_language_name(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let Some(split) = bytes.iter().position(|b| *b == b'-') else {
+        return false;
+    };
+    let (language, region) = bytes.split_at(split);
+    (2..=3).contains(&language.len())
+        && language.iter().all(|b| b.is_ascii_lowercase())
+        && region.len() == 3
+        && region[0] == b'-'
+        && region[1..].iter().all(|b| b.is_ascii_uppercase())
+}
+/// Whether this Mac recognizes a language by itself (#954). No sound, no other field.
+fn speech_language(request: &NativeRequest) -> bool {
+    if request.method != "POST"
+        || request.confirmed != Some(true)
+        || !request
+            .workspace
+            .as_deref()
+            .is_some_and(transport::valid_workspace)
+    {
+        return false;
+    }
+    let Some(body) = request.body.as_deref().filter(|b| b.len() <= 512) else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
+        return false;
+    };
+    fields.len() == 1
+        && fields
+            .get("language")
+            .and_then(|v| v.as_str())
+            .is_some_and(spoken_language_name)
+}
+/// The words of one sound that the frozen screen heard itself (#954): its language and a WAV in Base64, as Home sends them.
+fn speech_sound(request: &NativeRequest) -> bool {
+    if request.method != "POST"
+        || request.confirmed != Some(true)
+        || !request
+            .workspace
+            .as_deref()
+            .is_some_and(transport::valid_workspace)
+    {
+        return false;
+    }
+    let Some(body) = request
+        .body
+        .as_deref()
+        .filter(|b| b.len() <= SPOKEN_REQUEST_BYTES)
+    else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
+        return false;
+    };
+    fields.len() == 2
+        && fields
+            .get("language")
+            .and_then(|v| v.as_str())
+            .is_some_and(spoken_language_name)
+        && fields
+            .get("wavBase64")
+            .and_then(|v| v.as_str())
+            .is_some_and(|sound| {
+                !sound.is_empty()
+                    && sound
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            })
+}
 fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/search/words" {
         return moment_search(request);
@@ -1360,6 +1446,13 @@ fn timeline_request(request: &NativeRequest) -> bool {
     }
     if request.path == "/api/private-mode/try" {
         return private_preview(request);
+    }
+    // The frozen screen speaks its question through the same speech helper as Home (#954), and only with the fields that takes.
+    if request.path == "/api/speech/language" {
+        return speech_language(request);
+    }
+    if request.path == "/api/speech" {
+        return speech_sound(request);
     }
     if request.method != "GET"
         || request.body.is_some()
@@ -2817,6 +2910,54 @@ mod timeline_scope_tests {
             };
             assert!(!ask(Some(more), !context), "{path}");
         }
+    }
+    #[test]
+    fn the_frozen_screen_asks_the_speech_helper_only_for_its_two_fields() {
+        let ask = |method: &str, path: &str, body: Option<&str>, confirmed: Option<bool>, workspace: Option<&str>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path: path.into(),
+                body: body.map(str::to_owned),
+                workspace: workspace.map(str::to_owned),
+                confirmed,
+            })
+        };
+        let ws = Some("fixture");
+        // Whether this Mac knows a language: one field only.
+        assert!(ask("POST", "/api/speech/language", Some(r#"{"language":"ko-KR"}"#), Some(true), ws));
+        for bad in [
+            r#"{"language":"ko"}"#,
+            r#"{"language":"KO-kr"}"#,
+            r#"{"language":"ko-KRx"}"#,
+            r#"{"language":"ko-KR","extra":1}"#,
+            r#"{"language":7}"#,
+            r#"{}"#,
+        ] {
+            assert!(!ask("POST", "/api/speech/language", Some(bad), Some(true), ws), "{bad}");
+        }
+        assert!(!ask("POST", "/api/speech/language", Some(r#"{"language":"ko-KR"}"#), None, ws));
+        assert!(!ask("POST", "/api/speech/language", Some(r#"{"language":"ko-KR"}"#), Some(true), None));
+        assert!(!ask("GET", "/api/speech/language", Some(r#"{"language":"ko-KR"}"#), Some(true), ws));
+        // One sound: its language and Base64 only.
+        let sound = r#"{"language":"ko-KR","wavBase64":"UklGRg=="}"#;
+        assert!(ask("POST", "/api/speech", Some(sound), Some(true), ws));
+        for bad in [
+            r#"{"language":"ko-KR"}"#,
+            r#"{"wavBase64":"UklGRg=="}"#,
+            r#"{"language":"ko-KR","wavBase64":""}"#,
+            r#"{"language":"ko-KR","wavBase64":"Ukl GRg=="}"#,
+            r#"{"language":"ko-KR","wavBase64":"UklGRg==","extra":1}"#,
+        ] {
+            assert!(!ask("POST", "/api/speech", Some(bad), Some(true), ws), "{bad}");
+        }
+        assert!(!ask("POST", "/api/speech", Some(sound), Some(true), None));
+        assert!(!ask("POST", "/api/speech", Some(sound), None, ws));
+        let too_big = format!(r#"{{"language":"ko-KR","wavBase64":"{}"}}"#, "A".repeat(SPOKEN_REQUEST_BYTES));
+        assert!(!ask("POST", "/api/speech", Some(&too_big), Some(true), ws));
+        // The other paths of the app keep their own rules: the speech helper is not a way into anything else.
+        assert!(!ask("GET", "/api/speech", None, None, ws));
+        assert!(!ask("POST", "/api/speech/setup", None, Some(true), ws));
     }
     #[test]
     fn overlay_takes_back_what_an_answer_did_and_reaches_nothing_else_of_a_record() {

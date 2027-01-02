@@ -327,10 +327,26 @@ try {
     await goto(`http://127.0.0.1:${APP_PORT}/`);
     await waitFor(() => cdp.evaluate(`!!document.querySelector('.setup-frame')`), { timeout: 25_000, label: "Setup wizard" });
     await sleep(500);
+    const go = async step => {
+      const moved = await cdp.evaluate(`(() => {
+        const button = document.querySelector('.setup-footer button.primary');
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+      })()`);
+      if (!moved) throw new Error(`Could not advance to ${step}`);
+      await waitFor(() => cdp.evaluate(`!!document.querySelector('.setup-scroll[data-step="${step}"]')`), {timeout: 5_000, label: step});
+      await sleep(400);
+      await scan({ ...meta, scene: "setup:" + step });
+      await shot("setup-" + step, meta);
+    };
+    await scan({ ...meta, scene: "setup:welcome" });
+    await shot("setup-welcome", meta);
+    await go("models");
     await openAllDetails();
     await sleep(300);
     // Open "Use an API key of your own" if it is still closed, then choose a company so a key block is rendered.
-    await cdp.evaluate(`(() => { for (const s of document.querySelectorAll('.setup-scroll details > summary')) { if (!s.parentElement.open) s.click(); } })()`);
+    await cdp.evaluate(`(() => { for (const s of document.querySelectorAll('.setup-scroll details > summary')) { if (!s.parentElement.open && !s.closest('[hidden]')) s.click(); } })()`);
     await sleep(400);
     await cdp.evaluate(`(() => {
       const select = [...document.querySelectorAll('.setup-scroll select')].find(s => s.options && s.options.length > 1);
@@ -354,15 +370,13 @@ try {
       addFinding({ rule: "setup-keys-indent", el: "article.settings-list", text: "Your own API keys", message: `Setup key block is indented (${edge.paddingLeft} px padding, ${Math.round(edge.left - edge.siblingLeft)} px from the line above)` }, { ...meta, scene: "setup:models-keys" });
     }
     await shot("setup-keys", meta);
-    // The second step, if Next is enabled and does not require a key that was only chosen.
-    const next = await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('.setup-footer button')].find(x => x.classList.contains('primary')); if (!b || b.disabled) return false; b.click(); return true; })()`);
-    if (next) {
-      await sleep(500);
-      await openAllDetails();
-      await sleep(200);
-      await scan({ ...meta, scene: "setup:workspace-memory" });
-      await shot("setup-workspace", meta);
-    }
+    await go("agents");
+    await go("permissions");
+    await go("memory");
+    await openAllDetails();
+    await sleep(200);
+    await scan({ ...meta, scene: "setup:workspace-memory" });
+    await shot("setup-workspace", meta);
     await patchSettings({ general: { onboardingCompleted: true } });
   };
 

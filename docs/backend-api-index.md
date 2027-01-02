@@ -134,6 +134,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/capture` | — | read | — | #11 | How the capture of the screen stands: whether this solumd can do it, the state and why it waits, and what macOS said last |
 | PATCH | `/api/capture` | yes | write | — | #11 | `{ on }` gives or ends the yes of the user, `{ paused }` pauses or goes on. The setting alone is no yes |
 | POST | `/api/capture/permission` | yes | — | — | #11 | Looks what macOS allows, and with `ask` lets macOS ask the user. Starts a helper for it |
+| POST | `/api/capture/freeze` | yes | — | — | #954 | One picture of the screen now for a mark, also while recording is off; `ask` lets macOS ask for its permission. Keeps nothing on disk: the answer's `id` names it in memory for a few minutes, and a refusal carries one closed `reason` |
+| DELETE | `/api/capture/freeze/:id` | yes | — | — | #954 | Forgets a frozen screen at once, such as when the overlay closes without a question |
 | GET | `/api/meetings/watch` | — | read | — | #13 | What the user has allowed about calls, whether this solumd can notice them, and the call of this moment |
 | PATCH | `/api/meetings/watch` | yes | write | — | #13 | One yes or no: `{ notice }`, `{ others }`, or `{ app, own }` for calls of one app without asking |
 | POST | `/api/meetings/watch/permission` | yes | — | — | #13 | Looks whether macOS lets Solum hear other apps, and with `ask` lets macOS ask the user. Starts a helper for it |
@@ -218,8 +220,8 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | POST | `/api/recording` | — | write | — | — | Starts a recording (`title`, optional `lease`). `own` is the call for one that begins by itself, and is checked again. `others` in the answer: solumd puts the sound of the call app under it |
 | POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording. With `others`, `behind` says how much sound fits between the end of the piece and now, and `resumed` that a pause was before it; the answer says whose sound is in it |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
-| POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
-| POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
+| POST | `/api/speech` | yes (managed) | pure | — | #184, #954 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else. The frozen screen of the overlay asks with these two fields only |
+| POST | `/api/speech/language` | yes (managed) | pure | — | #184, #954 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito. The frozen screen of the overlay asks with this one field only |
 | GET | `/api/speech/setup` | yes (app) | pure | — | #828 | What a computer without a speech recognition of its own needs for a transcript: `{ setup }` with `ready`, the program whisper.cpp, the models, the free space and a running download. `setup` is `null` in the Mac app. Looks for the program by its files and starts nothing |
 | POST | `/api/speech/program` | yes (app) | write | — | #828 | The yes to the whisper.cpp that was found: `path` and `digest` as they were shown (409 otherwise). Starts it for its help. In the audit log and in the list of permissions |
 | DELETE | `/api/speech/program` | yes (app) | write | — | #828 | Takes that back. What runs with it ends |
@@ -250,7 +252,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | DELETE | `/api/searches/:id` | — | write | — | — | Deletes one saved search |
 | GET | `/api/timeline` | — | read | — | — | Timeline window (`query`) |
 | GET | `/api/timeline/lines` | — | read | — | — | Timeline lines (`query`) |
-| GET | `/api/timeline/context` | — | read | — | #385 | Timeline context for the assistant |
+| GET | `/api/timeline/context` | — | read | — | #385, #954 | Timeline context for the assistant, and the narrow voice fields of the frozen screen: `voice` with `language`, `elsewhere`, `privateMode`, `speaksHere` and `incognito` |
 | GET | `/api/timeline/picture/:id` | — | read | — | #385 | Timeline frame image bytes |
 | POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
 | GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |
@@ -310,7 +312,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | POST | `/api/home/next/:id/send` | yes | write | — | #717 | Lets a held message go, as everything is set now, or tries one that waits for a connection. 409 when it has gone out |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
-| POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
+| POST | `/api/home/moment` | yes | write | — | #479 · #520 · #954 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer. The `id` of a screen frozen by `/api/capture/freeze` works the same way, from memory only |
 | GET | `/api/home/live` | yes | read | — | #718 | The text of the running answer up to now, as `{ turn, at, partial, doing?, ended }`. Waits up to 20 seconds until `at` is larger than `after` (`?turn=<active id>&after=<n>`); `partial` is always the whole text. A turn that is over answers at once with `ended: true`. It writes nothing and opens nothing |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
 | POST | `/api/home/reset` | yes | write | — | #385 | Without a token, counts every chat, imported ones and their files; with it, deletes exactly those |

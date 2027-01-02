@@ -231,7 +231,10 @@ describe('why a model was asked',()=>{
       calls:[{id:'1',at:'2026-12-29T00:00:00Z',model:'claude',task:'chat',mode:'quota',reason:'It is its turn.',why:[{key:'It is its turn.'}],status:'ok',inputTokens:1,cachedInputTokens:0,outputTokens:1,usageSource:'measured',durationMs:1}],
       quota:[{model:'claude',reserve:10,why:{key:'Your subscriptions take turns.'}},{model:'grok',reserve:10,why:{key:'Your subscriptions take turns.'}},{model:'codex',reserve:25,why:{key:'Only the {reserve}% that you keep is left.',params:{reserve:25}}}]} as unknown as UsageReport
     vi.spyOn(api,'usage').mockResolvedValue(report)
-    const view=render(<UsageView data={fixture()} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
+    vi.spyOn(api, 'modelKeys').mockResolvedValue([])
+    const data = fixture()
+    for (const model of data.models) if (['codex', 'claude'].includes(model.id)) model.signedIn = true
+    const view=render(<UsageView data={data} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
     expect(await screen.findByText('Number 1 for Quota now.')).toBeTruthy()
     // One that is not installed has no place.
     expect(screen.getByText('Number 2 for Quota now.').closest('p')!.textContent).toBe('Number 2 for Quota now. Only the 25% that you keep is left. Reserve: 25%.')
@@ -242,13 +245,13 @@ describe('why a model was asked',()=>{
   })
 })
 
-it('keeps installed unchecked Grok disabled but offers a safe explicit compatibility check and refresh',async()=>{
+it('keeps unchecked Grok out of the model choices but offers a safe explicit compatibility check and refresh',async()=>{
   const grok={id:'grok',name:'Grok',kind:'cli' as const,command:'grok',installed:true,available:false,compatibility:'unchecked' as const,note:GROK_COMPATIBILITY_NOTES.unchecked}
   const data={...fixture(),models:[...fixture().models,grok]}
   const refresh=vi.fn(async()=>{}),probe=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:null,compatibility:'compatible',
     compatibilityNote:GROK_COMPATIBILITY_NOTES.compatible,note:'This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.'})
   const screenView=render(<><ModelPicker models={data.models} label="Fixture picker" picked="" defaultModel="grok" disabled={false} onChange={vi.fn()}/><SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
-  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(true)
+  expect([...box('Fixture picker').options].some(option=>option.value==='grok')).toBe(false)
   expect(box('Fixture picker').options[0].disabled).toBe(true)
   expect(probe).not.toHaveBeenCalled()
   expect(screen.getByText(GROK_COMPATIBILITY_NOTES.unchecked)).toBeTruthy()
@@ -258,6 +261,7 @@ it('keeps installed unchecked Grok disabled but offers a safe explicit compatibi
   await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1));expect(probe).toHaveBeenCalledExactlyOnceWith('grok')
   expect(screen.getByText(GROK_COMPATIBILITY_NOTES.compatible)).toBeTruthy()
   const ready={...data,models:[...fixture().models,{...grok,available:false,compatibility:'compatible' as const,note:GROK_COMPATIBILITY_NOTES.compatible}]}
-  screenView.rerender(<><ModelPicker models={ready.models} label="Fixture picker" picked="" defaultModel="grok" disabled={false} onChange={vi.fn()}/><SettingsModal data={ready} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
-  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(true)
+  screenView.rerender(<><ModelPicker models={ready.models} label="Fixture picker" picked="grok" defaultModel="codex" disabled={false} onChange={vi.fn()}/><SettingsModal data={ready} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
+  expect(box('Fixture picker').selectedOptions[0].textContent).toBe('Grok CLI · Unavailable')
+  expect(box('Fixture picker').selectedOptions[0].disabled).toBe(true)
 });

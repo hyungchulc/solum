@@ -79,7 +79,7 @@ export const RESTORED: {
   settings: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
-      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", noticeBadge: "back", personalTouches: offWins, awakeForTasks: offWins,
+      answerShortcut: "back", freezeShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", noticeBadge: "back", personalTouches: offWins, awakeForTasks: offWins,
       updateCheck: offWins, updateInstall: offWins, updateChannel: { pick: (now, backup) => now === "stable" ? now : backup, narrowest: "stable" },
       // When Solum tells of a task or an event. It is a notice on this computer.
       dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",

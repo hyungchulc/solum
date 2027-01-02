@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { setupTo } from './setupTestFlow'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { PROGRAM_NAMES } from '../../../packages/core/src/models/programNames'
 import { API_VENDOR_IDS } from '../../../packages/core/src/models/apiVendors'
@@ -82,7 +84,8 @@ function open(state: Partial<Record<ProgramKey, State>>, extra: Bootstrap['model
   const updateSettings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: verified.settings })
   const complete = vi.fn(), close = vi.fn()
   render(<OnboardingModal data={data} refresh={vi.fn()} defaultModel="solum-local" firstRun close={close} complete={complete} />)
-  return { data, verified, updateSettings, complete, close }
+  setupTo('models')
+  return { data, verified, updateSettings, complete, close, connections }
 }
 
 const region = (name: string) => screen.getByRole('region', { name })
@@ -99,7 +102,7 @@ const logoFiles = () => {
   return Object.fromEntries((readdirSync(root, { recursive: true }) as string[]).filter(name => name.endsWith('.svg')).map(name => [name.split(/[\\/]/).pop()!, resolve(root, name)]))
 }
 const finish = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  setupTo('memory')
   const done = screen.getByRole('button', { name: 'Finish setup' }) as HTMLButtonElement
   // It settles for a moment after the last page appears, so that a second press on Next cannot finish Setup (#935).
   await waitFor(() => expect(done.disabled).toBe(false))
@@ -200,6 +203,7 @@ describe('the first page of Setup in three groups', () => {
     const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready', agy: 'signed-out', 'cursor-agent': 'ready', opencode: 'ready' }, [
       { id: 'ollama/cloud', name: 'Cloud (Ollama)', kind: 'api', available: true, note: '' },
     ])
+    fireEvent.click(await screen.findByText('Which one answers?'))
     const auto = () => screen.getByRole('checkbox', { name: 'Auto' }) as HTMLInputElement
     await waitFor(() => expect(auto().checked).toBe(false))
     const programs = region('Your AI programs')
@@ -231,6 +235,7 @@ describe('the first page of Setup in three groups', () => {
 
   it('turns Auto and Quota off when a program is chosen, because that one is then always the one that answers', async () => {
     const { updateSettings, complete } = open({ claude: 'ready', codex: 'ready', agy: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
+    fireEvent.click(await screen.findByText('Which one answers?'))
     const auto = () => screen.getByRole('checkbox', { name: 'Auto' }) as HTMLInputElement
     await waitFor(() => expect(auto().disabled).toBe(false))
     fireEvent.click(auto())
@@ -297,14 +302,14 @@ describe('same logo, name and order in Settings and the pickers', () => {
     })
   })
 
-  it('uses the same names and order, with the mark of the chosen program, in the model pickers', async () => {
+  it('orders CLI choices in the model picker and shows the mark of the chosen program', async () => {
     const { data } = fixture({ claude: 'ready', codex: 'ready', agy: 'ready', grok: 'ready', 'cursor-agent': 'ready', opencode: 'ready' })
     const models = data.models.filter(model => model.id !== 'solum-local' && model.id !== 'opencode/model-one')
     const view = render(<HomeModelControls models={models} picked="codex" defaultModel="claude" disabled={false} change={vi.fn()} />)
     const provider = screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement
     const picker = [...provider.options].filter(option => option.value && option.value !== '__no_ai__')
-    expect(picker.map(option => option.value)).toEqual(['claude', 'codex', 'agy', 'grok', 'cursor-agent', 'auto', 'quota', 'auto_quota'])
-    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Claude Code', 'Codex', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
+    expect(picker.map(option => option.value)).toEqual(['codex', 'claude', 'agy', 'grok', 'cursor-agent', 'auto', 'quota', 'auto_quota'])
+    expect(picker.map(option => option.textContent?.split(' · ')[0])).toEqual(['Codex CLI', 'Claude CLI', 'Antigravity CLI', 'Grok CLI', 'Grok Build', 'Auto', 'Quota', 'Auto + Quota'])
     expect(view.container.querySelector('.home-model-controls .program-mark')?.getAttribute('data-logo')).toBe('codex')
   })
 })
@@ -333,7 +338,7 @@ describe('a note is never cut with an ellipsis', () => {
 })
 
 describe('Mac setup permission step', () => {
-  it.each(['Later', 'Finish setup', 'Finish setup and open again'])('keeps Setup unsaved until %s and requires no grant', async exit => {
+  it.each(['Later', 'Finish setup', 'Finish setup and open again'])('stages %s on Permissions, saves once on Memory and requires no grant', async exit => {
     const { appleConnectionClient } = await import('./appleConnections')
     const permissions = await import('./macPermissions')
     vi.spyOn(appleConnectionClient, 'here').mockReturnValue(true)
@@ -345,19 +350,21 @@ describe('Mac setup permission step', () => {
     vi.spyOn(api, 'capturePermission').mockResolvedValue({ state: 'off', supported: true, permission: 'missing' })
     const change = vi.spyOn(api, 'changeCapture').mockRejectedValue(Error('unexpected recording'))
     const { complete, updateSettings } = open({})
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
-    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', true)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', false))
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })) })
+    setupTo('permissions')
     expect(screen.getByRole('heading', { name: 'What Solum may use on this Mac' })).toBeTruthy()
     expect(updateSettings).not.toHaveBeenCalled()
     expect(ask).not.toHaveBeenCalled()
     if (exit === 'Finish setup and open again') {
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Allow' })) })
+      const allow = await screen.findByRole('button', { name: 'Allow' })
+      await act(async () => { fireEvent.click(allow) })
       expect(ask).toHaveBeenCalledOnce()
     }
-    await waitFor(() => expect(screen.getByRole('button', { name: exit })).toHaveProperty('disabled', false))
-    fireEvent.click(screen.getByRole('button', { name: exit }))
+    if (exit === 'Finish setup and open again') fireEvent.click(await screen.findByRole('checkbox', { name: 'Reopen Solum after setup' }))
+    fireEvent.click(screen.getByRole('button', { name: exit === 'Later' ? 'Later' : 'Next' }))
+    expect(updateSettings).not.toHaveBeenCalled()
+    const done = screen.getByRole<HTMLButtonElement>('button', { name: exit === 'Later' ? 'Finish setup' : exit })
+    await waitFor(() => expect(done.disabled).toBe(false))
+    fireEvent.click(done)
     await waitFor(() => expect(complete).toHaveBeenCalledOnce())
     expect(updateSettings).toHaveBeenCalledOnce()
     expect(change).not.toHaveBeenCalled()
@@ -368,5 +375,125 @@ describe('Mac setup permission step', () => {
       expect(ask).not.toHaveBeenCalled()
       expect(reopen).not.toHaveBeenCalled()
     }
+  })
+})
+
+describe('guided Setup', () => {
+  it.each(['win32', 'darwin'] as const)('welcomes %s with the right window controls and keeps typed choices through Back', async platform => {
+    const { data, connections } = fixture({codex:'ready'})
+    data.computer = computerAbilities(platform)
+    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections })
+    vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections })
+    vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
+    const settings = vi.spyOn(api, 'updateSettings')
+    const {container} = render(<OnboardingModal data={data} refresh={vi.fn()} defaultModel="solum-local" firstRun close={vi.fn()}/>)
+    expect(container.querySelector('.welcome-art')?.getAttribute('data-system')).toBe(platform === 'win32' ? 'windows' : 'mac')
+    expect(screen.getByRole('heading', { name: 'Welcome to Solum' })).toBeTruthy()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    setupTo('models')
+    const model = await screen.findByRole<HTMLInputElement>('radio', { name: /Codex Signed in/ })
+    fireEvent.click(model)
+    fireEvent.keyDown(model, {key:'Enter', isComposing:true})
+    fireEvent.keyDown(model, {key:'Enter', repeat:true})
+    expect(screen.getByText('1 of 4')).toBeTruthy()
+    fireEvent.keyDown(model, {key:'Enter'})
+    expect(screen.getByText('2 of 4')).toBeTruthy()
+    const name = screen.getByRole('textbox', { name: 'Assistant name' })
+    fireEvent.change(name, {target:{value:'가온'}})
+    fireEvent.keyDown(name, {key:'Enter'})
+    fireEvent.click(screen.getByRole('button', {name:'Orbit icon'}))
+    fireEvent.click(screen.getByRole('button', {name:'Back'}))
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /Codex/ }).checked).toBe(true)
+    setupTo('agents')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Assistant name' }).value).toBe('가온')
+    expect(screen.getByRole('button', {name:'Orbit icon'}).getAttribute('aria-pressed')).toBe('true')
+    setupTo('permissions')
+    if (platform === 'win32') expect(screen.queryByText('Screen Recording')).toBeNull()
+    setupTo('memory')
+    fireEvent.submit(container.querySelector('.setup-memory form[id]')!)
+    expect(settings).not.toHaveBeenCalled()
+  })
+
+  it('retries verification without writing settings again after a successful save', async () => {
+    const { data, complete, updateSettings } = open({})
+    vi.mocked(api.bootstrap).mockResolvedValueOnce(data).mockResolvedValueOnce(data)
+    await finish()
+    expect((await screen.findByRole('alert')).textContent).toContain('Setup completion could not be verified')
+    expect(complete).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(updateSettings).toHaveBeenCalledOnce()
+  })
+
+  it('preserves a first memory choice across Back and connects only that memory on Finish', async () => {
+    const { data, connections } = fixture({})
+    data.memoryStatuses = (['memory-forest','llm-wiki'] as const).map(kind => ({
+      kind, instance: 'i-' + kind, rootDir: '/' + kind, connected: false, fileCount: 0, pendingProposals: 0, currentRevision: '1',
+    }))
+    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections })
+    vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections })
+    vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
+    const verified = structuredClone(data)
+    verified.settings.general.onboardingCompleted = true
+    verified.activeMemorySystem = 'llm-wiki'
+    verified.memoryStatuses[1].connected = true
+    vi.spyOn(api, 'bootstrap').mockResolvedValueOnce(data).mockResolvedValue(verified)
+    const choose = vi.spyOn(api, 'switchMemory').mockResolvedValue({active:'llm-wiki',status:verified.memoryStatuses[1]})
+    const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: verified.settings })
+    const complete = vi.fn()
+    render(<OnboardingModal data={data} refresh={vi.fn()} defaultModel="solum-local" firstRun close={vi.fn()} complete={complete}/>)
+    setupTo('memory')
+    expect(screen.queryByRole('radio', { checked: true })).toBeNull()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)) })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Finish setup' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /^Memory Forest/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /^LLM Wiki/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    setupTo('memory')
+    expect(screen.getByRole('radio', { checked: true })).toBe(screen.getByRole('radio', { name: /^LLM Wiki/ }))
+    expect(choose).not.toHaveBeenCalled()
+    expect(settings).not.toHaveBeenCalled()
+    await finish()
+    await waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    expect(choose).toHaveBeenCalledExactlyOnceWith('llm-wiki', 'i-llm-wiki', undefined)
+    expect(settings).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a double click on the model page from skipping the agent choice', async () => {
+    const { updateSettings } = open({})
+    fireEvent.click(screen.getByRole('button', {name:'Next'}), {detail:1})
+    fireEvent.click(screen.getByRole('button', {name:'Next'}), {detail:2})
+    expect(screen.getByText('2 of 4')).toBeTruthy()
+    expect(updateSettings).not.toHaveBeenCalled()
+  })
+
+  it('registers a cloud agent only on its own request and keeps its one-time token on the agent page', async () => {
+    const { connections, updateSettings } = open({})
+    connections.agents = [
+      { id:'pickle', name:'Pickle', available:true, configured:false, connected:false },
+      { id:'other', name:'Custom HTTPS / MCP', available:true, configured:false, connected:false },
+    ]
+    const add = vi.spyOn(api, 'addInboxAgent').mockResolvedValue({ id:'new', token:'sample-once' } as never)
+    const local = vi.spyOn(api, 'localAgents')
+    setupTo('agents')
+    fireEvent.click(await screen.findByRole('button', {name:/^Pickle/}))
+    expect(add).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', {name:'Cancel'}))
+    fireEvent.click(screen.getByRole('button', {name:/^Custom HTTPS/}))
+    expect(screen.getByRole<HTMLButtonElement>('button', {name:'Create agent token'}).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Name of the agent'), {target:{value:'Paper'}})
+    fireEvent.change(screen.getByLabelText('How long the token is good'), {target:{value:'30'}})
+    expect(add).not.toHaveBeenCalled()
+    expect(local).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', {name:'Create agent token'}))
+    await screen.findByRole('group', {name:'Token of Paper'})
+    expect(add).toHaveBeenCalledExactlyOnceWith('other', 'Paper', {days:30})
+    expect(screen.getByRole<HTMLButtonElement>('button', {name:'Next'}).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', {name:'Hide token'}))
+    setupTo('permissions')
+    fireEvent.click(screen.getByRole('button', {name:'Back'}))
+    expect(screen.queryByText('sample-once')).toBeNull()
+    expect(screen.getByRole('button', {name:/Custom HTTPS.*Configured, not seen/})).toBeTruthy()
+    expect(updateSettings).not.toHaveBeenCalled()
   })
 })

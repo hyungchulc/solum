@@ -22,7 +22,7 @@ it('can be dragged on the screens before the workspace, and not on their control
   vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: { clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' }, agents: [], inboxOpen: false, signInChecked: false } })
   const setup = render(<OnboardingModal data={data} refresh={async () => {}} defaultModel="solum-local" close={vi.fn()} firstRun/>)
   const wizard = await screen.findByRole('dialog', { name: 'Setup Wizard' })
-  expect([wizard.parentElement!, within(wizard).getByRole('heading', { level: 1 }), within(wizard).getByRole('button', { name: 'Next' }), wizard.querySelector('.setup-scroll')!].map(drags)).toEqual([true, true, false, false])
+  expect([wizard.parentElement!, within(wizard).getByRole('heading', { level: 1 }), within(wizard).getByRole('button', { name: 'Get started' }), wizard.querySelector('.setup-scroll')!].map(drags)).toEqual([true, true, false, false])
   setup.unmount()
   render(<PackagedConnectionUnavailable reason="startup-failed" retry={vi.fn()}/>)
   expect([screen.getByRole('main'), screen.getByRole('button', { name: 'Retry' })].map(drags)).toEqual([true, false])

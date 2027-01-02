@@ -15,7 +15,7 @@ vi.mock('./App',()=>({default:()=>null}))
 type Request={method:string;path:string;body?:string;confirmed?:boolean;workspace?:string}
 const invoke=vi.fn(),asked:Request[]=[]
 const at=Date.parse('2026-12-01T09:00:00Z'),frame=(id:string,time:number)=>({id,at:time,app:'Safari',title:'Window '+id,text:'',bookmarked:false})
-const answer=({path}:Request)=>path==='/api/timeline/context'?{workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance}
+const answer=({path}:Request)=>path==='/api/timeline/context'?{workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'',elsewhere:false,privateMode:false,speaksHere:false,incognito:false}}
   :path.startsWith('/api/home/conversation')?{workspaceKey:'fixture',conversation:null,turns:[],queue:[],draft:{value:'',onDevice:false,attachmentIds:[],attachments:[],revision:0}}
   :path==='/api/home/models'?{workspaceKey:'fixture',defaultModel:'claude',models:[]}
   :path==='/api/mcp/servers'?{servers:[],grants:{}}

@@ -4,11 +4,12 @@ import type {Bootstrap,Effort} from '../api'
 import {useI18n} from '../i18n'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {EffortPicker} from './ModelPicker'
-import {EFFORT_NAMES,effortsFor,hasModelSelection,isLanguageModel,MODE_NAMES} from '../modelChoice'
+import {EFFORT_NAMES,effortsFor,hasModelSelection,isLanguageModel} from '../modelChoice'
 import {OPENCODE_TERMS_VERSION} from '../../../../packages/core/src/models/openCodeTerms'
 import {LearnConsentDialog,needsLearnConsent,type LearnAnswer,type LearnChoice} from './LearnConsent'
 import {errorMessage} from './ui'
-import {brandNameOf,byBrand,MarkOfModel} from './ProgramBrand'
+import {MarkOfModel} from './ProgramBrand'
+import {ModelOptionGroups,pickerModelName} from './ModelOptionGroups'
 
 // Named variants are explicitly reported by the daemon. A provider ID or an
 // Ollama tag is not itself evidence of other versions or a Fast capability.
@@ -54,13 +55,15 @@ export function availabilityOfChoice(models:readonly Choice[],id:string):boolean
 
 /** Both Home surfaces use the exact same draft selection. Menus only project
  * daemon choices; the selected ID is sent unchanged through existing CAS. */
-export function HomeModelControls({models,picked,defaultModel,effort,disabled,change,learn,setting}:{
+export function HomeModelControls({models,picked,defaultModel,effort,disabled,change,learn,setting,needsConsentInHome}:{
   models:Bootstrap['models'];picked:string;defaultModel:string;effort?:Effort;disabled:boolean;
   change:(selection:{modelId?:string;effort?:Effort})=>void
   /** When given, picking a model whose terms say that what is sent to it may learn asks first, unless a yes to the current terms is on record. */
   learn?:LearnChoice
   /** In Settings it holds the default itself. How long to think has a setting of its own there, for every model. */
   setting?:{id:string;label:string}
+  /** The native overlay cannot collect OpenCode consent. It keeps the option visible with that warning. */
+  needsConsentInHome?:(id:string)=>boolean
 }) {
   const {t}=useI18n()
   const [asking,setAsking]=useState<{choice:Choice;next:string}>(), [problem,setProblem]=useState('')
@@ -71,10 +74,15 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   const id=picked||defaultModel
   const selected=choices.find(c=>c.id===id)
   const provider=providerOfChoice(choices,id)
-  const providers=choices.filter(c=>!variant(c)&&!c.account&&isLanguageModel(c))
+  const providers=choices.filter(c=>!variant(c)&&!c.account&&isLanguageModel(c)&&(c.available||c.id===provider))
   const routes=setting?[]:choices.filter(c=>isChoosing(c.id))
   const unselected=!hasModelSelection(id)
   const choicesOfProvider=[...providers,...routes]
+  const showsDefault=!setting&&hasModelSelection(defaultModel)
+  const followingDefault=showsDefault&&!picked
+  const availableToPick=(item:Choice)=>item.available&&!needsConsentInHome?.(item.id)
+  const defaultChoice=choices.find(item=>item.id===defaultModel)
+  const defaultAvailable=!!defaultChoice&&availableToPick(defaultChoice)
   const options=named(choices,provider)
   const standard=options.filter(c=>c.serviceTier!=='fast')
   const families=agyFamilies(standard)
@@ -117,18 +125,20 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
       choose((peer?.choice??family.representative).id)
     }else if(versions.some(item=>item.id===next&&item.available))choose(next)
   }
-  const canVersion=!!selected&&!isChoosing(provider)&&selected.kind==='cli'
-  const name=(item:Choice)=>isChoosing(item.id)?t(MODE_NAMES[item.id]):item.id.includes('/')||item.id.includes('@')?item.name:brandNameOf(item.id,item.name)
-  const option=(item:Choice)=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!picked&&item.id===provider?' · '+t('Default'):''}{!item.available?' · '+t('Unavailable'):''}</option>
+  const canVersion=!!selected&&selected.kind==='cli'&&(variant(selected)||options.length>0)
+  const defaultName=defaultChoice?pickerModelName(defaultChoice,t):defaultModel
+  const pickerValue=unselected?'__no_ai__':followingDefault?'':provider
   return <>
   <div className="home-model-controls" role="group" aria-label={setting?.label??t('Answer model')}>
     {!unselected&&<span className="program-picker-mark"><MarkOfModel id={provider} name={selected?.name} size={16}/></span>}
-    <select className="field model-picker home-model-provider" id={setting?.id} aria-label={setting?.label??t('Chat model')} title={t('Provider')} value={unselected?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||choicesOfProvider.some(item=>item.id===next&&item.available))choose(next)}}>
+    <select className="field model-picker home-model-provider" id={setting?.id} aria-label={setting?.label??t('Chat model')} title={followingDefault?defaultName:t('Provider')} value={pickerValue} disabled={disabled} onChange={event=>{
+      const next=event.target.value
+      if(next===''?showsDefault&&defaultAvailable:choicesOfProvider.some(item=>item.id===next&&availableToPick(item)))choose(next)
+    }}>
+      {showsDefault&&<option value="" disabled={!defaultAvailable}>{followingDefault?defaultName+' · '+t('Default'):t('Use settings default')}{defaultAvailable?'':' · '+t('Unavailable')}</option>}
       {unselected&&<option value="__no_ai__" disabled>{t(setting?'Choose a model':'No model')}</option>}
-      {!unselected&&!choicesOfProvider.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
-      {byBrand(providers).map(option)}
-      {!!routes.length&&<optgroup label={t('Routing mode')}>{routes.map(option)}</optgroup>}
-      {picked&&hasModelSelection(defaultModel)&&<option value="">{t('Use settings default')}</option>}
+      {!unselected&&!followingDefault&&!choicesOfProvider.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?pickerModelName(selected,t):provider} · {t('Unavailable')}</option>}
+      <ModelOptionGroups models={choicesOfProvider} available={availableToPick}/>
     </select>
     {canVersion&&<select key={"version:"+provider} className="field model-picker home-model-version" aria-label={t('Model version')} title={[selectedFamily?.name??base?.name??selected?.name,fastHint].filter(Boolean).join('\n')} aria-description={fastHint} value={selectedFamily?.representative.id??base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
       onChange={event=>{const next=event.target.value;if(!next||versions.some(item=>item.id===next&&item.available))chooseVersion(next)}}>

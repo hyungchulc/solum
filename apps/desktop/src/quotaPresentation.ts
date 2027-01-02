@@ -8,7 +8,7 @@ import {intlLocale,formatNumber,translate,type MessageKey,type SupportedLocale} 
 /** Keep the exact number for native progress semantics/a11y, while a compact
  * display never rounds a genuinely nonzero balance to zero or partial to full. */
 export function quotaPercent(locale:SupportedLocale,percent:number) {
-  const exact=new Intl.NumberFormat(intlLocale(locale),{maximumSignificantDigits:21,useGrouping:false}).format(percent)
+  const exact=new Intl.NumberFormat(intlLocale(locale),{maximumSignificantDigits:percent > 99.999999 ? 21 : 12,useGrouping:false}).format(percent)
   const text=translate(locale,'{percent}% left',{percent:exact})
   const compact=percent>0&&percent<1?translate(locale,'<1% left'):percent>99&&percent<100?translate(locale,'>99% left'):translate(locale,'{percent}% left',{percent:formatNumber(locale,Math.round(percent))})
   return {text,compact}
@@ -24,11 +24,18 @@ export function quotaGroups(rows:readonly QuotaRow[]) {
   return [...groups].map(([name,windows])=>({name,windows:[...windows].sort((a,b)=>rank(a.window)-rank(b.window))}))
 }
 
+const groupPrefix = 'Models within this group:'
+export function groupLabel(name:string) {
+  const full = name.startsWith(groupPrefix) ? name.slice(groupPrefix.length).trim() || name : name
+  const parts = name.startsWith(groupPrefix) ? full.split(/,\s*/).filter(Boolean) : [full]
+  const short = parts.length > 1 ? parts[0] + ' +' + (parts.length - 1) : full
+  return { full, short }
+}
+
 /** Translate the provider's known explanatory prefix, never its dynamic model names
  * or the underlying bucket identity. Unknown provider descriptions stay verbatim. */
 export function quotaGroupName(locale:SupportedLocale,name:string):string {
-  const prefix='Models within this group:'
-  return name.startsWith(prefix) ? translate(locale,'Models within this group:')+name.slice(prefix.length) : name
+  return name.startsWith(groupPrefix) ? translate(locale, groupPrefix)+name.slice(groupPrefix.length) : name
 }
 
 /** What stands where a number would. A limit that is used up is a number, so it is none of these. */

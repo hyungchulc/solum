@@ -9,7 +9,9 @@ import type {Mark} from '../timelineDraw'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {MODE_NAMES} from '../modelChoice'
 import {HomeModelControls,availabilityOfChoice} from './HomeModelControls'
-import {PrivateModeButton,PrivateModeNote} from './PrivateModeChoice'
+import {PrivateModeButton,PrivateModeNote,privateNow} from './PrivateModeChoice'
+import {DictateButton,type DictateControl} from './VoiceInput'
+import type {VoiceHost} from './voiceParts'
 import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
 import {turnCount,useCanonicalHome} from '../useCanonicalHome'
@@ -31,10 +33,13 @@ import {errorMessage} from './ui'
 import {ContextMenuArea} from '../contextMenu'
 import {messageMenuItems,quoted,taskFromText} from '../contextMenus'
 
+/** Speaking into the question of the frozen screen (issue 954). It puts the words in the same draft and never sends by itself. */
+export interface TimelineDictation { host: VoiceHost; control?: RefObject<DictateControl | undefined>; allowVoiceElsewhere?: boolean; refuseIncognito?: boolean; alive?: boolean }
+
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,visible=true,onClose,go,openRecord,openSource,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;visible?:boolean;onClose?:()=>void;go?:(hit:RecordSearchHit)=>void;openRecord?:(id:string)=>void;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,visible=true,onClose,go,openRecord,openSource,moment,drawing=false,onDraw,takeMark,dictation}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;visible?:boolean;onClose?:()=>void;go?:(hit:RecordSearchHit)=>void;openRecord?:(id:string)=>void;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>;dictation?:TimelineDictation}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,refresh,retryLocal,useRemote}=canonical
   const live=useLiveAnswer(canonical),next=useNextMessages(canonical),byItself=useWentOutByItself(snapshot)
@@ -73,7 +78,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // Only what the daemon said for this window: Home asks for the yes itself, and there it can be given.
   const unasked=(id:string)=>currentInventory?.models.find(item=>item.id===id)?.learns===true
   const needsYes=!!model&&unasked(model)
-  const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
+  const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id))
   // What the model gets of the marked part, as the choice in Settings stands now.
   const pictureNote: MessageKey = pictureChoice==='always' ? 'The model gets the text of the whole screen and where the marked part is. A model that can see pictures also gets the picture of the marked part, on this computer and outside it.'
     : pictureChoice==='text_only' ? 'The model gets only the text of the whole screen and where the marked part is. The picture of the marked part is not sent.'
@@ -271,6 +276,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         {moment?.text&&!has&&<button type="button" className="icon" aria-label={t('Ask about this moment: {moment}',{moment:moment.name})} disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><Paperclip aria-hidden="true"/></button>}
         {onDraw&&moment?.text&&moment.picture&&<button ref={drawButton} type="button" className="icon" aria-label={t('Draw to ask')} aria-pressed={drawing} disabled={!ready||pending||conflict} title={t('Draw around a part of the picture to ask about it. It is sent only when you ask.')} onClick={()=>onDraw(!drawing)}><Pencil aria-hidden="true"/></button>}
         <PrivateModeButton canonical={canonical} disabled={!ready||pending||sending||conflict}/>
+        {dictation&&<DictateButton host={dictation.host} control={dictation.control} allowVoiceElsewhere={dictation.allowVoiceElsewhere} refuseIncognito={dictation.refuseIncognito} alive={dictation.alive}
+          field={field} draft={draft.value} setDraft={value=>editDraft(now=>({value,...(localOnly&&{onDevice:true})}))}
+          visible={visible} disabled={!ready||pending||sending||conflict} onDevice={localOnly||!!privateNow(canonical)}/>}
         {(!quickAsk||onClose)&&<button className="icon" type="button" aria-label={t('Home')} title={t('Continue in Home chat')+' ('+timelineHomeKeys()+')'} onClick={()=>void expand()}><ArrowUpRight aria-hidden="true"/></button>}
         <button type="submit" className="icon primary" disabled={!!why||pending||sending||!draft.value.trim()} aria-label={t('Ask')} title={why?t(why.key):t('Ask')}><ArrowUp aria-hidden="true"/></button>
         {onClose&&<button type="button" className="icon" aria-label={t('Close')} title={t('Close')} onClick={onClose}><X aria-hidden="true"/></button>}
@@ -282,7 +290,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
       {details&&<div className="actions">
         {!!draft.value.trim()&&<span role="status" className="muted"><kbd>↵</kbd> {search.selected?t('Open the result'):t('Ask')}</span>}
-        {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
+        {models&&defaultModel&&model?<HomeModelControls needsConsentInHome={unasked} models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
       </div>}
       <WhyNotSent why={why} tried={tried} words={!!draft.value.trim()}/>

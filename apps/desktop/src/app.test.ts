@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setupTo } from './setupTestFlow'
 import { describe, expect, it } from "vitest";
 
 describe("@solum/desktop build contract", () => {
@@ -1292,10 +1293,10 @@ describe('desktop workflow preservation', () => {
     const edit=()=>{step();fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'아리아'}});fireEvent.click(screen.getByRole('button',{name:'Orbit icon'}))}
     const first=open();step()
     fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'x'.repeat(41)}})
-    expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',true)
+    expect(screen.getByRole('button',{name:'Next'})).toHaveProperty('disabled',true)
     fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'Cancelled'}})
     first.unmount();expect(settings).not.toHaveBeenCalled()
-    const second=open();edit()
+    const second=open();edit();setupTo('memory')
     expect(settings).not.toHaveBeenCalled()
     await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
@@ -1305,7 +1306,7 @@ describe('desktop workflow preservation', () => {
     // Another settings window changed identity while setup was open; do not
     // overwrite it, or write completion / telemetry / any other choice.
     settings.mockClear();close.mockClear()
-    const third=open();edit()
+    const third=open();edit();setupTo('memory')
     fresh.settings.general.assistantName='Other window'
     await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
@@ -1321,7 +1322,7 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false}})
     const close=vi.fn()
     render(h(OnboardingModal,{data:fixture(),refresh,defaultModel:'solum-local',close}))
-    fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    setupTo('memory')
     await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
@@ -1341,7 +1342,7 @@ describe('desktop workflow preservation', () => {
   const tile=(name:RegExp)=>screen.getByRole('radio',{name}) as HTMLInputElement
   /** Finish setup settles for a moment after the last page appears, so that a second press on Next cannot finish it (issue 935). */
   const settle=()=>waitFor(()=>expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',false))
-  const next=()=>fireEvent.click(screen.getByRole('button',{name:'Next'})), done=async()=>{await settle();fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))}
+  const next=()=>setupTo('memory'), done=async()=>{await settle();fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))}
   function first(data:ReturnType<typeof fixture>,clis:Parameters<typeof detected>[0],props:object={firstRun:true}){
     const after=structuredClone(data);after.settings.general.onboardingCompleted=true
     vi.spyOn(api,'bootstrap').mockResolvedValue(after)
@@ -1350,6 +1351,7 @@ describe('desktop workflow preservation', () => {
     const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:after.settings})
     const complete=vi.fn(),close=vi.fn()
     render(h(OnboardingModal,{data,refresh,defaultModel:'solum-local',close,complete,...props}))
+    setupTo('models')
     return {signIn,settings,complete,close}
   }
 
@@ -1379,6 +1381,7 @@ describe('desktop workflow preservation', () => {
 
   it('only switches on Auto explicitly, with a list of programs that can answer', async () => {
     const {settings,complete}=first(unset('auto','claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:true}])
+    fireEvent.click(await screen.findByText('Which one answers?'))
     const autoBox=()=>screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement
     await waitFor(()=>expect(autoBox().checked).toBe(false))
     fireEvent.click(autoBox())
@@ -1413,6 +1416,7 @@ describe('desktop workflow preservation', () => {
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
     cleanup()
     first(local('qwen4','gemma5'),[{id:'claude',name:'Claude',signedIn:false}])
+    fireEvent.click(await screen.findByText('Which one answers?'))
     // Two models that can answer: Auto is a separate switch and stays off until asked.
     await waitFor(()=>expect((screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement).checked).toBe(false))
     cleanup()
@@ -1472,10 +1476,10 @@ describe('desktop workflow preservation', () => {
 
   it('asks for no permission and nothing about usage data, and can be finished at once', async () => {
     const {settings,complete}=first(unset(),[])
-    expect(screen.getByText('1 of 2')).toBeTruthy()
+    expect(screen.getByText('1 of 4')).toBeTruthy()
     next()
-    expect(screen.getByRole('group', {name:'Choose one memory for this workspace.'})).toBeTruthy()
-    for(const gone of ['Permissions','Screen Recording','Anonymous usage'])expect(screen.queryByText(gone)).toBeNull()
+    expect(screen.getByRole('heading',{name:'Workspace & Memory'})).toBeTruthy()
+    for(const gone of ['Screen Recording','Anonymous usage'])expect(screen.queryByText(gone)).toBeNull()
     await settle()
     expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',false)
     await done()
@@ -1505,7 +1509,7 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
     const first = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    setupTo('memory')
     await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
@@ -1520,7 +1524,7 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...fixture(), workspaceKey: 'other' })
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    setupTo('memory')
     await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'This workspace changed. Setup was not saved.')
@@ -1542,7 +1546,7 @@ describe('desktop workflow preservation', () => {
     } })
     const close=vi.fn()
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
-    fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    setupTo('memory')
     await settle()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
@@ -1563,7 +1567,8 @@ describe('desktop workflow preservation', () => {
     active.rootDir='/synthetic/changed-memory'
     vi.spyOn(api,'bootstrap').mockResolvedValue(changed)
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
-    fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    setupTo('memory')
+    fireEvent.click(screen.getByText('Manage'))
     vi.spyOn(api,'lookAtMemoryFolder').mockResolvedValue({is:'empty',pages:0,more:false,adds:[]})
     fireEvent.change(screen.getByLabelText('Connect an existing memory folder (optional)'),{target:{value:'/synthetic/new-folder'}})
     fireEvent.click(screen.getByRole('button',{name:'Look at this folder'}))
@@ -1606,7 +1611,7 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByRole('navigation')).toBeNull()
     fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
-    fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    setupTo('memory')
     expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()
     // The packaged app sets that variable itself, so it says what it does instead.
     expect(screen.getByText(/SOLUM_WORKSPACE_DIR/)).toBeTruthy()
@@ -1641,8 +1646,9 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByRole('heading',{name:'Home'})).toBeNull()
     expect(screen.queryByRole('navigation')).toBeNull()
     expect(screen.queryByRole('button',{name:'Close'})).toBeNull()
-    expect(screen.getByRole('button',{name:'Back'})).toHaveProperty('disabled',true)
-    expect(screen.getByRole('button',{name:'Next'}).closest('.setup-footer')).toBeTruthy()
+    expect(screen.getByRole('heading',{name:'Welcome to Solum'})).toBeTruthy()
+    expect(screen.queryByRole('button',{name:'Back'})).toBeNull()
+    expect(screen.getByRole('button',{name:'Get started'}).closest('.setup-footer')).toBeTruthy()
     unmount()
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
     render(h(App))
