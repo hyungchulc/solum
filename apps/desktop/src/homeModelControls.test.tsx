@@ -288,7 +288,7 @@ describe('provider, model and thinking beside each other',()=>{
     expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: Fixture One (Codex)',false])
     expect([...select('Model').options].map(item=>item.value)).toEqual(['','auto','solum-local','codex','claude'])
     rerender(picker([]))
-    expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: codex/fixture-one · Unavailable',true])
+    expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: Codex · fixture-one · Unavailable',true])
   })
   it('shows a context line only when something is different from usual, and says what it is',async()=>{
     const file=(id:string,kind:'file'|'image',name:string)=>({id,name,mimeType:kind==='image'?'image/jpeg':'application/pdf',sizeBytes:1,relativePath:'uploads/'+id,kind,uploadedAt:'2026-12-01T00:00:00Z'})
