@@ -87,6 +87,7 @@ function useTexts(data: ViewProps['data']) {
         const may = item.models ?? [], there = item.auto ? may.filter(id => data.models.some(row => row.available && programIn(row.id) === programIn(id))) : []
         return [t(item.auto ? 'Solum may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (there.length ? there : may).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
       }
+      case 'web': return [t('When your message needs it, Claude Code and Codex search the web in Home. The words of the search leave this computer.')]
       case 'capture': return [t('Solum keeps pictures and text of the whole screen in use, unless you pause it.')]
       case 'speech-program': return [t('Solum starts this program with all your rights to turn recordings into text, as long as it is the same file.')]
       case 'meetings': return item.id !== 'meetings:notice' ? [t('A meeting that you record has the sound of the call app too.')]
