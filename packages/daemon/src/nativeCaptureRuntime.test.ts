@@ -46,10 +46,10 @@ describe("when it records", () => {
     expect([now, helper.log(), runtime.status()]).toEqual([undefined, [], { supported: true, state: "off", permission: "unknown" }]);
     chooseCapture(db, true); runtime.follow();
     expect(runtime.status()).toMatchObject({ state: "waiting", why: "starting" });
-    expect([await next(), stored(), now!.ms]).toEqual([0, 1, 10_000]);
+    expect([await next(), stored(), now!.ms]).toEqual([0, 1, 3_000]);
     expect(runtime.status()).toMatchObject({ supported: true, state: "recording", permission: "allowed", since: expect.any(String), last: expect.any(String) });
     // The same helper goes on.
-    expect([await next(), stored(), helper.count("start")]).toEqual([10_000, 2, 1]);
+    expect([await next(), stored(), helper.count("start")]).toEqual([3_000, 2, 1]);
     chooseCapture(db, false); runtime.follow();
     expect([now, runtime.status().state]).toEqual([undefined, "off"]);
   });
@@ -174,13 +174,14 @@ describe("when it records", () => {
     for (let round = 0; round < 7; round++) { await next(); waits.push(now!.ms / 1000); }
     expect([waits, runtime.status()]).toMatchObject([[15, 30, 60, 120, 240, 300, 300], { state: "waiting", why: "helper" }]);
     helper.put({ fault: "" }); await next();
-    expect([stored(), runtime.status().state, now!.ms]).toEqual([1, "recording", 10_000]);
+    expect([stored(), runtime.status().state, now!.ms]).toEqual([1, "recording", 3_000]);
   });
 
   it("takes another interval at once", async () => {
     begin(); chooseCapture(db, true); runtime.follow(); await next();
-    updateSettings(db, { connections: { captureIntervalSec: 3 } }); runtime.follow();
-    expect(now!.ms).toBe(3000);
+    expect(now!.ms).toBe(3_000);
+    updateSettings(db, { connections: { captureIntervalSec: 5 } }); runtime.follow();
+    expect(now!.ms).toBe(5_000);
   });
 
   it("ends an attempt in the middle when Solum quits", async () => {
@@ -227,7 +228,7 @@ describe("over HTTP", () => {
     await vi.waitFor(async () => expect((await call("GET", "/api/timeline")).data.frames.length).toBeGreaterThan(0), { timeout: 5000 });
     const { frames } = (await call("GET", "/api/timeline")).data;
     expect(frames[0]).toMatchObject({ app: "Fixture editor", title: "Invented window", picture: expect.any(String) });
-    expect((await call("GET", `/api/timeline/picture/${frames[0].picture}`)).data.dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+    expect((await call("GET", `/api/timeline/picture/${frames[0].picture}`)).data.dataUrl).toMatch(/^data:image\/heic;base64,/);
     expect((await call("POST", "/api/search", { query: "예산안" })).data.hits[0].recordId).toBe(frames[0].id);
     expect((await call("GET", "/api/tray-status")).data.capture).toBe("recording");
 
