@@ -1677,7 +1677,9 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-list button:has(> .status-dot) { flex-wrap: nowrap; }
 .first-list button:hover { background: var(--fill-subtle); }
 .first-list .status-dot { flex: none; }
-.first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; max-inline-size: max-content; }
+.first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; }
+/* In a card with a height of its own a short title stays beside its time. */
+.first-card[data-sized] .first-row-main { max-inline-size: max-content; }
 .first-row-main > .chip { flex: none; }
 .first-row-main > .line-clamp-2 { min-inline-size: 0; }
 .first-meta { flex: none; margin-inline-start: auto; white-space: nowrap; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
