@@ -555,7 +555,7 @@ it("shows the whole screen beside the marked part on the consent card, and sends
     expect(stub.pictures()).toHaveLength(1);
     const user = stub.pictures()[0]!.messages![1]!;
     expect(user.images).toEqual([jpeg.toString("base64"), wholeJpeg.toString("base64")]);
-    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second.");
+    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second, with the lines that the user drew on it.");
     // The whole screen is given to the question alone: closed, nothing more is shown.
     await call("DELETE", `home/calls/${asked.data.waiting.id}`);
     expect((await call("GET", `home/calls/${asked.data.waiting.id}/picture`)).status).toBe(404);

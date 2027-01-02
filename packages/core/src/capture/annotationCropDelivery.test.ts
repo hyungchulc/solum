@@ -117,7 +117,7 @@ describe("decideAnnotationCropDelivery", () => {
   it("says that the whole screen goes beside the marked part, and what its order is, when the whole picture is part of the message (#954)", () => {
     const sent = annotationCropDeliveryNote("picture_sent", true);
     expect(sent).toContain("The pictures of the marked part and of the whole screen are attached to this message");
-    expect(sent).toContain("the marked part is first and the whole screen second");
+    expect(sent).toContain("the marked part is first and the whole screen second, with the lines that the user drew on it");
     for (const reason of ANNOTATION_CROP_DELIVERY_REASONS) {
       const note = annotationCropDeliveryNote(reason, true);
       if (reason === "picture_sent") expect(note).toContain("whole screen");

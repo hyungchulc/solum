@@ -233,7 +233,7 @@ describe("smoothAnswerPath", () => {
 describe("the drawing instruction for the model", () => {
   it("names the block, every known shape and the rules, and fits the annotation context budget", () => {
     expect(ANSWER_DRAWING_INSTRUCTION).toContain("```solum-drawing");
-    for (const word of ["line", "arrow", "box", "circle", "label", "curve", "picture", "card", "0 to 1", "no links, addresses, code, HTML or scripts"]) {
+    for (const word of ["line", "arrow", "box", "circle", "label", "curve", "picture", "card", "0 to 1", "positions in the whole screen as in \"region\"", "no links, addresses, code, HTML or scripts"]) {
       expect(ANSWER_DRAWING_INSTRUCTION).toContain(word);
     }
     const ctx = buildAnnotationContext(makeAnnotation({

@@ -449,7 +449,7 @@ it("gives the marked part and the whole screen together to a vision model on thi
     expect(withPicture).toHaveLength(1);
     const user = withPicture[0]!.messages![1]!;
     expect(user.images).toEqual([picture.toString("base64"), wholeJpeg.toString("base64")]);
-    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second.");
+    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second, with the lines that the user drew on it.");
     expect(user.content).toContain(`Attached image: ${data.whole.name}`);
     expect(user.content).toContain(`Attached image: ${data.picture.name}`);
     expect(user.content).not.toContain("Not included: the pictures of the marked part and of the whole screen.");
