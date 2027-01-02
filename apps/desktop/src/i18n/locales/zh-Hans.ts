@@ -4780,7 +4780,7 @@ export const zhHans: LoadedTexts = {
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.": "根据它最近的报告，{window}上限还剩 {left}%，{resetsAt} 重置。",
   "First available in your list for {task} with a {tier}.": "你的列表中第一个可用于“{task}”并有{tier}的服务商。",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.": "它最近没有报告每周上限还剩多少，因此按用量平均分布来排位。",
-  "It has not said lately how much of its plan is left, so those that have come before it.": "它最近没有报告还剩多少，因此排在有报告的程序之后。",
+  "It has not said lately how much of its plan is left, so it comes after those that have.": "它最近没有报告还剩多少，因此排在有报告的程序之后。",
   "It is its turn.": "轮到它了。",
   "No other can be asked before it, so it uses the {reserve}% that you keep.": "在它之前没有其他可用的模型，因此它会使用你保留的 {reserve}%。",
   "Only the {reserve}% that you keep is left.": "只剩下你保留的 {reserve}%。",

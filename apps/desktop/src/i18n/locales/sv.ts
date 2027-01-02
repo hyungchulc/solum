@@ -4767,7 +4767,7 @@ export const sv: LoadedTexts = {
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.": "{left} % av gränsen ({window}) är kvar enligt senaste uppgiften, och den börjar om {resetsAt}.",
   "First available in your list for {task} with a {tier}.": "Den första tillgängliga i din lista för {task} med en {tier}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.": "Den har inte på sistone uppgett hur mycket av veckogränsen som är kvar, så den får sin plats som om den användes jämnt.",
-  "It has not said lately how much of its plan is left, so those that have come before it.": "Den har inte på sistone uppgett hur mycket som är kvar, så de som har gjort det kommer före.",
+  "It has not said lately how much of its plan is left, so it comes after those that have.": "Den har inte på sistone uppgett hur mycket som är kvar, så de som har gjort det kommer före.",
   "It is its turn.": "Det är dess tur.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.": "Ingen annan kan tillfrågas före den, så den använder de {reserve} % som du sparar.",
   "Only the {reserve}% that you keep is left.": "Bara de {reserve} % som du sparar är kvar.",

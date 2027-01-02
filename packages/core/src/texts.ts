@@ -388,7 +388,7 @@ export const ERROR_TEXTS = [
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
   "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.",
-  "It has not said lately how much of its plan is left, so those that have come before it.",
+  "It has not said lately how much of its plan is left, so it comes after those that have.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
   "Only the {reserve}% that you keep is left.",

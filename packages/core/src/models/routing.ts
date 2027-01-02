@@ -188,7 +188,7 @@ function roomText({ state, window, left, resetsAt, at }: Room, reserve: number, 
   const number = state === "room" && { left: shownLeft(left!), window: { key: LIMIT_NAMES[window!] }, resetsAt: resetsAt! };
   return number ? now.getTime() - Date.parse(at!) > OLD_MS ? { key: "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.", params: { ...number, readAt: at! } }
     : { key: "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.", params: number }
-    : { key: "It has not said lately how much of its plan is left, so those that have come before it." };
+    : { key: "It has not said lately how much of its plan is left, so it comes after those that have." };
 }
 
 /** Why an attempt is made, in the order in which it was decided. */

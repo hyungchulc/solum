@@ -4779,7 +4779,7 @@ export const ptBR: LoadedTexts = {
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.": "Segundo o último relato, restam {left}% do limite {window} dele, que recomeça em {resetsAt}.",
   "First available in your list for {task} with a {tier}.": "O primeiro disponível na sua lista para {task} com um {tier}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.": "Ele não informou recentemente quanto resta do limite semanal, então entra na ordem como se o uso fosse uniforme.",
-  "It has not said lately how much of its plan is left, so those that have come before it.": "Ele não informou recentemente quanto resta, então os que informaram vêm antes.",
+  "It has not said lately how much of its plan is left, so it comes after those that have.": "Ele não informou recentemente quanto resta, então os que informaram vêm antes.",
   "It is its turn.": "É a vez dele.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.": "Nenhum outro pode ser usado antes, então ele usa os {reserve}% que você reserva.",
   "Only the {reserve}% that you keep is left.": "Só restam os {reserve}% que você reserva.",

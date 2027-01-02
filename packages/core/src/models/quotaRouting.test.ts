@@ -84,7 +84,7 @@ describe("Quota", () => {
 
   it("goes by what each answer reports, and takes turns where nothing is reported", async () => {
     claude({ seven_day: window(100, 0.95) });
-    expect((await chat()).routing).toMatchObject({ reason: "It has not said lately how much of its plan is left, so those that have come before it." });
+    expect((await chat()).routing).toMatchObject({ reason: "It has not said lately how much of its plan is left, so it comes after those that have." });
     // Claude has only the reserve by now, so Codex answers every time.
     expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["codex", "codex"]);
     models({ reserves: { claude: 0 } });
@@ -307,7 +307,7 @@ describe("Quota", () => {
   it("shows its order without asking anybody", () => {
     reported(95, 100);
     expect(quotaOrder(db, ["claude", "codex"], now)).toMatchObject([
-      { model: "codex", reserve: 10, state: "unknown", left: undefined, why: { key: "It has not said lately how much of its plan is left, so those that have come before it." } },
+      { model: "codex", reserve: 10, state: "unknown", left: undefined, why: { key: "It has not said lately how much of its plan is left, so it comes after those that have." } },
       { model: "claude", reserve: 10, state: "reserve", left: 5, resetsAt: inHours(100).toISOString(), why: { key: "Only the {reserve}% that you keep is left." } },
     ]);
     // One that Quota would pass over because of a limit of the user has no place before the others, and the reason says so.
@@ -415,7 +415,7 @@ describe("the choice for workers and jobs", () => {
   it("goes by the work first: the strength of the model and how long it thinks, and says both", async () => {
     const easy = await job();
     expect(calls("claude")).toEqual([expect.stringMatching(/^-p --effort low --model haiku --output-format/)]);
-    expect(easy.routing).toMatchObject({ mode: "auto", reason: "It looks like quick lookup, so Solum looks for a light model. It has not said lately how much of its plan is left, so those that have come before it. Model: haiku. Thinking: Low." });
+    expect(easy.routing).toMatchObject({ mode: "auto", reason: "It looks like quick lookup, so Solum looks for a light model. It has not said lately how much of its plan is left, so it comes after those that have. Model: haiku. Thinking: Low." });
     // Codex has no names here, so it is the first one for a standard model, and how the words of it sound says nothing.
     expect((await job("Carefully fix this bug")).modelUsed).toBe("codex");
     expect(calls("codex")[0]).toMatch(/^exec -c model_reasoning_effort="medium" --json/);

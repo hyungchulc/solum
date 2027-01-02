@@ -5007,7 +5007,7 @@ export const ja = {
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.": "最後の報告では{window}の上限が{left}%残っていて、{resetsAt}にリセットされます。",
   "First available in your list for {task} with a {tier}.": "{task}の順番で、{tier}があり今使える最初のものです。",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.": "週間の上限がどれだけ残っているか最近報告されていないので、均等に使うものとして順番を決めました。",
-  "It has not said lately how much of its plan is left, so those that have come before it.": "どれだけ残っているか最近報告されていないので、報告のあるものの次になります。",
+  "It has not said lately how much of its plan is left, so it comes after those that have.": "どれだけ残っているか最近報告されていないので、報告のあるものの次になります。",
   "It is its turn.": "今回の順番です。",
   "No other can be asked before it, so it uses the {reserve}% that you keep.": "先に使えるものがほかにないので、残してある{reserve}%を使います。",
   "Only the {reserve}% that you keep is left.": "残してある{reserve}%だけが残っています。",

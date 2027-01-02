@@ -5006,7 +5006,7 @@ export const en = {
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.": "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
   "First available in your list for {task} with a {tier}.": "First available in your list for {task} with a {tier}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.": "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
-  "It has not said lately how much of its plan is left, so those that have come before it.": "It has not said lately how much of its plan is left, so those that have come before it.",
+  "It has not said lately how much of its plan is left, so it comes after those that have.": "It has not said lately how much of its plan is left, so it comes after those that have.",
   "It is its turn.": "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.": "No other can be asked before it, so it uses the {reserve}% that you keep.",
   "Only the {reserve}% that you keep is left.": "Only the {reserve}% that you keep is left.",

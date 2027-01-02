@@ -4779,7 +4779,7 @@ export const es: LoadedTexts = {
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.": "Según su último informe, queda un {left} % de su límite {window}, que se restablece el {resetsAt}.",
   "First available in your list for {task} with a {tier}.": "El primero disponible de tu lista para {task} con un {tier}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.": "Últimamente no ha indicado cuánto queda de su límite semanal, así que ocupa su lugar como si se usara de forma uniforme.",
-  "It has not said lately how much of its plan is left, so those that have come before it.": "Últimamente no ha indicado cuánto le queda, así que van antes los que sí lo han hecho.",
+  "It has not said lately how much of its plan is left, so it comes after those that have.": "Últimamente no ha indicado cuánto le queda, así que van antes los que sí lo han hecho.",
   "It is its turn.": "Es su turno.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.": "No se puede preguntar a ningún otro antes, así que usa el {reserve} % que reservas.",
   "Only the {reserve}% that you keep is left.": "Solo queda el {reserve} % que reservas.",
