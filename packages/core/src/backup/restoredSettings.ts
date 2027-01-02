@@ -4,13 +4,15 @@ import type { McpAccount } from "../adapters/mcpAccounts.js";
 import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
 import { MODEL_TASKS } from "../models/routing.js";
 import { APPLE_MODEL } from "../models/modelsHere.js";
+import { PROGRAMS } from "../models/programNames.js";
+import { programOrder } from "../models/programOrder.js";
 import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
 import { AGENT_ASK_WAITS, DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, isDefaultSetting, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
 import type { ModelRole, RoleSettings, SettingsSection, SolumSettings, Tier } from "../types.js";
 
 /** Of what this workspace has now and what the backup has, the one that allows less. */
 interface Narrower<T> {
-  /** `chosen` says whether the value of now was ever saved here. The value of a workspace where nobody chose is the default. `list` is the one for Auto here. */
+  /** `chosen` says whether the value of now was ever saved here. The value of a workspace where nobody chose is the default. `list` is the order of the programs here. */
   pick(now: T, backup: T, chosen: boolean, list: string[]): T;
   /** What one that cannot be read counts as. */
   narrowest: T;
@@ -103,7 +105,7 @@ export const RESTORED: {
       captionSize: "back", captionColor: "back", captionBackdrop: "back", captionLines: "back", captionX: "back", captionY: "back", captionSpoken: "back", captionTarget: "back",
     },
     models: {
-      // One model, or Solum chooses. Auto and Quota choose from the same list.
+      // One model, or Solum chooses.
       routingMode: { pick: (now, backup) => backup === "manual" ? backup : now, narrowest: "manual" },
       defaultProvider: { pick: narrowerModel, narrowest: LOCAL },
       openaiAuthMode: "now",
@@ -111,7 +113,9 @@ export const RESTORED: {
       reasoningEffort: "back",
       // Only models that are in both. The first one gets most messages, so the order is the user's of now, if they ever chose one.
       providerPriority: { pick: (now, backup, chosen) => chosen ? now.filter((id) => backup.includes(id)) : backup.filter((id) => now.includes(id)), narrowest: [] },
-      // An empty one follows the list above.
+      // Whoever is switched off in one of them stays off.
+      providersOff: both([...PROGRAMS]),
+      // An empty one follows the order above.
       taskOverrides: {
         pick: (now, backup) => Object.fromEntries(Object.entries(now).map(([task, id]) => [task, narrowerModel(id, backup[task as keyof typeof backup])])) as typeof now,
         narrowest: models.taskOverrides,
@@ -126,10 +130,10 @@ export const RESTORED: {
         narrowest: Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...models.roles[role], max: "light", order: [LOCAL] }])) as Roles,
       },
       // Another name is another model of the same program, and it can cost more.
-      tierModels: ofNow({}), autoDifficulty: ofNow(false),
+      tierModels: ofNow({}),
       reserves: {
         pick: (now, backup) => Object.fromEntries(idsOf(now, backup).map((id) => [id, Math.max(now[id] ?? DEFAULT_RESERVE, backup[id] ?? DEFAULT_RESERVE)] as const).filter(([, share]) => share !== DEFAULT_RESERVE)),
-        narrowest: Object.fromEntries(models.providerPriority.map((id) => [id, 90])),
+        narrowest: Object.fromEntries(PROGRAMS.map((id) => [id, 90])),
       },
       // Whose turn it is, among the same ones.
       quotaTurns: "back",
@@ -391,6 +395,8 @@ function read(sqlite: DatabaseSync) {
       } catch { unreadable.add(path); }
     }
   }
+  // Without a row of its own, it is what the list says.
+  if (unreadable.has("models.providerPriority") && !rows.has("models.providersOff")) unreadable.add("models.providersOff");
   return { rows, values, unreadable, chosen, moved };
 }
 
@@ -433,9 +439,10 @@ function narrowerSettings(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =
     const of = ({ values, unreadable }: typeof now) => unreadable.has(path) ? rule.narrowest : values.get(path);
     next.set(path, rule.pick(of(now), of(backup), now.chosen.has(path), list));
   }
-  // Without Auto, everything goes to one model. That can be one that Auto was never to ask here.
-  const auto = [...list, ...Object.values(readable<string>("models.taskOverrides")), ...Object.values(readable<RoleSettings>("models.roles")).flatMap(({ order }) => order)];
-  if (now.values.get("models.routingMode") !== "manual" && next.get("models.routingMode") === "manual" && !auto.includes(next.get("models.defaultProvider") as string)) next.set("models.defaultProvider", LOCAL);
+  // When Solum no longer chooses, everything goes to one model. That can be one that it was never to choose here.
+  const providersOff = now.unreadable.has("models.providersOff") ? [...PROGRAMS] : now.values.get("models.providersOff") as string[];
+  const mayChoose = [...programOrder({ providerPriority: list, providersOff }), ...Object.values(readable<string>("models.taskOverrides")), ...Object.values(readable<RoleSettings>("models.roles")).flatMap(({ order }) => order)];
+  if (now.values.get("models.routingMode") !== "manual" && next.get("models.routingMode") === "manual" && !mayChoose.includes(next.get("models.defaultProvider") as string)) next.set("models.defaultProvider", LOCAL);
 
   const set = (key: string, text: string) => setText(sqlite, key, text);
   const remove = (key: string) => sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);

@@ -52,6 +52,8 @@ export { catalogIdentity } from "./catalogProcess.js";
 export * from "./programs.js";
 export * from "./programChoice.js";
 export * from "./programNames.js";
+export * from "./programOrder.js";
+export * from "./signIns.js";
 export * from "./apiVendors.js";
 export * from "./apiKeys.js";
 export * from "./chatMemory.js";

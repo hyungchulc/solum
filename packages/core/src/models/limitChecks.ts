@@ -8,7 +8,10 @@ import { accountById, atAccount } from "./aiAccounts.js";
 import { countsFor, LimitLog, type HitLimit, type LimitReading, type LimitWindow } from "./limits.js";
 import { groupChoice, membership, type GroupWindow } from "./groupQuota.js";
 import { ledgerOf, recentAgyCatalog, type NamedChoice } from "./namedChoices.js";
+import { PROGRAMS } from "./programNames.js";
+import { programOrder } from "./programOrder.js";
 import type { QuotaRow, QuotaStatus } from "./quotaStatus.js";
+import { noteSignIn } from "./signIns.js";
 import { UsageLog } from "./usage.js";
 
 // The time that comes with a limit is only a forecast. What a program says when it is asked later can end the limit sooner.
@@ -17,7 +20,7 @@ const HOUR_MS = 3_600_000, LONGEST_MS = 24 * HOUR_MS;
 /** A number this old says little about a refusal now. */
 const FRESH_MS = HOUR_MS;
 
-/** It refused although its number showed room, `times` in a row, so it is left alone until then. */
+/** It refused and nothing says until when, `times` in a row, so it is left alone until then. */
 interface Wait { times: number; until: string }
 interface Check {
   /** The last reading in which every limit was understood. `at` is when the asking began. */
@@ -28,8 +31,8 @@ interface Check {
   waits: Record<string, Wait>;
 }
 
-/** Those that Auto asks and that give a number, with each of their accounts. */
-const isRead = (model: string) => ["codex", "claude", "agy"].includes(withoutAccount(model));
+/** With each of its accounts. The company behind a key of the user has limits of its own, and those can be over in a moment. */
+const isProgram = (model: string) => (PROGRAMS as readonly string[]).includes(withoutAccount(model));
 /** No limit has this name. `LimitLog.list` leaves out what it does not know, and the row goes wherever the limits of the program go. */
 const ROW = "*";
 const scopeOf = (window?: LimitWindow) => /_(opus|sonnet)$/.exec(window ?? "")?.[1] ?? "";
@@ -107,13 +110,14 @@ export class LimitChecks {
       .run(model, ROW, now.toISOString(), JSON.stringify(check));
   }
 
-  /** Takes in what programs have said. Nothing in incognito, and nothing for one that failed or gave no number: that is not room. */
+  /** Takes in what programs have said. Nothing is stored in incognito, and nothing for one that failed or gave no number: that is not room. */
   read(statuses: readonly QuotaStatus[], now = new Date()): void {
+    noteSignIn(this.db, statuses.filter(({ model, at }) => at >= accountChangedAt(model)).map(({ model, signedIn }) => ({ id: model, signedIn })));
     this.db.transaction(() => {
       if (isIncognito(this.db)) return;
       for (const { model, at, asked, signedIn, whole, readings } of statuses) {
         // Another account can have been noted since it was asked.
-        if (!isRead(model) || at < accountChangedAt(model)) continue;
+        if (!isProgram(model) || at < accountChangedAt(model)) continue;
         // Whoever signs in next can be somebody else, so no number of this account is used for them.
         if (signedIn === false) { this.db.sqlite.prepare("DELETE FROM model_limits WHERE model = ?").run(model); continue; }
         if (!readings.length || !asked || model === "agy" && signedIn !== true) continue;
@@ -138,18 +142,19 @@ export class LimitChecks {
   }
 
   /**
-   * A refusal. When the number of the program had shown room since the one before it, the number is no proof, and the program is left alone:
-   * for one hour, then two, four and so on, and never beyond the time that it gave itself. `began` is when the request went out.
+   * A refusal. When the program gives no time with it, or when its number had shown room since the one before it, so that the number is
+   * no proof, the program is left alone: for one hour, then two, four and so on, and never beyond the time that it gave itself. `began`
+   * is when the request went out.
    */
   refused(model: string, { window, resetsAt }: HitLimit, { name, began, now }: { name?: string | null; began: Date; now: Date }): void {
-    if (!isRead(model)) return;
+    if (!isProgram(model)) return;
     this.db.transaction(() => {
       const check = this.get(model), scope = scopeOf(window), wait = check.waits[scope], { read, refused } = check;
       const room = read && roomFor(model, read.windows, window, name ?? (scope || undefined));
       // Two that went out together are one refusal, and so is one that the user asks for in between.
       const isNew = !wait || wait.until <= began.toISOString();
-      // The first refusal has a wait of its own when it comes with a time. Without one, only the number can tell.
-      const counts = !!wait || room === "room" && (!!refused && read!.at > refused.at && read!.at <= began.toISOString() || !resetsAt && now.getTime() - Date.parse(read!.at) < FRESH_MS);
+      // The first refusal has a wait of its own when it comes with a time.
+      const counts = !!wait || !resetsAt || room === "room" && !!refused && read!.at > refused.at && read!.at <= began.toISOString();
       if (room === "used") delete check.waits[scope];
       else if (counts && isNew) {
         const times = (wait?.times ?? 0) + 1, until = new Date(now.getTime() + Math.min(LONGEST_MS, HOUR_MS * 2 ** (times - 1))).toISOString();
@@ -182,10 +187,10 @@ export class LimitChecks {
     return !!read && read.at > since && read.at <= now.toISOString() && roomFor(model, read.windows, limit?.window, name ?? (scopeOf(limit?.window) || undefined)) === "room";
   }
 
-  /** The programs that Auto would ask, were they not at a limit whose end somebody has to notice. */
+  /** The programs that Solum would ask, were they not at a limit whose end somebody has to notice. */
   atLimit(now = new Date()): string[] {
     const { models } = getSettings(this.db), at = now.toISOString(), limits = new LimitLog(this.db).list(now), usage = new UsageLog(this.db);
-    const listed = new Set([...models.providerPriority, ...Object.values(models.taskOverrides), ...Object.values(models.roles).flatMap(({ order }) => order)].map((id) => ledgerOf(atAccount(id))));
+    const listed = new Set([...programOrder(models), ...Object.values(models.taskOverrides), ...Object.values(models.roles).flatMap(({ order }) => order)].map((id) => ledgerOf(atAccount(id))));
     // Antigravity gives no time with a refusal, so nothing waits for one, and its maker does not want it to be asked in a loop.
     return [...listed].filter((model) => {
       const program = withoutAccount(model);

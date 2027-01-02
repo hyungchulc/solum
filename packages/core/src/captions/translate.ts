@@ -55,7 +55,7 @@ export async function translateCaptions(
     run: async (id, { system = SOLUM_RULES, effort }, send) => {
       if (id === LOCAL_MODEL) throw unable();
       const { text, usage } = await send({ system, prompt, effort }, { ...options, check: () => check() });
-      // Checked here, so that it counts as a failure of this model, and Auto can go on to the next.
+      // Checked here, so that it counts as a failure of this model, and Solum can go on to the next.
       // It can leave out what says that a line is not there.
       translations = readTranslations(text, said.length)?.filter((_, index) => said[index] !== KEPT_BACK) ?? readTranslations(text, kept.length);
       if (!translations?.every(Boolean)) translations = undefined;

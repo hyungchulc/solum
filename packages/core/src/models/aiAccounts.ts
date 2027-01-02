@@ -149,7 +149,7 @@ export function accountLabel(id: string): string {
 /** Where a request goes, by the company and the account: "Claude (Work)". Only "Claude" for the login of this computer. */
 export const accountPlace = (id: string, company: string): string => accountHome(id) ? `${company}${accountLabel(id).slice(withoutAccount(id).length)}` : company;
 
-/** The accounts as rows of their own, for the order of Auto and for the names of what they did. None while there is only the login of this computer. */
+/** The accounts as rows of their own, for the order of the programs and for the names of what they did. None while there is only the login of this computer. */
 export function withAccounts(models: readonly ModelProviderInfo[]): ModelProviderInfo[] {
   const all = accounts().filter(({ program }) => ACCOUNT_KINDS[program].asked);
   if (!all.length) return [...models];

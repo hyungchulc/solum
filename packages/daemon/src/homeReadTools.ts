@@ -1,6 +1,6 @@
 import {
   HOME_WEB_REQUIRED,appLanguage,languageOfMessage,liveSteps,liveThrough,type AnswerLive,type ChatMemorySnapshot, type ChatRecordReceipt, type Destination, type MemoryHub, type MemoryLayer, type OneDb, type RecordSearchFilters,
-  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, SentLog, type SentPart, personalTouchesRule, updateSettings, getSettings, outgoingCover, privateMode,
+  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, SentLog, type SentPart, personalTouchesRule, updateSettings, getSettings, outgoingCover, privateMode,
 } from "@solum/core";
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
 import { homeWorksPrompt, worksInDb } from "./homeWorks.js";
@@ -127,7 +127,7 @@ export interface HomeReadResult {
 export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;/** Facts of this moment in the main conversation (#952): the last message here and what was finished since. */moment?:string;/** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952). */quick?:boolean;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;widgetOffer?:()=>HomeWidgetOffer|undefined;live?:AnswerLive;/** The IANA time zone of the phone that asked, when it named one. */timeZone?:string;/** When the question was written, when it waited for its turn. */writtenAt?:string},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
-  const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
+  const task=classifyTask(question.message),role=roleOf(question.message,task);
   let candidateRoute:{name:string|null;effort?:Effort}|undefined,checkedDestination:Destination|undefined;
   const captureRoute=({name,effort}:{name:string|null;effort?:Effort})=>{
     if(pinnedName!==undefined&&(pinnedName!==name||selectedEffort!==effort))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
@@ -181,7 +181,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     const {projects,access}=offer,names=projects.projects.map(({title})=>title);
     const rules=(access&&!names.length?DIRECT_TASK_RULES:HOME_TASK_RULES)+"\n\n"+PROJECT_RULES;
     const prompt=JSON.stringify({question:question.message,offer:offer.offer,...projects});
-    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_task","keep_project"]},...(names.length?[{kind:"records" as const,names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
+    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_task","keep_project"]},...(names.length?[{kind:"records" as const,names}]:[])],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
       run:async(id,_,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const {text,usage}=await send({system:rules,prompt,effort:"low"},{signal,check:to=>preflight([question.message,...projects.projects.flatMap(({title,goal})=>[title,goal])],to)});
@@ -220,7 +220,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const askAlone=async(tool:string,rules:string,payload:object,about:SentPart[]=[]):Promise<Awaited<ReturnType<typeof runRouted>>>=>{
     assert();
     const prompt=JSON.stringify(payload);
-    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:[tool]},...about],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
+    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:[tool]},...about],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+prompt.length,bare:true,
       run:async(id,_,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const {text,usage}=await send({system:rules,prompt,effort:"low"},{signal,check:to=>preflight([question.message,...(about.length?[prompt]:[])],to)});
@@ -257,7 +257,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const considerJob=async():Promise<JobDraft|undefined>=>{
     const offer=modelId===LOCAL_MODEL?undefined:question.jobOffer?.();
     if(!offer)return;
-    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_job"]}],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:HOME_JOB_RULES.length+offer.prompt.length,bare:true,
+    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_job"]}],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:HOME_JOB_RULES.length+offer.prompt.length,bare:true,
       run:async(id,_,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const {text,usage}=await send({system:HOME_JOB_RULES,prompt:offer.prompt,effort:"low"},{signal,check:to=>preflight([question.message],to)});
@@ -285,7 +285,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       steps.push({server:"Solum",tool:"summarize_earlier_turns",input:{},outcome:"unused",text:"The older turns of this conversation could not be summarized. Do not assume what they said."});
     };
     let asked:string|undefined;
-    const result=await runRouted(db,{usedFor:"chat_summary",about:[{kind:"earlier",count:compact.sourceIds.length*2}],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:system.length+compact.text.length,bare:true,
+    const result=await runRouted(db,{usedFor:"chat_summary",about:[{kind:"earlier",count:compact.sourceIds.length*2}],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:system.length+compact.text.length,bare:true,
       run:async(id,_,send)=>{
         // One with a smaller window than was planned for would get only the end of it, and keep a synopsis that lost the start.
         const window=await windowOf(id);
@@ -343,7 +343,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     const worksHere=!!question.continuity&&!question.onDevice,cover=worksHere&&!privateMode(db).localOnly?outgoingCover(db):undefined;
     const works=worksHere?worksInDb(db,{now:Date.now(),modelId:question.modelId,cover}):undefined,workNote=works?`\n\n${homeWorksPrompt(works)}`:"",workTitles=works?.map(({title})=>title)??[];
     let entry:string|undefined,tail="",sentCharacters=rules.length+facts.length+prompt.length+workNote.length;
-    const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,...(cover&&{cover,coveredTail:()=>tail}),textLength:()=>sentCharacters,bare:!question.directReply,hide:where?.place?.hide,
+    const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,...(cover&&{cover,coveredTail:()=>tail}),textLength:()=>sentCharacters,bare:!question.directReply,hide:where?.place?.hide,
       run:async(id,standing,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const base=standing.system?[standing.system,rules,facts].join("\n\n"):`${rules}\n\n${facts}`;

@@ -2,7 +2,7 @@ import type { Effort, ModelRole, Tier } from "../types.js";
 import type { SolumText } from "../texts.js";
 import { countsFor, WINDOW_MS, type HitLimit, type ModelLimit } from "./limits.js";
 
-// How Auto and Quota choose. Nothing here reads the database, a program or the clock.
+// How Solum chooses a model. Nothing here reads the database, a program or the clock.
 
 const HOUR_MS = 3_600_000, DAY_MS = 24 * HOUR_MS;
 
@@ -108,7 +108,7 @@ export interface QuotaState {
 /** What can still be used of one subscription. Only what its program reported is in it, and nothing that it did not say. */
 export interface Room {
   state: "room" | "unknown" | "reserve" | "used";
-  /** Percent a day that can be used until the reset. What is unknown gets the place of a week that is used evenly. */
+  /** Percent a day that can be used until the reset. What is unknown gets that of a week that is used evenly. */
   rate: number;
   /** The limit that leaves the least a day. */
   window?: HitLimit["window"];
@@ -119,7 +119,7 @@ export interface Room {
 }
 
 const EVEN_RATE = 100 / 7;
-const RANK = { room: 0, unknown: 0, reserve: 1, used: 2 } as const;
+const RANK = { room: 0, unknown: 1, reserve: 2, used: 3 } as const;
 
 /** A report says little about now after a fifth of its window: an hour of five, and a day and a half of a week. */
 const isFresh = (age: number, length: number) => age < length / 5;
@@ -144,23 +144,25 @@ export function roomOf(id: string, { limits, reserve, now }: Pick<QuotaState, "l
   });
   // All of its limits hold at once, so the tightest one counts.
   const [tightest] = rooms.sort((a, b) => RANK[b.state] - RANK[a.state] || a.rate - b.rate), unknown = { state: "unknown", rate: EVEN_RATE } as const;
-  // Much room for a few hours says nothing about the week that it is a part of.
+  // What is left of a few hours says nothing about the week that they are a part of.
   const isWeekKnown = rooms.some(({ window }) => window && WINDOW_MS[window] > DAY_MS);
-  return !tightest || (tightest.state === "room" && !isWeekKnown && tightest.rate > EVEN_RATE) ? unknown : tightest;
+  return tightest?.state === "room" && !isWeekKnown ? { ...tightest, state: "unknown", rate: Math.min(EVEN_RATE, tightest.rate) } : tightest ?? unknown;
 }
 
 export interface Ranked { id: string; model?: string; room: Room }
 
 /**
- * Best first: what would expire soonest with the most left, by percent a day until the reset. Then those with only the reserve
- * left, and last those at their limit. Equals take turns, starting after the one that answered last.
+ * Best first: what would expire soonest with the most left, by percent a day until the reset. Then those of which nobody knows what is
+ * left, those with only the reserve left, and last those at their limit. Equals take turns, starting after the one that answered last.
  */
 export function byQuota<T extends { id: string; model?: string }>(options: readonly T[], state: QuotaState): (T & { room: Room })[] {
   const ids = [...new Set(options.map(({ id }) => id))], last = state.last === undefined ? -1 : ids.indexOf(state.last);
   const turn = (id: string) => (ids.indexOf(id) - last - 1 + ids.length) % ids.length;
-  const time = ({ resetsAt }: Room) => resetsAt ? Date.parse(resetsAt) : Infinity;
+  const time = ({ state: of, resetsAt }: Room) => resetsAt && of !== "unknown" ? Date.parse(resetsAt) : Infinity;
+  // Where all take turns, it does not matter what is left.
+  const rank = ({ state: of }: Room) => state.turns && of === "unknown" ? RANK.room : RANK[of];
   return options.map((option) => ({ ...option, room: roomOf(option.id, state, option.model) })).sort((a, b) =>
-    RANK[a.room.state] - RANK[b.room.state]
+    rank(a.room) - rank(b.room)
     || (state.turns ? 0 : b.room.rate - a.room.rate || compare(time(a.room), time(b.room)))
     || (state.busy.get(a.id) ?? 0) - (state.busy.get(b.id) ?? 0)
     || turn(a.id) - turn(b.id));
@@ -172,7 +174,7 @@ export interface Attempt {
   /** How strong it is next to the others of its provider. Missing where the user has named none, so nobody knows. */
   tier?: Tier;
   model?: string;
-  /** Why it stands at this place. Missing in Auto, where the order of the user does. */
+  /** What is left of its plan. Missing for what runs on this computer. */
   room?: Room;
   /** The user picked it for this role. */
   picked?: true;
@@ -187,20 +189,18 @@ export interface Choice {
   picked: readonly string[];
   order: readonly string[];
   isOnDevice(id: string): boolean;
-  /** Whether models on this computer come after the others for this kind of message, because they are usually small. */
-  harder: boolean;
   tier: Tier;
   range: { min: Tier; max: Tier };
   names: Record<string, Partial<Record<Tier, string>>>;
-  /** Missing when Quota does not choose. */
-  quota?: QuotaState;
+  quota: QuotaState;
 }
 
 /**
  * Whom to ask, best first. The strength comes first and then who has it, so that a limit leads to an equal of another provider
- * before it leads to another strength. The user's pick for the role comes before everything.
+ * before it leads to another strength. The user's pick for the role comes before everything, and models on this computer come after
+ * the others, because they are usually small.
  */
-export function attempts({ picked, order, isOnDevice, harder, tier, range, names, quota }: Choice): Attempt[] {
+export function attempts({ picked, order, isOnDevice, tier, range, names, quota }: Choice): Attempt[] {
   // Stronger ones first when the wanted one is not weak, because an answer that is too good does no harm.
   const tiers = (tier === "light" ? ["light", "standard", "top"] as const : tier === "standard" ? ["standard", "top", "light"] as const : ["top", "standard", "light"] as const)
     .filter((other) => within(other, range) === other);
@@ -211,23 +211,22 @@ export function attempts({ picked, order, isOnDevice, harder, tier, range, names
     const found = tiers.flatMap((of) => names[id]![of] || of === "standard" ? [{ id, tier: of, ...(names[id]![of] && { model: names[id]![of] }) }] : []);
     return found.length ? found : [{ id, out: true }];
   };
-  const sorted = (list: Attempt[]): Attempt[] => quota ? byQuota(list, quota) : list;
   const others = order.filter((id) => !picked.includes(id)), here = others.filter(isOnDevice);
-  const last = quota ? here : harder ? here : [], first = others.filter((id) => !last.includes(id)).flatMap(options);
+  const first = others.filter((id) => !here.includes(id)).flatMap(options);
   const unnamed = first.filter((option) => !option.tier && !option.out);
   const groups = [
     first.filter((option) => option.tier === tiers[0] || (tier === "standard" && unnamed.includes(option))),
     ...(tier === "standard" ? [] : [unnamed]),
     ...tiers.slice(1).map((of) => first.filter((option) => option.tier === of)),
     first.filter(({ out }) => out),
-  ].flatMap(sorted);
+  ].flatMap((group) => byQuota(group, quota));
   // What is kept is used only when nobody has anything else, also not one of another strength.
-  const rank = ({ room }: Attempt) => room ? RANK[room.state] : 0;
+  const of = (...states: Room["state"][]) => groups.filter(({ room }) => states.includes(room.state));
   return [
     // The pick counts for more than the range, so one without a fitting model answers with its program's own choice.
-    ...picked.flatMap((id) => options(id).map(({ out, ...option }): Attempt => ({ ...option, picked: true, ...(quota && !isOnDevice(id) && { room: roomOf(id, quota, option.model) }) }))),
-    ...[0, 1, 2].flatMap((of) => groups.filter((attempt) => rank(attempt) === of)),
-    ...last.map((id): Attempt => ({ id, later: true })),
+    ...picked.flatMap((id) => options(id).map(({ out, ...option }): Attempt => ({ ...option, picked: true, ...(!isOnDevice(id) && { room: roomOf(id, quota, option.model) }) }))),
+    ...of("room", "unknown"), ...of("reserve"), ...of("used"),
+    ...here.map((id): Attempt => ({ id, later: true })),
   ];
 }
 

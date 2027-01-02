@@ -134,7 +134,7 @@ describe("who answers", () => {
     await expect(chat("claude")).rejects.toMatchObject({ message: expect.stringContaining("not on this computer any more"), unsent: true });
     expect(messages("claude")).toEqual([]);
     order("claude", "codex");
-    expect(await chat("auto")).toMatchObject({ reply: "From me@example.com", modelUsed: "codex" });
+    expect(await chat("quota")).toMatchObject({ reply: "From me@example.com", modelUsed: "codex" });
   });
   it("sends nothing when another account was chosen while the message was on its way", async () => {
     const work = add("claude", "Work", { email: "work@example.com" });
@@ -186,24 +186,23 @@ describe("an account that is not certain to be apart", () => {
   });
 });
 
-describe("Auto and limits", () => {
+describe("Quota and limits", () => {
   it("goes on to another account only when the user has put it into the order, and asks no account twice", async () => {
     const work = add("claude", "Work", { email: "work@example.com" });
     signedIn(join(home, ".claude"), { email: "me@example.com", used: 100 });
     order("claude", "codex");
-    expect((await chat("auto")).modelUsed).toBe("codex");
+    expect((await chat("quota")).modelUsed).toBe("codex");
     expect(messages("claude").map((start) => start.home)).toEqual([join(home, ".claude")]);
     order("claude", work.id, "codex");
-    const answer = await chat("auto");
-    expect(answer).toMatchObject({ reply: "From work@example.com", modelUsed: work.id });
-    expect(answer.routing!.skipped).toMatchObject([{ model: "claude", limit: { window: "seven_day" } }]);
+    expect(await chat("quota")).toMatchObject({ reply: "From work@example.com", modelUsed: work.id, routing: { skipped: [] } });
+    expect(messages("claude").map((start) => start.home)).toEqual([join(home, ".claude"), accountHome(work.id)]);
     // The login of this computer keeps its place when another one is chosen, by its own name.
     chooseAccount(work.id);
     order("claude", work.id, "claude@login");
-    expect((await reachOf(db, "auto", "Hi")).to.map(({ model }) => model)).toEqual([work.id]);
+    expect((await reachOf(db, "quota", "Hi")).to.map(({ model }) => model)).toEqual([work.id]);
     signedIn(join(home, ".claude"), { email: "me@example.com" });
     db.sqlite.exec("DELETE FROM model_limits; DELETE FROM model_usage");
-    expect((await reachOf(db, "auto", "Hi")).to).toEqual([{ model: work.id, place: { at: "provider", name: "Claude (Work)" } }, { model: "claude@login", place: { at: "provider", name: "Claude" } }]);
+    expect((await reachOf(db, "quota", "Hi")).to).toEqual([{ model: work.id, place: { at: "provider", name: "Claude (Work)" } }, { model: "claude@login", place: { at: "provider", name: "Claude" } }]);
   });
   it("counts usage, limits, reserves and the sent log for each account", async () => {
     const work = add("claude", "Work", { email: "work@example.com", used: 40 });
@@ -217,18 +216,17 @@ describe("Auto and limits", () => {
       ["claude@login", { at: "provider", name: "Claude" }], [work.id, { at: "provider", name: "Claude (Work)" }], [work.id, { at: "provider", name: "Claude (Work)" }], ["claude", { at: "provider", name: "Claude" }]]);
     order("claude", "claude@login");
     updateSettings(db, { models: { reserves: { claude: 20 }, tokenLimits: { claude: 1 } } });
-    expect(quotaOrder(db).map(({ model, reserve }) => [model, reserve])).toEqual([[work.id, 10], ["claude", 20]]);
+    expect(quotaOrder(db, ["claude"]).map(({ model, reserve }) => [model, reserve])).toEqual([[work.id, 10], ["claude", 20]]);
     // The limit of the user for one account does not hold for the other.
-    expect(await chat("auto")).toMatchObject({ modelUsed: work.id });
-    order("claude@login", "claude");
-    expect((await chat("auto")).routing!.skipped).toMatchObject([{ model: "claude@login", reason: expect.stringContaining("Your limit for Auto of 1 tokens") }]);
-    expect((await chat("quota")).modelUsed).toBe(work.id);
+    expect(await chat("quota")).toMatchObject({ modelUsed: work.id });
+    order("claude@login");
+    await expect(chat("quota")).rejects.toThrow("Your limit of 1 tokens");
   });
   it("forgets what was reported once somebody else is signed in, or nobody", async () => {
     signedIn(join(home, ".claude"), { email: "me@example.com", used: 100 });
     order("claude");
     await refreshQuotaStatus();
-    await expect(chat("auto")).rejects.toThrow("weekly limit is used up");
+    await expect(chat("quota")).rejects.toThrow("weekly limit is used up");
     await refreshQuotaStatus();
     expect(new LimitLog(db).list()).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -236,7 +234,7 @@ describe("Auto and limits", () => {
     const [status] = (await refreshQuotaStatus(undefined, { only: ["claude"] }));
     expect(status).toMatchObject({ signedIn: true, since: expect.any(String) });
     expect(new LimitLog(db).list()).toEqual([]);
-    expect((await chat("auto")).reply).toBe("From new@example.com");
+    expect((await chat("quota")).reply).toBe("From new@example.com");
     await new Promise((resolve) => setTimeout(resolve, 5));
     rmSync(join(home, ".claude", "who.json"));
     await refreshQuotaStatus();
@@ -281,15 +279,15 @@ describe("Auto and limits", () => {
     const work = add("claude", "Work", { email: "work@example.com", used: 100 }), asked = () => starts("claude").filter(({ args }) => args.includes("--input-format")).map((start) => start.home);
     const read = async (...only: string[]) => new LimitChecks(db).read(await refreshQuotaStatus(undefined, { only }));
     chooseAccount(work.id); order("claude", "codex");
-    const skips = async () => { const { modelUsed, routing } = await chat("auto"); return [modelUsed, routing!.skipped.map(({ model }) => model)]; };
+    const skips = async () => { const { modelUsed, routing } = await chat("quota"); return [modelUsed, routing!.skipped.map(({ model }) => model)]; };
     expect(await skips()).toEqual(["codex", [work.id]]);
     expect(new LimitChecks(db).atLimit()).toEqual([work.id]);
     // The login of this computer has all its room, and that says nothing about this account.
     await read("claude");
-    expect(await skips()).toEqual(["codex", [work.id]]);
+    expect(await skips()).toEqual(["codex", []]);
     await lookAtLimits(db, new AbortController().signal);
     expect(asked()).toEqual([join(home, ".claude"), accountHome(work.id)]);
-    expect(await skips()).toEqual(["codex", [work.id]]);
+    expect(await skips()).toEqual(["codex", []]);
     // Its week began anew before the time that it had given.
     signedIn(accountHome(work.id)!, { email: "work@example.com", used: 5 });
     await lookAtLimits(db, new AbortController().signal);
@@ -299,7 +297,7 @@ describe("Auto and limits", () => {
     expect(asked()).toHaveLength(3);
   });
   it("ranks each account by its own number, keeps the reserve of each, and never counts one that is used up for another", async () => {
-    const me = join(home, ".codex"), work = add("codex", "Work", { email: "work@example.com", used: 97, hours: 96 }), ranks = () => quotaOrder(db).map(({ model, why }) => [model, why.params?.left ?? why.key]);
+    const me = join(home, ".codex"), work = add("codex", "Work", { email: "work@example.com", used: 97, hours: 96 }), ranks = () => quotaOrder(db, ["claude", "codex"]).map(({ model, why }) => [model, why.params?.left ?? why.key]);
     const read = async () => new LimitChecks(db).read(await refreshQuotaStatus()), room = (...ids: string[]) => { order(...ids); return taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom; };
     signedIn(me, { email: "me@example.com", used: 10, hours: 36 }); signedIn(join(home, ".claude"), { email: "me@example.com", used: 40, hours: 120 });
     order(work.id, "claude", "codex"); await read();

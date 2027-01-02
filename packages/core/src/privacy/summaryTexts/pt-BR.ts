@@ -41,7 +41,7 @@ export const ptBR: SummaryTexts = {
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "Deixado de fora antes de guardar qualquer coisa. Apps excluídos: {apps}; apps de notificação excluídos: {notificationApps}; palavras-chave de notificação excluídas: {notificationKeywords}.",
   "leaves.routing.manual": "Os modelos só são executados quando você escolhe um em um chat ou em uma rotina.",
-  "leaves.routing.auto": "O Auto pode escolher um modelo por você. Tarefas marcadas para ficar neste computador continuam usando o Solum Local.",
+  "leaves.routing.quota": "Com a Cota, o Solum escolhe por você um dos seus programas conectados. Tarefas marcadas para ficar neste computador continuam usando o Solum Local.",
   "leaves.provider.claude": provider("O Claude é executado como um comando", SEARCH),
   "leaves.provider.codex": provider("O Codex é executado como um comando", SEARCH),
   "leaves.provider.grok": provider("O Grok é executado como um comando"),

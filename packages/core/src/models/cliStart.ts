@@ -47,7 +47,7 @@ export function cliPresetOffers(cli: CliPermissionCli, capabilities: CliPermissi
 
 /** A message that the user has sent in the chat just now. Nothing else can make a program more than locked down. */
 export interface CliTurn {
-  /** The user has chosen this very program for it, and not Auto. */
+  /** The user has chosen this very program for it, and not Solum. */
   picked: boolean;
   /** It carries text that came in from outside for this answer: from the web, from a tool of a server, or from a connected service or app. */
   outside: boolean | "connected";

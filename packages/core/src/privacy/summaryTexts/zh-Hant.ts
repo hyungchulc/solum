@@ -41,7 +41,7 @@ export const zhHant: SummaryTexts = {
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "儲存之前就排除：{apps} 個排除的 App、{notificationApps} 個排除的通知 App 和 {notificationKeywords} 個排除的通知關鍵字。",
   "leaves.routing.manual": "只有當你在對話或工作中選擇模型時，模型才會執行。",
-  "leaves.routing.auto": "Auto 可能會替你選擇模型。標記為留在這部電腦上的任務仍使用 Solum Local。",
+  "leaves.routing.quota": "使用 Quota 時，Solum 會替你選擇一個已連接的程式。標記為留在這部電腦上的任務仍使用 Solum Local。",
   "leaves.provider.claude": provider("Claude 以指令的方式執行", SEARCH),
   "leaves.provider.codex": provider("Codex 以指令的方式執行", SEARCH),
   "leaves.provider.grok": provider("Grok 以指令的方式執行"),

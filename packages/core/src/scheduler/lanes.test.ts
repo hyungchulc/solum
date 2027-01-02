@@ -209,7 +209,7 @@ describe("work that is out of date", () => {
 });
 
 describe("another model for a prompt of the night", () => {
-  const program = (name: string, script: string) => runnable(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(bin, "asked"))}, ${JSON.stringify(name)} + "\\n");\n${script}`);
+  const program = (name: string, script: string) => runnable(join(bin, name), `#!${process.execPath}\nif (["auth", "login"].includes(process.argv[2])) process.exit(0);\nrequire("node:fs").appendFileSync(${JSON.stringify(join(bin, "asked"))}, ${JSON.stringify(name)} + "\\n");\n${script}`);
   const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n") : []);
   const limit = `console.log(JSON.stringify({ type: "result", is_error: true, result: "You've hit your session limit" })); process.exit(1);`;
   const codex = `require("node:fs").readFileSync(0); console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Good morning" } })); console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }));`;

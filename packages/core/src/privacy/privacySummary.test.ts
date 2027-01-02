@@ -113,7 +113,7 @@ describe("privacy at a glance", () => {
       s.privacy.gateStrictness = "strict";
       s.advanced.backupDir = "/chosen/backups";
       s.advanced.backupsKept = 5;
-      s.models.routingMode = "auto";
+      s.models.routingMode = "quota";
       s.connections.mcpServerEnabled = false;
     });
     const a = buildPrivacySummary(input({ settings }));
@@ -127,7 +127,7 @@ describe("privacy at a glance", () => {
     expect(one["kept.exact-words"]!.key).toBe("kept.exact-words.on");
     expect(one["can-leave.gate"]!.key).toBe("leaves.gate.strict");
     expect(one["backups"]).toMatchObject({ key: "backups.this-computer.not-encrypted", params: { kept: 5 }, group: "on-this-computer", tag: "local" });
-    expect(one["can-leave.routing"]!.key).toBe("leaves.routing.auto");
+    expect(one["can-leave.routing"]!.key).toBe("leaves.routing.quota");
     expect(one["can-leave.mcp-server"]).toMatchObject({ key: "leaves.mcp-server.off", tag: "local" });
     expect(keyed(b)["kept.requests"]).toMatchObject({ key: "kept.requests.days", params: { days: 7 } });
     expect(keyed(b)["kept.exact-words"]!.key).toBe("kept.exact-words.off");

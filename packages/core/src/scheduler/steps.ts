@@ -13,14 +13,14 @@ import { forgetProposalTexts } from "../memory/forestProposals.js";
 import { dropOldVectors } from "../memory/vectors.js";
 import { trustedWrite, WELCOME_NOTE } from "../memory/memoryForest.js";
 import { runEvalCases, type AskLikeHome } from "../models/answerEvalCases.js";
-import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
+import { generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf, type Destination } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted, type Routing } from "../models/routing.js";
 import { accountLabel } from "../models/aiAccounts.js";
 import { homePolicy } from "../models/homePolicy.js";
 import type { SentPart, SentUse } from "../models/sentLog.js";
 import { budgetStatus } from "../models/usage.js";
-import { getSettings, isChoosing } from "../settings/settings.js";
+import { getSettings, isChoosing, workModel } from "../settings/settings.js";
 import { inEnglish, told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
 import { dayIn } from "./cron.js";
@@ -34,7 +34,7 @@ export type StepKind = "old_captures" | "old_pictures" | "old_sound" | "old_tras
 export interface PromptSettings {
   name: string;
   prompt: string;
-  /** One that the user has picked, or Auto. Never the default of the workspace, which can become another one. */
+  /** One that the user has picked, or "auto" for the choice of Solum. Never the default of the workspace, which can become another one. */
   modelId: string;
   /** Ask only models that run on this computer. */
   onDevice: boolean;
@@ -601,11 +601,11 @@ async function checkForest(db: OneDb): Promise<StepResult | null> {
 
 const OUTDATED: SolumText["key"] = "What the job had read was changed or deleted before it went out, so nothing was sent.";
 /**
- * Whether a job ended only because what it had read is another one by now. Nothing with that went out then. With Auto, each model of the
- * list has given that answer, or could not be asked. One that may have got something ends the list at once and never comes here.
+ * Whether a job ended only because what it had read is another one by now. Nothing with that went out then. Where Solum chooses, each
+ * program has given that answer, or could not be asked. One that may have got something ends it at once and never comes here.
  */
 export function isOutdated(text: SolumText | undefined): boolean {
-  if (text?.key !== "No model in your Auto list could answer. {reasons}") return text?.key === OUTDATED;
+  if (text?.key !== "No program could answer. {reasons}") return text?.key === OUTDATED;
   const { reasons } = text.params ?? {};
   return Array.isArray(reasons) && reasons.some(({ params }) => typeof params?.reason === "object" && !Array.isArray(params.reason) && isOutdated(params.reason));
 }
@@ -625,12 +625,12 @@ export interface LoneRequest {
 /** One request for which nobody is there to choose or to answer: within the budget, and without what the user keeps of a limit. */
 export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: PromptSettings, { system, prompt, about, usedFor = "scheduled_prompt", check }: LoneRequest, signal?: AbortSignal) {
   return runRouted(db, {
-    usedFor, about, modelId, onDevice, task: classifyTask(wish), role: roleOf(wish, classifyTask(wish)), paced: true, textLength: system.length + prompt.length, bare: true,
-    run: async (id, _, send) => {
-      // Auto can come to it, and goes on to the next then.
+    usedFor, about, modelId: workModel(modelId), onDevice, task: classifyTask(wish), role: roleOf(wish, classifyTask(wish)), paced: true, textLength: system.length + prompt.length, bare: true,
+    run: async (id, { effort }, send) => {
+      // It can stand in an order, and the next one is asked then.
       if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot answer this. Choose another model.");
       const here = (await placeOf(id)).at === "here";
-      const { text, usage } = await send({ system, prompt }, { signal, check: (to) => {
+      const { text, usage } = await send({ system, prompt, ...(effort && { effort }) }, { signal, check: (to) => {
         // In a chat, the user can pick a model in spite of the budget. Here nobody is there to do that.
         const { usedUp, limitUsd } = budgetStatus(db);
         if (usedUp && !here) throw told(ModelError, "This month's budget of ${limit} is used up.", { limit: limitUsd });
@@ -641,7 +641,7 @@ export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: P
   });
 }
 
-/** The models that Auto or Quota came to first and that failed or were at a limit, each with the reason. Not those that are only in the list. */
+/** The models that Solum came to first and that failed or were at a limit, each with the reason. Not those that were not asked for another reason. */
 export const switched = (routing: Routing | undefined): string[] => (routing?.skipped ?? []).filter(({ asked, limit }) => asked || limit).map(({ model, reason }) => `Another model was asked instead of ${accountLabel(model)}: ${reason.replace(/\s+/g, " ")}` satisfies string);
 
 /** Nothing but the prompt goes out, not even the user's rules. */

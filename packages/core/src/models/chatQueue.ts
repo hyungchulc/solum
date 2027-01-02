@@ -310,7 +310,7 @@ export class ChatQueue {
       else if (stop.signal.aborted) hold({ key: current.out ? HELD.midway : stop.signal.reason as typeof HELD.chat });
       else if (signal.aborted) current.out ? hold({ key: HELD.midway }) : wait();
       else if (nobodyGot(error)) { wait(); return false; }
-      // What stopped it may have come after an earlier request of the same message, such as one of another model in the list of Auto.
+      // What stopped it may have come after an earlier request of the same message, such as one of another model that Solum may choose.
       else if (current.out && error instanceof ModelError && ["offline", "timeout", "stopped"].includes(error.kind)) hold({ key: HELD.unsure, params: { reason: reasonOf(error) } });
       else {
         const known = error instanceof ModelError || textOf(error);
@@ -323,14 +323,14 @@ export class ChatQueue {
     }
   }
 
-  /** The user is not there to see what it costs. Auto looks at this itself, and may ask a model on this computer then. */
+  /** The user is not there to see what it costs. Where Solum chooses, it looks at this itself, and may ask a model on this computer then. */
   private checkBudget(chosen: string) {
     if (isChoosing(chosen)) return;
     const { limitUsd, usedUp, models, caps } = budgetStatus(this.db, new Date(this.now())), limit = models.find(({ model }) => model === chosen);
     if (usedUp) throw stopped("This month's budget of ${limit} is used up.", { limit: limitUsd });
     const cap=caps?.find(cap=>cap.usedUp&&(!cap.model||cap.model===chosen));
-    if(cap)throw stopped(cap.model?"Your limit for Auto of {limit} tokens a day for it is reached.":cap.period==="day"?"Your limit for Auto of {limit} tokens a day for all models is reached.":"Your limit for Auto of {limit} tokens a month for all models is reached.",{limit:cap.limitTokens.toLocaleString("en-US")});
-    if (limit?.usedUp) throw stopped("Your limit for Auto of {limit} tokens a month for it is reached.", { limit: limit.limitTokens.toLocaleString("en-US") });
+    if(cap)throw stopped(cap.model?"Your limit of {limit} tokens a day for it is reached.":cap.period==="day"?"Your limit of {limit} tokens a day for all models is reached.":"Your limit of {limit} tokens a month for all models is reached.",{limit:cap.limitTokens.toLocaleString("en-US")});
+    if (limit?.usedUp) throw stopped("Your limit of {limit} tokens a month for it is reached.", { limit: limit.limitTokens.toLocaleString("en-US") });
   }
 }
 

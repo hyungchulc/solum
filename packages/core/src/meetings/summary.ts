@@ -203,10 +203,10 @@ export async function summarizeMeeting(
       usedFor: "meeting_summary", about: [{ kind: "transcript", count: part.length, names: [title] }],
       modelId, onDevice, task: "analysis", role: "summary", textLength: prompt.length,
       run: async (id, { system = SOLUM_RULES, effort }, send) => {
-        // Auto can pick Solum Local, such as when the budget is used up.
+        // The choice can come down to Solum Local, such as when the budget is used up.
         if (id === LOCAL_MODEL) { notes = pickedNotes(part, day, whole); return { reply: "", modelUsed: id }; }
         const { text, usage } = await send({ system, prompt, effort }, { ...options, check: () => may!.check() });
-        // Checked here, so that it counts as a failure of this model, and Auto can go on to the next.
+        // Checked here, so that it counts as a failure of this model, and Solum can go on to the next.
         notes = readNotes(text, part, { whole, names, day });
         if (!notes) throw told(ModelError, "{model} did not answer in a form that Solum can read.", { model: id });
         return { reply: text, modelUsed: id, ...(usage && { usage }) };

@@ -796,7 +796,7 @@ describe("a restore", () => {
       INSERT INTO calendar_task_places VALUES ('view:x', 'l', '2026-01-01T00:00:00.000Z'); INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'e', 'a', '', 'a', 'x', '2099-01-01', '{}', 'waiting', '[]', NULL)`);
     const tools = [{ name: "send", mode: "free", warned: true, reach: "any" }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
-    updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
+    updateSettings(db, { models: { defaultProvider: "claude", routingMode: "quota" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
     const { name } = await createBackup(db, folder);
     updateSettings(db, { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false }, privacy: { gateStrictness: "strict", privateMode: true, privateNames: ["Fern"] } });
     await prepareRestore(db, folder, name);
@@ -816,7 +816,7 @@ describe("a restore", () => {
   });
 
   it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {
-    updateSettings(db, { connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
+    updateSettings(db, { connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "quota", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
     const { name } = await createBackup(db, folder);
     // The malformed stored value must not count as consent, even when its ordinary default is enabled. An explicit default is
     // no row of its own (#939), so the damaged value is put where a choice would be.
@@ -825,7 +825,7 @@ describe("a restore", () => {
     const restored = await restart();
     expect(restored).toMatchObject({ done: true });
     expect(restored?.consentReset).toBeUndefined();
-    expect(getSettings(db)).toMatchObject({ connections: { mcpServerEnabled: false, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
+    expect(getSettings(db)).toMatchObject({ connections: { mcpServerEnabled: false, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "quota", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
   });
 
   it("brings back no rule that allows something, and keeps every refusal, of the backup and of now", async () => {

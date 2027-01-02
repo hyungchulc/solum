@@ -15,8 +15,8 @@ describe("Quota", () => {
   it.each<[string, string, ModelLimit[], Partial<QuotaState>?]>([
     ["the one whose room would expire first", "b a", [report("a", "seven_day", 40, 96), report("b", "seven_day", 40, 48)]],
     ["much left for a short time before more left for long", "b a", [report("a", "seven_day", 10, 150), report("b", "seven_day", 50, 30)]],
-    ["a little left for long after an even week", "b a", [report("a", "seven_day", 70, 100)]],
     ["one that is unknown after one with much to use up", "a b", [report("a", "seven_day", 20, 48)]],
+    ["one that is unknown also after one with a little left for long", "a b", [report("a", "seven_day", 70, 100)]],
     ["the tightest of several limits", "b a", [report("a", "five_hour", 5, 4), report("a", "seven_day", 80, 160), report("b", "seven_day", 50, 100)]],
     ["no reserve on the last day before a reset", "a b", [report("a", "seven_day", 95, 5), report("b", "seven_day", 50, 100)]],
     ["the reserve last", "b a", [report("a", "seven_day", 92, 30)]],
@@ -50,6 +50,7 @@ describe("Quota", () => {
     expect(room()).toEqual({ state: "unknown", rate: 100 / 7 });
     expect(room(report("a", "seven_day", undefined, 48))).toEqual({ state: "unknown", rate: 100 / 7 });
     expect(room(report("a", "seven_day", 40))).toEqual({ state: "unknown", rate: 100 / 7 });
+    expect(room(report("a", "five_hour", 20, 4))).toMatchObject({ state: "unknown", rate: 100 / 7, left: 80 });
     expect(room(report("a", "seven_day", 95))).toEqual({ state: "reserve", rate: 0, left: 5, window: "seven_day" });
     expect(room(report("a", "seven_day", 40, 48))).toEqual({ state: "room", rate: 25, left: 60, window: "seven_day", resetsAt: inHours(48), at: expect.any(String) });
     // Without a time, asking is the only way to know.
@@ -73,28 +74,28 @@ describe("Quota", () => {
 describe("the order of attempts", () => {
   const names = { a: { light: "a-small", top: "a-big" }, b: { light: "b-small" } };
   const plan = (choice: Partial<Choice>) => attempts({
-    picked: [], order: ["c", "b", "a", "here"], isOnDevice: (id) => id === "here", harder: false, tier: "standard", range: { min: "light", max: "top" }, names, ...choice,
+    picked: [], order: ["c", "b", "a", "here"], isOnDevice: (id) => id === "here", tier: "standard", range: { min: "light", max: "top" }, names, quota: state([]), ...choice,
   }).map(({ id, tier, model, out }) => out ? `${id}!` : `${id}${tier ? `:${tier}` : ""}${model ? `=${model}` : ""}`).join(" ");
 
-  it("is the user's order while nothing has a name", () => {
+  it("is the user's order while nothing has a name and nobody knows what is left, with this computer last", () => {
     expect(plan({ names: {} })).toBe("c b a here");
-    expect(plan({ names: {}, harder: true, order: ["here", "c"] })).toBe("c here");
+    expect(plan({ names: {}, order: ["here", "c"] })).toBe("c here");
     expect(plan({ names: {}, picked: ["a"] })).toBe("a c b here");
   });
 
   it("stays with a strength before it takes another", () => {
-    expect(plan({ tier: "light" })).toBe("b:light=b-small a:light=a-small c here b:standard a:standard a:top=a-big");
-    expect(plan({ tier: "standard" })).toBe("c b:standard a:standard here a:top=a-big b:light=b-small a:light=a-small");
-    expect(plan({ tier: "top", harder: true })).toBe("a:top=a-big c b:standard a:standard b:light=b-small a:light=a-small here");
+    expect(plan({ tier: "light" })).toBe("b:light=b-small a:light=a-small c b:standard a:standard a:top=a-big here");
+    expect(plan({ tier: "standard" })).toBe("c b:standard a:standard a:top=a-big b:light=b-small a:light=a-small here");
+    expect(plan({ tier: "top" })).toBe("a:top=a-big c b:standard a:standard b:light=b-small a:light=a-small here");
   });
 
   it("keeps within what the user allows for a role, and lets the pick for the role win", () => {
-    expect(plan({ tier: "top", range: { min: "top", max: "top" } })).toBe("a:top=a-big c here b!");
+    expect(plan({ tier: "top", range: { min: "top", max: "top" } })).toBe("a:top=a-big c b! here");
     expect(plan({ tier: "light", range: { min: "light", max: "standard" } })).not.toContain("a-big");
     expect(plan({ tier: "top", range: { min: "top", max: "top" }, picked: ["b"] })).toMatch(/^b a:top/);
   });
 
-  it("lets Quota choose within a strength, keeps the reserve while another strength is free, and asks this computer last", () => {
+  it("goes by what is left within a strength, and keeps the reserve while another strength is free", () => {
     const quota = state([report("a", "seven_day", 20, 30), report("b", "seven_day", 95, 100)]);
     expect(plan({ tier: "light", quota })).toBe("a:light=a-small c a:standard a:top=a-big b:light=b-small b:standard here");
     expect(plan({ tier: "standard", quota, order: ["here", "b", "c", "a"] })).toMatch(/^a:standard c .*b:standard b:light=b-small here$/);

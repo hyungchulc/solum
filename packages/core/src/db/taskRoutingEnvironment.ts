@@ -8,6 +8,7 @@ import { quotaLimits } from "../models/limitChecks.js";
 import type { ModelLimit } from "../models/limits.js";
 import { canAsk } from "../models/providers.js";
 import { ledgerOf } from "../models/namedChoices.js";
+import { connectedPrograms, programOrder } from "../models/programOrder.js";
 import { atAccount } from "../models/aiAccounts.js";
 import { budgetStatus, countsForCap } from "../models/usage.js";
 import { privateMode } from "../privacy/privateMode.js";
@@ -157,9 +158,9 @@ function storedLimits(db: OneDb, now: Date): ModelLimit[] {
   return quotaLimits(db, now).limits;
 }
 
-/** The providers that could answer for cloud work: the user's own list, minus local ones and ones Solum cannot ask. */
-function cloudProvidersOf(settings: SolumSettings): string[] {
-  return [...new Set(settings.models.providerPriority.filter((id) => canAsk(id) && countsForCap(id)).map((id) => ledgerOf(atAccount(id))))];
+/** The providers that could answer for cloud work: every connected one that the user has not switched off, minus local ones and ones Solum cannot ask. Without `models`, the ones that the user has put in order. */
+function cloudProvidersOf(settings: SolumSettings, models?: readonly ModelProviderInfo[]): string[] {
+  return [...new Set(programOrder(settings.models, models ? connectedPrograms(models) : settings.models.providerPriority).filter((id) => canAsk(id) && countsForCap(id)).map((id) => ledgerOf(atAccount(id))))];
 }
 
 /** Whether a cloud agent can take a task now: agents allowed, the inbox door open, and an agent with a live token. */
@@ -203,7 +204,7 @@ export function taskRoutingEnvironmentOf(db: OneDb, options: TaskRoutingEnvironm
     privateMode: mode.on,
     privateLocalOnly: settings.privacy.privateLocalOnly,
     limits: storedLimits(db, now),
-    cloudProviders: cloudProvidersOf(settings),
+    cloudProviders: cloudProvidersOf(settings, options.models),
     reserves: settings.models.reserves,
     budgetExhausted: budgetExhausted(db, now),
     localExecutor: options.models !== undefined && hasLocalTaskExecutor(options.models),

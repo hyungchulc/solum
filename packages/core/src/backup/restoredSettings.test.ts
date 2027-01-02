@@ -98,14 +98,15 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["privacy.agentAskWait", "day", "hour", "hour"], ["privacy.agentAskWait", "hour", "evening", "hour"], ["privacy.agentAskWait", "day", "evening", "evening"], ["privacy.agentAskWait", "day", "day", "day"],
   ...["excludeApps", "excludeNotificationApps", "excludeNotificationKeywords"].map((field) => [`privacy.${field}`, ["Old", "Both"], ["Both", "New"], ["Old", "Both", "New"]] as [string, unknown, unknown, unknown]),
   ["privacy.excludeApps", ["B", "A"], ["A", "B"], ["B", "A"]], ["privacy.excludeApps", [], ["New"], ["New"]], ["privacy.excludeApps", ["Old"], [], ["Old"]],
-  ["models.routingMode", "auto", "manual", "manual"], ["models.routingMode", "manual", "auto", "manual"], ["models.routingMode", "auto", "auto", "auto"], ["models.routingMode", "auto_quota", "quota", "quota"], ["models.routingMode", "quota", "manual", "manual"],
+  ["models.routingMode", "quota", "manual", "manual"], ["models.routingMode", "manual", "quota", "manual"], ["models.routingMode", "quota", "quota", "quota"],
   ["models.defaultProvider", "codex", "solum-local", "solum-local"], ["models.defaultProvider", "solum-local", "codex", "solum-local"], ["models.defaultProvider", "codex", "claude", "claude"],
   // By its name alone nobody knows where it runs.
   ["models.defaultProvider", "ollama/big-cloud", "claude", "claude"], ["models.defaultProvider", "ollama", "claude", "ollama"],
   // An exact version and Fast are another model too, so a restore neither turns Fast on nor changes the version.
   ["models.defaultProvider", "codex/a/fast", "codex/a", "codex/a"], ["models.defaultProvider", "codex/a/fast", "solum-local", "solum-local"],
   ...[["wait", "wait", "wait"], ["local", "local", "local"], ["wait", "tell", "tell"], ["tell", "wait", "tell"], ["wait", "local", "tell"], ["local", "wait", "tell"]].map((all) => ["models.whenOffline", ...all] as [string, unknown, unknown, unknown]),
-  ["models.providerPriority", ["codex", "claude", "ollama"], ["ollama", "claude"], ["ollama", "claude"]], ["models.providerPriority", ["ollama"], ["codex", "ollama"], ["ollama"]],
+  ["models.providerPriority", ["ollama"], ["codex", "ollama"], ["ollama"]],
+  ["models.providersOff", ["codex"], ["grok"], ["codex", "grok"]], ["models.providersOff", [], ["agy"], ["agy"]], ["models.providersOff", ["agy"], [], ["agy"]],
   ["models.taskOverrides", { coding: "codex", chat: "ollama" }, { chat: "claude", analysis: "grok" }, { chat: "ollama", coding: "", analysis: "grok", quick_lookup: "", summary: "", writing: "", local_private: "" }],
   ["models.monthlyBudgetUsd", 50, 5, 5], ["models.monthlyBudgetUsd", 5, 50, 5], ["models.monthlyBudgetUsd", 0, 5, 5], ["models.monthlyBudgetUsd", 5, 0, 5], ["models.monthlyBudgetUsd", 0, 0, 0],
   ["models.tokenLimits", { codex: 100, claude: 7 }, { codex: 10, grok: 3 }, { codex: 10, claude: 7, grok: 3 }],
@@ -113,7 +114,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   // 10 percent is what Quota keeps of one that is not there.
   ["models.reserves", { claude: 50, codex: 0 }, { claude: 20, grok: 5, agy: 30 }, { claude: 50, agy: 30 }],
   ["models.tierModels", { claude: { top: "opus" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }], ["models.tierModels", { claude: { top: "opus" } }, {}, {}],
-  ["models.autoDifficulty", true, false, false], ["models.autoDifficulty", false, true, true], ["models.quotaTurns", true, false, true],
+  ["models.quotaTurns", true, false, true],
   ["connections.captureIntervalSec", 1, 60, 60], ["connections.captureIntervalSec", 60, 1, 60],
   ...["advanced.dataRetentionDays", "advanced.captureStorageLimitGB", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "advanced.versionRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
@@ -189,7 +190,7 @@ describe("a restore", () => {
   });
 
   it.each(["now", "backup"])("counts what cannot be read in %s as the narrowest", async (where) => {
-    const open = { connections: { mcpServerEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "codex", monthlyBudgetUsd: 50 }, advanced: { dataRetentionDays: 3 }, privacy: { excludeApps: ["Mine"] } } as const;
+    const open = { connections: { mcpServerEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "quota", defaultProvider: "codex", monthlyBudgetUsd: 50 }, advanced: { dataRetentionDays: 3 }, privacy: { excludeApps: ["Mine"] } } as const;
     const damage = () => {
       raw("connections.mcpServerEnabled", "tr"); raw("connections.repriseCaptureEnabled", '"yes"'); raw("models.routingMode", '"always"'); raw("models.defaultProvider", "7");
       raw("models.monthlyBudgetUsd", "-1"); raw("advanced.dataRetentionDays", "null"); raw("privacy.excludeApps", "{}"); raw("models.providerPriority", "3");
@@ -204,12 +205,26 @@ describe("a restore", () => {
     expect(privacy.excludeApps).toEqual(expect.arrayContaining(["Mine", ...DEFAULT_SOLUM_SETTINGS.privacy.excludeApps]));
   });
 
-  it("sends nothing to a model that Auto was never to ask here", async () => {
+  it("sends nothing to a model that Solum was never to choose here", async () => {
     updateSettings(db, { models: { defaultProvider: "codex" } });
-    const auto = (providerPriority: string[]) => () => updateSettings(db, { models: { routingMode: "auto", defaultProvider: "codex", providerPriority } });
-    const { settingsKept } = await restored(auto(["ollama"]));
-    expect(getSettings(db).models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local", providerPriority: ["ollama"] });
-    expect(settingsKept).toEqual(["models.defaultProvider", "models.providerPriority"]);
+    const { settingsKept } = await restored(() => updateSettings(db, { models: { routingMode: "quota", defaultProvider: "codex", providersOff: ["codex"] } }));
+    expect(getSettings(db).models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local", providersOff: ["codex"] });
+    expect(settingsKept).toEqual(["models.defaultProvider", "models.providersOff"]);
+    // Here it may be chosen, so it is the one that the backup has.
+    await restored(() => updateSettings(db, { models: { routingMode: "quota", defaultProvider: "codex", providersOff: [] } }));
+    updateSettings(db, { models: { routingMode: "manual", defaultProvider: "codex" } });
+    await restored(() => updateSettings(db, { models: { routingMode: "quota", providersOff: [] } }));
+    expect(getSettings(db).models).toMatchObject({ routingMode: "manual", defaultProvider: "codex" });
+  });
+
+  it("brings Auto and Auto + Quota of an older version back as Quota, and a list of them as what it left out", async () => {
+    for (const mode of ["auto", "auto_quota"]) {
+      raw("models.routingMode", JSON.stringify(mode)); raw("models.autoDifficulty", "true"); raw("models.providerPriority", '["claude","ollama"]');
+      const { settingsKept } = await restored(() => { db.sqlite.exec("DELETE FROM settings"); updateSettings(db, { models: { routingMode: "quota" } }); });
+      expect(getSettings(db).models, mode).toMatchObject({ routingMode: "quota", providerPriority: ["claude", "ollama"], providersOff: ["codex"] });
+      expect(getSettings(db).models).not.toHaveProperty("autoDifficulty");
+      expect(settingsKept).toEqual(undefined);
+    }
   });
 
   it("lets no kind of message reach a model that it could not reach here", async () => {
@@ -232,12 +247,12 @@ describe("a restore", () => {
   });
 
   it("counts roles and limits that cannot be read as the narrowest, whoever has them", async () => {
-    const damage = () => { for (const field of ["roles", "reserves", "dailyTokenLimits", "tokenCapDay", "tierModels", "autoDifficulty"]) raw(`models.${field}`, '"?"'); };
+    const damage = () => { for (const field of ["roles", "reserves", "dailyTokenLimits", "tokenCapDay", "tierModels"]) raw(`models.${field}`, '"?"'); };
     for (const where of ["backup", "now"]) {
       db.sqlite.exec("DELETE FROM settings");
       if (where === "backup") damage();
       await restored(() => { db.sqlite.exec("DELETE FROM settings"); if (where === "now") damage(); });
-      expect(getSettings(db).models, where).toMatchObject({ roles: { chat: { max: "light", order: ["solum-local"] } }, reserves: { claude: 90 }, dailyTokenLimits: { claude: 1 }, tokenCapDay: 1, tierModels: {}, autoDifficulty: false });
+      expect(getSettings(db).models, where).toMatchObject({ roles: { chat: { max: "light", order: ["solum-local"] } }, reserves: { claude: 90 }, dailyTokenLimits: { claude: 1 }, tokenCapDay: 1, tierModels: {} });
     }
   });
 
@@ -280,7 +295,7 @@ describe("a restore", () => {
   it("on a new computer keeps what Solum starts with, brings every limit back, and says the rest", async () => {
     updateSettings(db, {
       connections: { repriseCaptureEnabled: true, mcpHttpEnabled: false }, advanced: { dataRetentionDays: 30 }, appearance: { theme: "dark" }, privacy: { excludeApps: ["Diary of mine"], gateStrictness: "strict" },
-      models: { routingMode: "auto", defaultProvider: "claude", monthlyBudgetUsd: 5, tokenLimits: { claude: 9 }, providerPriority: ["ollama", "claude"] },
+      models: { routingMode: "quota", defaultProvider: "claude", monthlyBudgetUsd: 5, tokenLimits: { claude: 9 }, providerPriority: ["ollama", "claude"] },
     });
     const { name } = await createBackup(db, folder);
     db.close();

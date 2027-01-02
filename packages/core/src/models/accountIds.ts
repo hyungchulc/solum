@@ -29,6 +29,9 @@ export function withoutAccount(id: string): string {
   return found ? found.program + found.model : id;
 }
 
+/** "claude", "claude@1a2b3c4d" and "claude/opus" are all of one program. */
+export const programIn = (id: string): string => withoutAccount(id).split("/", 1)[0]!;
+
 /** The rows of the models that stand for one account, and not for a model that can be picked. */
 export interface AccountRow {
   program: AccountProgram;

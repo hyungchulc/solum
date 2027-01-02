@@ -74,7 +74,7 @@ describe("the privacy overview", () => {
     expect(line(after, "kept.exact-words")!.key).toBe("kept.exact-words.on");
     expect(line(after, "can-leave.gate")!.key).toBe("leaves.gate.strict");
     // Quota picks a model by itself too, so this must not read as if only the user picked one.
-    expect(line(after, "can-leave.routing")!.key).toBe("leaves.routing.auto");
+    expect(line(after, "can-leave.routing")!.key).toBe("leaves.routing.quota");
     expect(line(after, "can-leave.provider.claude")!.params).toEqual({ used: 1 });
     expect(line(after, "can-leave.messenger.telegram")!.tag).toBe("leaves");
   });

@@ -52,7 +52,7 @@ describe("project profiles", () => {
   it("inherits from the default and overrides only what it sets, showing which profile set each value", () => {
     store.updateProfile(DEFAULT_PROFILE_ID, {
       overrides: {
-        models: { routingMode: "auto", reasoningEffort: "medium", taskOverrides: { chat: "claude", coding: "codex" } },
+        models: { routingMode: "quota", reasoningEffort: "medium", taskOverrides: { chat: "claude", coding: "codex" } },
         privacy: { gateStrictness: "standard", keepSentText: false },
         enabledMcpServers: ["notion", "github"],
         harness: { global: "Be brief." },
@@ -70,7 +70,7 @@ describe("project profiles", () => {
     const resolved = store.resolve(work.id);
     expect(resolved.chain).toEqual([work.id, "default"]);
     expect(resolved.values).toEqual({
-      models: { routingMode: "auto", reasoningEffort: "medium", taskOverrides: { chat: "claude", coding: "cursor-agent" }, monthlyBudgetUsd: 25 },
+      models: { routingMode: "quota", reasoningEffort: "medium", taskOverrides: { chat: "claude", coding: "cursor-agent" }, monthlyBudgetUsd: 25 },
       privacy: { gateStrictness: "strict", keepSentText: false },
       enabledMcpServers: ["github"],
       harness: { global: "Use the company tone.", "task:coding": "Prefer TypeScript." },
@@ -115,7 +115,7 @@ describe("project profiles", () => {
 
   it("binds folders to profiles and picks the longest matching folder, never a sibling prefix", () => {
     const work = store.createProfile({ name: "Work" });
-    const client = store.createProfile({ name: "Client", overrides: { models: { routingMode: "auto" } } });
+    const client = store.createProfile({ name: "Client", overrides: { models: { routingMode: "quota" } } });
     store.bindFolder("/Users/amy/work", work.id);
     store.bindFolder("/Users/amy/work/client-a", client.id);
     expect(store.profileForFolder("/Users/amy/work")).toBe(work.id);
@@ -144,7 +144,7 @@ describe("project profiles", () => {
   });
 
   it("exports the effective profile and imports it as an independent portable snapshot", () => {
-    store.updateProfile(DEFAULT_PROFILE_ID, { overrides: { privacy: { keepSentText: false }, models: { routingMode: "auto" } } });
+    store.updateProfile(DEFAULT_PROFILE_ID, { overrides: { privacy: { keepSentText: false }, models: { routingMode: "quota" } } });
     const work = store.createProfile({
       name: "Work",
       overrides: { privacy: { gateStrictness: "strict" }, enabledSkills: ["summarize"], memoryScope: { kind: "plugin", pluginId: "team-memory" } },
@@ -157,7 +157,7 @@ describe("project profiles", () => {
 
     store.deleteProfile(work.id);
     // The destination default now holds broader settings that the exported snapshot never had.
-    store.updateProfile(DEFAULT_PROFILE_ID, { overrides: { privacy: { keepSentText: false, flagSuspiciousDirectives: false }, models: { routingMode: "auto", defaultProvider: "claude" } } });
+    store.updateProfile(DEFAULT_PROFILE_ID, { overrides: { privacy: { keepSentText: false, flagSuspiciousDirectives: false }, models: { routingMode: "quota", defaultProvider: "claude" } } });
     const imported = store.importProfile(file);
     expect(imported.id).not.toBe(work.id);
     expect(imported.name).toBe("Work");
@@ -253,7 +253,9 @@ describe("project profiles", () => {
     expect(() => store.createProfile({ name: "x".repeat(101) })).toThrow(/at most 100/);
     expect(() => store.updateProfile(DEFAULT_PROFILE_ID, { extends: DEFAULT_PROFILE_ID })).toThrow(/default profile cannot inherit/);
     // Valid overrides come back cleaned: duplicates in lists collapse and blank task routes are kept as "".
-    expect(validateProfileOverrides({ models: { routingMode: "auto_quota", reasoningEffort: "max" } })).toEqual({ models: { routingMode: "auto_quota", reasoningEffort: "max" } });
+    expect(validateProfileOverrides({ models: { routingMode: "quota", reasoningEffort: "max" } })).toEqual({ models: { routingMode: "quota", reasoningEffort: "max" } });
+    // What an older version called Auto.
+    for (const routingMode of ["auto", "auto_quota"]) expect(validateProfileOverrides({ models: { routingMode } })).toEqual({ models: { routingMode: "quota" } });
     expect(validateProfileOverrides({ enabledSkills: ["a", "a", " b "], models: { taskOverrides: { chat: "" } } }))
       .toEqual({ enabledSkills: ["a", "b"], models: { taskOverrides: { chat: "" } } });
   });

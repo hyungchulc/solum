@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
 import { EVERY_MODEL, Harness } from "./harness.js";
-import { answerChat, classifyTask, type ChatRequest } from "./routing.js";
+import { answerChat, classifyTask, runRouted, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
@@ -41,14 +41,14 @@ afterEach(() => {
 });
 
 function install(command: string, script: string) {
-  writeFileSync(join(dir, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0);\n${script}`);
+  writeFileSync(join(dir, command), `#!${process.execPath}\nif (["auth", "login"].includes(process.argv[2])) process.exit(0);\nrequire("node:fs").readFileSync(0);\n${script}`);
   runnable(join(dir, command));
 }
 const claude = (result: object) => install("claude", `console.log(${JSON.stringify(JSON.stringify({ type: "result", is_error: false, ...result }))});`);
 const codex = (...events: object[]) => install("codex", `console.log(${JSON.stringify(events.map((event) => JSON.stringify(event)).join("\n"))});`);
 
 const chat = (request: Partial<ChatRequest> = {}, at = start) => answerChat(db, {
-  message: "What is new?", modelId: "auto", contextSnippets: ["A note."], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
+  message: "What is new?", modelId: "quota", contextSnippets: ["A note."], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
 }, { now: () => at });
 const allow = (...order: string[]) => updateSettings(db, { models: { providerPriority: order } });
 const later = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
@@ -63,7 +63,7 @@ describe("classifyTask", () => {
   });
 });
 
-describe("Auto", () => {
+describe("Quota", () => {
   it("passes on how long to think only when the user chose it", async () => {
     install("claude", 'console.log(JSON.stringify({ type: "result", is_error: false, result: process.argv.slice(2).join(" ") }));');
     install("codex", 'console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: process.argv.slice(2).join(" ") } })); console.log(JSON.stringify({ type: "turn.completed" }));');
@@ -100,7 +100,7 @@ describe("Auto", () => {
     // A model that takes no rules names none.
     expect(await chat({ modelId: "solum-local" })).not.toHaveProperty("rules");
     // Solum makes a dashboard itself, whichever model is chosen.
-    for (const modelId of ["claude", "auto"]) {
+    for (const modelId of ["claude", "quota"]) {
       const made = await chat({ modelId, message: "Build a live dashboard for my projects" });
       expect(made).toMatchObject({ modelUsed: "solum-local", generatedDashboard: {} });
       expect(made).not.toHaveProperty("rules");
@@ -108,36 +108,36 @@ describe("Auto", () => {
     expect(new UsageLog(db).list()).toHaveLength(2);
   });
 
-  it("asks nobody when the user's list is empty", async () => {
+  it("asks nobody when the user has switched off every program", async () => {
     allow();
-    await expect(chat()).rejects.toThrow("Auto has no models to ask");
+    await expect(chat()).rejects.toThrow("No program is connected that Solum may ask");
     expect(new UsageLog(db).list()).toEqual([]);
   });
 
-  it("follows the user's order, with models on this computer after the others for harder work", async () => {
+  it("asks a model on this computer only when no program is left, and goes by the user's choice for a role only in a job", async () => {
     allow("ollama/small", "claude");
-    expect(await chat()).toMatchObject({ reply: "From Ollama", routing: { task: "quick_lookup", skipped: [] } });
-    expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Claude", routing: { task: "coding" } });
     updateSettings(db, { models: { taskOverrides: { coding: "codex" } } });
-    expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Codex", routing: { reason: "Your choice for coding." } });
+    expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Claude", routing: { task: "coding", skipped: [] } });
+    const job = await runRouted(db, { usedFor: "scheduled_prompt", about: [], modelId: "auto", task: "coding", textLength: 1, run: async (modelUsed, _, send) => ({ reply: (await send({ system: "", prompt: "Fix it" })).text, modelUsed }) });
+    expect(job).toMatchObject({ reply: "From Codex", routing: { mode: "auto", reason: expect.stringContaining("Your choice for coding.") } });
+    updateSettings(db, { models: { providersOff: ["claude", "codex"] } });
+    expect(await chat()).toMatchObject({ reply: "From Ollama", routing: { skipped: [], reason: "It runs on this computer and uses up no subscription." } });
   });
 
-  it("moves on when a model fails, says why, and asks one at a limit again as long as nobody said when that resets", async () => {
+  it("moves on when a model fails, says why, and leaves one alone for an hour that has not said when its limit resets", async () => {
     allow("claude", "codex");
     claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
     const first = await chat();
     expect(first).toMatchObject({ reply: "From Codex", modelUsed: "codex" });
     expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Claude: You've hit your session limit · resets 3pm", limit: { window: "five_hour" }, asked: true }]);
 
-    expect((await chat({}, later(1))).routing!.skipped).toMatchObject([{ model: "claude", limit: { window: "five_hour" } }]);
-    expect(new UsageLog(db).list().filter(({ model }) => model === "claude")).toHaveLength(2);
     claude({ result: "From Claude" });
-    expect((await chat({}, later(16))).modelUsed).toBe("claude");
-    expect((await chat({}, later(17))).modelUsed).toBe("claude");
+    for (const minutes of [1, 59]) expect((await chat({}, later(minutes))).modelUsed).toBe("codex");
+    expect((await chat({}, later(61))).modelUsed).toBe("claude");
 
     install("claude", "process.exitCode = 1;");
     install("codex", "process.exitCode = 1;");
-    await expect(chat({}, later(18))).rejects.toThrow(/No model in your Auto list.*claude: .*codex: /s);
+    await expect(chat({}, later(62))).rejects.toThrow(/No program could answer\..*codex: .*claude: /s);
   });
 
   it("stays with the limited model when the user turned the fallback off", async () => {
@@ -151,29 +151,30 @@ describe("Auto", () => {
 
   it("asks only models on this computer once the monthly budget is used up, until the next month", async () => {
     allow("claude", "codex", "ollama");
-    updateSettings(db, { models: { monthlyBudgetUsd: 0.7 } });
-    expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["claude", "claude"]);
+    updateSettings(db, { models: { monthlyBudgetUsd: 0.3 } });
+    expect((await chat()).modelUsed).toBe("claude");
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("ollama/small");
     expect(routing!.skipped).toMatchObject([
-      { model: "claude", reason: expect.stringContaining("budget") }, { model: "codex", reason: expect.stringContaining("budget") },
+      { model: "codex", reason: expect.stringContaining("budget") }, { model: "claude", reason: expect.stringContaining("budget") },
     ]);
     expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
   });
 
   it("passes over a model at its own limit of tokens until the budget starts over, unless the user picks it", async () => {
     allow("claude", "codex");
-    updateSettings(db, { models: { tokenLimits: { claude: 30, codex: 1_000_000 } } });
-    expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["claude", "claude"]);
-    // 30 tokens by now. Codex reported none, so they are estimated.
+    updateSettings(db, { models: { tokenLimits: { claude: 15, codex: 1_000_000 } } });
+    // Codex reports no tokens, so they are estimated.
+    expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["claude", "codex"]);
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("codex");
-    expect(routing!.skipped).toEqual([{ model: "claude", reason: "Your limit for Auto of 30 tokens a month for it is reached." }]);
+    expect(routing!.skipped).toEqual([{ model: "claude", reason: "Your limit of 15 tokens a month for it is reached." }]);
     expect(budgetStatus(db, start).models).toEqual([
-      { model: "claude", limitTokens: 30, usedTokens: 30, incomplete: false, usedUp: true },
+      { model: "claude", limitTokens: 15, usedTokens: 15, incomplete: false, usedUp: true },
       { model: "codex", limitTokens: 1_000_000, usedTokens: expect.any(Number), incomplete: true, usedUp: false },
     ]);
     expect((await chat({ modelId: "claude" })).modelUsed).toBe("claude");
+    updateSettings(db, { models: { providersOff: ["codex"] } });
     expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
     updateSettings(db, { models: { tokenLimits: { claude: 0 } } });
     expect((await chat()).modelUsed).toBe("claude");
@@ -193,25 +194,24 @@ describe("Auto", () => {
     expect(await used("最近どう？", "特にない。")).toEqual(["estimated", 5, 5]);
   });
 
-  it("looks at the limits and the list again before each next model, because they can change while one is at work", async () => {
-    allow("claude", "codex", "grok", "ollama");
-    install("grok", "");
+  it("looks at the limits and the switches again before each next model, because they can change while one is at work", async () => {
+    allow("claude", "codex", "ollama");
+    install("agy", "");
     updateSettings(db, { models: { tokenLimits: { codex: 100 } } });
     claude({ is_error: true, result: "You've hit your session limit" });
     const log = new UsageLog(db), record = log.record.bind(log);
-    // As soon as the failed call is recorded, another request uses the rest and the user changes the list.
+    // As soon as the failed call is recorded, another request uses the rest and the user switches the one after that off.
     vi.spyOn(UsageLog.prototype, "record").mockImplementationOnce((call) => {
       const saved = record(call);
       record({ at: start.toISOString(), model: "codex", task: "chat", reason: "", status: "ok", inputTokens: 60, cachedInputTokens: 0, outputTokens: 40, usageSource: "measured", durationMs: 1 });
-      allow("claude", "codex", "ollama");
+      updateSettings(db, { models: { providersOff: ["agy"] } });
       return saved;
     });
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("ollama/small");
     expect(routing!.skipped).toEqual([
       { model: "claude", reason: expect.stringContaining("session limit"), limit: { window: "five_hour" }, asked: true },
-      { model: "codex", reason: "Your limit for Auto of 100 tokens a month for it is reached." },
-      { model: "grok", reason: "It is no longer in your list." },
+      { model: "codex", reason: "Your limit of 100 tokens a month for it is reached." },
     ]);
   });
 
@@ -294,7 +294,7 @@ describe("Auto", () => {
   it("does not try another model after the user stopped waiting", async () => {
     allow("claude", "codex");
     install("claude", "setInterval(() => {}, 1000);");
-    const request = { message: "Hi", modelId: "auto", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
+    const request = { message: "Hi", modelId: "quota", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
     await expect(answerChat(db, request, { signal: AbortSignal.timeout(300) })).rejects.toThrow("Claude was stopped");
     const log = new UsageLog(db);
     expect(log.list()).toMatchObject([{ model: "claude", status: "stopped", usageSource: "unknown" }]);
@@ -334,11 +334,11 @@ describe("a picture of a marked part that did not go along", () => {
     expect(new UsageLog(db).list().filter(({ status }) => status === "ok")).toEqual([]);
     // A model on this computer gets the text as before: only the picture is kept from a model elsewhere.
     expect((await chat({ modelId: "ollama/small", contextSnippets: [marked] })).reply).toBe("From Ollama");
-    // Auto passes over the models elsewhere and lets the one on this computer answer the text.
+    // Quota passes over the models elsewhere and lets the one on this computer answer the text.
     allow("claude", "ollama/big:cloud", "ollama/small");
-    const auto = await chat({ modelId: "auto", contextSnippets: [marked] });
-    expect(auto.modelUsed).toBe("ollama/small");
-    expect(auto.routing!.skipped.map(({ model }) => model)).toEqual(["claude", "ollama/big:cloud"]);
+    const quota = await chat({ contextSnippets: [marked] });
+    expect(quota.modelUsed).toBe("ollama/small");
+    expect(quota.routing!.skipped.map(({ model }) => model)).toEqual(["claude", "ollama/big:cloud"]);
     // With another choice the text goes to a model elsewhere as before.
     updateSettings(db, { privacy: { pictureOutside: "always" } });
     expect((await chat({ modelId: "claude", contextSnippets: [marked] })).reply).toBe("From Claude");
@@ -362,7 +362,7 @@ describe("local-only final dispatch", () => {
     ["ambiguous", 200, { models: [{ name: "small" }, { name: "small:latest" }] }],
     ["redirect", 307, local],
   ] as const)("refuses %s after discovery, before final check and POST", async (_label, code, response) => {
-    for (const [modelId,onDevice] of [["ollama/small",true],["auto",true],["auto",false]] as const) {
+    for (const [modelId,onDevice] of [["ollama/small",true],["quota",true],["quota",false]] as const) {
       allow("ollama");
       let tags = 0, posts = 0, redirects = 0;
       ollama.removeAllListeners("request").on("request", (req, res) => {

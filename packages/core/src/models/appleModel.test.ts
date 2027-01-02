@@ -4,8 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
-import { presetSettings } from "../settings/presets.js";
-import { getSettings } from "../settings/settings.js";
 import { APPLE_NOTES, appleState, useAppleModel } from "./appleModel.js";
 import { AppleStandIn } from "./appleModel.testProgram.js";
 import { APPLE_MODEL } from "./modelsHere.js";
@@ -135,11 +133,10 @@ describe("in a chat", () => {
     expect((await failure(chat("Hi"))).message).toMatch(/declined/);
     expect(new SentLog(db).list().entries.map(({ name }) => name)).toEqual([APPLE_MODEL]);
   });
-  it("is asked by Auto only where the user has put it in the list", async () => {
-    expect((await failure(chat("Hi", { modelId: "auto" }))).message).not.toMatch(/Apple/);
+  it("is asked by Quota only where the user has put it in the order", async () => {
+    expect((await failure(chat("Hi", { modelId: "quota" }))).message).not.toMatch(/Apple/);
     expect(apple.asked()).toEqual([]);
     updateSettings(db, { models: { providerPriority: [APPLE_MODEL] } });
-    expect(await chat("Hi", { modelId: "auto" })).toMatchObject({ reply: "Hello", modelUsed: APPLE_MODEL });
-    expect(presetSettings("here", getSettings(db).models).providerPriority).toEqual(["ollama", APPLE_MODEL]);
+    expect(await chat("Hi", { modelId: "quota" })).toMatchObject({ reply: "Hello", modelUsed: APPLE_MODEL });
   });
 });

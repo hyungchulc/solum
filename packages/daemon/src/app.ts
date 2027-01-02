@@ -60,7 +60,7 @@ import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settle
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
-import { displayModelSignIns, noteModelSignIn } from "./modelSignInDisplay.js";
+
 import { privacyOverview } from "./privacyOverview.js";
 import { PictureQuestion, type AskPicture, type PictureConsentTo } from "./pictureQuestion.js";
 import { problemReport } from "./problemReport.js";

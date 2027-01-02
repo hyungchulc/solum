@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
-import type { GateStrictness, MemorySystemKind, ModelRoutingMode, ReasoningEffort, SettingsPatch, TaskCategory } from "../types.js";
-import { CHOOSING_MODELS, EFFORTS } from "../settings/settings.js";
+import type { ChatRouting, GateStrictness, MemorySystemKind, ReasoningEffort, SettingsPatch, TaskCategory } from "../types.js";
+import { chatModel, EFFORTS } from "../settings/settings.js";
 import { MAX_RULES_LENGTH, EVERY_MODEL, TASK_SCOPES } from "../models/harness.js";
 import { canAsk } from "../models/providers.js";
 
@@ -21,7 +21,9 @@ const MAX_TEXT = 200;
 const MAX_LIST = 500;
 const MAX_HARNESS_SCOPES = 100;
 const MAX_TASKS: readonly TaskCategory[] = ["chat", "coding", "analysis", "quick_lookup", "local_private"];
-const ROUTING_MODES: readonly ModelRoutingMode[] = ["manual", ...CHOOSING_MODELS];
+const ROUTING_MODES: readonly ChatRouting[] = ["manual", "quota"];
+/** "auto" and "auto_quota" are of earlier versions, also in a file of a profile. */
+const routingMode = (value: unknown) => cleanEnum(typeof value === "string" ? chatModel(value) : value, ROUTING_MODES, "models.routingMode");
 const LEVELS: readonly ReasoningEffort[] = ["auto", ...EFFORTS];
 const RETRIEVAL_MODES = ["hybrid", "keyword", "vector", "hierarchy"] as const;
 const GATE_STRICTNESS: readonly GateStrictness[] = ["strict", "standard"];
@@ -42,7 +44,7 @@ export type MemoryScope =
   | { kind: "plugin"; pluginId: string };
 
 export interface ProfileModels {
-  routingMode?: ModelRoutingMode;
+  routingMode?: ChatRouting;
   defaultProvider?: string;
   reasoningEffort?: ReasoningEffort;
   taskOverrides?: Partial<Record<TaskCategory, string>>;
@@ -233,7 +235,7 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
     const models = record.models as Record<string, unknown>;
     onlyKeys(models, ["routingMode", "defaultProvider", "reasoningEffort", "taskOverrides", "monthlyBudgetUsd"], "models setting");
     const cleaned: ProfileModels = {};
-    if (models.routingMode !== undefined) cleaned.routingMode = cleanEnum(models.routingMode, ROUTING_MODES, "models.routingMode");
+    if (models.routingMode !== undefined) cleaned.routingMode = routingMode(models.routingMode);
     if (models.defaultProvider !== undefined) cleaned.defaultProvider = cleanText(models.defaultProvider, "models.defaultProvider");
     if (models.reasoningEffort !== undefined) cleaned.reasoningEffort = cleanEnum(models.reasoningEffort, LEVELS, "models.reasoningEffort");
     if (models.monthlyBudgetUsd !== undefined) {
@@ -345,7 +347,7 @@ function mergeInto(values: ProfileOverrides, sources: Record<string, string>, ne
   if (next.models) {
     values.models ??= {};
     const models = values.models, incoming = next.models;
-    if (incoming.routingMode !== undefined) { models.routingMode = incoming.routingMode; sources["models.routingMode"] = from; }
+    if (incoming.routingMode !== undefined) { models.routingMode = routingMode(incoming.routingMode); sources["models.routingMode"] = from; }
     if (incoming.defaultProvider !== undefined) { models.defaultProvider = incoming.defaultProvider; sources["models.defaultProvider"] = from; }
     if (incoming.reasoningEffort !== undefined) { models.reasoningEffort = incoming.reasoningEffort; sources["models.reasoningEffort"] = from; }
     if (incoming.monthlyBudgetUsd !== undefined) { models.monthlyBudgetUsd = incoming.monthlyBudgetUsd; sources["models.monthlyBudgetUsd"] = from; }
