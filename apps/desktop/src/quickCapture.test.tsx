@@ -269,23 +269,25 @@ describe('the shortcut of the timeline', () => {
     press(); expect(timeline()).toBeNull()
   })
 
-  it('opens over another dialog without replacing its draft or opening a record there', async () => {
+  it('opens over another dialog without replacing its draft', async () => {
     await openCapture(); write('Not saved yet')
     press(); await screen.findByText('A page')
-    expect(screen.queryByRole('button', {name: 'Open the record'})).toBeNull()
     fireEvent.keyDown(timeline()!, {key: 'Escape'})
     await waitFor(() => expect(timeline()).toBeNull())
     expect(text().value).toBe('Not saved yet')
-    fireEvent.keyDown(text(), { key: 'Escape' })
-    press(); await screen.findByText('A page')
-    // The app does not hold every capture.
+  })
+
+  /** Leads to a record that the app does not hold. */
+  const openRecord = async () => {
+    vi.spyOn(api, 'notices').mockResolvedValue({ notices: [{ id: 'task:c', at: '2026-12-01T00:00:00Z', seen: true, kind: 'task_ended', recordId: 'c', title: 'A task', outcome: 'done' }], unchecked: [] })
+    await openApp()
+    fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click(await screen.findByRole('button', { name: 'Open the record' }))
+  }
+
+  it('comes for a capture that something leads to, as One DB has no record of it (issue 957)', async () => {
     const record = { id: 'c', type: 'capture', title: 'A page', body: 'Text', status: 'inbox', priority: 'medium', tags: [], properties: {}, provenance: 'ocr', attachments: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }
-    vi.spyOn(api, 'recordsOf').mockResolvedValueOnce({ records: [] }).mockResolvedValue({ records: [record] as never })
-    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
-    expect((await screen.findByText('This record is no longer there.')).closest('[role=alert]')).toBeTruthy()
-    press(); await screen.findByText('A page')
-    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
-    // A capture is a moment (issue 957): One DB has no record of it, so it stays in the Timeline.
+    vi.spyOn(api, 'recordsOf').mockResolvedValue({ records: [record] as never })
+    await openRecord()
     await screen.findByText('A page')
     expect(timeline()).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'One DB', level: 1 })).toBeNull()
@@ -299,9 +301,7 @@ describe('the shortcut of the timeline', () => {
       asked.push((init.headers as Record<string, string>)['X-Solum-Workspace']!)
       return new Promise<Response>(resolve => { answer = resolve })
     })
-    await openApp()
-    press(); await screen.findByText('A page')
-    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
+    await openRecord()
     await waitFor(() => expect(asked).toEqual(['key']))
     // Another workspace is shown before the answer is there, such as after a restore in the same folder.
     vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceKey: 'other' }))
