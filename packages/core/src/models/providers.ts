@@ -162,7 +162,8 @@ interface CliProvider {
   signedIn?: (stdout: string) => boolean | null;
   /** The prompt goes in PROMPT_FILE. The command does not read it from its input or its arguments. */
   promptFile?: boolean;
-  input(request: ModelRequest): string;
+  /** `raised`: the user lets this start do more, see `raise`. */
+  input(request: ModelRequest, raised: boolean): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
   /**
@@ -275,6 +276,12 @@ const AGY_NO_TOOLS = JSON.stringify({
   toolPermission: "strict",
   permissions: { deny: ["command(*)", "read_file(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"] },
 });
+
+/**
+ * Antigravity has no switch that leaves out the user's own rules and servers, and such a rule can ask it to look something up before
+ * every answer. Without this it tries the tools one after the other, each is refused, and it thinks again after each.
+ */
+const AGY_ANSWER_AT_ONCE = "No tool works in this run: every call is refused and only costs time. So call none, also where a rule asks for one. All that you need is in this message. Answer it at once.";
 
 type Json = Record<string, any>;
 
@@ -608,7 +615,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     ],
     effort: (level) => ["--effort", level],
     signInStatus: ["login", "--status"],
-    input: ({ system, prompt }) => `${JSON.stringify({ event: "user", message: { content: `${system}\n\n${prompt}` } })}\n`,
+    input: ({ system, prompt }, raised) => `${JSON.stringify({ event: "user", message: { content: [...(raised ? [] : [AGY_ANSWER_AT_ONCE]), system, prompt].join("\n\n") } })}\n`,
     web: { args: (args) => args, words: () => [] },
     raise: { out: [["--sandbox"], ["--settings", AGY_NO_TOOLS]] },
     parse(stdout) {
@@ -1015,7 +1022,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         throw told(ModelError, "The model executable changed after catalog verification. No request was sent.");
       outcome = await runProgram(grokEvidence?.identity.executable ?? path, args, {
         cwd, env: runEnv,
-        input: pictures.length && provider.picture?.input ? provider.picture.input(request, pictures) : provider.input(request),
+        input: pictures.length && provider.picture?.input ? provider.picture.input(request, pictures) : provider.input(request, !!raised),
         signal,
         read: (chunk) => {
           wrote += chunk.length;

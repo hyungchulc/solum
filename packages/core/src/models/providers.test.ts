@@ -289,7 +289,9 @@ describe("askModel", () => {
       text: "A codename.\n", usage: { inputTokens: 20, cachedInputTokens: 4, outputTokens: 6 },
     });
     const { args, input } = lastCall();
-    expect(JSON.parse(input)).toEqual({ event: "user", message: { content: `Be brief.\n\n${request.prompt}` } });
+    // It loads the user's own rules, and they can ask it to look something up first.
+    expect(JSON.parse(input)).toEqual({ event: "user", message: { content: expect.stringMatching(/^No tool works in this run: /) } });
+    expect(JSON.parse(input).message.content.endsWith(`\n\nBe brief.\n\n${request.prompt}`)).toBe(true);
     expect(args.join(" ")).not.toContain("Heron");
     expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]));
     expect(args[args.indexOf("--settings") + 1]).toContain("command(*)");
