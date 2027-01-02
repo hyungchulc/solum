@@ -4,8 +4,8 @@ import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SolumText } from '../../../packages/core/src/texts'
 import type { Bootstrap } from './api'
 import { formatMoment, intlLocale, translate, type SupportedLocale } from './i18n'
-import { inLocale } from './i18n/said'
 import { quotaPercent } from './quotaPresentation'
+import { inLocale } from './i18n/said'
 
 export const windowName = (locale: SupportedLocale, window: keyof typeof LIMIT_NAMES) => translate(locale, '{window} limit', { window: translate(locale, LIMIT_NAMES[window]) })
 
