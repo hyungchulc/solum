@@ -1,5 +1,8 @@
 export interface SharedPart { value: string; shareType: string }
 
+/** The IANA time zone of this phone, such as `America/New_York`, which the computer reads its days on (#902). */
+export const phoneZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
 /**
  * The text of a note for what another app has shared: its title and its address, each on a line of its own. The title becomes the one
  * of the note. A part that is in another one already is left out, because many apps send the address twice.

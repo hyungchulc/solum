@@ -15,12 +15,12 @@ import { Handset, sqlOf } from "./world";
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
 let folder: string, ctx: SolumContext, server: http.Server, port: number, said: string[], handset: Handset;
 /** What becomes of a request: it comes through, the phone has no way out, or the way breaks before the answer is back. */
-let way: "open" | "closed" | "lost", asked: string[], cut: (method: string) => boolean;
+let way: "open" | "closed" | "lost", asked: string[], queried: string[], cut: (method: string) => boolean;
 
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 const over: Fetch = (url, { method, headers, body, signal }) => new Promise((resolve, reject) => {
   const { origin, pathname, search } = new URL(url), now = way;
-  asked.push(`${method} ${pathname}`);
+  asked.push(`${method} ${pathname}`); queried.push(`${method} ${pathname}${search}`);
   if (origin !== ADDRESS || now === "closed" || cut(method)) { reject(new TypeError("Network request failed")); return; }
   const req = http.request({ host: "127.0.0.1", port, method, path: pathname + search, agent: false, signal, headers: { ...headers, Host: `${NAME}:9443`, ...(body !== undefined && { "Content-Length": String(Buffer.byteLength(body)) }) } }, (res) => {
     let raw = "";
@@ -51,7 +51,7 @@ async function pair() {
 const quiet = () => vi.waitFor(() => { expect(state()).toMatchObject({ sending: false, looking: false }); });
 
 beforeEach(async () => {
-  said = []; asked = []; way = "open"; cut = () => false;
+  said = []; asked = []; queried = []; way = "open"; cut = () => false;
   for (const name of ["log", "warn", "error"] as const) vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); });
   folder = await mkdtemp(path.join(os.tmpdir(), "solum-phone-"));
   await mkdir(path.join(folder, "workspace"));
@@ -234,13 +234,16 @@ describe("the app on the phone with the real solumd", () => {
     expect(notes().map(({ title }) => title)).toEqual(["Milk", "On its way"]);
   });
 
-  it("shows what is due, with the day of the computer, and asks for it again only when it is another list", async () => {
+  it("shows what is due, with the day of the phone, and asks for it again only when it is another list", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2030, 0, 2, 12) });
     try {
       ctx.db.createRecord({ type: "task", title: "Late", dueAt: "2030-01-01", provenance: "user_direct" });
       ctx.db.createRecord({ type: "event", title: "Dinner", startAt: new Date(2030, 0, 2, 19).toISOString(), provenance: "user_direct" });
       await pair();
-      expect(state().due).toMatchObject({ day: "2030-01-02", at: expect.any(Number), items: [{ title: "Late", overdue: true }, { title: "Dinner", overdue: false }] });
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      expect(state().due).toMatchObject({ day: "2030-01-02", timeZone: zone, at: expect.any(Number), items: [{ title: "Late", overdue: true }, { title: "Dinner", overdue: false }] });
+      // The lists go with the time zone of the phone, so that the computer reads their days there (#902).
+      expect(queried).toEqual(expect.arrayContaining([`GET /v1/today?timeZone=${encodeURIComponent(zone)}`, `GET /v1/ahead?timeZone=${encodeURIComponent(zone)}`]));
       const { etag, at } = state().due!;
       expect(new Date(at).getHours()).toBe(12);
       vi.setSystemTime(new Date(2030, 0, 2, 13));

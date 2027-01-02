@@ -1,6 +1,7 @@
 import type { Keep, Unasked } from "./keep";
 import type { Answer } from "./requests";
 import type { Computer, Trouble } from "./phone";
+import { phoneZone } from "./shared";
 
 export interface Who { id: string; name: string; may?: string; available?: boolean }
 export interface Turn { number: number; text: string; answer: string; who: Who; at: string; state: string; from?: string; files?: string[]; sources?: { label: string; kind: string; title: string }[]; onComputer?: boolean }
@@ -148,7 +149,7 @@ export class Chat {
       // Nobody was shown when it was written, so the person says yes when somebody is.
       if (!one?.to || one.why) continue;
       keep.questionSentAs(key, device.id);
-      const got = await this.line.request("POST", "/v1/chat", { body: { text: one.text, key, to: one.to } });
+      const got = await this.line.request("POST", "/v1/chat", { body: { text: one.text, key, to: one.to, timeZone: phoneZone() } });
       if (typeof got !== "string" && got.status === 200) { keep.dropQuestion(key); this.show({ waits: undefined }); continue; }
       const why = troubleOf(got), who = typeof got !== "string" && got.data.who as Who | undefined;
       // It is looked first whether it is there already, so after these it is not. After the others only when it never was sent before.

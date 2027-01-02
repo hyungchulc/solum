@@ -471,6 +471,35 @@ describe("the user's own devices", () => {
     expect([(await device("GET", "/v1/today", { token })).status, (await device("POST", "/v1/ahead", { token, body: {} })).status]).toEqual([403, 405]);
   });
 
+  it("reads today and ahead in the time zone the phone names, and as before without one", async () => {
+    await open();
+    const { token } = await pair({ may: ["today", "ahead"] });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-02T12:00:00.000Z") });
+    // In Kiritimati (UTC+14) it is already 3 January, while the computer is on the 2nd.
+    const add = (type: "task" | "event", title: string, more: object) => ctx.db.createRecord({ type, title, provenance: "user_direct", ...more }).id;
+    const late = add("task", "Late on phone", { dueAt: "2030-01-02" }), today = add("task", "Today on phone", { dueAt: "2030-01-03" }), dinner = add("event", "Dinner on phone", { startAt: "2030-01-03T05:00:00.000Z" });
+    const phone = await device("GET", "/v1/today?timeZone=Pacific%2FKiritimati", { token });
+    expect([phone.status, phone.data.day, phone.data.timeZone]).toEqual([200, "2030-01-03", "Pacific/Kiritimati"]);
+    expect(phone.data.items.map(({ id, title, overdue }: any) => [id, title, overdue])).toEqual(expect.arrayContaining([[late, "Late on phone", true], [today, "Today on phone", false], [dinner, "Dinner on phone", false]]));
+    // The same request without a zone is the computer's day, as before.
+    const computer = await device("GET", "/v1/today", { token }), zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect([computer.data.day, computer.data.timeZone]).toEqual(["2030-01-02", zone]);
+    expect(computer.data.items.find(({ id }: any) => id === late)?.overdue).toBe(false);
+    expect(computer.data.items.map(({ id }: any) => id)).not.toContain(today);
+    // The next two weeks also begin on the phone's day and say up to when they are whole.
+    const ahead = await device("GET", "/v1/ahead?timeZone=Pacific%2FKiritimati", { token });
+    expect([ahead.status, ahead.data.day, ahead.data.timeZone, ahead.data.until]).toEqual([200, "2030-01-03", "Pacific/Kiritimati", "2030-01-16T10:00:00.000Z"]);
+    const shown = ahead.data.items.map(({ id }: any) => id);
+    expect(shown).toEqual(expect.arrayContaining([today, dinner]));
+    expect(shown).not.toContain(late);
+    // A zone that Solum does not know is refused, and the list is not made on another clock.
+    for (const bad of ["Mars%2FOlympus", "%2B09%3A00", ""]) expect([(await device("GET", `/v1/today?timeZone=${bad}`, { token })).status, (await device("GET", `/v1/ahead?timeZone=${bad}`, { token })).status]).toEqual([400, 400]);
+    // Another zone is another answer, also for the ETag.
+    const mark = ahead.headers.etag!, same = await device("GET", "/v1/ahead?timeZone=Pacific%2FKiritimati", { token, headers: { "If-None-Match": mark } });
+    const other = await device("GET", "/v1/ahead?timeZone=UTC", { token, headers: { "If-None-Match": mark } });
+    expect([same.status, other.status]).toEqual([304, 200]);
+  });
+
   it("says that a list is cut, and up to when it is whole then", async () => {
     const db = new OneDb({ workspaceDir: path.join(workspaceDir, "../many") }), devices = new Devices(db, () => new Date(2030, 0, 2, 12).getTime());
     const at = (minute: number) => new Date(2030, 0, 3, 0, minute).toISOString(), add = (minute: number) => db.createRecord({ type: "task", title: `T${minute}`, dueAt: at(minute), provenance: "user_direct" });

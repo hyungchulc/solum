@@ -5,6 +5,7 @@ import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
 import type { Keep, WaitingFile, WaitingNote } from "./keep";
 import { Records } from "./records";
 import { ask, Unreachable, type Answer, type Fetch } from "./requests";
+import { phoneZone } from "./shared";
 
 /** Where the system keeps passwords, on this one phone only. Null when there is none. */
 export interface Secrets { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; delete(name: string): Promise<void> }
@@ -423,7 +424,7 @@ export class Phone {
     const { keep, now } = this.world, before = keep.get<List>(name);
     if (this.until > now()) return "later";
     // What was checked off since goes with the next list, and the answer to an older question can be without it.
-    const settled = { ...this.settled }, got = await this.request("GET", path, { etag: before?.etag }, computer);
+    const settled = { ...this.settled }, got = await this.request("GET", `${path}?timeZone=${encodeURIComponent(phoneZone())}`, { etag: before?.etag }, computer);
     if (typeof got === "string") return got;
     // It can have ended meanwhile, and then nothing of it is kept here.
     const still = keep.get<Computer>("computer");

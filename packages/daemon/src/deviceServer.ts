@@ -7,6 +7,7 @@ import { ChatRefused, type DeviceChat } from "./deviceChat.js";
 import { HOME_LIMITS, HomeDoor, type HomeDoorStatus } from "./homeDoor.js";
 import { Brake, INBOX_SERVER_LIMITS, readBody, Refused } from "./inboxServer.js";
 import type { DevicesAwake } from "./devicesAwake.js";
+import { validTimeZone } from "./questionClock.js";
 import { asObject, InputError, optBoolean, optCount, optEnum, optString, optStrings, reqString, type Input } from "./validate.js";
 
 /** Connections, times and tries are those of the inbox for agents. */
@@ -18,10 +19,10 @@ type Known = NonNullable<ReturnType<Devices["whose"]>>;
 
 /** All that a paired device can do, each with the right that it needs. What is not here does not exist for it. */
 /** The files and the chat have more than one route each, below. */
-const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(devices: Devices, device: Known, body: Input): object }> = {
+const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(devices: Devices, device: Known, body: Input, query: Input): object }> = {
   "/v1/note": { method: "POST", right: "note", run: (devices, device, body) => devices.writeNote(device, { text: reqString(body, "text"), key: reqString(body, "key") }) },
-  "/v1/today": { method: "GET", right: "today", run: (devices, device) => devices.dueToday(device) },
-  "/v1/ahead": { method: "GET", right: "ahead", run: (devices, device) => devices.ahead(device) },
+  "/v1/today": { method: "GET", right: "today", run: (devices, device, _body, query) => devices.dueToday(device, zoneOf(query)) },
+  "/v1/ahead": { method: "GET", right: "ahead", run: (devices, device, _body, query) => devices.ahead(device, zoneOf(query)) },
   "/v1/files": {
     method: "POST", right: "files", run: (devices, device, body) => {
       const { size } = body;
@@ -279,7 +280,7 @@ export class DeviceServer {
     // The app on the device is no browser. So no page in one can try anything here, wherever it comes from.
     if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) throw this.stranger(way, new Refused(403, "This address is not for browsers."));
     if (!this.isMine(req.headers.host, way)) throw this.stranger(way, new Refused(403, "This is not the address of this computer for devices."));
-    const target = `http://127.0.0.1${req.url}`, path = URL.canParse(target) ? new URL(target).pathname : "";
+    const target = `http://127.0.0.1${req.url}`, url = URL.canParse(target) ? new URL(target) : undefined, path = url?.pathname ?? "";
     if (path === "/v1/pair") return this.pair(req, way);
 
     const token = /^Bearer +([\w-]{20,200})$/i.exec(req.headers.authorization ?? "")?.[1], device = token && this.devices.whose(token);
@@ -303,7 +304,8 @@ export class DeviceServer {
     const body = req.method === "POST" ? jsonOf(await readBody(req)) : {};
     // After this line, nothing waits before it is done. Asking for a right needs none.
     const now = this.isStill(way, token!, device, route?.right);
-    return route ? route.run(this.devices, now, body) : this.wish(now, body);
+    const query = url ? Object.fromEntries(url.searchParams) : {};
+    return route ? route.run(this.devices, now, body, query) : this.wish(now, body);
   }
 
   /** The user can have ended the device, taken the right or closed the door since the request began. */
@@ -408,6 +410,13 @@ export class DeviceServer {
 
 function only({ method: used }: http.IncomingMessage, ...methods: string[]) {
   if (!methods.includes(used!)) throw new Refused(405, `Use ${methods.join(" or ")}.`, { Allow: methods.join(", ") });
+}
+
+/** The time zone that a phone named for the lists, or else the computer's. A zone that Solum does not know is refused. */
+function zoneOf(query: Input): string | undefined {
+  const timeZone = optString(query, "timeZone");
+  if (timeZone !== undefined && !validTimeZone(timeZone)) throw new InputError("timeZone must be an IANA time zone, such as America/New_York.");
+  return timeZone;
 }
 
 /** Null for `dueAt` is no day. What each field can be, `DeviceRecords` says. */
