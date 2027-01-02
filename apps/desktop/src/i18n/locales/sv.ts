@@ -5839,7 +5839,7 @@ export const sv: LoadedTexts = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "Runt {time}. Det här avbröts, och inget av det skickades eller startades igen:",
   "A question in Home": "En fråga på Hem",
   "It was not sent again. You find it in Home.": "Den skickades inte igen. Du hittar den på Hem.",
-  "Look how far it came before you start it again.": "Se efter hur långt den kom innan du startar den igen.",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "Öppna uppgiften och tryck på ”Kör igen” för att göra resten. Det som redan kommit finns kvar.",
   "What was recorded until then is kept.": "Det som spelades in fram till dess är sparat.",
   "Start it again if you still want it. What is there already is not taken twice.": "Starta den igen om du fortfarande vill det. Det som redan finns tas inte två gånger.",
   "It runs again at its next time, or when you start it.": "Det körs igen vid nästa tid eller när du startar det.",

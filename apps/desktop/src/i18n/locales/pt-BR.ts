@@ -5854,7 +5854,7 @@ export const ptBR: LoadedTexts = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "Por volta de {time}. Isto foi interrompido, e nada disso foi enviado ou iniciado de novo:",
   "A question in Home": "Uma pergunta no Início",
   "It was not sent again. You find it in Home.": "Ela não foi enviada de novo. Você a encontra no Início.",
-  "Look how far it came before you start it again.": "Veja até onde chegou antes de iniciar de novo.",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "Abra a tarefa e clique em “Executar de novo” para fazer o que falta. O que já tinha chegado continua guardado.",
   "What was recorded until then is kept.": "O que foi gravado até então foi mantido.",
   "Start it again if you still want it. What is there already is not taken twice.": "Inicie de novo se ainda quiser. O que já está lá não é trazido duas vezes.",
   "It runs again at its next time, or when you start it.": "Ela é executada de novo no próximo horário ou quando você a iniciar.",

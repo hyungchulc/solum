@@ -6159,7 +6159,7 @@ export const ko = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "{time}쯤입니다. 아래 일이 도중에 끊겼고, 다시 보내거나 시작한 것은 없습니다.",
   "A question in Home": "홈에서 한 질문",
   "It was not sent again. You find it in Home.": "다시 보내지 않았습니다. 홈에서 볼 수 있습니다.",
-  "Look how far it came before you start it again.": "다시 시작하기 전에 어디까지 됐는지 확인하세요.",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "작업을 열고 “다시 실행”을 누르면 나머지를 이어서 합니다. 그때까지 나온 결과는 그대로 있습니다.",
   "What was recorded until then is kept.": "그때까지 녹음한 내용은 보관했습니다.",
   "Start it again if you still want it. What is there already is not taken twice.": "아직 필요하면 다시 시작하세요. 이미 가져온 것은 두 번 들어오지 않습니다.",
   "It runs again at its next time, or when you start it.": "다음 예정 시간이나 직접 시작할 때 다시 실행됩니다.",

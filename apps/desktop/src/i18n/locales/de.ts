@@ -5854,7 +5854,7 @@ export const de: LoadedTexts = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "Etwa um diese Zeit: {time}. Das wurde abgebrochen, und nichts davon wurde noch einmal gesendet oder gestartet:",
   "A question in Home": "Eine Frage auf der Startseite",
   "It was not sent again. You find it in Home.": "Sie wurde nicht noch einmal gesendet. Du findest sie auf der Startseite.",
-  "Look how far it came before you start it again.": "Sieh nach, wie weit es kam, bevor du es noch einmal startest.",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "Öffne die Aufgabe und klicke auf „Erneut ausführen“, um den Rest zu erledigen. Was schon da war, bleibt erhalten.",
   "What was recorded until then is kept.": "Was bis dahin aufgezeichnet wurde, bleibt erhalten.",
   "Start it again if you still want it. What is there already is not taken twice.": "Starte es noch einmal, wenn du es noch willst. Was schon da ist, wird nicht doppelt übernommen.",
   "It runs again at its next time, or when you start it.": "Er läuft wieder zu seiner nächsten Zeit oder wenn du ihn startest.",
