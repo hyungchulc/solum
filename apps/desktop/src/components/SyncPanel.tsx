@@ -5,6 +5,7 @@ import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { fields, useFieldText } from './RecordHistory'
 import { formatBytes } from './StoragePanel'
+import { PathField } from './PathField'
 import { errorMessage, recordTypes, stamp, useAction } from './ui'
 import { isLongEnough, normalPassphrase, PASSPHRASE_LEAST } from '../../../../packages/core/src/backup/passphrase'
 
@@ -116,9 +117,9 @@ export function SyncPanel({ changed }: { changed: () => Promise<void> }) {
   const forget = () => { setFound(undefined); setFirst(''); setAgain(''); setChanging(false) }
   const act = (key: string, action: () => Promise<{ sync: SyncStatus }>) => { setAsking(undefined); return run(key, async () => { await show(action()); await changed() }) }
   const count = (value: number) => formatNumber(locale, value)
-  if (!sync) return <p className="p-3" role={failure ? 'alert' : 'status'}>{failure || t('Loading…')}</p>
+  if (!sync) return <p className="p-4" role={failure ? 'alert' : 'status'}>{failure || t('Loading…')}</p>
 
-  if (sync.unavailable) return <p className="muted p-3" role="status">{t('Device sync is not available in this build. Records and conversations remain on this device.')}</p>
+  if (sync.unavailable) return <p className="muted p-4" role="status">{t('Device sync is not available in this build. Records and conversations remain on this device.')}</p>
   const isNew = found?.there === 'new', differs = isNew && normalPassphrase(first) !== normalPassphrase(again), ready = isNew ? isLongEnough(first) && !differs : !!first
   const start = () => {
     if (!found || !ready || busy) return
@@ -135,15 +136,14 @@ export function SyncPanel({ changed }: { changed: () => Promise<void> }) {
   } : asking === 'stop' ? { title: t('Turn sync off?'), text: t('Everything on this device stays. Its files stay in the folder too, so the other devices still get what it had to say.'), label: t('Turn off'), go: () => act('stop', () => api.stopSync(false)) }
     : { title: t('Turn sync off and remove the files of this device?'), text: t('Everything on this device stays. Its files leave the sync folder. What another device has not read yet, it does not get any more.'), label: t('Turn off and remove'), go: () => act('stop', () => api.stopSync(true)) })
 
-  return <div className="space-y-3 p-3">
+  return <div className="space-y-3 p-4">
     <p className="muted">{t('Records with their links, bookmarks and trash, and chats with their messages, on all of your own devices. They meet in a folder that some service or network brings to each of them, such as iCloud Drive, Dropbox, Syncthing or a network drive. Solum encrypts everything there, and has no server.')}</p>
     <p className="muted">{t('This is new. It was tested with made-up devices and folders, and not yet with a real sync service. Keep a backup.')}</p>
     {(failure || error) && <p role="alert">{failure || error}</p>}
     {sync.stopped && <p className="warning rounded-lg p-3">{t(STOPPED[sync.stopped])} {t('Nothing goes out before you have looked and said yes again. What this computer had written there stays in the folder as the files of an earlier device.')}</p>}
     {!sync.on && !found && <form className="space-y-2" onSubmit={event => { event.preventDefault(); lookAt(dir.trim()) }}>
       <Kinds chosen={chosen} busy={!!busy} choose={setChosen}/>
-      <label className="block">{t('Sync folder')}<input className="field" value={dir} disabled={!!busy} spellCheck={false} onChange={event => setDir(event.target.value)}/></label>
-      <p className="muted">{t('A whole path to a folder that each of your devices has. It must not be the workspace.')}</p>
+      <PathField label={t('Sync folder')} hint={t('A folder that each of your devices has. It must not be the workspace.')} value={dir} change={setDir} disabled={!!busy}/>
       <label className="block">{t('What the other devices call this one')}<input className="field" value={name} maxLength={80} disabled={!!busy} onChange={event => setName(event.target.value)}/></label>
       <div className="actions"><button className="btn primary" disabled={!!busy || !dir.trim() || !chosen.length}>{t('See what would leave')}</button>
         {sync.filesThere && <button type="button" className="btn" disabled={!!busy} onClick={() => setAsking('remove')}>{t('Remove the files of this device…')}</button>}</div>

@@ -82,9 +82,9 @@ it("only says so at first, and never takes another failure for a missing connect
   expect([status, data.error, data.text.key]).toEqual([502, REACH, "Solum could not reach the service of {name}. {reason}"]);
   for (const choice of ["wait", "local"]) {
     await choose(choice);
-    for (const problem of ["Invalid API key · Please run /login", "You've hit your usage limit", "API Error: 400 too long", "API Error: 529 overloaded"]) {
+    for (const [problem, said = problem] of [["Invalid API key · Please run /login"], ["You've hit your usage limit", "Its limit is used up."], ["API Error: 400 too long"], ["API Error: 529 overloaded"]] as const) {
       connection(problem);
-      expect(await say("Hi")).toMatchObject({ status: 502, data: { error: "Claude: " + problem } });
+      expect(await say("Hi")).toMatchObject({ status: 502, data: { error: "Claude: " + said } });
     }
   }
   expect([asked, (await call("GET", "/api/conversations")).data.conversations]).toEqual([[], []]);

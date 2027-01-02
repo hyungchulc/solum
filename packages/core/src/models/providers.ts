@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { FORGETTING_CLIS } from "../incognito/clis.js";
 import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
 import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
-import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
+import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, saysLimit, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
 import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
@@ -112,9 +112,6 @@ export class ModelError extends Error {
   }
 }
 
-/** Commands report a used-up limit only in words. */
-const LIMIT_REPORT = /\b(rate|usage|session|weekly|daily|monthly|5-hour|spend(ing)?) limit|limit reached|hit your [\w -]*limit|quota|too many requests|\b429\b/i;
-
 /**
  * What commands write when nobody took their connection. One that broke off later is not among it, because the service may have the
  * request by then, and neither is a vague "network error".
@@ -134,7 +131,7 @@ const HERE_REFUSED = /(127(\.\d+){3}|localhost|\[?::1\]?)[^\n]{0,80}refused|ECON
 export function saysNotReached(words: string): boolean {
   // An address can have any word in it.
   const said = words.replace(/https?:\/\/(?!127\.|localhost|\[::1\])[^\s"')]+/g, "");
-  return NOT_REACHED.test(said) && !REACHED.test(said) && !LIMIT_REPORT.test(said) && !HERE_REFUSED.test(said);
+  return NOT_REACHED.test(said) && !REACHED.test(said) && !saysLimit(said) && !HERE_REFUSED.test(said);
 }
 
 /** Whether a message may go out again by itself: the service was out of reach, and it is proven that nobody has got it. */
@@ -1063,8 +1060,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       answer = provider.parse(stdout);
     } catch (error) {
       // Pieces of an answer were taken out of the output, and they are no refusal.
-      // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
-      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) && wrote === stdout.length ? Object.assign(error as Error, { unsent: true }) : error;
+      // What it reported about its limit counts, whatever its error says. An error that is about a limit too stays, because it can be one of a request that nobody got.
+      if (!hit || saysLimit((error as Error).message)) throw once?.refused(stdout) && wrote === stdout.length ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if ((code === 0 || provider.isFinal(events)) && answer?.text.trim()) {
       const lists = tools && provider.tools?.lists;
@@ -1384,13 +1381,13 @@ export async function askModel(
     if (signal?.aborted) return told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (start?.signal.aborted) return told(ModelError, "{name} was stopped, because you took back what it may do. What it had done until then stays.", { name }, "stopped");
     if (error instanceof ModelError) {
-      const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
+      const isLimit = error.kind === "limit" || saysLimit(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
       if (modelId === "codex" && !isLimit && !error.answered && codexSignedOut(error.message)) return account
         ? told(ModelError, "Nobody is signed in to the account “{name}”. Sign in to it in the settings, under Models.", { name: accountById(account.id)?.name ?? name })
         : told(ModelError, "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.", { name, command: "codex login" });
-      // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
+      // A limit is told in the words of Solum. Those of the program can hold offers to buy more, and the chat shows no words of a program.
       return !isLimit && !error.answered && saysNotReached(error.message) ? notReached(name, reasonOf(error))
-        : told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
+        : told(ModelError, "{name}: {reason}", { name, reason: isLimit ? limitText(hit ?? {}) : reasonOf(error) }, isLimit ? "limit" : "failed");
     }
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
     if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);

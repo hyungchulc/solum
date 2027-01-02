@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { Conversations, SentLog, updateSettings } from "@solum/core";
+import { Conversations, LimitLog, SentLog, updateSettings, type SolumText } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TurnLive } from "./homeLive.js";
 import { homeAnswerSoFar } from "./homeReadTools.js";
@@ -144,6 +144,19 @@ describe("an answer while it is written", () => {
     expect((await desk.state()).turns).toMatchObject([{ reply: "Herons are ", unfinished: "interrupted" }, { reply: "Fine." }]);
     expect(desk.asked()).toEqual(["Tell me about herons", "And storks?"]);
   });
+});
+
+it("says that a program is at its limit and until when, keeps the message in the field, and shows none of its words", async () => {
+  await desk.open();
+  const problem = async () => (await desk.state()).active?.problem, claude = (reason: SolumText) => ({ key: "{name}: {reason}", params: { name: "Claude", reason } });
+  desk.play([{ when: "herons", error: "You've hit your weekly limit. Upgrade at https://example.com/plans" }]);
+  expect((await (await desk.ask("Tell me about herons")).reply).status).toBe(502);
+  expect(await problem()).toEqual(claude({ key: "Its {window} limit is used up.", params: { window: { key: "weekly" } } }));
+  expect((await desk.state()).draft).toMatchObject({ value: "Tell me about herons", modelId: "claude" });
+  const asked = new Date(), resetsAt = new Date(asked.getTime() + 50 * 3_600_000).toISOString();
+  new LimitLog(desk.ctx!.db).save("claude", [{ window: "seven_day", usedPct: 100, resetsAt }], { answered: false, now: asked, asked });
+  await (await desk.ask("Tell me about herons")).reply;
+  expect(await problem()).toEqual(claude({ key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { window: { key: "weekly" }, resetsAt } }));
 });
 
 it("writes to the disk every few seconds at most, also a very long answer", () => {

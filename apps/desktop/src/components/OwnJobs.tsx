@@ -11,6 +11,7 @@ import { modelLabel, ModelOptions, OnDeviceSwitch } from './ModelPicker'
 import { RunView } from './PipelineEditor'
 import { dialogPart } from './Part'
 import { ScheduleFields } from './ScheduleForm'
+import { timeZones } from './Repeats'
 import { errorMessage, Modal, stamp, StatusDot, StatusPill, Toggle, useAction } from './ui'
 
 const LOCAL = 'solum-local'
@@ -129,7 +130,7 @@ const OwnJobForm = dialogPart(function OwnJobForm({ first, of, proposalId, model
           {[...new Set([...PAUSES, job.event.everyMinutes])].sort((a, b) => a - b).map(minutes => <option key={minutes} value={minutes}>{pauseText(minutes, t)}</option>)}</select></label></>}
       <label>{t('Time zone')}<select className="field" value={draft.timeZone} onChange={event => change({ timeZone: event.target.value })}>
         <option value="">{t('That of the schedule of Solum')}{shared && ' · ' + shared}</option>
-        {[...new Set([...(draft.timeZone ? [draft.timeZone] : []), ...Intl.supportedValuesOf('timeZone')])].map(zone => <option key={zone} value={zone}>{zone}</option>)}
+        {timeZones(draft.timeZone).map(zone => <option key={zone} value={zone}>{zone}</option>)}
       </select></label>
       <label>{t('Model')}<select className="field" required value={draft.modelId} onChange={event => change({ modelId: event.target.value })}>
         <option value="" disabled>{t('Choose a model')}</option>

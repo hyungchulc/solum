@@ -325,7 +325,7 @@ describe("askModel", () => {
     install("claude", print({ type: "result", is_error: true, result: "Not logged in · Please run /login" }) + "process.exitCode = 1;");
     await expect(askModel("claude", request)).rejects.toThrow("Claude: Not logged in");
     install("codex", print({ type: "turn.failed", error: { message: "You've hit your usage limit." } }) + "process.exitCode = 1;");
-    await expect(askModel("codex", request)).rejects.toThrow("Codex: You've hit your usage limit.");
+    await expect(askModel("codex", request)).rejects.toThrow("Codex: Its limit is used up.");
     install("codex", 'console.error("error: unexpected argument"); process.exitCode = 2;');
     await expect(askModel("codex", request)).rejects.toThrow("Codex: error: unexpected argument");
     install("codex", "process.exitCode = 3;");

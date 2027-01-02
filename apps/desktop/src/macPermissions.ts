@@ -1,3 +1,4 @@
+import type { Api } from './api'
 import { appleConnectionClient, appleServices, type ApplePermission, type AppleService, type MailReadPreflight } from './appleConnections'
 import { openSettingsPane } from './desktopFiles'
 import { readNativePermissions } from './devicePermissions'
@@ -70,6 +71,13 @@ export async function readMacPermissions(): Promise<MacPermission[]> {
       ...(notes === 'target-not-running' && { status: 'Open Notes to check access.' as const }) },
     { id: 'messages', name: 'Messages', purpose: 'Use BlueBubbles for iMessage. Solum does not read the Messages database.', state: 'unavailable' },
   ]
+}
+
+/** The screen, as a helper that has just been started sees it. This process does not see a change of it before it is opened again. */
+export async function readScreenPermission(api: Pick<Api, 'capturePermission'>): Promise<'granted' | 'missing' | undefined> {
+  const status = await api.capturePermission(false).catch(() => undefined)
+  if (!status?.supported || status.why === 'incognito' || status.why === 'disk') return undefined
+  return status.permission === 'allowed' ? 'granted' : status.permission === 'missing' ? 'missing' : undefined
 }
 
 export function canRequest(row: MacPermission) {

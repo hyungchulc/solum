@@ -15,7 +15,7 @@ import { ANNOTATION_CROP_MARKER, decideAnnotationCropDelivery } from "../capture
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelPictureSupport, type ModelRequest } from "./providers.js";
 import { hiddenPart, SentLog, type SentPart, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
-import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js";
+import { inEnglish, reasonOf, reword, textOf, told, withText, type SolumText } from "../texts.js";
 import { grokCompatibilityText } from "./grokCompatibilityText.js";
 import { hasLearnConsent, isLearnModel } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
@@ -531,7 +531,13 @@ export async function runRouted(
         start?.end(error instanceof ModelError ? error.kind : "failed");
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });
-        if (error instanceof ModelError && error.kind === "limit" && !secret) new LimitChecks(db).refused(accountingId, hitLimit(error.limits) ?? {}, { name: asName, began: at, now: now() });
+        if (error instanceof ModelError && error.kind === "limit") {
+          const hit = hitLimit(error.limits) ?? {};
+          if (!secret) new LimitChecks(db).refused(accountingId, hit, { name: asName, began: at, now: now() });
+          // Some programs never say until when. What they have said of their usage before can tell.
+          const said = textOf(error), known = limits.withEnd(accountingId, hit, asName, now());
+          if (!hit.resetsAt && known.resetsAt && said?.params?.reason) reword(error, { ...said, params: { ...said.params, reason: limitText(known) } });
+        }
         throw error;
       });
       start?.end("answered");

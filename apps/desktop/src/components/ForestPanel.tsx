@@ -4,6 +4,8 @@ import { type ForestAnswers, type ForestPreview, type ForestReport, type ForestS
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
+import { PathField } from './PathField'
+import { timeZones } from './Repeats'
 import { CopyText, Disclosure, StatusPill, errorMessage, useAction } from './ui'
 
 const FOREST = '"agent-memory-forest==1.0.0b6"', PLACE = '~/.local/share/agent-memory-forest-program'
@@ -32,8 +34,7 @@ function Setup({current,from,done,cancel}:{current?:Status;from?:ForestStatus['a
   const answers:ForestAnswers|undefined = root.trim()&&name.trim()&&main!==undefined&&conversations&&(conversations==='none'||earlier!==undefined)&&keeper
     ? {root:root.trim(),name:name.trim(),main,conversations,...(conversations!=='none'&&{earlier}),keeper,...(timezone.trim()&&{timezone:timezone.trim()})} : undefined
   return <form className="space-y-4" aria-label={t('Set up a Memory Forest')} onSubmit={e=>{ e.preventDefault(); if (answers) void run('look',async()=>setShown({answers,preview:(await api.previewForest(answers)).preview})) }}>
-    <label className="block space-y-1"><span>{t('Where does the forest live?')}</span><p className="muted">{t('A new or empty folder makes a new forest. The folder of one that is there joins it.')}</p>
-      <input className="field" required value={root} disabled={!!busy} spellCheck={false} placeholder={t('Absolute folder path')} onChange={e=>change({root:e.target.value})}/></label>
+    <PathField label={t('Where does the forest live?')} hint={t('A new or empty folder makes a new forest. The folder of one that is there joins it.')} required value={root} change={root=>change({root})} disabled={!!busy}/>
     <label className="block space-y-1"><span>{t('What is Solum called there?')}</span><input className="field" required maxLength={80} value={name} disabled={!!busy} onChange={e=>change({name:e.target.value})}/></label>
     <Question question="Is Solum your main agent there?" why="The main agent reads the whole forest, also what the other agents keep to themselves." value={main} disabled={!!busy} options={[[true,'Yes'],[false,'No']]} change={main=>change({main})}/>
     <Question<ForestAnswers['conversations']> question="Which chats of Solum come into the forest?" why="Both what you write and the answers. A chat that is kept to models on this computer never does. What came in stays there, also when you delete the chat." value={conversations} disabled={!!busy}
@@ -42,7 +43,7 @@ function Setup({current,from,done,cancel}:{current?:Status;from?:ForestStatus['a
     <Question<ForestAnswers['keeper']> question="Who keeps the forest growing?" why="The keeper writes the daily record and files it, every day and with your model budget. You can let Solum do that once it is set up there." value={keeper} disabled={!!busy}
       options={[['other','Another agent'],['nobody','Nobody yet']]} change={keeper=>change({keeper})}/>
     {from?.keeper==='this' && <p className="muted">{t('Solum keeps it now. With either answer it stops doing that, and after this you can let it begin again.')}</p>}
-    <label className="block space-y-1"><span>{t('Time zone of a new forest')}</span><input className="field" value={timezone} disabled={!!busy} spellCheck={false} onChange={e=>change({timezone:e.target.value})}/></label>
+    <label className="block space-y-1"><span>{t('Time zone of a new forest')}</span><select className="field" value={timezone} disabled={!!busy} onChange={e=>change({timezone:e.target.value})}>{timeZones(timezone).map(zone=><option key={zone}>{zone}</option>)}</select></label>
     <div className="actions">{cancel && <button type="button" className="btn" disabled={!!busy} onClick={cancel}>{t('Cancel')}</button>}
       <button className="btn" disabled={!!busy||!answers}>{t(busy==='look'?'Looking…':'Show what would be written')}</button></div>
     {shown && <div role="group" aria-label={t('What would be written')} className="card space-y-2">

@@ -6,6 +6,7 @@ import type { SolumSettings } from '../../../packages/core/src/types'
 import { ComputerHere } from './computer'
 import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
+import { appleConnectionClient } from './appleConnections'
 import App from './App'
 import { mockHome, homeSnapshot } from './homeTestFixture'
 import { ModelPicker } from './components/ModelPicker'
@@ -97,15 +98,15 @@ describe('Settings window integration',()=>{
     const row=(name:string)=>screen.getByText(name,{selector:'label'}).closest<HTMLElement>('.settings-row')!,state=(name:string)=>row(name).querySelector('.status-pill')!.textContent
     await waitFor(()=>expect(state('Calendar')).toBe('On: 2'))
     expect(['Your phone or another device','App plugin','Agent over MCP','Proposed in Home','Capture of the screen'].map(state)).toEqual(['Off','On: 1','On','On','Off'])
-    fireEvent.click(within(row('Calendar')).getByRole('button',{name:'Go there: Calendar'}));expect(openConnections).toHaveBeenCalledOnce()
+    fireEvent.click(within(row('Calendar')).getByRole('button',{name:'Configure: Calendar'}));expect(openConnections).toHaveBeenCalledOnce()
     // Each switch is where its feature has it, and what it is set to shows here.
-    fireEvent.click(screen.getByRole('button',{name:'Go there: Agent over MCP'}))
+    fireEvent.click(screen.getByRole('button',{name:'Configure: Agent over MCP'}))
     const gate=await screen.findByRole('combobox',{name:'Execution Gate strictness'});await waitFor(()=>expect(document.activeElement).toBe(gate))
     fireEvent.change(gate,{target:{value:'strict'}});await waitFor(()=>expect(stored.privacy.gateStrictness).toBe('strict'))
     await waitFor(()=>expect((screen.getByRole('tab',{name:'Connections'}).closest('fieldset') as HTMLFieldSetElement|null)?.disabled??false).toBe(false))
     tab('Connections');await waitFor(()=>expect(state('Agent over MCP')).toBe('Off'))
     for(const [name,id] of [['Proposed in Home','settings-models-autoTaskProposals'],['Capture of the screen','capture-switch']]) {
-      tab('Connections');fireEvent.click(await screen.findByRole('button',{name:'Go there: '+name}));await waitFor(()=>expect(document.activeElement?.id).toBe(id))
+      tab('Connections');fireEvent.click(await screen.findByRole('button',{name:'Configure: '+name}));await waitFor(()=>expect(document.activeElement?.id).toBe(id))
     }
   })
 
@@ -318,6 +319,16 @@ describe('Settings window integration',()=>{
     fireEvent.keyDown(document.activeElement!,{key:'ArrowDown'})
     expect(screen.getByRole('tab',{name:'Appearance'}).getAttribute('aria-selected')).toBe('true')
   })
+  it('puts every control of a card in a row or a box that gives it room, also in the open list of permissions',async()=>{
+    vi.spyOn(appleConnectionClient,'here').mockReturnValue(true)
+    render(<SettingsModal data={fixture()} initialTab="privacy" initialPlace="device-permissions" close={vi.fn()} onSettings={vi.fn()}/>)
+    expect(await screen.findByRole('button',{name:'Done'})).toBeTruthy()
+    for(const {title} of settingsTabs) {
+      tab(title)
+      expect([title,...[...document.querySelectorAll('.settings-group-body > :is(button, .btn, input, select, textarea)')].map(control=>control.textContent)]).toEqual([title])
+    }
+  })
+
   it('lets the user choose how One DB opens',async()=>{
     modal();const field=screen.getByRole('combobox',{name:'First view of One DB'}) as HTMLSelectElement
     expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['last','Board','Table','Gallery','Calendar','The view used last'])
@@ -544,12 +555,19 @@ describe('Settings window integration',()=>{
     for(const path of STAGED_SETTINGS)expect(document.getElementById('settings-'+path.replace('.','-')),path).toBeNull()
   })
   it('keeps a refused draft visible while retaining the saved value and stays usable',async()=>{
-    modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement
-    fireEvent.change(zone,{target:{value:'Nowhere'}});fireEvent.blur(zone)
-    expect((await screen.findByRole('alert')).textContent).toContain('time zone')
-    await waitFor(()=>expect(zone.value).toBe('Nowhere'));expect(stored.scheduler.timeZone).toBe('');expect(api.updateSettings).not.toHaveBeenCalled()
-    fireEvent.change(zone,{target:{value:'Asia/Seoul'}});fireEvent.blur(zone);await saved()
-    expect(stored.scheduler.timeZone).toBe('Asia/Seoul')
+    modal('advanced');const folder=screen.getByRole('textbox',{name:'Folder for backups'}) as HTMLInputElement
+    vi.mocked(api.updateSettings).mockRejectedValueOnce(Error('Solum may not write there.'))
+    fireEvent.change(folder,{target:{value:'/nowhere'}});fireEvent.blur(folder)
+    await waitFor(()=>expect(document.querySelector('.settings-footer [role="alert"]')?.textContent).toContain('may not write there'))
+    await waitFor(()=>expect(folder.value).toBe('/nowhere'));expect(stored.advanced.backupDir).toBe('')
+    fireEvent.change(folder,{target:{value:'/Users/me/Backups'}});fireEvent.blur(folder);await saved()
+    expect(stored.advanced.backupDir).toBe('/Users/me/Backups')
+  })
+  it('offers the time zones as a list that says which one counts while none is chosen',async()=>{
+    modal('scheduler');const zone=screen.getByRole('combobox',{name:'Time zone'}) as HTMLSelectElement
+    expect([zone.value,zone.selectedOptions[0]!.textContent]).toEqual(['',fixture().schedulerTimeZone+' · Automatic'])
+    select('Time zone','Asia/Seoul');await saved()
+    expect([stored.scheduler.timeZone,zone.selectedOptions[0]!.textContent]).toEqual(['Asia/Seoul','Asia/Seoul'])
   })
   describe('the model of a chat',()=>{
     const shown=()=>chosenIn('Provider')
@@ -730,7 +748,7 @@ describe('Settings window integration',()=>{
     expect(screen.queryByText(/Reprise/)).toBeNull()
     tab('Advanced')
     expect(screen.getByRole('heading',{name:'Import from Reprise'})).toBeTruthy()
-    expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
+    expect(screen.getByRole('textbox',{name:'Reprise export path'})).toBeTruthy()
     expect(screen.queryByRole('switch',{name:/Record the screen|Reprise/i})).toBeNull()
   })
   it('keeps a Mac awake for a Task only after a yes, and offers it nowhere else',async()=>{

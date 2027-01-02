@@ -219,7 +219,7 @@ describe("another model for a prompt of the night", () => {
     program("claude", limit); program("codex", codex);
     store([words("Morning", "auto")]);
     const ran = await run();
-    expect(ran.summary).toMatch(/answered with 12 characters\.\nAnother model was asked instead of claude: .*session limit/);
+    expect(ran.summary).toMatch(/answered with 12 characters\.\nAnother model was asked instead of claude: Claude: Its 5-hour limit is used up\./);
     expect(ran.status).toBe("ok");
     expect(new Set(asked())).toEqual(new Set(["claude", "codex"]));
   });

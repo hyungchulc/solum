@@ -55,11 +55,12 @@ export function PrivacyOverview({ settings, open, openSent }: { settings: SolumS
   const change = (item: PrivacySummaryItem) => {
     const place = privacyPlace(item)
     if (!place || (!place.tab && !openSent)) return null
+    const does = t(place.field ? 'Configure' : 'Open')
     // Each button says what it is for, because a list of the same words helps nobody who cannot see the line beside it.
-    return <button type="button" className="btn" aria-label={`${t('Go there')}: ${privacySummaryLine(item, locale)}`} onClick={() => place.tab ? open(place.tab, place.field) : openSent!()}>{t('Go there')}</button>
+    return <button type="button" className="btn" aria-label={`${does}: ${privacySummaryLine(item, locale)}`} onClick={() => place.tab ? open(place.tab, place.field) : openSent!()}>{does}</button>
   }
 
-  return <div className="space-y-3 p-3">
+  return <div className="space-y-3 p-4">
     {error && <p role="alert">{error}</p>}
     {!summary ? !error && <p role="status">{t('Loading…')}</p> : <>
       <p className="flex flex-wrap items-center gap-2">{(['leaves', 'optional', 'local'] as const).map(tag => <StatusPill key={tag} tone={TONES[tag]}>{text(`tag.${tag}`)}: {summary.counts[tag]}</StatusPill>)}

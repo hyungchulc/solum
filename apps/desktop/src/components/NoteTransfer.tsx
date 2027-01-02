@@ -10,6 +10,7 @@ import { MAX_HELD_BYTES, saveFile } from '../desktopFiles'
 import { formatBytes } from './StoragePanel'
 import { dialogPart } from './Part'
 import { ChatImport } from './ChatImport'
+import { PathField } from './PathField'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
 import { fields as recordFields } from './RecordHistory'
@@ -347,7 +348,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
       <label className="flex gap-2 items-center"><input type="checkbox" checked={memory} onChange={e => setMemory(e.target.checked)}/>{t('Also the pages of the memory in use')}</label>
     </fieldset>
     {captures > 0 && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(captures))}</p>}
-    <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
+    <PathField label={t('New folder on this computer')} placeholder={t('Leave empty for a zip file')} value={folder} change={setFolder} disabled={!!busy}/>
     {managed && !target && <p className="muted">{t('A zip file can have up to {size} here. For more, such as with many pictures, give a new folder.', { size: formatBytes(locale, MAX_HELD_BYTES) })}</p>}
     <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={event=>take(event.isTrusted)}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
     {done && <div role="status" className="space-y-2">

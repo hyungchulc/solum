@@ -402,13 +402,14 @@
   .primary:enabled:hover, .send:enabled:hover { background: var(--accent-hover); }
   .send { width: 30px; height: 30px; margin-inline-start: auto; border-radius: 50%; }
 
-  .field { display: block; min-width: 0; width: 100%; padding: 6px 10px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--bg-elevated); color: var(--label-primary); font: var(--type-body); font-weight: 400; }
+  /* A list in Settings has the box of a field also without the class. */
+  .field, :where(.settings-window select) { display: block; min-width: 0; width: 100%; padding: 6px 10px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--bg-elevated); color: var(--label-primary); font: var(--type-body); font-weight: 400; }
   label > .field { margin-top: 6px; }
   /* A text box, a list and a date beside each other are equally high. WebKit draws its own list lower, so a list gets the same box and an arrow. */
   :is(input, select).field { min-height: calc(20px * var(--text-scale) + 14px); }
-  select.field:not(:is(.composer, .timeline-conversation-compose) *) { appearance: none; padding-inline-end: 28px; background: var(--bg-elevated) var(--list-arrow) no-repeat right 9px center / 14px; text-overflow: ellipsis; }
-  :root[dir="rtl"] select.field { background-position-x: 9px; }
-  .field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }
+  select.field:not(:is(.composer, .timeline-conversation-compose) *), :where(.settings-window select) { appearance: none; padding-inline-end: 28px; background: var(--bg-elevated) var(--list-arrow) no-repeat right 9px center / 14px; text-overflow: ellipsis; }
+  :root[dir="rtl"] :is(select.field, .settings-window select) { background-position-x: 9px; }
+  .settings-window select:focus, .field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--fill-subtle); color: var(--label-secondary); padding: 3px 8px; font: 500 calc(11.5px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); border-radius: 6px; white-space: nowrap; }
   .chip svg { width: 13px; height: 13px; }
   button.chip:enabled:hover { background: var(--fill-active); }
@@ -641,7 +642,7 @@
 .settings-pane { flex: 1; overflow-y: auto; overscroll-behavior: none; padding: 24px 28px; min-block-size: 0; }
 .settings-fields { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
 .settings-group { margin-block-end: var(--density-gap); }
-.licence-group { padding: 12px 14px; border-block-start: 1px solid var(--separator); }
+.licence-group { padding: 12px 16px; border-block-start: 1px solid var(--separator); }
 .licence-group:first-child { border-block-start: 0; }
 .licence-group h4 { font: var(--type-headline); margin-block-end: 8px; }
 .licence-table th, .licence-table td { padding: 6px 8px; border-block-end: 1px solid var(--separator); text-align: start; vertical-align: top; overflow-wrap: break-word; }
@@ -658,11 +659,26 @@
 .settings-label { min-inline-size: 0; flex: 1; }
 .settings-label label { font: var(--type-body); color: var(--label-primary); }
 .settings-label p, .settings-hint { font: var(--type-caption); color: var(--label-secondary); margin-block-start: 6px; }
-.settings-hint { line-height: 1.55; }
+/* Under a card it begins where the text in the card begins. What stands alone in the card has the room of a row. */
+.settings-hint { padding-inline: 17px; line-height: 1.55; }
+.settings-group-body .settings-hint { padding-inline: 0; }
+:is(.settings-group-body > *, .settings-row + *):is(p, .settings-hint):where(:not(:empty)) { margin: 0; padding: var(--density-pad) 16px; }
+:is(.settings-row, .settings-list) + .settings-hint { padding-block-start: 0; }
 .settings-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-inline-size: 58%; min-inline-size: 0; }
 .settings-control select, .settings-control input { max-inline-size: 100%; inline-size: 220px; min-block-size: 30px; font: var(--type-callout); }
 .settings-control input[type="number"] { inline-size: 100px; text-align: end; font-variant-numeric: tabular-nums; }
 .settings-control .home-model-controls { justify-content: flex-end; }
+.settings-row.wide { flex-direction: column; align-items: stretch; gap: 8px; }
+.settings-row.wide > .settings-control { max-inline-size: none; }
+.settings-row.wide > .settings-control > input { flex: 1 1 180px; }
+/* The path of a folder, the button that opens the window of the system for it, and the one that goes on with it. */
+.path-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.path-field > .field { flex: 1 1 180px; }
+.settings-disclosures { padding-inline: 16px; }
+.settings-disclosures > .disclosure:first-child { border-block-start: 0; }
+.settings-disclosures h4 { font: var(--type-callout); font-weight: 600; }
+.settings-row + .settings-disclosures { border-block-start: 1px solid var(--separator); }
+.settings-disclosures > [role] { padding-block-end: 12px; }
 .settings-control .segments { flex-wrap: wrap; }
 .settings-control .segments button { white-space: normal; }
 .mac-switch { inline-size: 32px; block-size: 20px; border-radius: 20px; background: var(--fill-active); box-shadow: inset 0 0 0 1px var(--separator); display: flex; align-items: center; padding: 2px; transition: background var(--motion-duration); }
@@ -692,7 +708,7 @@
 .local-models { list-style: none; margin: 0; padding: 0; }
 .local-model { display: grid; gap: 6px; padding: 12px 16px; min-inline-size: 0; outline-offset: -3px; }
 .local-model p, .settings-group-body form p { font: var(--type-callout); overflow-wrap: anywhere; }
-.settings-group-body form p { margin-block-start: 8px; }
+.settings-group-body form p:not(:first-child) { margin-block-start: 8px; }
 .local-model-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .local-model-head strong { font: var(--type-headline); overflow-wrap: anywhere; min-inline-size: 0; }
 .local-model-head > p { flex: 1; min-inline-size: min(240px, 100%); font: var(--type-callout); }
@@ -734,6 +750,7 @@
   .settings-pane { padding: 16px; }
   .settings-footer { padding: 12px 16px; }
   .settings-row { gap: 12px; padding-inline: 12px; flex-wrap: wrap; }
+  .settings-hint { padding-inline: 13px; }
   .settings-control { max-inline-size: 100%; }
   .settings-control select, .settings-control input { inline-size: 180px; }
 }
@@ -1483,7 +1500,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .memory-engine-icon { display:grid; place-items:center; inline-size:44px; block-size:44px; flex-shrink:0; color:var(--accent); background:var(--accent-soft); border-radius:12px; }
 .memory-engine-icon svg { inline-size:24px; block-size:24px; }
 .memory-active-actions { gap:6px; }
-.memory-management-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px; align-items:start; }
+.memory-management-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px; }
 .memory-link-map h3 svg { inline-size:16px; block-size:16px; color:var(--accent); }
 .memory-folder-branches { list-style:none; margin:0; padding:0; min-inline-size:0; }
 .memory-folder-branch > summary { display:flex; align-items:center; gap:5px; cursor:pointer; padding:5px 2px; color:var(--label-secondary); font:var(--type-caption); min-inline-size:0; }

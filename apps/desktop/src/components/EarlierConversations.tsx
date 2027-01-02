@@ -8,6 +8,7 @@ import { useApi } from '../workspace'
 import { useLearnChoice } from './LearnConsent'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { formatBytes } from './StoragePanel'
+import { PathField } from './PathField'
 import { errorMessage, useAction, type ViewProps } from './ui'
 
 const LOCAL = 'solum-local'
@@ -211,9 +212,9 @@ export function EarlierConversations({ data, refresh }: ViewProps) {
       return run.forest ? <ForestRun key={key} run={run} forest={run.forest} busy={!!busy} act={does}/> : <Run key={key} data={data} run={run} busy={!!busy} act={does}/>
     })}
     {!unfinished && runs && <>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void act('look', async () => { change(() => setPicked([])); setBack(undefined); setSources(await api.lookForHistories(exported.trim() || undefined)) }) }}>
-        <label className="flex-1 min-w-52">{t('An export of ChatGPT or Claude, too (optional)')}<input className="field" value={exported} disabled={!!busy} spellCheck={false} placeholder={t('Folder, zip or JSON file')} onChange={event => setExported(event.target.value)}/></label>
-        <button className="btn" disabled={!!busy}>{t(busy === 'look' ? 'Looking…' : 'Look for conversations')}</button>
+      <form onSubmit={event => { event.preventDefault(); void act('look', async () => { change(() => setPicked([])); setBack(undefined); setSources(await api.lookForHistories(exported.trim() || undefined)) }) }}>
+        <PathField files label={t('An export of ChatGPT or Claude, too (optional)')} placeholder={t('Folder, zip or JSON file')} value={exported} change={setExported} disabled={!!busy}>
+          <button className="btn" disabled={!!busy}>{t(busy === 'look' ? 'Looking…' : 'Look for conversations')}</button></PathField>
       </form>
       {sources && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void show([]) }}>
         <fieldset className="space-y-1" disabled={!!busy}><legend>{t('Which of these may Solum read?')}</legend>

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appleConnectionClient, appleServices } from './appleConnections'
-import { DevicePermissionLink, DevicePermissions } from './components/DevicePermissions'
+import { DevicePermissionLink, DevicePermissions, PermissionSummary } from './components/DevicePermissions'
 import { readDevicePermissions, readNativePermissions, type NativePermissions } from './devicePermissions'
 import { consumePermissionResume, permissionEvent, reopenForPermissions } from './macPermissions'
 import { apiOf, type Bootstrap } from './api'
@@ -44,6 +44,39 @@ afterEach(() => {
 })
 
 describe('Mac authorization', () => {
+  it('says in the row of the closed list what is allowed and what is missing, and never leaves it empty', async () => {
+    const visit = vi.fn(), original = invoke.getMockImplementation()!
+    window.addEventListener(permissionEvent, visit, { once: true })
+    native.microphone = 'prompt'
+    render(<PermissionSummary/>)
+    expect(screen.getByText('Checking…')).toBeTruthy()
+    expect(await screen.findByText('4 of 5 allowed. Missing: Microphone.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Configure: Permissions of this computer' }))
+    expect(visit).toHaveBeenCalledOnce()
+    native.microphone = 'granted'
+    fireEvent.focus(window)
+    expect(await screen.findByText('All allowed.')).toBeTruthy()
+    // As in the list, the helper that has just been started knows better about the screen, and a connection counts once it was asked for.
+    api.capturePermission.mockResolvedValue({ supported: true, permission: 'missing' })
+    invoke.mockImplementation(async (command: string) => command === 'apple_connection_permissions'
+      ? [{ service: 'calendar', permission: 'denied', pending: false }, { service: 'reminders', permission: 'allowed', pending: false }, { service: 'contacts', permission: 'not-asked', pending: false }] : original(command))
+    fireEvent.focus(window)
+    expect(await screen.findByText('5 of 7 allowed. Missing: Screen & System Audio Recording, Calendar.')).toBeTruthy()
+    invoke.mockRejectedValue(Error('no answer'))
+    api.capturePermission.mockRejectedValue(Error('no answer'))
+    fireEvent.focus(window)
+    expect(await screen.findByText(/^Not known: Screen & System Audio Recording, Microphone, /)).toBeTruthy()
+  })
+
+  it('closes the list from the row of its other buttons', async () => {
+    const close = vi.fn()
+    render(<DevicePermissions done={close}/>)
+    const done = await screen.findByRole('button', { name: 'Done' })
+    expect([...done.parentElement!.children].map(button => button.textContent)).toEqual(['Allow all', 'Check again', 'Done'])
+    fireEvent.click(done)
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   it('uses only native answers, including the pane and per-app access, and rejects malformed grants', async () => {
     const summary = await readDevicePermissions()
     expect(summary.find(row => row.id === 'accessibility')).toMatchObject({ access: { scope: 'all', pane: 'control' }, state: 'granted' })

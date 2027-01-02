@@ -7,6 +7,7 @@ import {MemoryAbout} from './MemoryAbout'
 import {identity,Impact,memoryLocation,useMemoryEntries} from './MemoryChoice'
 import {AddPlugin} from './MemoryManagement'
 import {MemoryServiceAction,type MemoryJob,type RegisterMemory} from './MemoryServices'
+import {PathField} from './PathField'
 import {Disclosure,useAction} from './ui'
 
 const FOLDERS = {
@@ -61,17 +62,13 @@ export function useSetupMemory(data:Bootstrap,disabled=false) {
             <p className="muted">{looked?.is==='agent-forest'||status.readOnly?t('Solum only reads this folder and leaves it as it is. The night work there is done elsewhere.'):t('Solum’s nightly run does its night work on this memory.')}</p>
             {!path&&status.about&&<MemoryAbout about={status.about} label={t('What {name} can do',{name})}/>}
             {!status.kind.startsWith('custom:')&&<>
-              <div className="flex items-end gap-2">
-                <label className="flex-1">{t('Connect an existing memory folder (optional)')}
-                  <input className="field" value={folder} onChange={event=>{folderNow.current=event.target.value.trim();setFolder(event.target.value);setLooked(undefined);setChecked(false);look.clear()}} placeholder={t('Absolute folder path')}/>
-                </label>
+              <PathField label={t('Connect an existing memory folder (optional)')} value={folder} change={next=>{folderNow.current=next.trim();setFolder(next);setLooked(undefined);setChecked(false);look.clear()}}>
                 <button type="button" className="btn" disabled={busy||!path||!!looked} onClick={()=>void look.run('look',async()=>{
                   const found=await api.lookAtMemoryFolder(path)
                   if(folderNow.current!==path)return
                   if(found.kind&&found.is!=='empty')setKind(found.kind)
                   setLooked(found);setChecked(false)
-                })}>{t(busy?'Looking…':'Look at this folder')}</button>
-              </div>
+                })}>{t(busy?'Looking…':'Look at this folder')}</button></PathField>
               {look.error&&<p role="alert">{look.error}</p>}
               {looked&&<div role="group" aria-label={t('What is in this folder')} className="card space-y-2">
                 <p>{t(FOLDERS[looked.is],{count:looked.more?`${looked.pages}+`:looked.pages})}</p>
@@ -88,7 +85,7 @@ export function useSetupMemory(data:Bootstrap,disabled=false) {
   const picker=<fieldset className="space-y-2" disabled={disabled}>
     <legend>{t('Choose one memory for this workspace.')}</legend>
     {entries.filter(primary).map(row)}
-    <Disclosure title={t('More')}>{entries.filter(entry=>!primary(entry)).map(row)}</Disclosure>
+    <Disclosure title={t('More')}><div className="space-y-2">{entries.filter(entry=>!primary(entry)).map(row)}</div></Disclosure>
   </fieldset>
   return {picker,valid,save,name,busy}
 }
