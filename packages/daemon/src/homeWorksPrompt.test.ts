@@ -33,7 +33,7 @@ describe("the work list in the Home prompt", () => {
     expect(alone!.system).not.toContain(RUNNING_RULES);
 
     expect(beside!.system).toMatch(/Home work at \S+: 1 running, 0 waiting, 0 just ended\./);
-    expect(beside!.system).toMatch(/- \[1\] running for [^:]+, writing its answer: "List my open tasks"/);
+    expect(beside!.system).toMatch(/- running for [^:]+, writing its answer: "List my open tasks"/);
     expect(beside!.system).not.toContain('"What is a heron?"');
     expect(beside!.system).toContain(RUNNING_RULES);
 

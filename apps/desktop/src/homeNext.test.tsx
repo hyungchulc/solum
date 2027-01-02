@@ -320,7 +320,7 @@ it('two windows show the same message, and send and change nothing twice',async(
   const page=render(<><div data-testid="home">{view('Home')}</div><div data-testid="quick">{view('Quick Ask')}</div></>)
   const home=within(page.getByTestId('home')),quick=within(page.getByTestId('quick'))
   await ask('Home','One',home);await home.findByText('One',{selector:'.message-user'},soon)
-  await ask('Quick Ask','Two',quick);await home.findByRole('group',{name:'Two'},soon)
+  await waitFor(()=>expect(field(quick).value).toBe(''));await ask('Quick Ask','Two',quick);await home.findByRole('group',{name:'Two'},soon)
   await waitFor(()=>expect(field(home).value).toBe(''));await ask('Home','Three',home);await home.findByRole('group',{name:'Three'},soon)
   const order=(at:typeof home)=>[...at.getByRole('log').querySelectorAll('.message-user')].map(row=>row.textContent)
   await waitFor(()=>expect([order(home),order(quick)]).toEqual([['One','Two','Three'],['Two']]),soon)

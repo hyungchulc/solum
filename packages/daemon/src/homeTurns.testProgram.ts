@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { HomeConversationState, HomeLive } from "@solum/core";
+import type { HomeActive, HomeConversationState, HomeLive } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
@@ -13,7 +13,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 const linesOf = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1) : []);
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
-export interface Part { when: string; /** Only when it is told this too, such as a line of the work list. */ sees?: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
+export interface Part { when: string; /** Only when it is told this too, such as a line of the work list. */ sees?: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked what this message does with the earlier ones: to which it adds, or which it stops. */ addsTo?: number; stops?: number[] }
 
 const GROK_SWITCHES = ["--no-memory", "--prompt-file <PATH>", "--output-format <FORMAT> [possible values: plain, json, streaming-json]", "--verbatim", "--tools <TOOLS>", "--disallowed-tools <TOOLS>", "--deny <RULE>", "--no-subagents", "--no-plan", "--disable-web-search", "--max-turns <N>", "--sandbox <PROFILE>", "--permission-mode <MODE>", "--effort <LEVEL>", "--model <MODEL>"];
 const grokHelp = (...more: string[]) => `Usage: grok [OPTIONS] [PROMPT] [COMMAND]\n\nCommands:\n${["login", "logout", "models", ...more].map((name) => `  ${name}  Does it\n`).join("")}\nOptions:\n${GROK_SWITCHES.map((name) => `      ${name}  Does it\n`).join("")}`;
@@ -68,7 +68,7 @@ const voice = {
   claude: {
     begin: () => { line({ type: "system", subtype: "init", tools: [] }); if (shown) line({ type: "stream_event", event: { type: "message_start" } }); },
     piece: (text) => { if (shown) line({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } }); },
-    end: (text) => line({ type: "result", is_error: false, result: text, usage, total_cost_usd: 0.01 }),
+    end: (text) => line({ type: "result", subtype: "success", is_error: false, result: text, usage, total_cost_usd: 0.01 }),
     fail: (error) => line({ type: "result", is_error: true, result: error, api_error_status: 500 }),
   },
   // It writes nothing of its answer before it has all of it.
@@ -97,11 +97,13 @@ const voice = {
 }[name === "cursor-agent" ? "grok" : name];
 const only = (value) => { voice.begin?.(); voice.piece?.(JSON.stringify(value)); voice.end(JSON.stringify(value)); process.exit(0); };
 const asked = plans ? JSON.parse(input).question : input.split("The message to answer:\\n").at(-1);
-const judged = input.startsWith('{"earlier"') && JSON.parse(input);
+const judged = input.startsWith('{"earlier"') ? JSON.parse(input) : undefined;
+// Whether a call of a tool that is allowed for good is what the user has asked for.
+if (judged?.call) only({ fits: true });
 if (judged) {
   const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => judged.last.includes(one.when));
   fs.appendFileSync(dir + "/judged.jsonl", input + "\\n");
-  only({ adds_to: part?.addsTo ?? 0 });
+  only(part?.stops ? { stops: part.stops } : { adds_to: part?.addsTo ?? 0 });
 }
 fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: name, pid: process.pid, plans, asked, input, system, pictures, args, locked: args.includes("--tools"), shown }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when) && (!one.sees || (plans ? system : system + input).includes(one.sees))) ?? { say: ["Fine."] };
@@ -199,6 +201,9 @@ const held = async (index) => {
     });
   }
   async state(): Promise<HomeConversationState> { return (await this.send("GET", "/api/home/conversation")).data; }
+  /** What is answered now and what has no answer, the one that began first in front. */
+  async running(): Promise<HomeActive[]> { const { active, beside = [] } = await this.state(); return [...beside, ...(active ? [active] : [])]; }
+  async turns() { return (await this.state()).turns.map(({ message, reply, unfinished }) => [message, reply, ...(unfinished ? [unfinished] : [])]); }
   async live(turn: string, after = 0): Promise<HomeLive> { return (await this.send("GET", `/api/home/live?turn=${turn}&after=${after}`)).data; }
   /** Writes the draft and sends it, as the app does. The answer of the request comes when the turn is over. */
   async ask(message: string, more: { onDevice?: boolean; modelId?: string; effort?: string; attachmentIds?: string[]; web?: string; tools?: string; toolsGrant?: string } = {}) {
@@ -209,6 +214,30 @@ const held = async (index) => {
     void reply.catch(() => {});
     return { reply };
   }
+  /** Asks one that is slow, and waits until its first words are there. */
+  async slow({ when, say }: Part, more?: Parameters<HomeDesk["ask"]>[1]) {
+    const { reply } = await this.ask(when, more), { id } = await until(async () => (await this.running()).find(({ message, partial }) => message === when && partial === say![0]));
+    return { reply, id };
+  }
+
+  /** A service of the user with one tool, which is asked about each time or allowed for good. Gives what a message needs to use it. */
+  async service(name: string, mode: "ask" | "free" = "ask") {
+    const file = path.join(this.dir, "service.mjs");
+    writeFileSync(file, `import readline from "node:readline"; import fs from "node:fs";
+for await (const line of readline.createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line), say = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  if (method === "initialize") say({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } });
+  else if (method === "tools/list") say({ tools: [{ name: ${JSON.stringify(name)}, description: "Does it.", inputSchema: { type: "object" } }] });
+  else if (method === "tools/call") { fs.appendFileSync(${JSON.stringify(path.join(this.dir, "calls.jsonl"))}, JSON.stringify(params.arguments) + "\\n"); say({ content: [{ type: "text", text: "Done" }] }); }
+  else if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
+}`);
+    const { server } = (await this.send("POST", "/api/mcp/servers", { name: "Service", command: `"${process.execPath}" "${file}"` })).data, { digest } = server.tools[0];
+    if (mode === "ask") await this.send("PATCH", `/api/mcp/servers/${server.id}`, { tool: name, digest, mode });
+    else this.ctx!.mcpServers.allow(server.id, { name, digest }, "free", true, { reach: "any" });
+    return { tools: "claude", toolsGrant: this.ctx!.mcpServers.grants().chat };
+  }
+  /** What the service was asked to do. */
+  calls() { return linesOf(path.join(this.dir, "calls.jsonl")).map((line) => JSON.parse(line) as unknown); }
 }
 
 export async function until<T>(what: () => Promise<T> | T, ms = 10_000): Promise<Exclude<T, false | null | undefined | "" | 0>> {

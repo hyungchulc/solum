@@ -3,7 +3,7 @@ import {
   type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, SentLog, type SentPart, personalTouchesRule, updateSettings, getSettings, outgoingCover, privateMode,
 } from "@solum/core";
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
-import { homeWorksPrompt, RUNNING_RULES, runningCall, worksInDb, type RunningTurns } from "./homeWorks.js";
+import { homeWorksPrompt, RUNNING_RULES, worksInDb, type RunningTurns } from "./homeWorks.js";
 import { CHANGE_RULES,MAX_NOTE,plannedChange,wordsFrom,type HomeChange } from "./homeChanges.js";
 import { HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal,type TaskClock } from "./homeTaskPlanner.js";
 import { CONSIDER_JOB_RULE,HOME_JOB_RULES,type HomeJobOffer } from "./homeJobPlanner.js";
@@ -263,8 +263,17 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     modelId=planned.modelUsed;initialRouting??=planned.routing;assert();
     return offer.decision(planned.reply);
   };
+  /** What was stopped for the message stands with the steps of its answer, and whoever writes that knows of it. */
+  let toldStopped=0;
+  const tellStopped=()=>{
+    for(const {title,late} of question.running?.stopped().slice(toldStopped)??[]){
+      toldStopped++;
+      steps.push({server:"Solum",tool:"stop_work",input:{title},outcome:late?"unused":"answered",text:late?"It was over already.":"It was stopped. What there was of its answer is in the conversation."});
+    }
+  };
   // This catch covers the entire intra-turn planner, not only its last attempt.
   try {
+  tellStopped();
   // The user has chosen which widget the message changes, so nobody is asked what it is about.
   const chosenWidget=question.directReply?question.widgetOffer?.():undefined,early=chosenWidget?.chosen?await considerWidget(chosenWidget):undefined;
   if(early)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,kept,connected:connected?.names??[],steps,history:[],webRequested,...("proposal" in early?{widgetProposal:early.proposal}:{directReply:early.directReply}),current,revalidate,guard:bind};
@@ -311,8 +320,6 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const earlierText=question.directReply?earlier.map(x=>x.text):[...(summary?[summary.text]:[]),...earlier.map(x=>x.text)];
   const seen=new Set<string>();
   let directReply:HomeReadResult["directReply"],where:WhereGiven|undefined,files:string[]|undefined;
-  /** The answers made beside this one when it was first told of them. Each keeps its number until this one is done. */
-  let numbered:string[]|undefined;
   for(let turn=0;turn<MAX_CALLS&&modelId!==LOCAL_MODEL;turn++){
     assert();
     await revalidate();
@@ -340,9 +347,8 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     // The values are taken out of each whole message before its title is cut, with the cover that then goes on the request, so the placeholders are shared and come back in the answer. The list is about now, not the clock of a question that waited (#925).
     const worksHere=!!question.continuity&&!question.onDevice,cover=worksHere&&!privateMode(db).localOnly?outgoingCover(db):undefined;
     const works=worksHere?worksInDb(db,{now:Date.now(),modelId:question.modelId,cover,except:question.running?.own,nowOf:question.running?.nowOf}):undefined;
-    const mayTouch=!!question.running&&turn===0&&!snippets.length&&!webRequested&&!!works?.some(({answering})=>answering);
-    if(mayTouch)numbered??=works!.flatMap(({id,answering})=>answering?[id]:[]);
-    const workNote=works?`\n\n${homeWorksPrompt(works,{numbered:mayTouch?numbered:undefined})}${mayTouch?`\n${RUNNING_RULES}`:""}`:"",workTitles=works?.map(({title})=>title)??[];
+    const mayTouch=!!question.running?.open()&&turn===0&&!snippets.length&&!webRequested&&!!works?.some(({answering})=>answering);
+    const workNote=works?`\n\n${homeWorksPrompt(works)}${mayTouch?`\n${RUNNING_RULES}`:""}`:"",workTitles=works?.map(({title})=>title)??[];
     let entry:string|undefined,tail="",sentCharacters=rules.length+facts.length+prompt.length+workNote.length;
     const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,pictures:question.pictures,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,...(cover&&{cover,coveredTail:()=>tail}),textLength:()=>sentCharacters,bare:!question.directReply,hide:where?.place?.hide,
       run:async(id,standing,send)=>{
@@ -363,16 +369,12 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       }});
     modelId=planned.modelUsed;initialRouting??=planned.routing;
     assert();
-    const touched=mayTouch?runningCall(planned.reply,works!,numbered!):undefined;
-    if(touched){
+    if(mayTouch&&considers(planned.reply,"consider_running")){
       if(entry)new SentLog(db).onlyChose(entry);
-      const {work,does}=touched;
-      if(does==="add"){question.running!.add(work.id);assert();break;}
-      const stopped=question.running!.stop(work.id);
-      steps.push({server:"Solum",tool:"stop_work",input:{title:work.title},outcome:stopped?"answered":"unused",text:stopped?"It was stopped. What there was of its answer is in the conversation.":"It was over already."});
+      await question.running!.settle();assert();
+      tellStopped();
       // The rest of the message is looked at as if this had not been in it.
-      if(!seen.has(planned.reply)){seen.add(planned.reply);turn--;}
-      continue;
+      turn--;continue;
     }
     if(allowsDirect&&modelId!==LOCAL_MODEL){
       const answer=parseHomeAnswer(planned.reply);

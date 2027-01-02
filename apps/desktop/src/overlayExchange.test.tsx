@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import {act,cleanup,fireEvent,render,renderHook,screen,waitFor,within} from '@testing-library/react'
-import {afterEach,expect,it,vi} from 'vitest'
+import {afterEach,describe,expect,it,vi} from 'vitest'
 import {useOverlayExchange} from './useOverlayExchange'
+import {useAskedHere} from './useHomeTurn'
 import {answersOverlayAsk,OVERLAY_PLACE_MS} from './overlayPlace'
 import {homeConversationFixture,homeSnapshot,homeTurnFixture,mockHome,type HomeSnapshot} from './homeTestFixture'
-import {mockHomeNext,nextFixture} from './homeNextFixture'
+import {activeFixture,mockHomeNext,nextFixture} from './homeNextFixture'
 import {TimelineConversation} from './components/TimelineConversation'
 import {HomeView} from './components/HomeView'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
@@ -17,29 +18,47 @@ const first=homeTurnFixture('First new',{reply:'First new answer'})
 const latest=homeTurnFixture('Latest new',{reply:'Latest new answer'})
 const snapshot=(turns:HomeSnapshot['turns'],extra:Partial<HomeSnapshot>={})=>homeSnapshot('key',{conversation,turns,...extra})
 
-it('starts at the first observed history boundary, shows only new appended turns, and resets on replacement or workspace change',()=>{
-  const hook=renderHook(({key,state}:{key:string;state:HomeSnapshot|undefined})=>useOverlayExchange(key,state),{initialProps:{key:"key",state:undefined as HomeSnapshot|undefined}})
-  const update=(state:HomeSnapshot,key='key')=>hook.rerender({key,state})
-  update(snapshot([previous]));expect(hook.result.current).toBeUndefined()
-  update(snapshot([previous,first]));expect(hook.result.current).toEqual(first)
-  update(snapshot([previous,first]));expect(hook.result.current).toEqual(first)
-  update(snapshot([previous,first,latest]));expect(hook.result.current).toEqual(latest)
-  update(snapshot([previous]));expect(hook.result.current).toBeUndefined()
-  update(snapshot([previous,latest]));expect(hook.result.current).toEqual(latest)
-  update(snapshot([previous,first],{conversation:homeConversationFixture('replaced')}));expect(hook.result.current).toBeUndefined()
-  update(snapshot([previous,first],{workspaceKey:'other'}),'other');expect(hook.result.current).toBeUndefined()
-  update(snapshot([previous,first,latest],{workspaceKey:'other'}),'other');expect(hook.result.current).toEqual(latest)
+/** A window with what it was asked, as Timeline and Quick Ask have it. */
+function overlay(state?:HomeSnapshot) {
+  const hook=renderHook(({key,state}:{key:string;state?:HomeSnapshot})=>{const asked=useAskedHere(state);return {...useOverlayExchange(key,state,asked),asked}},{initialProps:{key:'key',state}})
+  return {...hook,turns:()=>hook.result.current.turns,update:(state:HomeSnapshot,key='key')=>hook.rerender({key,state}),
+    ask:(message:string)=>{hook.result.current.asked.add(message);hook.result.current.sends()}}
+}
+
+it('starts at the first observed history boundary, shows only the newest new turn while nothing was asked here, and resets on replacement or workspace change',()=>{
+  const {turns,update}=overlay()
+  update(snapshot([previous]));expect(turns()).toEqual([])
+  update(snapshot([previous,first]));expect(turns()).toEqual([first])
+  update(snapshot([previous,first]));expect(turns()).toEqual([first])
+  update(snapshot([previous,first,latest]));expect(turns()).toEqual([latest])
+  update(snapshot([previous]));expect(turns()).toEqual([])
+  update(snapshot([previous,latest]));expect(turns()).toEqual([latest])
+  update(snapshot([previous,first],{conversation:homeConversationFixture('replaced')}));expect(turns()).toEqual([])
+  update(snapshot([previous,first],{workspaceKey:'other'}),'other');expect(turns()).toEqual([])
+  update(snapshot([previous,first,latest],{workspaceKey:'other'}),'other');expect(turns()).toEqual([latest])
   // A stale preceding workspace never renders through the new one.
-  update(snapshot([previous,first,latest]),'other');expect(hook.result.current).toBeUndefined()
+  update(snapshot([previous,first,latest]),'other');expect(turns()).toEqual([])
 })
 
 it('allows a first conversation completed between polls without treating newly opened existing history as new',()=>{
-  const {result,rerender,unmount}=renderHook(({state})=>useOverlayExchange('key',state),{initialProps:{state:homeSnapshot('key')}})
-  expect(result.current).toBeUndefined()
-  rerender({state:snapshot([first])});expect(result.current).toEqual(first)
+  const {turns,update,unmount}=overlay(homeSnapshot('key'))
+  expect(turns()).toEqual([])
+  update(snapshot([first]));expect(turns()).toEqual([first])
   unmount()
-  const reopened=renderHook(()=>useOverlayExchange('key',snapshot([first])))
-  expect(reopened.result.current).toBeUndefined()
+  expect(overlay(snapshot([first])).turns()).toEqual([])
+})
+
+it('keeps the answers to what was asked here while others come, until the next question from here is on its way',()=>{
+  const {turns,update,ask,result}=overlay(snapshot([previous])),home=homeTurnFixture('Of Home'),more=homeTurnFixture('More of Home'),third=homeTurnFixture('Third')
+  ask('First new');update(snapshot([previous,first]));expect(turns()).toEqual([first])
+  update(snapshot([previous,first,home]));expect(turns()).toEqual([first,home])
+  update(snapshot([previous,first,home,more]));expect(turns()).toEqual([first,more])
+  ask('Latest new');update(snapshot([previous,first,home,more]));expect(turns()).toEqual([first,more])
+  update(snapshot([previous,first,home,more],{active:activeFixture('Latest new')}));expect(turns()).toEqual([])
+  // One that is asked while the other runs, and both answered between two looks.
+  ask('Third');update(snapshot([previous,first,home,more,third,latest]));expect(turns()).toEqual([third,latest])
+  act(()=>result.current.dismiss());expect(turns()).toEqual([])
+  update(snapshot([previous,first,home,more,third,latest,home]));expect(turns()).toEqual([home])
 })
 
 it('tells the Timeline while an answer is on its way, so its edge can glow until it is answered', async () => {
@@ -194,4 +213,49 @@ it('Quick Ask keeps a message that waits there when its words are changed, and s
   expect(await screen.findByRole('group',{name:'Something else'},{timeout:3000})).toBeTruthy()
   await act(async()=>daemon.finish('Answer one'));await act(async()=>daemon.finish('Answer two'))
   expect(await screen.findByText('Answer two',undefined,{timeout:3000})).toBeTruthy()
+})
+
+describe.each([['Quick Ask',true],['The Timeline',false]] as const)('%s with several answers',(_name,quickAsk)=>{
+  const log=()=>screen.getByRole('log'),shown=()=>log().textContent??''
+  async function open(initial:Partial<HomeSnapshot>={}) {
+    const daemon=mockHomeNext(initial,{together:true})
+    render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']} modelDefault="claude" quickAsk={quickAsk}/>)
+    return {daemon,ask:async(words:string)=>{
+      const field=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+      await waitFor(()=>expect(field.disabled).toBe(false),{timeout:3000});fireEvent.change(field,{target:{value:words}})
+      await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false),{timeout:3000});fireEvent.keyDown(field,{key:'Enter'})
+      await waitFor(()=>expect(daemon.read().active?.message).toBe(words),{timeout:3000})
+    }}
+  }
+
+  it('keeps the one that is read when Home gets an answer too',async()=>{
+    const {daemon,ask}=await open({active:activeFixture('Asked in Home')})
+    await ask('What is 17 times 23?');await act(async()=>daemon.finish('391'))
+    expect(await screen.findByText('391',undefined,{timeout:3000})).toBeTruthy()
+    await act(async()=>daemon.finishBeside('Asked in Home','For Home.'))
+    await waitFor(()=>expect(daemon.read().beside).toBeUndefined())
+    if(quickAsk){await new Promise(resolve=>setTimeout(resolve,1800));expect(shown()).toContain('391');expect(shown()).not.toContain('For Home.')}
+    else{expect(await screen.findByText('For Home.',undefined,{timeout:3000})).toBeTruthy();expect(shown()).toMatch(/391.*Asked in Home.*For Home\./s)}
+  })
+
+  it('shows the answer to an earlier question below the one that is read, and says what it is about',async()=>{
+    const {daemon,ask}=await open()
+    await ask('Look for three venues');await ask('What is 17 times 23?');await act(async()=>daemon.finish('391'))
+    expect(await screen.findByText('391',undefined,{timeout:3000})).toBeTruthy()
+    await act(async()=>daemon.finishBeside('Look for three venues','Here are three.'))
+    expect(await screen.findByText('Here are three.',undefined,{timeout:3000})).toBeTruthy()
+    expect(shown()).toMatch(/391.*Look for three venues.*Here are three\./s)
+    expect(within(log()).queryAllByText('What is 17 times 23?')).toHaveLength(quickAsk?0:1)
+    // The next question puts both away.
+    await ask('And 18 times 23?')
+    await waitFor(()=>expect(shown()).not.toMatch(/391|Here are three/))
+  })
+
+  it('shows both when they come between two looks',async()=>{
+    const {daemon,ask}=await open()
+    await ask('Look for three venues');await ask('What is 17 times 23?')
+    await act(async()=>{daemon.finish('391');daemon.finishBeside('Look for three venues','Here are three.')})
+    expect(await screen.findByText('Here are three.',undefined,{timeout:3000})).toBeTruthy()
+    expect(shown()).toContain('391')
+  })
 })

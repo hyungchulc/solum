@@ -22,7 +22,7 @@ it.each(ENGINES)("answers beside a running answer of %s, takes what is added int
   desk.program(program);
   desk.play([
     { when: "Plan a trip\n\nAlso a hotel", say: ["With a hotel."] },
-    { when: "Also a hotel", sees: "- [1] running", raw: '{"running":1,"do":"add"}' },
+    { when: "Also a hotel", sees: "consider_running", raw: '{"tool":"consider_running"}', addsTo: 1 },
     { when: "Plan a trip", say: ["Day one ", "on the coast."], holdAt: 1 },
     { when: "Compare ten tents", say: ["I look ", "at tents."], holdAt: 1 },
   ]);

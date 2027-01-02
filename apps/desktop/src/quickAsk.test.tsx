@@ -67,7 +67,7 @@ describe('Quick Ask compact presentation',()=>{
     mount()
     const input=askInput()
     await waitFor(()=>expect(input.disabled).toBe(false))
-    expect(document.activeElement).toBe(input)
+    await waitFor(()=>expect(document.activeElement).toBe(input))
     for(const value of ['x','💬','two\nlines']){
       fireEvent.change(input,{target:{value}})
       await act(async()=>{await new Promise(resolve=>setTimeout(resolve,70))})

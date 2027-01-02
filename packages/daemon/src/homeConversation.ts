@@ -4,6 +4,7 @@ import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
 import { choicesOf,NextMessages,NEXT_HELD,policyNow,shownNext,type NewNext,type NextRow,type Waits } from "./homeNext.js";
+import { workTitle,type StoppedWork } from "./homeWorks.js";
 
 type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
@@ -20,8 +21,8 @@ const idsOf=(row:Row)=>[String(row.active_id),...additionsOf(row).map(({id})=>id
 const additionsOf=(row:Row)=>JSON.parse(typeof row.active_additions==="string"?row.active_additions:"[]") as Addition[];
 /** The running message with all that was added to it, as it goes to a model and into the conversation. */
 const saidIn=(row:Row)=>[String(row.active_message??""),...additionsOf(row).map(({message})=>message)].join("\n\n");
-/** Only a model on this computer may answer it, and there is room for one of those at a time. The search of Solum itself needs none. */
-const needsThisComputer=({onDevice,chosen}:Who)=>chosen!==LOCAL_MODEL&&(isChoosing(chosen)?onDevice:needsNoAccount(chosen));
+/** More turns than a conversation has: none of them is the answer yet. */
+const NO_ANSWER_YET=1_000_000_000;
 function alive(pid:unknown) {
  if(typeof pid!=="number"||pid<=0)return false;
  try{process.kill(pid,0);return true}catch(error){return (error as NodeJS.ErrnoException).code!=="ESRCH";}
@@ -37,6 +38,8 @@ export class HomeConversationStore {
  private readonly reasons=new Map<number,SolumText>();
  /** So many answers are made at one time. */
  most=programsAtOnce();
+ /** Whoever is chosen by itself is a model on this computer, because there is no other one that may be asked. */
+ onlyHere=false;
  /** `sole`: this is the solumd with the lock of the workspace, so there is no other one that still answers. */
  constructor(private readonly db:OneDb,readonly workspaceKey:string,sole=false){
   this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);this.next=new NextMessages(db);this.questions=new DeviceQuestions(db);
@@ -77,9 +80,11 @@ export class HomeConversationStore {
   this.db.sqlite.prepare("DELETE FROM home_aside WHERE active_id=?").run(id);
   this.db.sqlite.prepare("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1 AND active_id=?").run(id);
  }
+ /** Only a model on this computer may answer it, and there is room for one of those at a time. The search of Solum itself needs none. */
+ private needsThisComputer({onDevice,chosen}:Who):boolean{return chosen!==LOCAL_MODEL&&(isChoosing(chosen)?onDevice||this.onlyHere:needsNoAccount(chosen));}
  /** Why one more cannot be answered now. Undefined: it can. */
  full(next:Who,going=this.going()):"room"|"here"|undefined{
-  if(needsThisComputer(next)&&going.some(row=>needsThisComputer({onDevice:row.active_private===1,chosen:String(row.active_model)})))return "here";
+  if(this.needsThisComputer(next)&&going.some(row=>this.needsThisComputer({onDevice:row.active_private===1,chosen:String(row.active_model)})))return "here";
   return going.length<this.most?undefined:"room";
  }
  room(next:Who):boolean{return !this.full(next);}
@@ -98,7 +103,11 @@ export class HomeConversationStore {
   return {...raw,attachments:raw.attachmentIds.map(id=>byId.get(id)).filter((item):item is AttachmentMeta=>!!item)};
  }
  /** In the transaction that puts its answer into the conversation: which turn of it that is. */
- kept(id:string,answer:number|undefined):void{if(answer!==undefined)this.change(id,"active_answer=?",[answer]);}
+ kept(id:string,answer:number|undefined):void{
+  if(answer===undefined)return;
+  this.change(id,"active_answer=?",[answer]);
+  this.db.sqlite.prepare("UPDATE home_conversation SET active_turn_count=0 WHERE singleton=1 AND active_id=?").run(id);
+ }
  /** Its answer is in the conversation. */
  private answered(row:Row):void {
   if(row.active_answer!==null)this.questions.became(idsOf(row),Number(row.active_answer));
@@ -147,14 +156,15 @@ export class HomeConversationStore {
   if(draft.revision!==expected||draft.value.trim()!==message.trim()||!message.trim()||draft.onDevice!==onDevice||draft.modelId!==modelId||draft.effort!==effort||
     JSON.stringify(draft.attachmentIds)!==JSON.stringify(files))throw conflict("The shared draft changed. Refresh it before sending.");
  }
- claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen=modelId??"auto",effort?:Effort,privateMode=false):{id:string;conversationId:string}{
+ /** The number is the one that it has among those that wait, for the case that it has to. */
+ claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen=modelId??"auto",effort?:Effort,privateMode=false):{id:string;conversationId:string;number:number}{
   return this.db.transaction(()=>{
    const row=this.row();
    if(!this.room({onDevice,chosen}))throw conflict("Solum is answering as much as it can at one time.");
    this.sentDraft(row,message,onDevice,files,expected,modelId,effort);
    const id=randomUUID(),conversationId=this.begin({id,message,onDevice,files,modelId,chosen,effort,privateMode:privateMode||row.draft_private_mode===1},[],{asked:true});
    this.db.sqlite.prepare("UPDATE home_conversation SET draft='',draft_private=0,draft_private_mode=0,draft_files='[]',revision=revision+1,active_clear_revision=? WHERE singleton=1").run(expected+1);
-   return{id,conversationId};
+   return{id,conversationId,number:this.next.reserve()};
   });
  }
  /** Sent while an answer is being made. The draft becomes a message of its own in the same step. */
@@ -167,7 +177,7 @@ export class HomeConversationStore {
   });
  }
  /** Its turn begins, and it does not wait any more, both or neither. Undefined when it is not the same any more as when it was looked at, or there is no room. */
- claimNext(next:NextRow):{conversationId:string;message:string;files:string[]}|undefined{
+ claimNext(next:NextRow):{conversationId:string;message:string;files:string[];stopped:StoppedWork[]}|undefined{
   return this.db.transaction(()=>{
    const now=this.next.get(next.id);
    if(isIncognito(this.db)||!now||now.state==="held"||now.state!==next.state||now.revision!==next.revision||!this.room(now))return;
@@ -175,7 +185,7 @@ export class HomeConversationStore {
    for(const {id} of [now,...along])this.next.take(id);
    const conversationId=this.begin({...now,files,privateMode:now.help.privateMode},along.map(({id,message})=>({id,message})),{writtenAt:now.createdAt});
    this.db.sqlite.prepare("UPDATE home_conversation SET active_clear_revision=? WHERE singleton=1 AND active_id=?").run(Number(revision),now.id);
-   return{conversationId,message:saidIn(this.turn(now.id)!),files};
+   return{conversationId,message:saidIn(this.turn(now.id)!),files,stopped:[now,...along].flatMap(({help})=>help.stopped??[])};
   });
  }
  /** It goes into a running answer, as long as that is still made. */
@@ -206,18 +216,20 @@ export class HomeConversationStore {
   const row=this.turn(id)!;
   this.change(id,"active_additions=?,active_files=?,active_partial=NULL",[JSON.stringify([...additionsOf(row),...additions]),JSON.stringify([...new Set([...list(row.active_files),...files])])]);
  }
- /** What a running turn answers now. */
- running(id:string):{message:string;files:string[]}|undefined{const row=this.turn(id);return row&&{message:saidIn(row),files:list(row.active_files)};}
+ /** What a running turn answers now, and how. */
+ running(id:string):{message:string;files:string[];onDevice:boolean;privateMode:boolean}|undefined{
+  const row=this.turn(id);return row&&{message:saidIn(row),files:list(row.active_files),onDevice:row.active_private===1,privateMode:row.active_private_mode===1};
+ }
  /** A message that went out by itself and got no answer waits again, with the reason, because nobody was there to be told. One that
   * nobody got can wait for a connection instead, with what it may do then, and what was sent after it stays behind it. One that belongs
   * to a running answer which cannot take it any more goes out when that is over. */
- giveBack(id:string,{number,...next}:SentMessage,to:{reason:string|SolumText}|{waits:Waits}|{behind:string},after=0):boolean{
+ giveBack(id:string,next:SentMessage,to:{reason:string|SolumText}|{waits:Waits}|{behind:string}):boolean{
   return this.db.transaction(()=>{
    const row=this.turn(id);
    if(isIncognito(this.db)||!row||row.active_answer!==null)return false;
    const behind="behind" in to?to.behind:undefined,ids=list(row.active_files),names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]);
    if(row.active_partial)this.db.markScrubNeeded();
-   this.next.insert({...next,..."reason" in to&&{reason:to.reason},..."waits" in to&&{waits:to.waits},help:{...next.help,...(row.active_private_mode===1&&{privateMode:true as const})},number:number??this.next.placeAfter(after,next.createdAt),message:saidIn(row),files:ids.map(id=>({id,name:names.get(id)??""})),state:"waits" in to?"offline":behind?"waiting":"held",revision:next.revision+1});
+   this.next.insert({...next,..."reason" in to&&{reason:to.reason},..."waits" in to&&{waits:to.waits},help:{...next.help,...(row.active_private_mode===1&&{privateMode:true as const})},message:saidIn(row),files:ids.map(id=>({id,name:names.get(id)??""})),state:"waits" in to?"offline":behind?"waiting":"held",revision:next.revision+1});
    if("waits" in to)this.next.waitBehind();
    this.clear(id);
    if(behind){this.next.belongs(id,next.revision+1,behind);if(this.turn(behind))this.toFront(behind);}
@@ -251,8 +263,9 @@ export class HomeConversationStore {
   if(row.active_id===id)return;
   if(typeof row.active_id==="string")this.db.sqlite.exec(`INSERT INTO home_aside(${HOME_TURN_COLUMNS}) SELECT ${HOME_TURN_COLUMNS} FROM home_conversation WHERE singleton=1`);
   this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
-  // An earlier Solum that opens the workspace after a crash knows by the number of turns before it whether it was answered.
-  this.db.sqlite.prepare(`UPDATE home_conversation SET (${HOME_TURN_COLUMNS})=(SELECT ${HOME_TURN_COLUMNS} FROM home_aside WHERE active_id=?),active_turn_count=(SELECT count(*) FROM conversation_turns t WHERE t.conversation_id=home_conversation.conversation_id) WHERE singleton=1`).run(id);
+  // An earlier Solum that opens the workspace after a crash takes it for answered when the conversation has more turns than this says.
+  // Others are answered beside it, so the turns themselves cannot tell. `kept` does.
+  this.db.sqlite.prepare(`UPDATE home_conversation SET (${HOME_TURN_COLUMNS})=(SELECT ${HOME_TURN_COLUMNS} FROM home_aside WHERE active_id=?),active_turn_count=${NO_ANSWER_YET} WHERE singleton=1`).run(id);
   this.db.sqlite.prepare("DELETE FROM home_aside WHERE active_id=?").run(id);
  }
  /** Binds one direct user turn including message and canonical session, and excludes a duplicate receipt. `here`: also one that stays on this computer. */
@@ -296,12 +309,15 @@ export class HomeConversationStore {
   const files=list(row.active_files).flatMap(id=>{const file=this.db.getAttachment(id);return file?[{id,name:file.name}]:[];});
   return files.length?{files}:{};
  }
- /** Puts a turn that has no answer into the conversation now, and not only once something else is asked. */
+ /** Puts a turn that has no answer into the conversation now, and not only once something else is asked. The caller knows that nobody
+  * answers it: one that still says so is from this Solum, which could not write its end. */
  putAway(id:string):boolean {
   return this.db.transaction(()=>{
    const row=this.turn(id),conversationId=this.row().conversation_id;
-   if(isIncognito(this.db)||!row||activeBusy(row)||typeof conversationId!=="string")return false;
-   this.settleLeft(row,conversationId);
+   if(isIncognito(this.db)||!row||typeof conversationId!=="string")return false;
+   if(!activeBusy(row))this.settleLeft(row,conversationId);
+   else if(row.active_owner===process.pid&&row.active_workspace===this.workspaceKey)this.interrupt(row,{partial:String(row.active_partial??""),end:"stopped"});
+   else return false;
    return true;
   });
  }
@@ -362,7 +378,7 @@ export class HomeConversationStore {
  }
 }
 
-export type SentMessage=Omit<NextRow,"number"|"state">&{number?:number};
+export type SentMessage=Omit<NextRow,"state">;
 export interface HomeAttempt {
  id:string;controller:AbortController;live:TurnLive;waiting?:ToolCall;tools?:ToolStep[];
  /** What was chosen for it. Only a message with the same choices can join it. */
@@ -371,12 +387,18 @@ export interface HomeAttempt {
  round?:AbortController;
  /** It has waited and went out by itself, so nobody gets its error. */
  next?:NextRow;
- /** The same of one that was sent and went out at once, and the number of the last one that was there before it. */
- sent?:SentMessage;after?:number;
+ /** The same of one that was sent and went out at once. */
+ sent?:SentMessage;
  /** Its request was stopped once and asked again, so nobody can say any more that no service has got it. */
  again?:boolean;
  /** Its message belongs to another one, which answers it too. */
  given?:true;
+ /** Somebody was asked already what its message does with the answers beside it. */
+ judged?:true;
+ /** The user was asked about a tool for it. What goes on from there is not asked again, so nothing can be added to it. */
+ asked?:true;
+ /** What was stopped because its message asks for it. */
+ stopped?:StoppedWork[];
  /** What stands for it in the list of what goes on now. */
  activity?:string;
 }
@@ -410,11 +432,19 @@ export class HomeConversationController {
   if(isIncognito(this.ctx.db)){attempt.waiting=undefined;attempt.live.end();return;}
   const stopped=attempt.controller.signal.aborted,broke=error instanceof ModelError&&(error.kind==="timeout"||!!error.uncertain);
   const partial=stopped||broke?attempt.live.partial:"";
-  if(success||stopped||partial||!attempt.next||!this.store.giveBack(attempt.id,attempt.next,{reason:whyBack(error)}))this.store.finish(attempt.id,success,{partial,end:stopped?"stopped":"interrupted"});
-  if(!success&&!stopped&&error instanceof ModelError)this.store.because(attempt.id,homeProblem(whyBack(error)));
-  // When the user stops one, what comes after it goes on.
-  if(!success&&!stopped)this.holdBehind(attempt.id,attempt.next);
-  this.over(attempt);
+  try{
+   if(success||stopped||partial||!attempt.next||!this.back(attempt,{reason:whyBack(error)}))this.store.finish(attempt.id,success,{partial,end:stopped?"stopped":"interrupted"});
+   if(!success&&!stopped&&error instanceof ModelError)this.store.because(attempt.id,homeProblem(whyBack(error)));
+   // When the user stops one, what comes after it goes on.
+   if(!success&&!stopped)this.holdBehind(attempt.id,attempt.next);
+  // Also when that cannot be written, nobody answers it any more, and its place is free.
+  }finally{this.over(attempt);}
+ }
+ /** Its message waits again. When that cannot be written, its turn ends like any other. */
+ private back({id,next,sent=next,stopped}:HomeAttempt,to:Parameters<HomeConversationStore["giveBack"]>[2]):boolean{
+  if(!sent)return false;
+  try{return this.store.giveBack(id,{...sent,help:{...sent.help,...(stopped?.length&&{stopped})}},to);}
+  catch(error){console.error("A message could not wait again:",error);return false;}
  }
  /** It got no answer, so what belongs to it does not go out by itself. */
  holdBehind(id:string,next?:NextRow):void{
@@ -424,8 +454,7 @@ export class HomeConversationController {
  }
  /** Nobody got it, so it waits for a connection in its place, and the next try comes later. */
  wait(attempt:HomeAttempt,waits:Waits):boolean{
-  const sent=attempt.next??attempt.sent;
-  if(attempt.controller.signal.aborted||!sent||!this.store.giveBack(attempt.id,sent,{waits},attempt.after))return false;
+  if(attempt.controller.signal.aborted||!this.back(attempt,{waits}))return false;
   this.ctx.chatQueue.missed();
   this.over(attempt);
   return true;
@@ -467,19 +496,34 @@ export class HomeConversationController {
   const attempt=this.attempts.get(to);
   return !!attempt&&this.takes(attempt,choicesOf(next))&&this.store.join(to,next)&&this.askAgain(attempt);
  }
- /** What the running answers with these choices are about. A message with the same ones may be told of them. */
- alike(choices:string):{id:string;message:string}[]{
-  return [...this.attempts.values()].flatMap(({id,choices:own,controller})=>{const running=own===choices&&!controller.signal.aborted?this.store.running(id):undefined;return running?[{id,message:running.message}]:[];});
+ /** Whether whoever answers a message may be told of another one: of each when it stays here, and otherwise only of what may leave this
+  * computer as the message does. */
+ private mayTell({onDevice,help}:Pick<NextRow,"onDevice"|"help">,other:{onDevice:boolean;privateMode:boolean}):boolean{
+  return onDevice||!other.onDevice&&(!other.privateMode||!!help.privateMode||this.store.private());
  }
- private takes(attempt:HomeAttempt,choices:string):boolean{return attempt.choices===choices&&!attempt.waiting&&!attempt.live.acted&&!attempt.controller.signal.aborted&&this.store.canCommit(attempt.id);}
- private askAgain(attempt:HomeAttempt):true{attempt.live.text(undefined);attempt.round?.abort();return true;}
+ /** The messages without an answer that this one can be about: those that are answered now, and those that wait in front of it for the same
+  * model. Of one that is answered in another way only its title is told, as in the list of what runs. */
+ before(next:Pick<NextRow,"id"|"onDevice"|"modelId"|"effort"|"help">,waiting:NextRow[]=[]):{id:string;message:string}[]{
+  const choices=choicesOf(next);
+  return [...[...this.attempts.values()].flatMap(({id,choices:own,controller})=>{
+   const running=id!==next.id&&!controller.signal.aborted?this.store.running(id):undefined;
+   return running&&this.mayTell(next,running)?[{id,message:own===choices?running.message:workTitle(running.message)}]:[];
+  }),...waiting.flatMap(row=>row.state==="waiting"&&!row.addsTo&&(next.onDevice||row.modelId===next.modelId)&&this.mayTell(next,{onDevice:row.onDevice,privateMode:!!row.help.privateMode})?[{id:row.id,message:row.message}]:[])];
+ }
+ /** Whether it may still be asked what its message does with the answers beside it: once, and before anything was done for it. */
+ open({id,judged,asked,given,live,controller}:HomeAttempt):boolean{return !judged&&!asked&&!given&&!live.acted&&!controller.signal.aborted&&this.attempts.has(id);}
+ private takes(attempt:HomeAttempt,choices:string):boolean{return attempt.choices===choices&&!attempt.waiting&&!attempt.asked&&!attempt.live.acted&&!attempt.controller.signal.aborted&&this.store.canCommit(attempt.id);}
+ /** Its message goes to the model once more, with all that the conversation has by now. */
+ askAgain(attempt:HomeAttempt):true{attempt.live.text(undefined);attempt.round?.abort();return true;}
  /** A message that has begun as a turn of its own belongs to another running one: it goes into that answer, or out behind it. When that is
   * over by now, it is asked again itself, with what the other one has said. */
  give(attempt:HomeAttempt,to:string):void{
-  const other=this.attempts.get(to),sent=attempt.next??attempt.sent;
+  // What was done for it already would be done once more.
+  if(attempt.live.acted)return;
+  const other=this.attempts.get(to);
   if(!other||other===attempt||attempt.controller.signal.aborted)return void this.askAgain(attempt);
   if(this.takes(other,attempt.choices)&&this.store.merge(attempt.id,to))this.askAgain(other);
-  else if(!sent||!this.store.giveBack(attempt.id,sent,{behind:to},attempt.after))return void this.askAgain(attempt);
+  else if(!this.back(attempt,{behind:to}))return void this.askAgain(attempt);
   attempt.given=true;attempt.controller.abort();
   this.over(attempt);
  }

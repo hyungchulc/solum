@@ -280,7 +280,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             <HomeTaskAccess key={draftKey} enabled={!!taskAccess} disabled={!canonical.ready||preparing||canonical.conflict} change={grant=>setConsent(grant&&{workspace:draftKey,grant})}/>
             <PrivateModeButton canonical={canonical} disabled={!canonical.ready||preparing||canonical.conflict}/>
             <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||asks?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice||!!privateNow(canonical)}
-              chat={{turns:canonical.snapshot?.turns??[],count:turnCount(canonical.snapshot),asking:asks,running:preparing||isRunning(active)||next.items.some(item=>item.state!=='held')}}/>
+              chat={{turns:canonical.snapshot?.turns??[],count:turnCount(canonical.snapshot),asking:asks,going:[...homeTurns(canonical.snapshot).filter(isRunning),...next.items.filter(item=>item.state!=='held')].flatMap(({message,additions=[]}:{message:string;additions?:{message:string}[]})=>[message,...additions.map(item=>item.message)])}}/>
             <button className="send" disabled={!!why||preparing||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
@@ -422,7 +422,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={models.filter(item=>onDevice?isLocal(item.id):item.kind!=='cli'||FORGETTING_CLIS.includes(programIn(item.id)))} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'quota':defaultModel} effort={effort} defaultEffort={data.settings.models.reasoningEffort} disabled={busy} change={({modelId='',effort})=>{selectModel(modelId);setEffort(effort)}} learn={learn} onDevice={onDevice} connect={openModelSettings} forgets/>
-            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice} chat={{turns,count:turns.length,asking:false,running:busy}}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice} chat={{turns,count:turns.length,asking:false,going:[]}}/>
             <button className="send" disabled={locked||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>

@@ -82,7 +82,7 @@ describe('Usage dashboard',()=>{
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
     expect(card('Claude').textContent).toBe('Claude1,500 tokens6 requests · 0 failed$8.00 reported')
     expect(card('Codex').textContent).toBe('Codex100 tokens4 requests · 1 failedNo cost reported')
-    expect(within(card('ollama/small')).getByText('Estimated')).toBeTruthy()
+    expect(within(card('small (Ollama)')).getByText('Estimated')).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/Incomplete|Measured/)
     for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
     const feed=screen.getByRole('region',{name:'Recent requests'})

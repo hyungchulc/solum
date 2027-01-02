@@ -215,6 +215,8 @@ it("makes a waiting message private when its new words name a private project, o
   await rules(project("Garden app"), { privateMode: true });
   const slow = send("SLOW one"); await vi.waitFor(() => expect(existsSync(join(dir, "waiting"))).toBe(true), 5000);
   const { next: { id } } = (await send("Mail somebody")).data; await send(`And ${PHONE}`);
+  // Nothing was private yet when Solum asked what this one belongs to.
+  await vi.waitFor(() => expect(sent()).toContain(PHONE), 5000);
   const { data } = await call("PUT", `/api/home/next/${id}`, { message: `Garden app: mail ${MAIL}`, expectedRevision: (await home()).next[0].revision }); expect(data.next.privateMode).toBe(true);
   await call("PUT", "/api/home/private-mode", { on: true }); sent(); writeFileSync(join(dir, "release"), ""); await slow;
   await vi.waitFor(async () => expect((await home()).turns).toHaveLength(3), 10_000);

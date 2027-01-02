@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "./oneDb.js";
 import { addColumn } from "./addColumn.js";
 
@@ -51,4 +52,21 @@ export function installHomeConversationSchema(db:OneDb):void {
    if(!columns.some(x=>x.name===column))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN "+column+" TEXT");
   addColumn(db,"home_conversation","active_answer","INTEGER");
  });
+}
+/** After a restore nobody answers what was on its way in the backup. Its question stays, with what there was of an answer, and without the
+ * model of then. A backup of an earlier Solum has not all of the columns. */
+export function endRestoredTurns(sqlite:DatabaseSync):void {
+ for(const table of HOME_TURN_TABLES){
+  const there=new Set(sqlite.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({name})=>String(name)));
+  if(!there.size)continue;
+  const set=(values:Record<string,string>)=>Object.entries(values).filter(([column])=>there.has(column)).map(([column,value])=>`${column} = ${value}`).join(", ");
+  // It was written down together with its answer, so that stands in the conversation already.
+  const answered=[...there.has("active_answer")?["active_answer IS NOT NULL"]:[],...there.has("active_turn_count")?["active_turn_count < (SELECT count(*) FROM conversation_turns WHERE conversation_id = home_conversation.conversation_id)"]:[]].join(" OR ");
+  if(table==="home_aside")sqlite.exec(`DELETE FROM home_aside WHERE ${answered}`);
+  else sqlite.exec(`UPDATE home_conversation SET ${set(Object.fromEntries([...HOME_TURN_COLUMNS.split(","),"active_turn_count"].map(column=>[column,"NULL"])))} WHERE ${answered}`);
+  sqlite.exec(`UPDATE ${table} SET ${set({
+   active_end:"CASE WHEN active_phase = 'cancelling' THEN 'stopped' ELSE coalesce(active_end, 'interrupted') END",active_phase:"'interrupted'",
+   active_model:"NULL",active_effort:"NULL",active_call:"NULL",active_owner:"NULL",active_workspace:"NULL",active_clear_revision:"NULL",
+  })} WHERE active_id IS NOT NULL`);
+ }
 }

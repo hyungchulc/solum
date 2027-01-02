@@ -1,4 +1,3 @@
-import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { updateSettings } from "@solum/core";
@@ -13,33 +12,12 @@ afterEach(async () => { await desk.close(); vi.unstubAllEnvs(); });
 
 const TRIP = { when: "Plan a trip", say: ["Day one ", "on the coast."], holdAt: 1 }, TENTS = { when: "Compare ten tents", say: ["I look ", "at tents."], holdAt: 1 };
 const owner = () => homeConversation(desk.ctx!);
-const running = async () => { const { active, beside = [] } = await desk.state(); return [...beside, ...(active ? [active] : [])]; };
-const turns = async () => (await desk.state()).turns.map(({ message, reply, unfinished }) => [message, reply, ...(unfinished ? [unfinished] : [])]);
+const running = () => desk.running(), turns = () => desk.turns();
 const times = (words: string) => desk.asked().filter((asked) => asked.includes(words)).length;
 /** With room for four, however much memory the computer of the test has. */
 async function open() { await desk.open(); owner().store.most = 4; }
-/** Asks one that is slow, and waits until its first words are there. */
-async function slow({ when, say }: typeof TRIP, more?: Parameters<HomeDesk["ask"]>[1]) {
-  const { reply } = await desk.ask(when, more);
-  const { id } = await until(async () => (await running()).find(({ message, partial }) => message === when && partial === say[0]));
-  return { reply, id };
-}
+const slow = (part: typeof TRIP, more?: Parameters<HomeDesk["ask"]>[1]) => desk.slow(part, more);
 const ask = async (message: string) => (await desk.ask(message)).reply;
-/** A service of the user with one tool that is asked about each time. Gives what a message needs to use it. */
-async function garden() {
-  const file = path.join(desk.dir, "garden.mjs");
-  writeFileSync(file, `import readline from "node:readline";
-for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { id, method } = JSON.parse(line), say = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
-  if (method === "initialize") say({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } });
-  else if (method === "tools/list") say({ tools: [{ name: "water", description: "Waters a plant.", inputSchema: { type: "object" } }] });
-  else if (method === "tools/call") say({ content: [{ type: "text", text: "Done" }] });
-  else if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
-}`);
-  const { server } = (await desk.send("POST", "/api/mcp/servers", { name: "Garden", command: `"${process.execPath}" "${file}"` })).data;
-  await desk.send("PATCH", `/api/mcp/servers/${server.id}`, { tool: "water", digest: server.tools[0].digest, mode: "ask" });
-  return { tools: "claude", toolsGrant: desk.ctx!.mcpServers.grants().chat };
-}
 const NO_TOOL = { when: "The tools, as JSON", say: ['{"done":true}'] };
 
 describe("answers that are made side by side", () => {
@@ -92,20 +70,19 @@ describe("answers that are made side by side", () => {
 
   it("puts what is added into the one that it is about, and leaves the other alone", async () => {
     await open();
-    desk.play([{ when: "Plan a trip\n\nAlso a hotel", say: ["With a hotel."] }, { when: "Also a hotel", sees: '- [1] running', raw: '{"running":1,"do":"add"}' }, TRIP, TENTS]);
+    desk.play([{ when: "Plan a trip\n\nAlso a hotel", say: ["With a hotel."] }, { when: "Also a hotel", sees: "consider_running", raw: '{"tool":"consider_running"}', addsTo: 1 }, TRIP, TENTS]);
     const trip = await slow(TRIP), tents = await slow(TENTS), added = await ask("Also a hotel");
     expect(added.status).toBe(202);
     expect((await trip.reply).data.reply).toBe("With a hotel.");
     expect(await turns()).toEqual([["Plan a trip\n\nAlso a hotel", "With a hotel."]]);
     expect((await running()).map(({ id }) => id)).toEqual([tents.id]);
     expect(times("Compare ten tents")).toBe(1);
-    // It costs no question of its own.
-    expect(desk.judged()).toEqual([]);
+    expect(desk.judged()).toEqual([{ earlier: [{ number: 1, message: "Plan a trip" }, { number: 2, message: "Compare ten tents" }], last: "Also a hotel" }]);
   });
 
   it("sends what is added right after the one that it is about when that can take nothing more", async () => {
     await open();
-    desk.play([{ when: "Also a hotel", sees: "- [1] running", raw: '{"running":1,"do":"add"}' }, TRIP]);
+    desk.play([{ when: "Also a hotel", sees: "consider_running", raw: '{"tool":"consider_running"}', addsTo: 1 }, TRIP]);
     const trip = await slow(TRIP);
     owner().attempts.get(trip.id)!.live.acts();
     const { status, data } = await ask("Also a hotel");
@@ -122,7 +99,7 @@ describe("answers that are made side by side", () => {
 
   it("answers what was to be added by itself when the one that it is about is done by then", async () => {
     await open();
-    desk.play([{ when: "Also a hotel", sees: "- [1] running", raw: '{"running":1,"do":"add"}', holdAt: 0 }, TRIP]);
+    desk.play([{ when: "Also a hotel", sees: "consider_running", raw: '{"tool":"consider_running"}', holdAt: 0, addsTo: 1 }, TRIP]);
     const trip = await slow(TRIP), { reply } = await desk.ask("Also a hotel");
     await until(() => times("Also a hotel"));
     desk.go(TRIP.when);
@@ -135,7 +112,7 @@ describe("answers that are made side by side", () => {
 
   it("stops the one that the user wants to be stopped, in any words, and says so", async () => {
     await open();
-    desk.play([{ when: "Forget the trip", sees: "- [1] running", raw: '{"running":1,"do":"stop"}' }, { when: "Forget the trip", say: ["I stopped it."] }, TRIP, TENTS]);
+    desk.play([{ when: "Forget the trip", sees: "consider_running", raw: '{"tool":"consider_running"}', stops: [1] }, { when: "Forget the trip", say: ["I stopped it."] }, TRIP, TENTS]);
     const trip = await slow(TRIP), tents = await slow(TENTS);
     const { status, data } = await ask("Forget the trip");
     expect([status, data.reply]).toEqual([200, "I stopped it."]);
@@ -197,7 +174,7 @@ describe("answers that are made side by side", () => {
 
   it("keeps the question for a tool open while something else is answered, and the yes counts for the one that asked", async () => {
     await open();
-    const more = await garden();
+    const more = await desk.service("water");
     desk.play([{ ...NO_TOOL, when: "The calls until now" }, { when: "The tools, as JSON", say: ['{"call":{"tool":"s1.water","input":{"plant":"fern"}}}'] }, { when: "the fern", say: ["Watered."] }]);
     const { data: { waiting } } = await (await desk.ask("Water the fern", more)).reply;
     expect(waiting).toMatchObject({ tool: "water", input: { plant: "fern" } });
@@ -212,7 +189,7 @@ describe("answers that are made side by side", () => {
 
   it("puts what is added into the one that it is about with tools of the user too, before any of them is offered", async () => {
     await open();
-    const more = await garden();
+    const more = await desk.service("water");
     desk.play([NO_TOOL, { when: "Plan a trip\n\nAlso a hotel", say: ["With a hotel."] }, { when: "Also a hotel", addsTo: 1 }, TRIP]);
     const trip = await slow(TRIP, more), { reply } = await desk.ask("Also a hotel", more);
     expect((await reply).status).toBe(202);
@@ -269,7 +246,7 @@ describe("answers that are made side by side", () => {
     await slow(TENTS);
     await ask("How far are you?");
     const { system } = desk.runs().at(-1)!;
-    expect(system).toMatch(/- \[1\] running for [^:]+, writing its answer: "Plan a trip"\n- \[2\] running for [^:]+, writing its answer: "Compare ten tents"/);
+    expect(system).toMatch(/- running for [^:]+, writing its answer: "Plan a trip"\n- running for [^:]+, writing its answer: "Compare ten tents"/);
   });
 
   it("stops all of them when Solum goes incognito, and settles each when it is left", async () => {

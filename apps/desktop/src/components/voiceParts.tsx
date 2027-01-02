@@ -48,8 +48,8 @@ export interface ChatNow {
   turns: readonly ConversationTurn[]; count: number
   /** Something waits for the yes of the user. */
   asking: boolean
-  /** A message is on its way, is being answered, or waits for the end of another answer. */
-  running: boolean
+  /** The words of all that is being answered, or waits for that. */
+  going: readonly string[]
 }
 
 /** Nobody listens for a solumd that cannot get it. */
