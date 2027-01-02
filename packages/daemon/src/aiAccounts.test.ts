@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountHome, getSettings, SentLog, updateSettings, UsageLog, type Destination } from "@solum/core";
 import { installPrograms } from "../../core/dist/models/aiAccounts.testPrograms.js";
-import { homeTaskOffer } from "./homeTaskPlanner.js";
+import { aiHere, taskRecipients } from "./taskRecipients.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -154,29 +154,26 @@ describe("the accounts of AI programs", () => {
     expect(data.limits).toMatchObject([{ model: work, usedPct: 10 }]);
   });
 
-  it("do a Task with exactly the account that the user agreed to, and with no other one that is chosen meanwhile", async () => {
-    const work = await add("Work", { email: "work@example.com" }), tasks = ctx.taskLifecycle!, signal = () => new AbortController().signal;
-    updateSettings(ctx.db, { models: { providerPriority: ["claude"], monthlyBudgetUsd: 1, tokenLimits: { claude: 1 } } });
-    const recipients = async () => {
-      const offer = await homeTaskOffer(ctx.db, { workspace: ctx.workspaceKey, conversationId: "c", turnId: "t", message: "Do it", localOnly: false }, () => true, signal());
-      return (offer!.offer as unknown as { recipients: { id: string; destination: Destination }[] }).recipients.map(({ destination }) => destination);
-    };
+  it("do a Task with exactly the account that it was ordered with, and with no other one that is chosen meanwhile", async () => {
+    const work = await add("Work", { email: "work@example.com" }), tasks = ctx.taskLifecycle!;
+    updateSettings(ctx.db, { models: { providerPriority: ["claude"], tokenLimits: { claude: 1 } } });
+    new UsageLog(ctx.db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
+    const recipients = async () => (await taskRecipients(ctx.db, await aiHere(ctx.db))).map(({ destination }) => destination);
     expect((await recipients())[0]).toEqual({ model: "claude", place: { at: "provider", name: "Claude" } });
     await call("POST", "/api/ai-accounts/choice", { account: work });
     const all = await recipients(), [to] = all;
     expect(to).toEqual({ model: work, place: { at: "provider", name: "Claude (Work)" } });
     expect(all.map(({ model }) => model)).toContain(`${work}/opus`);
     const admit = (submissionId: string, destination: Destination) => {
-      const request = "Synthetic direct task", ref = { kind: "direct_request" as const, id: submissionId, digest: createHash("sha256").update(request).digest("hex") };
-      const route = { destination, fallback: [], inputs: [ref], budget: { maxTokens: 100, maxCostMicros: 1000 } };
-      return tasks.admit({ submissionId, title: "Task", request, plan: { main: route, workers: [{ id: "0", role: "fixture", instruction: "Synthetic", dependsOn: [], deadlineMs: 15_000, ...route }], maxConcurrent: 1, localOnly: false, budget: { maxTokens: 200, maxCostMicros: 2000 } } });
+      const request = "Synthetic direct task", ref = { kind: "direct_request" as const, id: submissionId };
+      const route = { destination, fallback: [], inputs: [ref] };
+      return tasks.admit({ submissionId, title: "Task", request, plan: { main: route, workers: [{ id: "0", role: "fixture", instruction: "Synthetic", dependsOn: [], deadlineMs: 15_000, ...route }], maxConcurrent: 1, localOnly: false } });
     };
-    const start = (id: string) => tasks.start(id, { payloadDigests: tasks.inspect(id).payloads.map(({ digest }) => digest), acceptsSoftBudget: true }, signal());
+    const start = async (id: string) => { tasks.start(id); await vi.waitFor(() => expect(tasks.inspect(id).start).toBe("finished"), { timeout: 10_000 }); return tasks.inspect(id); };
     const run = admit("one", to!), other = admit("two", { model: "claude", place: { at: "provider", name: "Claude" } });
     // The limit of the user for the login of this computer is not one for this account, and the other way round.
     expect((await start(run.id)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "From work@example.com" }]);
-    expect(ctx.db.sqlite.prepare("SELECT model FROM task_api_tokens").all()).toEqual([{ model: work }]);
-    await expect(start(other.id)).rejects.toThrow("token budget");
+    expect(() => tasks.start(other.id)).toThrow("Claude: Your limit for Auto of 1 tokens a month for it is reached.");
     updateSettings(ctx.db, { models: { tokenLimits: { claude: 0 } } });
     const late = admit("three", { model: "claude", place: { at: "provider", name: "Claude" } }), before = starts().length;
     expect((await start(late.id)).dispatch.workers[0]!.state).not.toBe("succeeded");

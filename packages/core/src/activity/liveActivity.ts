@@ -1,6 +1,6 @@
 /** Live work that the Dashboard and the shell show while agents, jobs and chats are under way. */
 
-export type LiveStatus = "running" | "waiting" | "done" | "failed" | "held" | "cancelled" | "uncertain";
+export type LiveStatus = "running" | "waiting" | "done" | "failed" | "held" | "cancelled" | "interrupted" | "silent";
 
 export type LiveKind = "chat" | "queue" | "tool" | "job" | "inbox" | "import" | "recording" | "channel" | "task" | "task_worker";
 
@@ -43,8 +43,7 @@ export interface LiveWork {
   jobRunId?: string;
   stoppable?: boolean;
   workerId?: string;
-  taskPhase?: "awaiting_approval" | "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "uncertain";
-  overBudget?: boolean;
+  taskPhase?: "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "interrupted";
   startedAt: string;
   finishedAt?: string;
 }
@@ -63,8 +62,6 @@ export interface LiveGroup {
 export interface LiveActivity {
   running: number;
   waiting: number;
-  /** Held or uncertain Task work needing review; never counted as active running. */
-  attention?: number;
   items: LiveWork[];
   groups: LiveGroup[];
   /** Only projects with a positively linked running background worker. */
@@ -120,7 +117,6 @@ export function assembleLiveActivity(live: readonly LiveWork[], recent: readonly
   return {
     running: items.filter((item) => item.status === "running").length,
     waiting: items.filter((item) => item.status === "waiting").length,
-    ...(items.some(item=>item.status==="uncertain"||item.status==="held")&&{attention:items.filter(item=>item.status==="uncertain"||item.status==="held").length}),
     items,
     groups: groupLiveWork(items, projects),
     projects: projects.filter(project=>runningProjects.has(project.id)),

@@ -27,7 +27,7 @@ export function ChosenTarget({record}:{record:OneDbRecord}) {
 export function NewTaskTarget({value,change}:{value:TaskExecutionTargetSpec;change:(value:TaskExecutionTargetSpec)=>void}) {
   const {t}=useI18n()
   return <details className="disclosure"><summary>{t('Task execution target')}</summary><div className="space-y-3 pt-2">
-    <p className="muted">{t('This only saves who is to do it. You start it in the saved task, after you have seen the plan.')}</p>
+    <p className="muted">{t('This only saves who is to do it. You start it in the saved task.')}</p>
     <label>{t('Execution target')}<select className="field" value={value.target} onChange={e=>change({target:e.target.value as TaskExecutionTarget})}>{(['delegate','auto','local','cloud'] as const).map(key=><option key={key} value={key}>{t(targets[key])}</option>)}</select></label>
     {value.target==='delegate'&&<label>{t('Assignee')}<input className="field" required pattern=".*\S.*" maxLength={MAX_ASSIGNEE_LENGTH} value={value.assignee??''} onChange={e=>change({target:'delegate',assignee:e.target.value})}
       onInvalid={e=>{e.currentTarget.closest('details')!.open=true}}/></label>}
@@ -61,7 +61,7 @@ export function TaskRoutingControl({recordId,blocked,busy,save}:Props) {
   return <section className="card !p-3 space-y-2">
     <button type="button" className="btn" aria-expanded={open} aria-controls={controlId} disabled={busy} onClick={()=>setOpen(value=>!value)}>{t('Task execution target')}</button>
     {open&&<div id={controlId} className="space-y-3">
-      <p className="muted">{t('This only saves who is to do it. Nothing starts before you press Start and say yes to the plan.')}</p>
+      <p className="muted">{t('This only saves who is to do it. It starts when you press “Do this”.')}</p>
       {blocked&&<p>{t('Save the other changes before changing the execution target.')}</p>}
       {loading&&<p role="status">{t('Loading…')}</p>}
       {failed&&<p role="alert">{t('Unavailable')} <button type="button" className="btn" onClick={()=>setRound(value=>value+1)}>{t('Try again')}</button></p>}

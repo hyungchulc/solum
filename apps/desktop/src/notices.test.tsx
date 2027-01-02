@@ -50,7 +50,7 @@ it('lists everything that waits for a yes together, each with the way to its ans
   const panel=within(screen.getByRole('region',{name:'Notices'})),[asks,news]=panel.getAllByRole('list')
   expect(panel.getAllByRole('heading').map(({textContent})=>textContent)).toEqual(['Notices','Waits for your yes','News'])
   expect(within(asks!).getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,[...item.querySelectorAll('button')].at(-1)!.textContent])).toEqual([
-    ['A task waits for your yes','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['A memory page waits for your approval','Open Memory']])
+    ['A task waits for you to start it','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['A memory page waits for your approval','Open Memory']])
   expect(within(news!).getAllByRole('listitem')).toHaveLength(2)
   fireEvent.click(button('Open the record')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-1')
@@ -88,22 +88,18 @@ it('rings once for an outage, whatever is added to it, and says since when, for 
 })
 
 it('says how a task in the background ended, and leads to its record',async()=>{
-  const task=(outcome:'done'|'failed'|'unclear'):Notice=>({id:'task:'+outcome,at,seen:false,kind:'task_ended',recordId:'r-'+outcome,title:'Compare the offers',outcome})
+  const task=(outcome:'done'|'failed'|'interrupted'):Notice=>({id:'task:'+outcome,at,seen:false,kind:'task_ended',recordId:'r-'+outcome,title:'Compare the offers',outcome})
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
   const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
   const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
-  get.mockResolvedValue({notices:[task('done'),task('failed'),task('unclear')],unchecked:[]})
+  get.mockResolvedValue({notices:[task('done'),task('failed'),task('interrupted')],unchecked:[]})
   rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
   // One generic message to the system for all of them, and none when the same list comes again.
   rerender(<NoticeCenter fresh={3} popups memory="llm-wiki" go={go}/>); await settle()
   expect(native.mock.calls.map(([hasNew])=>hasNew)).toEqual([false,true,false])
   fireEvent.click(button('Notices, 3 new'))
   expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^A task is finishedCompare the offers/),expect.stringMatching(/^A task did not succeed/),
-    expect.stringMatching(/^A task was cut off.*Solum does not start it again by itself/)])
-  // When Solum itself had stopped, it says that and not only that nobody knows.
-  get.mockResolvedValue({notices:[task('done'),task('failed'),{...task('unclear'),kind:'task_ended',cutOff:true} as Notice],unchecked:[]})
-  rerender(<NoticeCenter fresh={4} popups memory="llm-wiki" go={go}/>); await settle()
-  expect(screen.getAllByRole('listitem')[2]!.textContent).toMatch(/^A task was cut offCompare the offers · Solum stopped while it ran\. It may have done a part of its work\./)
+    expect.stringMatching(/^A task was cut offCompare the offers · Solum stopped while it ran\. Open it to run it again\./)])
   fireEvent.click(screen.getAllByRole('button',{name:'Open the record'})[1]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })

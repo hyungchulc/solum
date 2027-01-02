@@ -12,9 +12,9 @@ test("every layout allowlist entry names a rule, a pattern and a reason", () => 
   }
 });
 
-test("the allowlist keeps a Task review paragraph finding and lets a joined segmented control pass", () => {
+test("the allowlist keeps a paragraph finding and lets a joined segmented control pass", () => {
   const findings = [
-    { rule: "paragraph-size", el: ".task-reconciliation-list p", text: "No unresolved Task starts to review.", message: "bare paragraph is 13.5 px beside 12.5 px controls" },
+    { rule: "paragraph-size", el: ".live-activity p", text: "No agents are currently running.", message: "bare paragraph is 13.5 px beside 12.5 px controls" },
     { rule: "control-gap", el: "div.settings-row > div.settings-control > div.segments > button", text: "Dark", message: "two controls 2 px apart in one row of .segments" },
   ];
   const { kept, allowed } = applyAllowlist(findings);

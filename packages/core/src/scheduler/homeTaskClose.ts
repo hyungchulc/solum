@@ -75,6 +75,11 @@ export class HomeTaskClosures {
       ORDER BY s.started_at, s.run_id`).all(workspace, workspace).map((row) => String(row.id));
   }
 
+  /** The user has the run go on, so its Task is decided again at its next end. */
+  forget(runId: string): void {
+    this.db.sqlite.prepare("DELETE FROM home_task_closures WHERE run_id = ?").run(runId);
+  }
+
   /** Decides every answered Home Task that has no decision yet. Runs at the start, and after an incognito session. */
   settle(): number {
     if (isIncognito(this.db)) return 0;
@@ -130,13 +135,12 @@ export class HomeTaskClosures {
       if (!record || record.type !== "task" || String(record.properties.taskAdmissionId ?? "") !== runId) return undefined;
 
       const hasWorkers = !!this.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_dispatch_workers'").get();
-      const rows = new Map<string, { state: unknown; uncertain: unknown }>(hasWorkers
-        ? (this.db.sqlite.prepare("SELECT worker_id, state, uncertain FROM task_dispatch_workers WHERE run_id = ? ORDER BY ordinal").all(runId) as { worker_id: unknown; state: unknown; uncertain: unknown }[])
-          .map((row) => [String(row.worker_id), row]) : []);
+      const rows = new Map(hasWorkers
+        ? this.db.sqlite.prepare("SELECT worker_id, state, reason, uncertain FROM task_dispatch_workers WHERE run_id = ? ORDER BY ordinal").all(runId).map((row) => [String(row.worker_id), row]) : []);
       const missing: HomeTaskMissing[] = [];
       for (const worker of plan.workers) {
         const row = rows.get(worker.id);
-        const outcome: TaskOutcome = row ? taskOutcome({ state: String(row.state), uncertain: row.uncertain === 1 }) : "not_run";
+        const outcome: TaskOutcome = row ? taskOutcome(row) : "not_run";
         if (outcome !== "done") missing.push({ workerId: worker.id, role: worker.role, model: workerModel(worker), outcome });
       }
 
@@ -151,7 +155,9 @@ export class HomeTaskClosures {
         // The Task is closed once the run is over. A start that a restart cut off is marked over just after this
         // try (`settleCutOff`), and the next one decides it.
         if (start.state === "running") return undefined;
-        const receiptId = receipts.edit(recordId, { status: "done" }, "assistant", from);
+        // A part that was missing the last time has come with this run.
+        const { [TASK_MISSING_PROPERTY]: missed, ...properties } = record.properties;
+        const receiptId = receipts.editOwn(recordId, { status: "done", ...(missed !== undefined && { properties }) }, "assistant", from);
         return receiptId ? this.remember(runId, recordId, "done", receiptId, undefined, at) : this.remember(runId, recordId, "left", undefined, undefined, at);
       }
       // Ended without a result, or only a part of it is there: it stays open and says what is missing.

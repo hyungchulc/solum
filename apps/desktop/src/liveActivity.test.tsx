@@ -5,7 +5,7 @@ import { assembleLiveActivity, emptyLiveActivity } from '../../../packages/core/
 import { LiveActivity, RunningIndicator } from './components/LiveActivity'
 import { initializeI18n } from './i18n'
 import {WorkspaceApi} from './workspace'
-import type {Api,TaskReconciliationPreview} from './api'
+import type {Api} from './api'
 
 beforeEach(()=>{HTMLDialogElement.prototype.showModal=function(){this.open=true};HTMLDialogElement.prototype.close=function(){this.open=false}})
 afterEach(() => { cleanup(); initializeI18n().setPreference('en') })
@@ -67,36 +67,31 @@ describe('Live activity', () => {
   })
 })
 
-it("shows Task approval, reserved dispatch and uncertain outcome without calling them running agents",()=>{
+it("shows a Task that waits, reserved dispatch and a silent agent without calling them running agents",()=>{
   const time="2026-12-29T00:00:00Z";
   const activity=assembleLiveActivity([
-    {id:"proposal",kind:"task",agent:"Solum",task:"Inert task",status:"waiting",taskRunId:"r",taskPhase:"awaiting_approval",startedAt:time},
+    {id:"queued",kind:"task_worker",agent:"codex",model:"codex",task:"Inert task",status:"waiting",taskRunId:"r",taskPhase:"queued",startedAt:time},
     {id:"worker",kind:"task_worker",agent:"claude",model:"claude",task:"Reserved task",taskRunId:"r2",taskPhase:"reserved",status:"waiting",startedAt:time},
-    {id:"orphan",kind:"task_worker",agent:"codex",model:"codex",task:"Unknown task",taskRunId:"r3",taskPhase:"uncertain",status:"uncertain",startedAt:time}
+    {id:"silent",kind:"inbox",agent:"Pickle",task:"Book a table",status:"silent",startedAt:time}
   ],[],[]);
   render(<><LiveActivity models={models} activity={activity}/><RunningIndicator activity={activity} open={vi.fn()}/></>);
-  expect(activity.running).toBe(0);expect(activity.waiting).toBe(2);expect(activity.attention).toBe(1);
-  expect(screen.getAllByText(/Waiting for your approval/).length).toBeGreaterThan(0);
+  expect(activity.running).toBe(0);expect(activity.waiting).toBe(2);
   expect(screen.getAllByText(/Reserved \(not sent\)/).length).toBeGreaterThan(0);
-  expect(screen.getAllByText(/Outcome uncertain/).length).toBeGreaterThan(0);
-  expect(screen.getByText("2 waiting · 1 need review")).toBeTruthy();
+  expect(screen.getAllByText(/No word from the agent/).length).toBeGreaterThan(0);
+  expect(screen.getByText("2 waiting")).toBeTruthy();
 });
 
 
-it('opens exact uncertain Task details from live row and finds deleted blockers without pretending an active worker',async()=>{
-  const preview:TaskReconciliationPreview={runId:'run-orphan',recordId:'record-deleted',admissionState:'cancelled',startedAt:'2026-12-29T00:00:00Z',eligible:true,reason:'ready',digest:'c'.repeat(64),reservedCostMicros:12345,reservedTokens:[{model:'codex',tokens:100}],workers:[{workerId:'worker-1',state:'held',possiblySent:true,uncertain:true}]}
-  const receipt=()=>({run:{id:preview.runId,recordId:preview.recordId,state:'cancelled',uncertain:true},start:'uncertain',payloads:[],dispatch:{workers:[],waiting:[]},reconciliation:structuredClone(preview)})
-  const api={taskRun:vi.fn().mockImplementation(async()=>receipt()),taskReconciliationBlockers:vi.fn().mockImplementation(async()=>({blockers:preview.eligible?[structuredClone(preview)]:[],otherWorkspace:1,truncated:false})),reconcileTaskRun:vi.fn().mockImplementation(async()=>{preview.eligible=false;preview.reason='acknowledged';preview.acknowledgedAt='2026-12-29T00:01:00Z';return {reconciliation:preview}}),startTaskRun:vi.fn()}
-  const activity=assembleLiveActivity([{id:'worker',kind:'task_worker',agent:'codex',model:'codex',task:'Fixture uncertain Task',status:'uncertain',taskRunId:preview.runId,taskPhase:'uncertain',startedAt:'2026-12-29T00:00:00Z'}],[],[])
+it('opens the receipt of a Task that Solum has interrupted from its row, without a separate page to review it',async()=>{
+  const destination={model:'codex',place:{at:'provider',name:'Codex'}},state={run:{id:'run-orphan',recordId:'record',state:'admitted',plan:{main:{destination},workers:[{id:'a',role:'Writer',instruction:'x',destination}]}},start:'finished',interrupted:true,again:true,limits:{privateMode:false,projects:[]},workerSummary:{planned:1,succeeded:0,failed:0},dispatch:{workers:[],waiting:[]}}
+  const api={taskRun:vi.fn().mockResolvedValue(state)}
+  const activity=assembleLiveActivity([],[{id:'worker',kind:'task_worker',agent:'codex',model:'codex',task:'Fixture Task',status:'interrupted',taskRunId:'run-orphan',taskRecordId:'record',taskPhase:'interrupted',actuallyStarted:true,startedAt:'2026-12-29T00:00:00Z',finishedAt:'2026-12-29T00:01:00Z'}],[])
   render(<WorkspaceApi value={api as unknown as Api}><LiveActivity activity={activity} models={models}/></WorkspaceApi>)
-  expect(api.taskRun).not.toHaveBeenCalled();expect(api.taskReconciliationBlockers).not.toHaveBeenCalled();expect(activity.running).toBe(0)
-  const row=screen.getByRole('button',{name:'Review uncertain task: Fixture uncertain Task'});row.focus();fireEvent.click(row)
-  await screen.findByRole('button',{name:'Review uncertain task'});expect(api.taskRun).toHaveBeenCalledWith(preview.runId,expect.any(AbortSignal))
-  fireEvent.click(screen.getByRole('button',{name:'Close task review'}));expect(document.activeElement).toBe(row)
-  fireEvent.click(screen.getByRole('button',{name:'Review unclear Tasks'}));await screen.findByText('1 unresolved starts belong to another workspace generation and cannot be acknowledged here.')
-  fireEvent.click(screen.getByRole('button',{name:'Review Task run-orphan'}));fireEvent.click(await screen.findByRole('button',{name:'Review uncertain task'}))
-  await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false));fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(screen.getByRole('button',{name:'Acknowledge uncertainty'}))
-  await screen.findByText('Uncertainty acknowledged — no retry');expect(api.reconcileTaskRun).toHaveBeenCalledExactlyOnceWith(preview.runId,'c'.repeat(64),true);expect(api.startTaskRun).not.toHaveBeenCalled()
+  expect(api.taskRun).not.toHaveBeenCalled();expect(screen.queryByText(/review/i)).toBeNull()
+  const row=screen.getByRole('button',{name:'Open activity: Fixture Task'});expect(row.textContent).toContain('Interrupted')
+  row.focus();fireEvent.click(row)
+  expect(await screen.findByRole('button',{name:'Run again'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(document.activeElement).toBe(row)
 })
 
 it('keeps chat out of Just finished and opens exact foreground receipt for a delegated inbox job',async()=>{
@@ -146,8 +141,8 @@ it('goes back to work from before a restart, page by page, and opens exactly the
 })
 
 it('leads from the details of a Task to its record',async()=>{
-  const run={id:'r',recordId:'rec',state:'admitted',plan:{workers:[{id:'a',role:'Writer',instruction:'x',destination:{model:'claude',place:{at:'provider'}}},{id:'b',role:'Checker',instruction:'y',destination:{model:'claude',place:{at:'provider'}}}]}}
-  const taskRun=vi.fn(async()=>({run,start:'finished',payloads:[],dispatch:{workers:[],waiting:[]},workerSummary:{planned:2,notStarted:0,sending:0,queued:0,claimed:0,succeeded:1,failed:1,held:0,cancelled:0,uncertain:0}}))
+  const destination={model:'claude',place:{at:'provider',name:'Claude'}},run={id:'r',recordId:'rec',state:'admitted',plan:{main:{destination},workers:[{id:'a',role:'Writer',instruction:'x',destination},{id:'b',role:'Checker',instruction:'y',destination}]}}
+  const taskRun=vi.fn(async()=>({run,start:'finished',dispatch:{workers:[],waiting:[]},limits:{privateMode:false,projects:[]},workerSummary:{planned:2,succeeded:1,failed:1}}))
   const openRecord=vi.fn()
   const activity=assembleLiveActivity([],[{id:'w',kind:'task_worker',agent:'claude',task:'Fixture Task',taskRunId:'r',taskRecordId:'rec',actuallyStarted:true,status:'done',startedAt:'2026-12-29T00:00:00Z',finishedAt:'2026-12-29T00:01:00Z'}],[])
   render(<WorkspaceApi value={{taskRun} as unknown as Api}><LiveActivity activity={activity} models={models} onOpenRecord={openRecord}/></WorkspaceApi>)

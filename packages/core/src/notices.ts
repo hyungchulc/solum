@@ -20,7 +20,7 @@ import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
 import { homePolicy } from "./models/homePolicy.js";
 import { isSafeMode } from "./recovery/recovery.js";
-import { taskPolicyRevision } from "./scheduler/taskLifecycleSchema.js";
+import { wasCutOff } from "./scheduler/taskLifecycleSchema.js";
 import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AGENT_ASK_LIMITS, AgentAsks } from "./security/agentAsks.js";
@@ -47,8 +47,8 @@ export type Notice = {
   | { kind: "brief"; day: string; count: number }
   /** `todos` and `questions` are how many of them nobody has dealt with yet, when there are any. */
   | ({ kind: "meeting_summary" } & Pick<MeetingNotice, "recordId" | "title" | "todos" | "questions">)
-  /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
-  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
+  /** `interrupted`: Solum ended while it ran. It is not started again by itself. */
+  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "interrupted" }
   /**
    * From the first run that failed for one cause until it is over, for all jobs that fail for it. `run`, `job` and `summary` are of
    * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
@@ -65,7 +65,7 @@ export type Notice = {
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** From an agent of the inbox, so the name is the one that the user gave it. */ viaInbox?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
-  /** A Task that Solum has proposed. Nothing of it begins before the user has seen what goes to whom and says yes. */
+  /** A Task that a job has put down. Nothing of it begins before the user starts it. */
   | { kind: "task_waiting"; recordId: string; title: string }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true; /** Of this computer, with its key. */ onThisComputer?: true }
   /** The keychain does not give out what Solum has saved there. It goes away when it does, and until then what needs a password waits. */
@@ -249,32 +249,32 @@ export class Notices {
     return day === dayIn((row.time_zone as string) || getSettings(this.db).scheduler.timeZone, now) ? [{ id: `brief:${day}`, kind: "brief", at: row.finished_at as string, day, count: told }] : [];
   }
 
-  /** Those that could begin with a yes. One that a change of the settings holds needs a new proposal, so nothing waits for the user there. */
+  /** What a job has put down for the user to start. What they order themselves starts with the order. */
   private proposedTasks(): Extract<Fresh, { kind: "task_waiting" }>[] {
     const { sqlite } = this.db;
-    if (!["task_api_policy", "task_admissions"].every((name) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name))) return [];
+    if (!["task_api_starts", "task_admissions"].every((name) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name))) return [];
     // As the start of one asks: nothing begins in safe mode, and only what stays on this computer while nothing may leave it.
     if (isSafeMode(this.db.workspaceDir)) return [];
     return sqlite.prepare(
-      `SELECT a.id, a.created_at, r.id AS record_id, r.title FROM task_admissions a JOIN records r ON r.id = a.record_id AND r.type = 'task'
-       WHERE a.state = 'admitted' AND a.plan IS NOT NULL AND a.workspace_key = ? AND a.policy_revision = ? AND (? = 0 OR json_extract(a.plan, '$.localOnly') = 1) AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id = a.id)`,
-    ).all(workspaceKey(this.db), taskPolicyRevision(this.db), Number(homePolicy(this.db).localOnly)).map((row) => ({ id: `task-waits:${row.id}`, kind: "task_waiting", at: row.created_at as string, recordId: row.record_id as string, title: row.title as string }));
+      `SELECT a.id, a.created_at, r.id AS record_id, r.title FROM task_admissions a JOIN records r ON r.id = a.record_id AND r.type = 'task' AND r.status NOT IN ('done', 'archived')
+       WHERE a.submission_id LIKE 'job:%' AND a.state = 'admitted' AND a.plan IS NOT NULL AND a.workspace_key = ? AND (? = 0 OR json_extract(a.plan, '$.localOnly') = 1) AND NOT EXISTS (SELECT 1 FROM task_api_starts s WHERE s.run_id = a.id)`,
+    ).all(workspaceKey(this.db), Number(homePolicy(this.db).localOnly)).map((row) => ({ id: `task-waits:${row.id}`, kind: "task_waiting", at: row.created_at as string, recordId: row.record_id as string, title: row.title as string }));
   }
 
-  /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */
+  /** Tasks that Solum ran in the background. One that the user has cancelled is no news, and neither is one that is in the trash. */
   private tasks(now: Date): Fresh[] {
     const { sqlite } = this.db;
     if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_starts'").get()) return [];
     return sqlite.prepare(
       `SELECT s.*, r.id, r.title,
-         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed,
-         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state = 'cancelled') AS cancelled
+         EXISTS (SELECT 1 FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed
        FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
-       WHERE s.finished_at >= ? AND s.reconciled_at IS NULL AND s.state <> 'running'`,
-    ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).flatMap((row): Fresh[] => {
-      const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
-      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome, ...(outcome === "unclear" && row.cut_off === 1 && { cutOff: true as const }) }] : [];
-    });
+       WHERE s.finished_at >= ? AND a.state <> 'cancelled' AND s.state <> 'running'`,
+    ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).map((row): Fresh => ({
+      // One that was run again has ended again, which is news.
+      id: `task:${row.run_id}${row.again ? `:${row.again}` : ""}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string,
+      outcome: wasCutOff(row) ? "interrupted" : row.failed ? "failed" : "done",
+    }));
   }
 
   /** The last stop that was not a clean one, also when the app has told it: once, and for as long as the user may still look for it. */

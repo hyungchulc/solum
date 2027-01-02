@@ -332,7 +332,7 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
     } catch { unread.add("scheduler_run_steps.steps"); }
   }
 
-  // Admitted Tasks not started yet, and Tasks with a live or uncertain start. A finished Task cannot be started again.
+  // Admitted Tasks not started yet, and Tasks that are at work.
   const hasAdmissions = tableExists(db.sqlite, "task_admissions");
   const hasStarts = tableExists(db.sqlite, "task_api_starts");
   if (hasAdmissions || hasStarts) {
@@ -342,7 +342,7 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
         : [];
       const startStates = new Map<string, string>();
       for (const row of starts) if (typeof row.run_id === "string" && typeof row.state === "string") startStates.set(row.run_id, row.state);
-      const activeStarts = new Set([...startStates].filter(([, state]) => state === "running" || state === "uncertain").map(([id]) => id));
+      const activeStarts = new Set([...startStates].filter(([, state]) => state === "running").map(([id]) => id));
       if (activeStarts.size && !hasAdmissions) unread.add("task_admissions.plan");
       const admissions = hasAdmissions
         ? db.sqlite.prepare("SELECT id, state, plan FROM task_admissions").all() as Row[]

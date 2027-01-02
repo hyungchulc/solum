@@ -88,22 +88,13 @@ const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "as
 const bell = async () => (await ok("GET", "/api/notices")).notices as { id: string; kind: string; seen: boolean; work?: unknown[] }[];
 const files = () => readdirSync(join(dir, "workspace", "recovery")).map((name) => readFileSync(join(dir, "workspace", "recovery", name), "utf8")).join("\n");
 
-const plan = () => {
-  const request = "Synthetic direct task", ref = { kind: "direct_request", id: "one", digest: createHash("sha256").update(request).digest("hex") };
-  const route = (model: string, name: string) => ({ destination: { model, place: { at: "provider", name } }, fallback: [], inputs: [ref], budget: { maxTokens: 100, maxCostMicros: 1000 } });
-  return {
-    submissionId: "one", title: "Compare the offers", request,
-    plan: { main: route("claude", "Claude"), workers: [{ id: "0", role: "fixture", instruction: "Synthetic instruction", dependsOn: [], deadlineMs: 60_000, ...route("claude", "Claude") }], maxConcurrent: 1, budget: { maxTokens: 300, maxCostMicros: 3000 }, localOnly: false },
-  };
-};
-
 describe("after solumd was killed", () => {
   it("the next start names the question, the Task and the jobs that were cut off once, and starts none of them again", async () => {
     await start();
     await ok("PATCH", "/api/settings", { general: { onboardingCompleted: true }, models: { monthlyBudgetUsd: 1 } });
     // A Task.
-    const task = await ok("POST", "/api/task-runs", plan()), run = await ok("GET", `/api/task-runs/${task.id}`);
-    void call("POST", `/api/task-runs/${task.id}/start`, { payloadDigests: run.payloads.map(({ digest }: { digest: string }) => digest), acceptsSoftBudget: true }).catch(() => {});
+    const { record: task } = await ok("POST", "/api/records", { type: "task", title: "Compare the offers", body: "Synthetic text" });
+    await ok("POST", `/api/task-runs/for/${task.id}/start`, {});
     await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 15_000 });
     // A job with a step that asks a model.
     const { pipeline } = await ok("GET", "/api/scheduler/nightly_maintenance/pipeline");
@@ -128,7 +119,7 @@ describe("after solumd was killed", () => {
     expect(stop).toMatchObject({ tell: true, closed: false, at: expect.any(String) });
     expect(stop.work).toEqual([
       { kind: "home", title: question },
-      { kind: "task", recordId: task.recordId, title: "Compare the offers" },
+      { kind: "task", recordId: task.id, title: "Compare the offers" },
       { kind: "job", job: { id: "nightly_maintenance", type: "nightly_maintenance", name: expect.any(String) } },
       { kind: "job", job: { id: own.id, type: "own", name: "Look at the lease" } },
     ]);

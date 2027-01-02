@@ -388,7 +388,6 @@ describe("jobs and Tasks", () => {
     const work = add("claude", "Work"), to = { model: `${work.id}/opus`, place: await placeOf(`${work.id}/opus`) };
     expect(to.place).toEqual({ at: "provider", name: "Claude (Work)" });
     expect(taskWorkerProvider(to)).toBe("claude");
-    expect(taskWorkerProvider({ model: work.id, place: { at: "provider", name: "Codex" } })).toBeUndefined();
   });
 });
 

@@ -8,8 +8,8 @@ import { Disclosure, errorMessage, longDate, recordTypes } from './ui'
 import { ExampleBadge, isExample } from './Examples'
 
 const states = {
-  waiting: 'Waiting for your approval', held: 'Task held', running: 'Running', finished: 'Task execution finished',
-  uncertain: 'Task outcome uncertain — no retry', cancelled: 'Cancelled',
+  waiting: 'Not started', running: 'Running', finished: 'Task execution finished',
+  interrupted: 'Interrupted', cancelled: 'Cancelled',
 } as const satisfies Record<ProjectDetail['runs'][number]['state'], MessageKey>
 
 /** What has happened in a project: its Tasks with their results, the messages that belong to it, and what their answers were given. */
@@ -50,7 +50,7 @@ export function ProjectOverview({ record, records, open, goOn }: {
     {detail?.runs.map(run => {
       const title = detail.parts.find(({ id }) => id === run.recordId)?.title ?? '', task = find(run.recordId)
       return <Disclosure key={run.runId} title={title + ' · ' + t(states[run.state])} onOpen={now => setShown(list => now ? [...list, run.runId] : list.filter(id => id !== run.runId))}>
-        {shown.includes(run.runId) && <TaskReceipt proposal={{ runId: run.runId, recordId: run.recordId, title, workers: run.workers, state: 'admitted', start: 'not_started' }} detailed onOpenRecord={open && task ? () => open(task) : undefined}/>}
+        {shown.includes(run.runId) && <TaskReceipt proposal={{ runId: run.runId, recordId: run.recordId, title }} onOpenRecord={open && task ? () => open(task) : undefined}/>}
       </Disclosure>
     })}
     {!!detail?.messages.length && <Disclosure title={t('Messages ({count})', { count: detail.messages.length })}><ul className="space-y-1">{detail.messages.map(({ receiptId, message, at }) =>

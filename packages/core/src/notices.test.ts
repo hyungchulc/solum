@@ -410,9 +410,9 @@ it("tells once for each agent that asks for the memory, until it is answered, an
 
 describe("Tasks", () => {
   const now = new Date("2030-01-02T00:00:00Z");
-  function ended(title: string, state: "finished" | "uncertain" | "running", workers: string[], at: string | null = "2030-01-01T12:00:00.000Z") {
+  function ended(title: string, state: "finished" | "uncertain" | "running", workers: string[], at: string | null = "2030-01-01T12:00:00.000Z", admission = "admitted") {
     const { id } = db.createRecord({ type: "task", title, provenance: "user_direct" }), run = `run-${title}`;
-    db.sqlite.prepare("INSERT INTO task_admissions (id, submission_id, workspace_key, request_digest, record_id, policy_revision, state, created_at, updated_at) VALUES (?, ?, 'w', 'd', ?, 'p', 'admitted', '2030-01-01', '2030-01-01')").run(run, run, id);
+    db.sqlite.prepare("INSERT INTO task_admissions (id, submission_id, workspace_key, request_digest, record_id, policy_revision, state, created_at, updated_at) VALUES (?, ?, 'w', 'd', ?, 'p', ?, '2030-01-01', '2030-01-01')").run(run, run, id, admission);
     db.sqlite.prepare("INSERT INTO task_api_starts (run_id, workspace, state, reserved_cost, started_at, finished_at) VALUES (?, 'w', ?, 0, '2030-01-01', ?)").run(run, state, at);
     workers.forEach((worker, index) => db.sqlite.prepare("INSERT INTO task_dispatch_workers (run_id, worker_id, ordinal, state) VALUES (?, ?, ?, ?)").run(run, `${index}`, index, worker));
     return id;
@@ -424,22 +424,36 @@ describe("Tasks", () => {
     new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
     const good = ended("good", "finished", ["succeeded", "succeeded"]);
     ended("bad", "finished", ["succeeded", "failed"]);
-    ended("cut", "uncertain", ["succeeded", "sending"]);
+    ended("cut", "finished", ["succeeded", "held"]);
+    db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id = 'run-cut'");
     ended("going", "running", ["sending"], null);
-    ended("cancelled", "finished", ["succeeded", "cancelled"]);
-    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "unclear"], ["good", "done"]]);
+    ended("cancelled", "finished", ["succeeded", "cancelled"], undefined, "cancelled");
+    // As an older version left them: one that it had not seen the end of, and one that the user had cancelled.
+    ended("old", "uncertain", ["succeeded", "sending"]); ended("old cancelled", "uncertain", ["cancelled"], undefined, "cancelled");
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["good", "done"], ["old", "interrupted"]]);
     expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
     await notices.markSeen(["task:run-good"], now);
     expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
-    // Why it is unclear is told when Solum itself has stopped in the middle, and only then.
-    expect((await list(now)).find(({ id }) => id === "task:run-cut")).not.toHaveProperty("cutOff");
-    db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id IN ('run-cut', 'run-bad')");
-    expect((await list(now)).flatMap((notice) => "cutOff" in notice ? [notice.id] : [])).toEqual(["task:run-cut"]);
-    // The user has looked at the unclear one and said so.
-    db.sqlite.exec("UPDATE task_api_starts SET reconciled_at = '2030-01-01T13:00:00Z' WHERE run_id = 'run-cut'");
+    // One that was run again is told again when it ends.
+    db.sqlite.exec("UPDATE task_api_starts SET again = 1, cut_off = 0 WHERE run_id = 'run-good'");
+    expect((await list(now)).find((notice) => notice.kind === "task_ended" && notice.recordId === good)).toMatchObject({ id: "task:run-good:1", seen: false, outcome: "done" });
     db.deleteRecord(good);
-    expect(await tasks()).toEqual([["bad", "failed"]]);
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["old", "interrupted"]]);
     expect(await tasks(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
+  });
+
+  it("wait for the user only where a job has put them down, and not when they ordered them themselves", async () => {
+    const admissions = new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
+    const admit = (submissionId: string, place: { at: "here" } | { at: "provider"; name: string }) => {
+      const route = { destination: { model: "fixture/model", place }, fallback: [], inputs: [{ kind: "direct_request" as const, id: submissionId }] };
+      return admissions.admit({ submissionId, title: submissionId, request: "Do it", plan: { main: route, workers: [{ ...route, id: "w", role: "r", instruction: "i", dependsOn: [], deadlineMs: 1 }], maxConcurrent: 1, localOnly: place.at === "here" } });
+    };
+    admit("planner:chat", { at: "here" }); const out = admit("job:one:run", { at: "provider", name: "Fixture" }), here = admit("job:two:run", { at: "here" });
+    const waiting = async () => (await list()).flatMap((notice) => notice.kind === "task_waiting" ? [notice.recordId] : []).sort();
+    expect(await waiting()).toEqual([out.recordId, here.recordId].sort());
+    updateSettings(db, { privacy: { homeLocalOnly: true } }); expect(await waiting()).toEqual([here.recordId]);
+    admissions.cancel(here.id); updateSettings(db, { privacy: { homeLocalOnly: false } }); expect(await waiting()).toEqual([out.recordId]);
+    db.updateRecord(out.recordId, { status: "done" }, "desktop_ui"); expect(await waiting()).toEqual([]);
   });
 });
 

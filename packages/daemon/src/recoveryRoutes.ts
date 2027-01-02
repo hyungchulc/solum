@@ -38,6 +38,7 @@ export function changeSafeMode({ ctx, body }: RecoveryCall) {
   );
   setSafeMode(ctx.workspaceDir, on);
   if (on) ctx.appPlugins.stopAll();
+  else ctx.taskLifecycle?.settleAnswers();
   return recoveryOf(ctx);
 }
 

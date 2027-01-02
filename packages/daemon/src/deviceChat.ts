@@ -52,7 +52,6 @@ export class ChatRefused extends Refused {
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("base64url");
 const ONE = /^\/v1\/chat\/([0-9a-f-]{36})$/, ASK = /^\/v1\/chat\/asks\/([0-9a-f-]{36})$/;
-const money = (micros: number) => micros / 1_000_000;
 
 export interface PhoneTurn {
   number: number; text: string; answer: string; who: { id: string; name: string }; at: string; state: "done" | "stopped" | "interrupted";
@@ -217,11 +216,11 @@ export class DeviceChat {
     ];
   }
 
-  /** A Task that waits for the yes to exactly these texts. */
+  /** The plan of a Task that could not start with its message, and could now. */
   private task(id: string) {
     try {
-      const task = this.ctx.taskLifecycle?.inspect(id), { plan } = task?.run ?? {};
-      return task && plan && task.start === "not_started" && task.run.state === "admitted" && !task.startBlocker && task.payloads.length === plan.workers.length && !!plan.answer === !!task.answer?.payload ? { ...task, plan } : undefined;
+      const { run, start, startBlocker } = this.ctx.taskLifecycle!.inspect(id);
+      return start === "not_started" && run.state !== "cancelled" && !startBlocker ? run.plan ?? undefined : undefined;
     } catch { return undefined; }
   }
 
@@ -230,15 +229,10 @@ export class DeviceChat {
     const state = this.hands.owner().state(), ask = this.open(state).find((one) => one.id === id);
     if (!ask) throw answered();
     const turn = turnsOf(state).find(({ waiting }) => waiting?.id === id), call = turn?.waiting, task = ask.kind === "task" && this.task(id);
-    const part = ({ destination: { model, place }, system, prompt, digest }: { destination: { model: string; place: { at: string; name?: string } }; system: string; prompt: string; digest: string }, { maxTokens, maxCostMicros }: { maxTokens: number; maxCostMicros: number }) =>
-      ({ who: { id: model, name: name(model) }, place: place.name ?? place.at, system, prompt, sha256: digest, tokens: maxTokens, usd: money(maxCostMicros) });
     const all = {
       ...ask,
-      ...(task ? {
-        workers: task.payloads.map((payload) => { const { role, budget } = task.plan.workers.find((worker) => worker.id === payload.workerId)!; return { role, ...part(payload, budget) }; }),
-        // Puts the results together.
-        ...(task.answer?.payload && { last: part(task.answer.payload, task.answer.payload.budget) }), tokens: task.plan.budget.maxTokens, usd: money(task.plan.budget.maxCostMicros),
-      } : call && this.callFor(call, turn, name)),
+      ...(task ? { workers: task.workers.map(({ role, destination: { model } }) => ({ role, who: { id: model, name: name(model) } })) }
+        : call && this.callFor(call, turn, name)),
     };
     return { ...all, shown: digest(all) };
   }
@@ -263,12 +257,8 @@ export class DeviceChat {
       ctx.devices.used(device);
       const task = ask.kind === "task" && this.task(id);
       if (!task) await begun(ctx, hands.decide(id, allow), () => !hands.owner().asking(id));
-      else if (!allow) ctx.taskLifecycle!.cancel(id);
-      else {
-        const digests = [...task.payloads, ...(task.answer?.payload ? [task.answer.payload] : [])].map(({ digest }) => digest);
-        // It goes on without the device, as with the app.
-        await begun(ctx, ctx.taskLifecycle!.start(id, { payloadDigests: digests, acceptsSoftBudget: true }, new AbortController().signal), () => ctx.taskLifecycle!.inspect(id).start !== "not_started");
-      }
+      else if (allow) ctx.taskLifecycle!.start(id);
+      else ctx.taskLifecycle!.cancel(id);
       return { id, state: allow ? "allowed" : "refused" };
     });
   }

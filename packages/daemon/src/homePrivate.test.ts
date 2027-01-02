@@ -18,12 +18,13 @@ const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={plain:text}}
 fs.appendFileSync(${JSON.stringify(join(dir, "prompts"))},text+"\\n"+process.argv.join(" ")+"\\n");
 const say=(result)=>console.log(JSON.stringify({type:"result",is_error:false,result:typeof result==="string"?result:JSON.stringify(result),usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
-const q=data.question??"",worker={id:"a",recipient:"claude",role:"fixture",instruction:"Synthetic a: "+q.slice(0,200),dependsOn:[],deadlineMs:10000,budget:{maxTokens:100,maxCostMicros:1000}};
+const q=data.question??"",worker={id:"a",role:"fixture",instruction:"Synthetic a: "+q.slice(0,200),dependsOn:[]};
 if(data.offer?.tool==="plan_task"){
-  const one=data.projects.find(p=>q.includes("in "+p.title));
+  say(q.startsWith("KEEP")?{done:true}:{tool:"plan_task",title:"Synthetic work",workers:q.includes("both")?[worker,{...worker,id:"b"}]:[worker]});
+}else if(data.projects){
+  const one=data.projects.find(p=>q.includes("in "+p.title))??(q.startsWith("KEEP")?data.projects[0]:undefined);
   fs.writeFileSync(${JSON.stringify(join(dir, "projects"))},JSON.stringify(data.projects));
-  if(q.startsWith("KEEP"))say(data.projects[0]?{tool:"keep_project",project:{id:data.projects[0].id}}:{done:true});
-  else say({tool:"plan_task",title:"Synthetic work",maxConcurrent:1,workers:q.includes("both")?[worker,{...worker,id:"b"}]:[worker],...(one&&{project:{id:one.id}})});
+  say(one?{tool:"keep_project",project:{id:one.id}}:{done:true});
 }else if(data.capabilities?.considerTask&&/^(WORK|KEEP)/.test(q))say({tool:"consider_task"});
 else if(q.startsWith("SLOW")){fs.writeFileSync(${JSON.stringify(join(dir, "waiting"))},"");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir, "release"))})){clearInterval(timer);say({answer:"At last"})}},20);}
 else if(data.question)say({answer:"You wrote: "+q});
@@ -125,7 +126,7 @@ it("makes a message private that names a private project, and one that a model p
   await send("And then?"); expect(sent()).not.toContain("1234");
   // Of the project, a model learns the name alone.
   expect(JSON.parse(readFileSync(join(dir, "projects"), "utf8"))).toEqual([{ id, title: "Garden app", goal: "" }]);
-  expect((await rules(id, { privateMode: true, programs: ["grok"] })).status).toBe(400); expect((await rules("none", { privateMode: true })).status).toBe(404);
+  expect((await rules(id, { privateMode: true, programs: ["cursor"] })).status).toBe(400); expect((await rules("none", { privateMode: true })).status).toBe(404);
   expect((await call("PUT", `/api/projects/${id}/rules`, { privateMode: false }, {})).status).toBe(403);
 });
 
@@ -149,41 +150,28 @@ it("covers what was said in a project before it was made private", async () => {
 
 const proposal = (answer: { data: any }) => answer.data.tools.find((step: { taskProposal?: object }) => step.taskProposal).taskProposal.runId as string;
 const inspect = async (id: string) => (await call("GET", `/api/task-runs/${id}`)).data;
-const start = (id: string, task: any) => call("POST", `/api/task-runs/${id}/start`, { payloadDigests: [...task.payloads, ...(task.answer?.payload ? [task.answer.payload] : [])].map(({ digest }: { digest: string }) => digest), acceptsSoftBudget: true });
+const start = (id: string) => call("POST", `/api/task-runs/${id}/start`, {});
+const over = (id: string) => vi.waitFor(async () => { const now = await inspect(id); expect(now.start).toBe("finished"); return now; }, { timeout: 10_000 });
 
-it("shows for a Task of a private message what its worker gets, sends exactly that, and gives the real result back", async () => {
-  const id = proposal(await send(`WORK, both for ${MAIL}`, true)); expect(sent()).not.toContain(MAIL);
-  const task = await inspect(id);
-  expect(task.limits).toEqual({ privateMode: true, projects: [] }); expect(task.payloads[0].sent).toMatchObject({ hidden: { email: 1 } }); expect(task.payloads[0].sent.prompt).not.toContain(MAIL);
-  expect((await start(id, task)).status).toBe(200);
-  const out = sent(); expect(out).toContain(task.payloads[0].sent.prompt); expect(out).not.toContain(MAIL);
-  expect((await inspect(id)).dispatch.workers[0]).toMatchObject({ state: "succeeded", result: `Worker result for ${MAIL}` });
+it("covers what the workers of a private message get, and gives their real results back", async () => {
+  const id = proposal(await send(`WORK, both for ${MAIL}`, true)), done = await over(id);
+  expect(done.limits).toEqual({ privateMode: true, projects: [] });
+  expect(done.dispatch.workers[0]).toMatchObject({ state: "succeeded", result: `Worker result for ${MAIL}` });
   await vi.waitFor(async () => expect((await inspect(id)).answer.state).toBe("model"));
   // The results had the address in them again.
-  const last = sent(); expect(last).toContain("Worker result for [EMAIL_1]"); expect(last).not.toContain(MAIL);
+  const out = sent(); expect(out).toContain("Synthetic a: WORK, both for [EMAIL_1]"); expect(out).toContain("Worker result for [EMAIL_1]"); expect(out).not.toContain(MAIL);
   expect((await home()).turns.at(-1).privateMode).toBe(true);
 });
 
-it("starts nothing on a yes to a text that would now go out in another way", async () => {
-  const garden = project("Garden app"), id = proposal(await send(`WORK in Garden app for ${MAIL}`)); sent();
-  const before = await inspect(id); expect(before.payloads[0].sent).toBeUndefined(); expect(before.limits).toEqual({ privateMode: false, projects: [] });
-  await rules(garden, { privateMode: true });
-  expect((await start(id, before)).status).toBe(409); expect(sent()).toBe("");
-  const now = await inspect(id); expect(now.limits).toEqual({ privateMode: true, projects: ["Garden app"] }); expect(now.payloads[0].sent.prompt).not.toContain(MAIL);
-  // And the other way round.
-  await rules(garden, { privateMode: false }); ctx.db.sqlite.exec("UPDATE conversation_turns SET private_mode = 0");
-  expect((await start(id, now)).status).toBe(409); expect(sent()).toBe("");
-  expect((await start(id, await inspect(id))).status).toBe(200); expect(sent()).toContain(MAIL);
-});
-
-it("lets only the programs of the project work on its Tasks, and says so before the yes", async () => {
+it("sends what waited as its project wants it at the start, and only to the programs of the project", async () => {
   const garden = project("Garden app"); await rules(garden, { privateMode: false, programs: ["codex"] });
-  const id = proposal(await send("WORK in Garden app")); sent();
-  expect(JSON.parse(readFileSync(join(dir, "projects"), "utf8"))[0]).toMatchObject({ onlyWorkers: ["codex"] });
-  const task = await inspect(id); expect(task).toMatchObject({ startBlocker: "project_limits", limits: { projects: ["Garden app"], programs: ["codex"] } });
-  expect((await start(id, task)).status).toBe(409); expect(sent()).toBe("");
-  await rules(garden, { privateMode: false, programs: ["claude"] });
-  const now = await inspect(id); expect(now.startBlocker).toBeUndefined(); expect((await start(id, now)).status).toBe(200);
+  const id = proposal(await send(`WORK in Garden app for ${MAIL}`)); sent();
+  expect(await inspect(id)).toMatchObject({ start: "not_started", startBlocker: { key: expect.stringContaining("A project of this task does not let") }, limits: { privateMode: false, projects: ["Garden app"], programs: ["codex"] } });
+  expect((await start(id)).status).toBe(409); expect(sent()).toBe("");
+  await rules(garden, { privateMode: true, programs: ["claude"] });
+  const now = await inspect(id); expect(now.startBlocker).toBeUndefined(); expect(now.limits.privateMode).toBe(true);
+  expect((await start(id)).status).toBe(200); await over(id);
+  const out = sent(); expect(out).toContain("Synthetic a"); expect(out).not.toContain(MAIL);
 });
 
 it("covers a chat in incognito too while the conversation is private", async () => {

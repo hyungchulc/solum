@@ -41,7 +41,7 @@ interface TurnProps {
 function TurnAnswer({turn,partial,steps=turn.tools,identity,nameOf,model,deciding,decide,visible,onOpenRecord,onOpenModelSettings,onReviewHome}:TurnProps&{turn:HomeActive;partial?:string;steps?:HomeActive['tools']}) {
   const {waiting:call}=turn
   return <>
-    {!!turn.tools?.length&&<><TaskReceiptList steps={steps??[]} visible={visible} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={turn.tools}/></>}
+    {!!turn.tools?.length&&<><TaskReceiptList steps={steps??[]} message={turn.message} visible={visible} modelName={nameOf} onOpenRecord={onOpenRecord} onOpenModelSettings={onOpenModelSettings} onReviewHome={onReviewHome}/><ToolsUsed steps={turn.tools}/></>}
     {partial&&<PartialAnswer text={partial} identity={identity} model={turn.modelId&&nameOf(turn.modelId)} writing={isOn(turn)}/>}
     {turn.phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):call.picture?nameOf(call.picture.model):model} busy={deciding} decide={decide}/>}
   </>

@@ -1050,12 +1050,14 @@ export const ERROR_TEXTS = [
   "Model discovery settings changed. Nothing was recorded. Check again.",
   // recordStart.ts and taskLifecycle.ts of solumd
   "This task is being worked on already.",
-  "It is not clear how the last try of this task ended. Look at it first.",
-  "A proposal from the chat waits for this task. Approve or cancel that one first.",
+  "This task cannot start any more.",
+  "There is nothing in this task to run again.",
+  "The chat has a plan for this task that has not started. Start or cancel that one first.",
   "An agent has this task already. Wait for its answer, or cancel it there first.",
-  "The task, the agent or your settings have changed since this was shown. Nothing was given away. Look at it again.",
-  "This model cannot take the task now. Look at the plan again.",
+  "This one cannot take the task now. Choose somebody else for it.",
   "Solum is in safe mode, so no task starts.",
+  "Home chats stay on this computer, so this task cannot go out. You can change that in Privacy & Security.",
+  "A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.",
   // adapters/agentInbox.ts
   "Give the agent a name of at most {count} characters.",
   "There is an agent with this name already. Choose another name.",

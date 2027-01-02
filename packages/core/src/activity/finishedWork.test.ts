@@ -32,14 +32,14 @@ it("reads what is over after a restart, one row for each Task, and never one of 
   db.sqlite.prepare("INSERT INTO inbox_tasks (id, agent_id, post_key, text, created_at, state, finished_at, claims) VALUES ('never', ?, 'n', 'Nobody got it', ?, 'failed', ?, 0)").run(agent.id, Date.parse(at(1)), Date.parse(at(31)));
   db.sqlite.prepare("INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics) VALUES ('r', 'brief', 'Brief', 'brief', 'solum_daemon', ?, ?, 'ok', '', '{}')").run(at(1), at(20));
   task("all", 50, ["succeeded", "succeeded"]); task("some", 40, ["succeeded", "failed"]); task("none", 35, ["failed"]);
-  task("unknown", 10, ["held"], { state: "uncertain" }); task("stopped", 5, ["cancelled"], { admission: "cancelled" });
+  task("unknown", 10, ["held"], { state: "uncertain" }); task("stopped", 5, ["cancelled"], { admission: "cancelled", state: "uncertain" });
   task("running", 60, ["sending"], { state: "running" }); task("elsewhere", 55, ["succeeded"], { workspace: "other" });
   db.close(); db = new OneDb({ workspaceDir: dir });
 
   const { items, next } = finishedWork(db);
   expect(items.map(({ task, status, partial }) => [task, status, partial])).toEqual([
     ["all", "done", undefined], ["some", "done", true], ["none", "failed", undefined], ["Book a table", "done", undefined],
-    ["Brief", "done", undefined], ["unknown", "uncertain", undefined], ["stopped", "cancelled", undefined]]);
+    ["Brief", "done", undefined], ["unknown", "interrupted", undefined], ["stopped", "cancelled", undefined]]);
   expect(items[0]).toMatchObject({ kind: "task", taskRunId: "run-all", taskRecordId: expect.any(String), startedAt: at(0), finishedAt: at(50) });
   expect(items[3]).toMatchObject({ kind: "inbox", agent: "Pickle", inboxTaskId: "i" });
   expect(items[4]).toMatchObject({ kind: "job", jobId: "brief", jobRunId: "r" });

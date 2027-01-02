@@ -41,7 +41,7 @@ The start after a stop that was not a clean one looks at what the run before had
 | What was cut off | How it is known | The way on |
 | --- | --- | --- |
 | A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile, and what there was of its answer stands below it |
-| A Task | its start is noted, and no end | its record, with what is known of each worker |
+| A Task | its start is noted, and no end | its record, with what each worker has returned and **Run again** |
 | A recording | it was not ended | Meetings. What was recorded until then is kept |
 | An import (Reprise, chats, notes), or the reading of a Notion workspace for one | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
 | A job of Solum, of a plugin or of your own | each run is written down when it begins | the Scheduler. It runs at its next time, or when you start it. One that was to run only once has to get a new time |
