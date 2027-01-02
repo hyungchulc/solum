@@ -86,7 +86,7 @@ export async function answerFromRecords(
   const ask = (task: "quick_lookup" | "chat", prompt: string, names?: string[]) => runRouted(db, {
     usedFor: names ? "record_answer" : "record_plan", about: [{ kind: "message" }, ...(names ? [{ kind: "records" as const, names }] : [])], modelId, onDevice, task, textLength: prompt.length,
     run: async (id, { system = SOLUM_RULES, effort }, send) => {
-      // The choice can come down to Solum Local, such as when the budget is used up. It only finds.
+      // The user can have put down Solum Local for this kind of work. It only finds.
       if (id === LOCAL_MODEL) return { reply: "", modelUsed: id };
       const { text, usage } = await send({ system, prompt, effort }, options);
       return { reply: text, modelUsed: id, ...(usage && { usage }) };
