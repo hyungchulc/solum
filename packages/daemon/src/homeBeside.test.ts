@@ -1,5 +1,7 @@
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
 import { HomeDesk, until } from "./homeTurns.testProgram.js";
@@ -17,12 +19,28 @@ const times = (words: string) => desk.asked().filter((asked) => asked.includes(w
 /** With room for four, however much memory the computer of the test has. */
 async function open() { await desk.open(); owner().store.most = 4; }
 /** Asks one that is slow, and waits until its first words are there. */
-async function slow({ when, say }: typeof TRIP) {
-  const { reply } = await desk.ask(when);
+async function slow({ when, say }: typeof TRIP, more?: Parameters<HomeDesk["ask"]>[1]) {
+  const { reply } = await desk.ask(when, more);
   const { id } = await until(async () => (await running()).find(({ message, partial }) => message === when && partial === say[0]));
   return { reply, id };
 }
 const ask = async (message: string) => (await desk.ask(message)).reply;
+/** A service of the user with one tool that is asked about each time. Gives what a message needs to use it. */
+async function garden() {
+  const file = path.join(desk.dir, "garden.mjs");
+  writeFileSync(file, `import readline from "node:readline";
+for await (const line of readline.createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line), say = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  if (method === "initialize") say({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } });
+  else if (method === "tools/list") say({ tools: [{ name: "water", description: "Waters a plant.", inputSchema: { type: "object" } }] });
+  else if (method === "tools/call") say({ content: [{ type: "text", text: "Done" }] });
+  else if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
+}`);
+  const { server } = (await desk.send("POST", "/api/mcp/servers", { name: "Garden", command: `"${process.execPath}" "${file}"` })).data;
+  await desk.send("PATCH", `/api/mcp/servers/${server.id}`, { tool: "water", digest: server.tools[0].digest, mode: "ask" });
+  return { tools: "claude", toolsGrant: desk.ctx!.mcpServers.grants().chat };
+}
+const NO_TOOL = { when: "The tools, as JSON", say: ['{"done":true}'] };
 
 describe("answers that are made side by side", () => {
   it("answers a short question at once, and the long one before it is neither stopped nor asked again", async () => {
@@ -176,6 +194,48 @@ describe("answers that are made side by side", () => {
     // It is there once, also when two windows put it away.
     expect((await desk.send("POST", "/api/home/cancel", { id: trip!.id })).status).toBe(409);
     expect(await turns()).toHaveLength(1);
+  });
+
+  it("keeps the question for a tool open while something else is answered, and the yes counts for the one that asked", async () => {
+    await open();
+    const more = await garden();
+    desk.play([{ ...NO_TOOL, when: "The calls until now" }, { when: "The tools, as JSON", say: ['{"call":{"tool":"s1.water","input":{"plant":"fern"}}}'] }, { when: "the fern", say: ["Watered."] }]);
+    const { data: { waiting } } = await (await desk.ask("Water the fern", more)).reply;
+    expect(waiting).toMatchObject({ tool: "water", input: { plant: "fern" } });
+    const [fern] = await running();
+    expect(fern).toMatchObject({ message: "Water the fern", phase: "waiting", waiting: { id: waiting.id } });
+    expect(await ask("What is 2 + 2?")).toMatchObject({ status: 200, data: { reply: "Fine." } });
+    expect(await running()).toMatchObject([{ id: fern!.id, phase: "waiting", waiting: { id: waiting.id } }]);
+    expect(await desk.send("POST", `/api/home/calls/${waiting.id}`, { approved: true })).toMatchObject({ status: 200, data: { reply: "Watered." } });
+    expect(await turns()).toEqual([["What is 2 + 2?", "Fine."], ["Water the fern", "Watered."]]);
+    expect(await running()).toEqual([]);
+  });
+
+  it("puts what is added into the one that it is about with tools of the user too, before any of them is offered", async () => {
+    await open();
+    const more = await garden();
+    desk.play([NO_TOOL, { when: "Plan a trip\n\nAlso a hotel", say: ["With a hotel."] }, { when: "Also a hotel", addsTo: 1 }, TRIP]);
+    const trip = await slow(TRIP, more), { reply } = await desk.ask("Also a hotel", more);
+    expect((await reply).status).toBe(202);
+    expect((await trip.reply).data.reply).toBe("With a hotel.");
+    expect(await turns()).toEqual([["Plan a trip\n\nAlso a hotel", "With a hotel."]]);
+    expect(desk.judged()).toMatchObject([{ earlier: [{ number: 1, message: "Plan a trip" }], last: "Also a hotel" }]);
+    // By itself it was asked nothing else.
+    expect(desk.runs().filter(({ input }) => input.includes("Also a hotel") && !input.includes("Plan a trip"))).toEqual([]);
+  });
+
+  it("keeps the order of two that lose the connection together, whichever of them hears of it first", async () => {
+    await open();
+    updateSettings(desk.ctx!.db, { models: { whenOffline: "wait" } });
+    desk.play([TRIP, TENTS].map(({ when }) => ({ when, refused: true as const, holdAt: 0 })));
+    const first = (await desk.ask(TRIP.when)).reply, second = (await until(async () => times(TRIP.when) && desk.ask(TENTS.when))).reply;
+    await until(() => times(TENTS.when));
+    desk.go(TENTS.when);
+    expect((await second).status).toBe(202);
+    desk.go(TRIP.when);
+    expect((await first).status).toBe(202);
+    expect((await desk.state()).next).toMatchObject([{ message: TRIP.when, state: "offline" }, { message: TENTS.when, state: "offline" }]);
+    expect([await running(), await turns()]).toEqual([[], []]);
   });
 
   it("answers one at a time on this computer, and says so", async () => {
