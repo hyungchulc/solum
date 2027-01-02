@@ -316,7 +316,8 @@ export class HomeConversationStore {
    return;
   }
   // Restore only the draft this claim cleared. Never overwrite edits from another window. What came from a phone was never in the draft here.
-  const restores=row.revision===row.active_clear_revision&&row.draft===""&&!this.questions.get(id);
+  // Who stops an answer that had begun has read enough and writes something new: the message stands in the conversation with what there is of it.
+  const restores=row.revision===row.active_clear_revision&&row.draft===""&&!this.questions.get(id)&&!(end==="stopped"&&partial);
   if(restores){
    this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_private_mode=?,draft_files=?,revision=revision+1 WHERE singleton=1")
     .run(saidIn(row),Number(row.active_private??0),Number(row.active_private_mode??0),String(row.active_files??"[]"));
