@@ -99,11 +99,12 @@ describe("memory pages", () => {
   });
 
   it("finds the words of pages for the list without the model that compares by meaning", async () => {
-    await save("04-stm/travel.md", "# Travel\n\nBooks a window seat.\nNever on Mondays.\n");
+    await save("04-stm/travel.md", "# Travel\n\nBooks a window seat.\nNever on Mondays, see [[Bags]].\n");
+    await save("04-stm/bags.md", "# Bags\n\nTwo at most.\n");
     const wake = vi.spyOn(ctx.meaning, "wake"), search = vi.spyOn(ctx.memoryHub, "search");
-    expect((await ok("GET", "/api/memory/search?q=mondays&words=true")).hits).toMatchObject([{ path: "04-stm/travel.md", excerpt: "Never on Mondays." }]);
+    expect((await ok("GET", "/api/memory/search?q=mondays&words=true")).hits).toMatchObject([{ path: "04-stm/travel.md", excerpt: "Never on Mondays, see [[Bags]]." }]);
     expect(wake).not.toHaveBeenCalledWith();
-    expect(search.mock.calls[0]![1]).toMatchObject({ local: true });
+    expect(search.mock.calls[0]![1]).toMatchObject({ words: true });
   });
 
   it("lists only resolved inter-page links for this connection, without exposing link text", async () => {

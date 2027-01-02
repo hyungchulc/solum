@@ -3142,16 +3142,16 @@ async function previewMigration(call: RouteCall) {
 
 /** With `instance`, the answer is from that connection only, not from another one after a switch. With `words`, only from what the pages say, for a list that is asked with each letter. */
 async function searchMemory({ ctx, query }: RouteCall) {
-  const { memoryHub } = ctx, instance = optString(query, "instance"), local = query.words === "true";
+  const { memoryHub } = ctx, instance = optString(query, "instance"), words = query.words === "true";
   requireInstance(memoryHub, instance);
-  if (!local) ctx.meaning.wake();
+  if (!words) ctx.meaning.wake();
   const hits = await memoryHub.search(optString(query, "q") ?? "", {
     limit: optCount(query, "limit"),
     layer: optEnum(query, "layer", MEMORY_LAYERS),
-    local,
+    words,
   });
   requireInstance(memoryHub, instance);
-  if (local) return { hits };
+  if (words) return { hits };
   const meaningProblem = ctx.meaning.fallbackCode();
   return { hits, ...(meaningProblem && { meaningProblem }) };
 }

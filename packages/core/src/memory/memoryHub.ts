@@ -375,13 +375,16 @@ export class MemoryHub {
   }
 
   status() { return this.active.status(); }
-  /** Searches the way the user chose. With `local`, without the model that compares by meaning, for what must not reach any service. */
-  search(query: string, { local, ...options }: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean; local?: boolean } = {}) {
+  /**
+   * Searches the way the user chose. With `local`, without the model that compares by meaning, for what must not reach any service.
+   * With `words`, also without the pages that are only linked from one with the words.
+   */
+  search(query: string, { local, words, ...options }: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean; local?: boolean; words?: boolean } = {}) {
     const { limit, ...retrieval } = this.retrieval?.(this.activeKind) ?? {};
     // The vectors are those of all pages, and a search with some of them would throw the others away.
     if ((options.only || local) && "similar" in retrieval) delete retrieval.similar;
     return this.active.search(query, {
-      ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: retrieval as RetrievalOptions }),
+      ...options, limit: options.limit ?? limit, ...("mode" in retrieval && !words && { retrieval: retrieval as RetrievalOptions }),
     });
   }
   read(...args: Parameters<MemoryAdapter["read"]>) { return this.active.read(...args); }

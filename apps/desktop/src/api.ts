@@ -1314,7 +1314,7 @@ export const api = {
   },
   /** The pages with these words in their text, without the model that compares by meaning. */
   async pagesWith(q:string,instance:string,signal:AbortSignal) {
-    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,instance,words:'true'}),'GET',undefined,signal,ASKED)
+    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,instance,words:'true',limit:'200'}),'GET',undefined,signal,ASKED)
     return hits
   },
   /** Settings → Memory → Search by meaning: the state, and the estimate for the model and places asked about (or the stored ones). */
