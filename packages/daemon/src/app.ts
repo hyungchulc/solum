@@ -828,6 +828,15 @@ function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[]
   ];
 }
 
+/** For the windows: with what is left of each program, and with whom Quota takes now. */
+function withRooms(db:OneDb,choices:ModelProviderInfo[]):ModelProviderInfo[] {
+  const rooms=programRooms(db,connectedPrograms(choices)),takes=rooms.find(({off})=>!off)?.model;
+  return choices.map(row=>{
+    if(row.id==="quota")return {...row,...(takes&&{takes})};
+    const found=row.kind!=="builtin"&&rooms.find(({model})=>model===ledgerOf(row.account?row.id:atAccount(programIn(row.id))));
+    return found?{...row,room:{state:found.state,left:found.left,resetsAt:found.resetsAt}}:row;
+  });
+}
 async function listModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   return modelChoices(ctx.db,await observeModels(ctx));
 }
@@ -848,11 +857,11 @@ async function homeModelChoices(call:RouteCall){
   if(Object.keys(call.query).length)throw new HttpError(400,"Model choices take no query parameters.");
   const models=await recentModels(ctx);
   const {models:settings}=getSettings(ctx.db);
-  const choices=modelChoices(ctx.db,models);
+  const choices=withRooms(ctx.db,modelChoices(ctx.db,models));
   // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
   // because this window has no way to give one.
-  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),rooms:programRooms(ctx.db,connectedPrograms(choices)).map(({model,state,left,resetsAt})=>({model,state,left,resetsAt})),
-    models:choices.map(({id,name,kind,available,efforts,provider,model,serviceTier,learns,account})=>({id,name,kind,available,note:"",...(account&&{account}),...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
+  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),
+    models:choices.map(({id,name,kind,available,efforts,provider,model,serviceTier,learns,account,room,takes})=>({id,name,kind,available,note:"",...(room&&{room}),...(takes&&{takes}),...(account&&{account}),...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -1108,7 +1117,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
   const [inventory, memory, schedule] = await Promise.all([
     query.resumeRevision ? recentModels(ctx) : observeModels(ctx,true), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
-  const homeModels=modelChoices(ctx.db,inventory);
+  const homeModels=withRooms(ctx.db,modelChoices(ctx.db,inventory));
   const models=homeModels.filter(model=>!model.provider);
   const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
   // What an older workspace took over from today's defaults, said once (#939).
@@ -1146,7 +1155,6 @@ async function bootstrap({ ctx, query }: RouteCall) {
     ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),
     limits: providerLimitSnapshot(ctx.db),
-    rooms: programRooms(ctx.db, connectedPrograms(homeModels)),
     providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     ...securityStatus(ctx),
   });

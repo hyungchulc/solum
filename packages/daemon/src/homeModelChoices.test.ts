@@ -53,10 +53,11 @@ if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(n
  expect((await call("GET","/api/home/models?refresh=1")).status).toBe(400);
  expect(discoveries).toBe(initial);
  const snapshot=await call("GET","/api/home/models");expect(snapshot.status).toBe(200);
- expect(Object.keys(snapshot.data).sort()).toEqual(["defaultModel","models","rooms","workspaceKey"]);
- expect(snapshot.data.rooms).toEqual(["codex","claude","agy"].map(model=>({model,state:"unknown"})));
+ expect(Object.keys(snapshot.data).sort()).toEqual(["defaultModel","models","workspaceKey"]);
  expect(snapshot.data.models.slice(-2).map(({id,name}:{id:string;name:string})=>[id,name])).toEqual([["quota","Quota"],["auto","Solum chooses"]]);
  const entries=snapshot.data.models as Array<Record<string,unknown>>;
+ expect(entries.filter(m=>m.room).map(m=>[m.id,m.room])).toEqual(["codex","codex/fixture-codex","codex/fixture-codex/fast","claude","agy"].map(id=>[id,{state:"unknown"}]));
+ expect(entries.find(m=>m.id==="quota")).toMatchObject({takes:"codex"});
  expect(entries.find(m=>m.id==="claude")).toMatchObject({name:"Claude",available:true,efforts:expect.arrayContaining(["low"])});
  expect(entries.find(m=>m.id==="agy")).toMatchObject({name:"Antigravity CLI",available:true});
  expect(entries.find(m=>m.id==="grok")).toMatchObject({available:false});
@@ -64,7 +65,7 @@ if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(n
  expect(entries.find(m=>m.id==="ollama/fixture-cloud")).toMatchObject({kind:"api",available:true});
  expect(entries.find(m=>m.id==="claude/sonnet")).toBeUndefined();expect(existsSync(metadata)).toBe(false);
  expect(entries.find(m=>m.id==="codex/fixture-codex/fast")).toMatchObject({provider:"codex",model:"fixture-codex",serviceTier:"fast",efforts:["high"],available:true});
- expect(entries.every(m=>Object.keys(m).every(k=>["id","name","kind","available","note","efforts","provider","model","serviceTier"].includes(k))&&m.note==="")).toBe(true);
+ expect(entries.every(m=>Object.keys(m).every(k=>["id","name","kind","available","note","efforts","provider","model","serviceTier","room","takes"].includes(k))&&m.note==="")).toBe(true);
  expect(JSON.stringify(snapshot.data)).not.toContain("fixture-private-envelope");
  expect(JSON.stringify(snapshot.data)).not.toContain("synthetic.invalid");
  expect(discoveries).toBe(initial+1);

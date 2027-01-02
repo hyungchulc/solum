@@ -324,7 +324,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "capture", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "examples", "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "providerActivity", "records", "recordsRevision", "resumeRevision", "rooms", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "overlaps", "providerActivity", "records", "recordsRevision", "resumeRevision", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -2225,9 +2225,9 @@ describe("models", () => {
     expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
     for (const providerPriority of [[], ["not-installed", "solum-local"]]) {
       await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority } });
-      const { models, rooms } = await ok("GET", "/api/bootstrap");
+      const { models } = await ok("GET", "/api/bootstrap");
       expect(models.find((model: { id: string }) => model.id === "quota")).toMatchObject({ available: false, note: "No program is connected that Solum may ask." });
-      expect(rooms).toEqual([]);
+      expect(models.filter((model: { room?: unknown; takes?: unknown }) => model.room || model.takes)).toEqual([]);
     }
     const alone = await call("POST", "/api/chat", { message: "Which notes mention the launch?" }), shared = await canonicalCall("Which notes mention the launch?", "quota");
     for (const { status, data } of [alone, shared]) expect([status, data.error]).toEqual([502, "No program could answer. not-installed: It is not available."]);
@@ -2265,7 +2265,9 @@ describe("Quota", () => {
       const usage = await ok("GET", "/api/usage");
       const rooms = [{ model: "claude", state: "room", left: 62, resetsAt: new Date(resetsAt * 1000).toISOString(), reserve: 10, why: answer.routing.why[0] }, { model: "codex", state: "unknown", reserve: 10, why: { key: expect.stringContaining("has not said lately") } }];
       expect(usage.quota).toEqual(rooms);
-      expect((await ok("GET", "/api/bootstrap")).rooms).toEqual(rooms);
+      const { homeModels } = await ok("GET", "/api/bootstrap"), roomOf = (id: string) => homeModels.find((model: { id: string }) => model.id === id).room;
+      expect(homeModels.find(({ id }: { id: string }) => id === "quota").takes).toBe("claude");
+      expect([roomOf("claude"), roomOf("codex")]).toEqual(rooms.map(({ state, left, resetsAt }) => ({ state, left, resetsAt })));
       expect(usage.calls[0]).toMatchObject({ mode: "quota", why: answer.routing.why });
       // What could be chosen in the chat once goes on with Quota.
       for (const modelId of ["auto", "auto_quota"]) expect(await ok("POST", "/api/chat", { message: "Hi", modelId })).toMatchObject({ modelUsed: "claude", routing: { mode: "quota" } });

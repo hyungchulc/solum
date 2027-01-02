@@ -536,6 +536,10 @@ export interface ModelProviderInfo {
   takesModel?: boolean;
   /** One account of the program, for the order of the programs and for names. It is no model that can be picked for a message. */
   account?: AccountRow;
+  /** What is left of the plan that it uses, in percent. "reserve" is the part that the user keeps. Missing for one without a plan. */
+  room?: { state: "room" | "unknown" | "reserve" | "used"; left?: number; resetsAt?: string };
+  /** For "quota": the program or the account that it takes now. */
+  takes?: string;
 }
 
 /** One chat of a messenger that the user connected. */
