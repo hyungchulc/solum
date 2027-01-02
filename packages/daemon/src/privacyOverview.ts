@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import {
-  API_VENDOR_IDS, APPLE_MODEL, apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, homeLooks, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
+  API_VENDOR_IDS, APPLE_MODEL, apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, homeLooks, McpServers, ollamaPlace, programIn, UsageLog, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
   type ModelProviderInfo, type PrivacySummary, type PrivacySummaryInput, type WorkspaceFilesystem,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -39,14 +39,16 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
   version: string; models: readonly ModelProviderInfo[]; memoryPages?: number; now?: Date;
 }): PrivacySummary {
   const { db, workspaceDir, inboxServer } = ctx, settings = getSettings(db), { backupDir } = settings.advanced;
-  const used = new Map<string, number>();
-  // Each account of a program goes to the same company.
-  for (const { model, calls } of new UsageLog(db).totals(new Date(now.getTime() - 30 * DAY_MS), now)) used.set(withoutAccount(model), (used.get(withoutAccount(model)) ?? 0) + calls);
+  const lately = new UsageLog(db).totals(new Date(now.getTime() - 30 * DAY_MS), now), usedOf = (is: (model: string) => boolean) => lately.reduce((sum, { model, calls }) => is(model) ? sum + calls : sum, 0);
+  // Each account and each model of a program goes to the same company.
+  const clis = models.filter(({ kind }) => kind === "cli"), programs = [...new Set(clis.map(({ id }) => programIn(id)))].map((id) => ({
+    id, available: clis.some((model) => model.available && programIn(model.id) === id), usedLast30Days: usedOf((model) => programIn(model) === id),
+  }));
   const servers = new McpServers(db).list().filter(({ enabled }) => enabled), tools = servers.flatMap((server) => server.tools);
   const door = inboxServer.status();
   const keys = new ApiKeys(db).list();
   const withKeys = API_VENDOR_IDS.map((vendor) => ({
-    id: vendor, available: keys.some((key) => key.vendor === vendor && key.ready && key.chosen.length > 0), usedLast30Days: [...used].reduce((sum, [model, calls]) => sum + (apiChoice(model)?.vendor === vendor ? calls : 0), 0),
+    id: vendor, available: keys.some((key) => key.vendor === vendor && key.ready && key.chosen.length > 0), usedLast30Days: usedOf((model) => apiChoice(model)?.vendor === vendor),
   }));
   return buildPrivacySummary({
     appVersion: version, generatedAt: now.toISOString(), settings,
@@ -54,7 +56,7 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
     database: { bytes: databaseBytes(workspaceDir), encrypted: false, filePermissionsPrivate: db.rights === "private" },
     counts: { ...counts(ctx), memoryPages },
     backups: { encrypted: encryptionId(db) !== null, folder: backupDir ? backupPlace(backupDir, workspaceDir) : "unknown" },
-    models: { providers: [...models.filter(({ kind }) => kind === "cli").map(({ id, available }) => ({ id, available, usedLast30Days: used.get(id) ?? 0 })), ...withKeys], ollama: ollamaPlace(models), apple: models.some(({ id, available }) => id === APPLE_MODEL && available) },
+    models: { providers: [...programs, ...withKeys], ollama: ollamaPlace(models), apple: models.some(({ id, available }) => id === APPLE_MODEL && available) },
     mcp: { servers: {
       enabled: servers.length, programs: servers.filter(({ command }) => command).length, remoteAddresses: servers.filter(({ url }) => url).length,
       toolsAsk: tools.filter(({ mode }) => mode === "ask").length, toolsFree: tools.filter(({ mode }) => mode === "free").length,

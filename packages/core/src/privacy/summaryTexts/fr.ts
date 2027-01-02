@@ -6,7 +6,7 @@ const PLAIN_HERE = "Les nouvelles sauvegardes ne sont pas chiffrées et seuls le
 const PLAIN_ELSEWHERE = "Les nouvelles sauvegardes ne sont pas chiffrées : toute personne qui peut ouvrir ce dossier peut les lire ; celles faites quand le chiffrement était activé restent chiffrées avec la phrase secrète d’alors.";
 const ENCRYPTED = "Les nouvelles sauvegardes sont chiffrées avec votre phrase secrète ; chaque sauvegarde chiffrée demande la phrase secrète avec laquelle elle a été faite, et celles faites avant l’activation du chiffrement ne sont pas chiffrées.";
 const backups = (where: string, encryption: string) => `${where} Le réglage demande de garder {kept} sauvegardes planifiées de cet espace de travail ; les plus anciennes au-delà de ce nombre ne sont supprimées que lorsque la routine de sauvegarde s’exécute et réussit. Les sauvegardes endommagées, la plus récente complète et celles que vous faites vous-même restent : il peut donc y en avoir moins ou plus que {kept}. ${encryption} Chaque sauvegarde est une copie de la base de données (avec la liste de ce qui a été envoyé et le texte exact des demandes s’il était conservé), des fichiers de uploads et recordings qu’elle répertorie et des dossiers de mémoire de l’espace de travail, tels qu’ils étaient alors ; les fichiers absents du disque ou qui sont des liens, et les dossiers de mémoire hors de l’espace de travail, n’y sont pas, et une sauvegarde indique si elle n’est pas complète. Ce que vous supprimez ensuite reste dans les anciennes sauvegardes, et la durée de conservation ne les supprime pas.`;
-const provider = (runs: string, search = "") => `${runs} avec le compte connecté sur cet ordinateur. Quand vous le choisissez, son fournisseur reçoit votre message, les messages et réponses précédents de cette conversation, des notes de l’espace de travail (extraits de mémoire et de fichiers joints), des extraits de fiches quand vous posez une question sur vos fiches, les outils proposés et leurs réponses quand vous l’autorisez à utiliser des outils, et vos règles permanentes${search}. Utilisations au cours des 30 derniers jours : {used}.`;
+const provider = (runs: string, search = "", account = " avec le compte connecté sur cet ordinateur") => `${runs}${account}. Quand vous le choisissez, son fournisseur reçoit votre message, les messages et réponses précédents de cette conversation, des notes de l’espace de travail (extraits de mémoire et de fichiers joints), des extraits de fiches quand vous posez une question sur vos fiches, les outils proposés et leurs réponses quand vous l’autorisez à utiliser des outils, et vos règles permanentes${search}. Utilisations au cours des 30 derniers jours : {used}.`;
 const SEARCH = " ; les résultats de recherche aussi en cas de recherche web";
 const messenger = (connected: string) => `${connected} Solum lit la conversation que vous avez choisie et y envoie vos réponses.`;
 const NIGHTLY = "par la routine Nightly Memory Maintenance quand elle s’exécute et réussit (le planificateur et cette routine doivent être activés)";
@@ -42,10 +42,12 @@ export const fr: SummaryTexts = {
   "local.exclusions": "Écarté avant tout enregistrement – apps exclues : {apps}, apps de notification exclues : {notificationApps}, mots-clés de notification exclus : {notificationKeywords}.",
   "leaves.routing.manual": "Les modèles ne s’exécutent que lorsque vous en choisissez un dans une conversation ou une routine.",
   "leaves.routing.quota": "Avec Quota, Solum choisit à votre place l’un de vos programmes connectés. Les tâches qui doivent rester sur cet ordinateur utilisent toujours Solum Local.",
-  "leaves.provider.claude": provider("Claude s’exécute comme une commande", SEARCH),
+  "leaves.provider.claude": provider("Claude Code s’exécute comme une commande", SEARCH),
   "leaves.provider.codex": provider("Codex s’exécute comme une commande", SEARCH),
-  "leaves.provider.grok": provider("Grok s’exécute comme une commande"),
-  "leaves.provider.agy": provider("Gemini s’exécute comme la commande agy"),
+  "leaves.provider.grok": provider("Grok CLI s’exécute comme une commande"),
+  "leaves.provider.agy": provider("Antigravity CLI s’exécute comme la commande agy"),
+  "leaves.provider.cursor-agent": provider("Grok Build s’exécute comme une commande"),
+  "leaves.provider.opencode": provider("OpenCode s’exécute comme une commande", "", " et n’a pas besoin de compte"),
   "leaves.ollama.local": "Ollama exécute des modèles sur cet ordinateur. Les demandes qui leur sont adressées restent ici.",
   "leaves.apple": "Apple Intelligence répond sur ce Mac. Les demandes qui lui sont adressées restent ici.",
   "leaves.ollama.other": "Ollama est réglé pour s’exécuter sur un autre ordinateur : ce que vous lui envoyez quitte donc cet ordinateur.",

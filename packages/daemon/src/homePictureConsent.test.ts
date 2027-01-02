@@ -419,7 +419,7 @@ it("asks first about a picture going to Claude Code, then sends it as its stream
   expect(asked.status, JSON.stringify(asked.data)).toBe(200);
   expect(asked.data.waiting).toMatchObject({
     tool: "picture_consent",
-    picture: { model: "claude", to: { kind: "company", name: "Claude" }, attachmentId: picture.id, attachmentName: picture.name },
+    picture: { model: "claude", to: { kind: "company", name: "Claude Code" }, attachmentId: picture.id, attachmentName: picture.name },
   });
   expect(claude.runs()).toEqual([]);
   const done = await answer(asked.data.waiting.id, "this_time");

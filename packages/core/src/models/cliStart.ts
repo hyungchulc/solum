@@ -11,9 +11,10 @@ import {
 import { CLI_PROBE_TIMEOUT_CAP_MS, cliCapabilityFingerprint, probeCliCapabilities } from "./cliPermissionProbe.js";
 import { CliPermissionStore, listCliPresets, raisedRun } from "./cliPermissionStore.js";
 import { NO_TOOLS_RULE } from "./harness.js";
+import { PROGRAM_NAMES } from "./programNames.js";
 
 /** The names of the programs, for the list of what is allowed and its log. */
-export const CLI_NAMES: Record<CliPermissionCli, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok CLI", agy: "Antigravity CLI", opencode: "OpenCode" };
+export const CLI_NAMES: Record<CliPermissionCli, string> = PROGRAM_NAMES;
 export const cliPermission = (cli: CliPermissionCli) => `cli:${cli}`;
 
 /** Programs whose documented flags would change nothing in Solum, whatever the installed version can do. */

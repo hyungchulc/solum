@@ -426,7 +426,7 @@ export interface Bootstrap {
 }
 
 interface Reply {
-  /** Only when Auto picked the model. */
+  /** Only when Solum picked the model. */
   routing?:Routing
   reply:string
   modelUsed:string

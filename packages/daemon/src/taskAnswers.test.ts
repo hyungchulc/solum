@@ -129,14 +129,14 @@ it("puts the results of two providers together once, in the chat that began the 
   const { runId, recordId, seen, approve } = await propose();
   // The user sees who is asked in the end, with which texts and what it may use.
   const last = seen.answer.payload;
-  expect(last).toMatchObject({ destination: { model: "claude", place: { at: "provider", name: "Claude" } }, budget: { maxTokens: 24_000, maxCostMicros: 75_000 } });
+  expect(last).toMatchObject({ destination: { model: "claude", place: { at: "provider", name: "Claude Code" } }, budget: { maxTokens: 24_000, maxCostMicros: 75_000 } });
   expect(seen.run.plan.budget.maxCostMicros).toBe(77_000);
   expect(asked("answer")).toEqual([]);
   expect((await approve()).data.start).toBe("finished");
   const { turn, receipt } = await told(runId);
   expect(turn).toMatchObject({ message: "", reply: "작업자 a(Claude)는 120m, 작업자 b(Codex)는 95m라고 답해 두 결과가 서로 다릅니다.", modelUsed: "claude" });
   expect(receipt).toEqual({ runId, recordId, title: "Fixture work", model: "claude", thinking: "default", workers: [
-    { role: "Part a", model: "claude/sonnet", thinking: "low", place: "Claude", state: "done" }, { role: "Part b", model: "codex", thinking: "default", place: "Codex", state: "done" }] });
+    { role: "Part a", model: "claude/sonnet", thinking: "low", place: "Claude Code", state: "done" }, { role: "Part b", model: "codex", thinking: "default", place: "Codex", state: "done" }] });
   const [sent, ...more] = asked("answer");
   expect(more).toEqual([]);
   // The approved texts, with the two marked places of each worker filled in.
@@ -201,7 +201,7 @@ it("asks nobody for a plan that was approved without that step, and says so with
   expect(receipt.model).toBeUndefined();
   expect(turn.modelUsed).toBe("solum-local");
   expect(turn.reply).toContain("결과를 낸 작업자: 2명 중 2명");
-  expect(turn.reply).toContain("**1. Part a** · Claude (claude/sonnet) · 완료\n\n> Result A\n> second line");
+  expect(turn.reply).toContain("**1. Part a** · Claude Code (claude/sonnet) · 완료\n\n> Result A\n> second line");
   expect(asked("answer")).toEqual([]);
 }, 60_000);
 

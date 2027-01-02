@@ -221,8 +221,8 @@ describe("askModel", () => {
     const reset = soon(30);
     install("claude", [event({ status: "rejected", resetsAt: seconds(reset), rateLimitType: "seven_day", overageStatus: "rejected" }), REJECTED], 1);
     const error = await askModel("claude", { system: "", prompt: "Hi" }).catch((failure: unknown) => failure as Error);
-    expect(error).toMatchObject({ kind: "limit", message: expect.stringMatching(/^Claude: Its weekly limit is used up\. It resets on \w{3} \d+, \d+:\d\d [AP]M\.$/) });
-    expect(textOf(error)).toEqual({ key: "{name}: {reason}", params: { name: "Claude", reason: limitText({ window: "seven_day", resetsAt: reset.toISOString() }) } });
+    expect(error).toMatchObject({ kind: "limit", message: expect.stringMatching(/^Claude Code: Its weekly limit is used up\. It resets on \w{3} \d+, \d+:\d\d [AP]M\.$/) });
+    expect(textOf(error)).toEqual({ key: "{name}: {reason}", params: { name: "Claude Code", reason: limitText({ window: "seven_day", resetsAt: reset.toISOString() }) } });
     const year = soon(48), stamp = `${year.toLocaleString("en-US", { month: "short" })} ${year.getDate()}th, ${year.getFullYear()} 9:00 PM`;
     install("codex", [{ type: "turn.failed", error: { message: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at ${stamp}.` } }], 1);
     const other = await askModel("codex", { system: "", prompt: "Hi" }).catch((failure: unknown) => failure as Error);
@@ -280,7 +280,7 @@ describe("a limit that only the event tells", () => {
       forget();
       counting("claude", lines, exit);
       const name = JSON.stringify([exit, ...lines]);
-      await expect(chat(), name).rejects.toMatchObject({ kind: "limit", message: expect.stringMatching(/^Claude: Its 5-hour limit is used up\. It resets on/), limits: [{ ...hit, reached: true }] });
+      await expect(chat(), name).rejects.toMatchObject({ kind: "limit", message: expect.stringMatching(/^Claude Code: Its 5-hour limit is used up\. It resets on/), limits: [{ ...hit, reached: true }] });
       expect(new UsageLog(db).list(1), name).toMatchObject([{ model: "claude", status: "limit", limit: hit }]);
       expect(new LimitLog(db).list(), name).toMatchObject([{ model: "claude", ...hit, reached: true }]);
       expect(starts("claude"), name).toBe(++calls);
@@ -361,7 +361,7 @@ describe("a limit that only the event tells", () => {
     }
     expect(starts("codex")).toBe(0);
     counting("claude", [event({ status: "allowed_warning", resetsAt: seconds(reset), rateLimitType: "five_hour", utilization: 0.99 }), refused("Request rejected.")], 1);
-    await expect(askModel("claude", { system: "", prompt: "Hi" })).rejects.toMatchObject({ kind: "failed", message: "Claude: Request rejected." });
+    await expect(askModel("claude", { system: "", prompt: "Hi" })).rejects.toMatchObject({ kind: "failed", message: "Claude Code: Request rejected." });
   });
 
   it("keeps what was said about a limit before the program had to be stopped", async () => {
@@ -389,7 +389,7 @@ describe("Quota at a limit", () => {
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("codex");
     // The words name the weekly limit too, but only the event says when.
-    expect(routing!.skipped).toEqual([{ model: "claude", reason: expect.stringContaining("Claude: Its 5-hour limit is used up. It resets on"), limit: { window: "five_hour", resetsAt: reset.toISOString() }, asked: true }]);
+    expect(routing!.skipped).toEqual([{ model: "claude", reason: expect.stringContaining("Its 5-hour limit is used up. It resets on"), limit: { window: "five_hour", resetsAt: reset.toISOString() }, asked: true }]);
     expect(new UsageLog(db).list(2)[1]).toMatchObject({ model: "claude", status: "limit", limit: { window: "five_hour", resetsAt: reset.toISOString() }, error: expect.not.stringContaining("hit your") });
 
     db.close();
@@ -416,7 +416,7 @@ describe("Quota at a limit", () => {
   it("switches nothing by itself in Manual, and never sends a message elsewhere that has to stay here", async () => {
     install("codex", codexOk);
     limited(soon(4));
-    await expect(chat({ modelId: "claude" })).rejects.toThrow(/^Claude: Its 5-hour limit is used up\. It resets on/);
+    await expect(chat({ modelId: "claude" })).rejects.toThrow(/^Claude Code: Its 5-hour limit is used up\. It resets on/);
     await expect(chat({ onDevice: true })).rejects.toThrow("does not run on this computer");
     expect(existsSync(join(dir, "codex.json"))).toBe(false);
   });

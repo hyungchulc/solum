@@ -40,7 +40,7 @@ it("gives the last step its deadline in working time: a sleep does not use it up
   writeFileSync(join(root, "go"), "");
   expect((await answer).reply).toBe("Together");
   rmSync(join(root, "go"));
-  await expect(ask()).rejects.toThrow("Claude was stopped.");
+  await expect(ask()).rejects.toThrow("Claude Code was stopped.");
 });
 
 it("may end the answer of a long piece of work with a short line of its own, with the time where the user is, only while Personal touches are on (#952)", async () => {

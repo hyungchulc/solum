@@ -119,13 +119,13 @@ describe("Quota", () => {
     const all = { key: "Every program is at its limit. This one was asked all the same, because its limit ends first." };
     reported(100, 5);
     new LimitLog(db).save("codex", [{ window: "seven_day", usedPct: 100, reached: true, resetsAt: inHours(30).toISOString() }], { answered: false, now });
-    await expect(job("Hi", { paced: true })).rejects.toThrow(/claude: Its weekly limit is used up.*codex: Its weekly limit is used up/s);
+    await expect(job("Hi", { paced: true })).rejects.toThrow(/Claude Code: Its weekly limit is used up.*Codex: Its weekly limit is used up/s);
     expect([calls("claude"), calls("codex")]).toEqual([[], []]);
     expect(await chat()).toMatchObject({ modelUsed: "claude", routing: { why: [all], skipped: [{ model: "codex", limit: { window: "seven_day" } }] } });
     // It refuses, and then the message ends with what each of them said, once.
     install("claude", `say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "seven_day", resetsAt: ${Math.floor(inHours(5).getTime() / 1000)} } }); say({ type: "result", is_error: true, result: "You've hit your weekly limit" });`);
     reported(100, 5);
-    await expect(chat()).rejects.toThrow(/^No program could answer\. codex: Its weekly limit is used up\. It resets on [^\n]+\nclaude: Claude: Its weekly limit is used up\. It resets on [^\n]+$/);
+    await expect(chat()).rejects.toThrow(/^No program could answer\. Codex: Its weekly limit is used up\. It resets on [^\n]+\nClaude Code: Its weekly limit is used up\. It resets on [^\n]+$/);
     expect([calls("claude").length, calls("codex").length]).toEqual([2, 0]);
     // A limit of the user's own holds in any case.
     models({ tokenCapDay: 1 });
@@ -164,7 +164,7 @@ describe("Quota", () => {
     expect(await chat()).toMatchObject({ modelUsed: "codex", routing: { skipped: [] } });
     models({ autoFallbackOnRateLimit: true });
     install("codex", "process.exitCode = 1;");
-    await expect(job("Hi", { paced: true })).rejects.toThrow(/claude: Its 5-hour limit is used up/);
+    await expect(job("Hi", { paced: true })).rejects.toThrow(/Claude Code: Its 5-hour limit is used up/);
     expect(calls("claude")).toHaveLength(1);
     expect(new LimitLog(db).list(now)).toMatchObject([{ reached: true, resetsAt: reset }]);
   });
@@ -203,7 +203,7 @@ describe("Quota", () => {
     expect(await chat()).toMatchObject({ modelUsed: "codex", routing: { skipped: [] } });
     expect(calls("claude")).toEqual([]);
     later();
-    expect((await chat()).routing!.skipped).toMatchObject([{ model: "claude", reason: "Claude: Invalid API key" }]);
+    expect((await chat()).routing!.skipped).toMatchObject([{ model: "claude", reason: "Invalid API key" }]);
     install("claude", "", false);
     expect((await chat()).routing!.skipped).toEqual([{ model: "claude", reason: "It is not signed in." }]);
     expect(calls("claude")).toHaveLength(1);

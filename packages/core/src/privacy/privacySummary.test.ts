@@ -426,7 +426,7 @@ describe("privacy at a glance", () => {
     expect(summary.items.find((item) => item.id === "local.records")!.params).toEqual({ count: 0 });
     expect(summary.items.find((item) => item.id === "local.chats")!.params).toEqual({ count: 0, messages: 0 });
     expect(summary.appVersion).toBe("0.0.0");
-    expect(summary.items.some((item) => item.id.startsWith("can-leave.provider.") && !["can-leave.provider.claude", "can-leave.provider.codex", "can-leave.provider.grok", "can-leave.provider.agy"].includes(item.id))).toBe(false);
+    expect(summary.items.some((item) => item.id.startsWith("can-leave.provider.") && !["can-leave.provider.claude", "can-leave.provider.codex", "can-leave.provider.grok", "can-leave.provider.agy", "can-leave.provider.cursor-agent", "can-leave.provider.opencode"].includes(item.id))).toBe(false);
     for (const locale of LANGUAGES) {
       const markdown = privacySummaryMarkdown(summary, locale);
       const whole = [markdown, ...summary.items.map((item) => privacySummaryLine(item, locale))].join("\n");
@@ -448,7 +448,7 @@ describe("privacy at a glance", () => {
     const md = privacySummaryMarkdown(summary, "en");
     expect(md.startsWith("# Privacy at a glance\n\nSolum 0.1.0, 2026-12-29\n")).toBe(true);
     for (const heading of ["## On this computer", "## Can leave this computer when you ask a model or a tool, or to a backup folder you chose", "## Kept for", "## Never sent by Solum"]) expect(md).toContain(heading);
-    expect(md).toContain("- **Leaves** — Claude runs as a command");
+    expect(md).toContain("- **Leaves** — Claude Code runs as a command");
     expect(md).toContain("Used 12 times in the last 30 days.");
     expect(md).toContain("- **Optional** — A web search leaves this computer.");
     expect(md).toContain("- **Local** — One DB database: 12 MB");

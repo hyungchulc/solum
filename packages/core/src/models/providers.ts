@@ -27,7 +27,7 @@ import {grokCompatibilityText} from "./grokCompatibilityText.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
 import {goneProgram,isOther,programProblem,programSaid} from "./programs.js";
-import {programName} from "./programNames.js";
+import {PROGRAM_NAMES,programName} from "./programNames.js";
 import { APPLE_NAME, appleModels, runApple } from "./appleModel.js";
 import { APPLE_MODEL } from "./modelsHere.js";
 
@@ -416,7 +416,7 @@ function grokProvider(name: string): CliProvider {
 
 const CLI_PROVIDERS: Record<string, CliProvider> = {
   claude: {
-    name: "Claude",
+    name: PROGRAM_NAMES.claude,
     systemFile: true,
     args: [
       // Only this output has the events about limits. It needs --verbose.
@@ -521,7 +521,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
   },
   // It has no `once`: it always tries again by itself, begins its turn before it connects, and says the same of a connection that broke off.
   codex: {
-    name: "Codex",
+    name: PROGRAM_NAMES.codex,
     args: [
       "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
       "--sandbox", "read-only", "--web-search", "disabled",
@@ -597,9 +597,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       },
     },
   },
-  grok: grokProvider("Grok CLI"),
+  grok: grokProvider(PROGRAM_NAMES.grok),
   agy: {
-    name: "Antigravity CLI",
+    name: PROGRAM_NAMES.agy,
     model: (name) => ["--model", name],
     args: [
       "--disable-slash-commands", "--no-server", "--sandbox",
@@ -639,9 +639,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
   },
   // Version 2. Version 1 knows no --standalone and stops there, before it reads the message.
   // Grok Build 2.x is its own program with its own sign-in, models and limit (#941).
-  "cursor-agent": grokProvider("Grok Build"),
+  "cursor-agent": grokProvider(programName("grok", "2")),
   opencode: {
-    name: "OpenCode",
+    name: PROGRAM_NAMES.opencode,
     // A private server, and not the one in the background with the user's own setup. A title that is given is not asked from a model.
     args: ["run", "--standalone", "--format", "json", "--title", "Solum", "--agent", "solum"],
     files: { "config/opencode.json": OPENCODE_CONFIG },
@@ -1385,7 +1385,7 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
     let name = cli.name;
     if (modelId === "grok" || modelId === "cursor-agent") {
       const path = await findExecutable(modelId), evidence = path ? await cachedGrok(path) : undefined;
-      if (evidence?.family === "grok") name = evidence.flavor === "build" ? "Grok Build" : "Grok CLI";
+      if (evidence?.family === "grok") name = programName("grok", evidence.flavor === "build" ? "2" : undefined);
     }
     return { at: "provider", name: accountPlace(account, name) };
   }
@@ -1582,8 +1582,8 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
 async function openCodeModels(): Promise<ModelProviderInfo[]> {
   const entry = { kind: "cli", command: OPENCODE } as const;
   const path = await findExecutable(OPENCODE);
-  if (!path) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: await goneProgram(OPENCODE) ? GONE : "Command unavailable on PATH." }];
-  if (isOther(OPENCODE, await programSaid(path))) return [{ ...entry, id: OPENCODE, name: "OpenCode", installed: true, available: false, note: OTHER }];
+  if (!path) return [{ ...entry, id: OPENCODE, name: PROGRAM_NAMES.opencode, available: false, note: await goneProgram(OPENCODE) ? GONE : "Command unavailable on PATH." }];
+  if (isOther(OPENCODE, await programSaid(path))) return [{ ...entry, id: OPENCODE, name: PROGRAM_NAMES.opencode, installed: true, available: false, note: OTHER }];
   return Object.entries(OPENCODE_MODELS).map(([model, { name, terms }]) => ({
     ...entry, id: `${OPENCODE}/${model}`, name: `${name} (OpenCode)`, model, available: true, note: OPENCODE_NOTES[terms], ...(terms === "learns" && { learns: true }),
   }));
@@ -1621,7 +1621,7 @@ export async function detectAvailableModels({ includeOllama = true, checkGrok = 
       if (isOther(id, { is: family ?? "unknown", version: version ?? null })) return { id, name: id, kind: "cli", command: id, installed: true, available: false, note: OTHER };
       if (id === "cursor-agent" && family !== "grok") {
         const oldCursor = family === "cursor";
-        return { id, name: oldCursor ? "Cursor CLI" : id, kind: "cli", command: id, installed: true, available: false,
+        return { id, name: oldCursor ? PROGRAM_NAMES.cursor : id, kind: "cli", command: id, installed: true, available: false,
           note: oldCursor ? CURSOR_UNSUPPORTED_WHY : family ? UNASKED.unknown : UNASKED.unseen };
       }
       const product = family === "unknown" ? id : programName("grok", version), compatibility = evidence?.status ?? "unchecked";
@@ -1632,7 +1632,7 @@ export async function detectAvailableModels({ includeOllama = true, checkGrok = 
         ...(available && { efforts: evidence.effort ? effortsOf(id) : [], takesModel: false }) };
     }
     if(isOther(id,said))return {id,name,kind:"cli",command:id,installed:true,available:false,note:OTHER};
-    if (id === "grok" || id === "cursor-agent") return { id, name: id === "cursor-agent" ? "Cursor CLI" : name, kind: "cli", command: id, installed: false, available: false, note: absent };
+    if (id === "grok" || id === "cursor-agent") return { id, name: id === "cursor-agent" ? PROGRAM_NAMES.cursor : name, kind: "cli", command: id, installed: false, available: false, note: absent };
     return {
       id, name, kind: "cli", command: id, available: found && !why,
       note: !found ? absent

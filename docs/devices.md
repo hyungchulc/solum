@@ -138,7 +138,7 @@ GET  /v1/records/<id>
 POST /v1/records/<id>        {"version": "<from the answer before>", "change": {"title": "…"}, "key": "<one for each change>"}
               -> {"state": "changed", "record": {…}}
 GET  /v1/chat?after=<at>&since=<number>
-              -> {"at": "…", "conversation": "<id>", "who": {"id": "claude", "name": "Claude", "available": true}, "questions": {"left": 49, "most": 50},
+              -> {"at": "…", "conversation": "<id>", "who": {"id": "claude", "name": "Claude Code", "available": true}, "questions": {"left": 49, "most": 50},
                   "now": {"id", "state", "text", "answer", "who", "at", "from", "doing"}, "next": [{"id", "state", "text", "at", "from", "reason"}],
                   "asks": [{"id", "kind", "title", "turn"}], "more": false,
                   "turns": [{"number", "text", "answer", "who", "at", "state", "from", "files", "sources"}]}

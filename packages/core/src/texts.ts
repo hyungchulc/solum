@@ -1445,3 +1445,9 @@ export const textOf = (error: unknown): SolumText | undefined => error instanceo
 
 /** An error as a part of another one. */
 export const reasonOf = (error: Error): string | SolumText => texts.get(error) ?? error.message;
+
+/** The same without the name of the program that said it, where who was asked is named already. */
+export function bareReasonOf(error: Error): string | SolumText {
+  const reason = reasonOf(error), own = typeof reason === "object" && reason.key === "{name}: {reason}" ? reason.params?.reason : undefined;
+  return typeof own === "string" || typeof own === "object" && !Array.isArray(own) ? own : reason;
+}
