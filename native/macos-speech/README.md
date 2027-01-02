@@ -172,6 +172,37 @@ within half a second of its offset, has the length 0. What is no request gets no
 answer and exit code 1. The caller owns the movie, a private copy without
 encryption, and removes it once the program has ended.
 
+## HEVC archive movies
+
+`Sources/SolumFrameArchive` is a standalone SwiftPM library (with
+`Tests/SolumFrameArchiveTests`) that writes and rewrites the HEVC movies which move old screens
+out of stills (#16, Reprise port #4). It is not yet wired into the executable's argument words;
+this slice only adds the library and its tests, beside `SolumMovieFrames`. A movie holds one
+screen per frame at one frame per second, a keyframe every 30 frames, and is written as
+fragmented MPEG-4. It is written beside the destination as `.partial-<uuid>.mp4`, the last
+frame is read back to prove it decodes, and only then is it moved into place with mode 0600, as
+Reprise does.
+
+Its one-request, one-answer JSON wire is the `frame-archive` helper contract of
+`packages/core/src/timeline/archivePlan.ts`: one UTF-8 JSON object of at most 64 KiB on stdin,
+one JSON object of at most 64 KiB on stdout. The answer to a request that cannot be carried out
+is `{"v":1,"ok":false,"error":"…"}`; what is no request gets no answer.
+
+```json
+{"v":1,"op":"write","destination":"/absolute/new.mp4","width":1920,"height":1080,"quality":0.65,"stills":["/absolute/a.heic","/absolute/b.heic"]}
+{"v":1,"op":"rewrite","source":"/absolute/old.mp4","destination":"/absolute/new.mp4","keeping":[0,2],"quality":0.65,"longSide":1280}
+{"v":1,"op":"frameSize","source":"/absolute/old.mp4"}
+```
+
+The answers are `{"v":1,"ok":true,"op":"write","written":[0,2]}`,
+`{"v":1,"ok":true,"op":"rewrite","kept":[0,2]}`, `{"v":1,"ok":true,"op":"frameSize","width":1920,"height":1080}`
+or the error above. Unreadable stills, and stills whose even pixel size is not the requested
+one, are skipped and left out of `written`; the rest keep their capture order. A `rewrite`
+keeps the frames whose whole second is in `keeping`, in the movie's order, and the new movie's
+frame i is `kept[i]`. `longSide` scales the frames down so the longer side is at most that many
+pixels (never up). Only the destination and its temporary partial beside it are written; the
+answers carry indices or sizes, never pictures.
+
 ## Apple's model
 
 The same executable also asks the on-device model of Apple Intelligence, so that
