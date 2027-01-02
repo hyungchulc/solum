@@ -133,7 +133,8 @@ function listed(db: OneDb, { task, role = task, onDevice, work }: Asked, models:
   return {
     settings, picked, // Models that run here have neither names nor strengths.
     range: onDevice || !work ? EVERY_TIER : settings.roles[role],
-    effort: leveled ? settings.roles[leveled].effort as Exclude<typeof settings.reasoningEffort, ""> : settings.reasoningEffort,
+    // The level in general is the one of the chat. Workers and jobs go by the work.
+    effort: leveled ? settings.roles[leveled].effort as Exclude<typeof settings.reasoningEffort, ""> : work ? "auto" : settings.reasoningEffort,
     chosen: throughAccounts(resolveModels(picked ? [settings.taskOverrides[picked]] : [], models)),
     order: throughAccounts(resolveModels(ordered ? settings.roles[ordered].order : programOrder(settings, connectedPrograms(models)), models)),
   };

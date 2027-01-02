@@ -4,7 +4,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { updateSettings,Conversations,Harness,setProjectRules,taskModelPayload } from "@solum/core";
+import { getSettings,updateSettings,Conversations,Harness,setProjectRules,taskModelPayload } from "@solum/core";
 import { createSolumContext,createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -351,7 +351,8 @@ async function makeNamedTask(){
   return {id:receipt.runId,inspect:inspect.data,conversationId:result.data.conversation.id,body:{payloadDigests:inspect.data.payloads.map((p:{digest:string})=>p.digest),acceptsSoftBudget:true}};
 }
 it("runs exact named Claude and Codex workers concurrently through Home's durable Task and records actual result receipts",async()=>{
-  updateSettings(ctx.db,{models:{reasoningEffort:"high"}});
+  const {roles}=getSettings(ctx.db).models;
+  updateSettings(ctx.db,{models:{roles:Object.fromEntries(Object.keys(roles).map(role=>[role,{effort:"high"}]))}});
   const {id,inspect,conversationId,body}=await makeNamedTask();
   expect(inspect.run.plan).toMatchObject({main:{thinking:"default"},workers:[{thinking:"high"},{thinking:"low"}]});
   installNamedWorkers("success");

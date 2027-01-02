@@ -194,7 +194,7 @@ describe("Quota", () => {
 
   it("passes over a program that is signed out, by its own word, until it is signed in", async () => {
     reported(0, 10);
-    const clock = vi.spyOn(performance, "now"), later = () => { const now = performance.now(); clock.mockReturnValue(now + 5 * 60_000); };
+    const clock = vi.spyOn(performance, "now"), later = () => { const now = performance.now(); clock.mockReturnValue(now + 5 * 60_000 + 1); };
     install("claude", 'say({ type: "result", is_error: true, result: "Invalid API key" });', false);
     // Before its first answer it is asked whether it is signed in, and so it gets no message that cannot be answered.
     expect((await chat()).routing!.skipped).toEqual([{ model: "claude", reason: "It is not signed in." }]);
@@ -495,7 +495,7 @@ describe("the choice for workers and jobs", () => {
 describe("the level of thinking", () => {
   const level = async (request: Partial<ChatRequest>) => { await chat(request); return /--effort (\w+)|reasoning_effort="(\w+)"/.exec([...calls(request.modelId!)].at(-1)!)?.slice(1).find(Boolean); };
 
-  it("is chosen apart from the model: for a message, or else in general, and for a job by its role first", async () => {
+  it("is chosen apart from the model: for a message, or else for the chat in general, and for a job by its role or else by the work", async () => {
     const of = (request: Partial<ChatRequest> = {}) => level({ modelId: "claude", ...request });
     expect(await of()).toBeUndefined();
     models({ reasoningEffort: "medium" });
@@ -503,7 +503,7 @@ describe("the level of thinking", () => {
     models({ roles: { quick_lookup: { effort: "xhigh" }, coding: { effort: "auto" } } });
     expect([await of(), await of({ effort: "max" })]).toEqual(["medium", "max"]);
     const ofJob = async (message: string) => { await job(message, { modelId: "claude" }); return /--effort (\w+)/.exec(calls("claude").at(-1)!)?.[1]; };
-    expect([await ofJob("Hi"), await ofJob("Fix this bug"), await ofJob("Summarize this")]).toEqual(["xhigh", undefined, "xhigh"]);
+    expect([await ofJob("Hi"), await ofJob("Fix this bug"), await ofJob("Summarize this"), await ofJob("Compare both plans carefully")]).toEqual(["xhigh", undefined, "xhigh", undefined]);
   });
 
   it("is one that the program has, and the answer says when that is another one", async () => {

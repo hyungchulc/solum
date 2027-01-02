@@ -53,7 +53,7 @@ if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(n
  expect((await call("GET","/api/home/models?refresh=1")).status).toBe(400);
  expect(discoveries).toBe(initial);
  const snapshot=await call("GET","/api/home/models");expect(snapshot.status).toBe(200);
- expect(Object.keys(snapshot.data).sort()).toEqual(["defaultModel","models","workspaceKey"]);
+ expect(Object.keys(snapshot.data).sort()).toEqual(["defaultEffort","defaultModel","models","workspaceKey"]);
  expect(snapshot.data.models.slice(-2).map(({id,name}:{id:string;name:string})=>[id,name])).toEqual([["quota","Quota"],["auto","Solum chooses"]]);
  const entries=snapshot.data.models as Array<Record<string,unknown>>;
  expect(entries.filter(m=>m.room).map(m=>[m.id,m.room])).toEqual(["codex","codex/fixture-codex","codex/fixture-codex/fast","claude","agy"].map(id=>[id,{state:"unknown"}]));

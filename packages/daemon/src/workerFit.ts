@@ -88,7 +88,7 @@ export function taskThinking(db: OneDb, destination: Destination, instruction: s
 
 function wantedEffort(settings: Models, instruction: string, role?: ModelRole) {
   const task = role && role !== "writing" && role !== "summary" ? role : classifyTask(instruction);
-  return (role && settings.roles[role].effort) || settings.roles[task].effort || settings.reasoningEffort;
+  return (role && settings.roles[role].effort) || settings.roles[task].effort || "auto";
 }
 
 /** Fit the model before the plan is sealed. Never move work to another program, login or place. */
