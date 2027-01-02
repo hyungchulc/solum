@@ -94,15 +94,17 @@ describe('who answers, in the settings',()=>{
     render(<SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
     const rows=()=>within(screen.getByRole('list',{name:LIST})).getAllByRole('listitem').map(item=>item.dataset.id)
     // None that was never put in the order is left out, and none that is not connected is shown.
-    expect(rows()).toEqual(['codex','claude','ollama','grok'])
+    // What runs on this computer is asked last, so it stands there too.
+    expect(rows()).toEqual(['codex','claude','grok','ollama'])
+    expect(['Move Ollama up','Move Grok CLI down'].map(name=>(screen.getByRole('button',{name}) as HTMLButtonElement).disabled)).toEqual([true,true])
     expect(screen.getByRole('list',{name:LIST}).textContent).toContain('62% left')
     const may=()=>screen.getByRole('switch',{name:'Solum may choose Grok CLI'})
     expect(may().getAttribute('aria-checked')).toBe('true')
     fireEvent.click(may());await saved()
     expect(stored.models).toMatchObject({providersOff:['grok'],providerPriority:['codex','claude','ollama','grok']})
-    expect([may().getAttribute('aria-checked'),rows()]).toEqual(['false',['codex','claude','ollama','grok']])
+    expect([may().getAttribute('aria-checked'),rows()]).toEqual(['false',['codex','claude','grok','ollama']])
     fireEvent.click(screen.getByRole('button',{name:'Move Grok CLI up'}));await saved()
-    expect(stored.models).toMatchObject({providersOff:['grok'],providerPriority:['codex','claude','grok','ollama']})
+    expect([stored.models.providersOff,rows()]).toEqual([['grok'],['codex','grok','claude','ollama']])
   })
   it('sorts by dragging, and adds what is no program of its own',async()=>{
     modal();const items=()=>within(screen.getByRole('list',{name:LIST})).getAllByRole('listitem')
@@ -139,7 +141,8 @@ describe('who answers, in the settings',()=>{
     await press('Move Claude up');expect(stored.models.providerPriority[0]).toBe('claude')
     // It is the first one now, so it can only go down.
     await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
-    await press('Move Claude down');await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
+    // Below it is only what runs on this computer, which stays the last.
+    await press('Move Claude down');await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude up')))
     await select('Add a model to '+LIST,'ollama/small')
     await press(`Remove Small from ${LIST}`);await waitFor(()=>expect(document.activeElement).toBe(screen.getByRole('switch',{name:'Solum may choose Ollama'})))
     menuButton('Provider',within(screen.getByRole('group',{name:'In the chat'}))).focus()
@@ -202,6 +205,11 @@ describe('why a model was asked',()=>{
     const routing={task:'chat' as const,reason:key,why:[{key}],skipped:[{model:'claude',reason:'Unreached'}]}
     expect(insteadText('en',routing,'ollama/small',id=>id)).toBe(key)
     expect(insteadText('ko',routing,'ollama/small',id=>id)).toMatch(/이 컴퓨터의 모델이/)
+  })
+  it('says above the details that no other program had anything left',()=>{
+    const routing=(why:SolumText)=>insteadText('en',{task:'chat',mode:'quota',reason:'',why:[why],skipped:[{model:'claude',reason:'',limit:{window:'seven_day'}}]},'codex',id=>id)
+    expect(routing({key:'Every program is at its limit. This one was asked all the same, because its limit ends first.'})).toBe('Every program is at its limit. This one was asked all the same, because its limit ends first.')
+    expect(routing({key:'No other can be asked before it, so it uses the {reserve}% that you keep.',params:{reserve:10}})).toBe('No other can be asked before it, so it uses the 10% that you keep.')
   })
   it('is said in the language of the app, also with a time and for what an earlier version has stored',()=>{
     const why: SolumText[]=[{key:'{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.',params:{left:62,window:{key:'weekly'},resetsAt:'2030-01-10T12:00:00.000Z'}},{key:'Thinking: {level}.',params:{level:{key:'Low'}}}]

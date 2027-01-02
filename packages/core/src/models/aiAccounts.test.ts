@@ -7,7 +7,7 @@ import { taskRoutingEnvironmentOf } from "../db/taskRoutingEnvironment.js";
 import { updateSettings } from "../settings/settings.js";
 import { AiInstaller } from "../onboarding/install.js";
 import { ACCOUNT_PROGRAMS, accountIn, withoutAccount, type AccountProgram } from "./accountIds.js";
-import { accountById, accountHome, accountInUse, accounts, addAccount, atAccount, chooseAccount, chosenAccount, removeAccount, renameAccount, seeAccount, tidyAccounts, withAccounts, type AiAccount } from "./aiAccounts.js";
+import { accountById, accountHome, accountInUse, accounts, addAccount, atAccount, chooseAccount, chosenAccount, modelLabel, removeAccount, renameAccount, seeAccount, tidyAccounts, withAccounts, type AiAccount } from "./aiAccounts.js";
 import { installPrograms } from "./aiAccounts.testPrograms.js";
 import { accountStatus, signOutAccount } from "./accountStatus.js";
 import { isCliPermissionCli } from "./cliPermissions.js";
@@ -83,6 +83,11 @@ describe("the accounts of this computer", () => {
     expect(accountIn("claude@1a2b3c4d/opus")).toEqual({ program: "claude", account: "1a2b3c4d", model: "/opus" });
     expect([withoutAccount("codex@1a2b3c4d/gpt-9/fast"), withoutAccount("claude@login"), withoutAccount("agy@1a2b3c4d")]).toEqual(["codex/gpt-9/fast", "claude", "agy@1a2b3c4d"]);
   });
+  it("are told by the name of the program, never by its id", () => {
+    const work = add("claude", "Work");
+    expect(["claude@login", work.id, `${work.id}/opus`, "codex/gpt-9/fast", "agy", "cursor-agent", "openai-api@1a2b3c4d/gpt-9", "ollama/qwen3:8b", "another"].map(modelLabel)).toEqual(
+      ["Claude Code", "Claude Code (Work)", "Claude Code · opus (Work)", "Codex · gpt-9 · fast", "Antigravity CLI", "Grok Build", "OpenAI API · gpt-9", "qwen3:8b (Ollama)", "another"]);
+  });
 });
 
 describe("who answers", () => {
@@ -94,7 +99,7 @@ describe("who answers", () => {
     chooseAccount(work.id);
     const answer = await chat("claude");
     expect(answer).toMatchObject({ reply: "From work@example.com", modelUsed: work.id });
-    expect(answer.routing!.reason).toContain("Account: claude (Work).");
+    expect(answer.routing!.reason).toContain("Account: Claude Code (Work).");
     const last = messages("claude").at(-1)!;
     expect(last.home).toBe(accountHome(work.id));
     expect(last.env.filter((name) => !/^CLAUDE_CODE_(MAX_RETRIES|SKIP_PROMPT_HISTORY|DISABLE_AUTO_MEMORY)$/.test(name))).toEqual(["ANTHROPIC_CONFIG_DIR", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CONFIG_DIR"]);
@@ -202,7 +207,7 @@ describe("Quota and limits", () => {
     expect((await reachOf(db, "quota", "Hi")).to.map(({ model }) => model)).toEqual([work.id]);
     signedIn(join(home, ".claude"), { email: "me@example.com" });
     db.sqlite.exec("DELETE FROM model_limits; DELETE FROM model_usage");
-    expect((await reachOf(db, "quota", "Hi")).to).toEqual([{ model: work.id, place: { at: "provider", name: "Claude (Work)" } }, { model: "claude@login", place: { at: "provider", name: "Claude" } }]);
+    expect((await reachOf(db, "quota", "Hi")).to).toEqual([{ model: work.id, place: { at: "provider", name: "Claude Code (Work)" } }, { model: "claude@login", place: { at: "provider", name: "Claude Code" } }]);
   });
   it("counts usage, limits, reserves and the sent log for each account", async () => {
     const work = add("claude", "Work", { email: "work@example.com", used: 40 });
@@ -213,7 +218,7 @@ describe("Quota and limits", () => {
     expect(new LimitLog(db).list().map(({ model, usedPct }) => [model, usedPct])).toEqual([["claude", 90], [work.id, 40]]);
     expect(new UsageLog(db).totals(new Date(0)).map(({ model, calls }) => [model, calls])).toEqual([["claude", 2], [work.id, 2]]);
     expect(new SentLog(db).list().entries.map(({ name, place }) => [name, place])).toEqual([
-      ["claude@login", { at: "provider", name: "Claude" }], [work.id, { at: "provider", name: "Claude (Work)" }], [work.id, { at: "provider", name: "Claude (Work)" }], ["claude", { at: "provider", name: "Claude" }]]);
+      ["claude@login", { at: "provider", name: "Claude Code" }], [work.id, { at: "provider", name: "Claude Code (Work)" }], [work.id, { at: "provider", name: "Claude Code (Work)" }], ["claude", { at: "provider", name: "Claude Code" }]]);
     order("claude", "claude@login");
     updateSettings(db, { models: { reserves: { claude: 20 }, tokenLimits: { claude: 1 } } });
     expect(quotaOrder(db, ["claude"]).map(({ model, reserve }) => [model, reserve])).toEqual([[work.id, 10], ["claude", 20]]);
@@ -382,11 +387,11 @@ describe("jobs and Tasks", () => {
     const run = () => STEPS.prompt!.run({ db, prompt: { name: "Morning", prompt: "Good morning", modelId: "claude", onDevice: false }, signal } as unknown as StepCall);
     expect(await run()).toMatchObject({ log: "From me@example.com" });
     chooseAccount(work.id);
-    expect(await run()).toMatchObject({ log: "From work@example.com", summary: expect.stringContaining("claude (Work) answered") });
+    expect(await run()).toMatchObject({ log: "From work@example.com", summary: expect.stringContaining("Claude Code (Work) answered") });
   });
   it("name the account in what the user agrees to", async () => {
     const work = add("claude", "Work"), to = { model: `${work.id}/opus`, place: await placeOf(`${work.id}/opus`) };
-    expect(to.place).toEqual({ at: "provider", name: "Claude (Work)" });
+    expect(to.place).toEqual({ at: "provider", name: "Claude Code (Work)" });
     expect(taskWorkerProvider(to)).toBe("claude");
   });
 });

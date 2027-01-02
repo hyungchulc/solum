@@ -74,7 +74,7 @@ const read = async (id: string) => (await call("GET", `/api/conversations/${id}`
 const queueOf = async (id: string) => (await read(id)).queue.map(({ message, state, reason }: Record<string, any>) => [message, state, ...(reason ? [reason.key ?? reason] : [])]);
 const run = () => { ctx.chatQueue.hint(); return ctx.chatQueue.run(new AbortController().signal); };
 const UNSURE = " It may have arrived, so Solum does not send it again by itself.";
-const REACH = "Solum could not reach the service of Claude. API Error: Unable to connect to API (ENOTFOUND)";
+const REACH = "Solum could not reach the service of Claude Code. API Error: Unable to connect to API (ENOTFOUND)";
 
 it("only says so at first, and never takes another failure for a missing connection", async () => {
   local = [{ name: "small", says: "Here" }];
@@ -84,7 +84,7 @@ it("only says so at first, and never takes another failure for a missing connect
     await choose(choice);
     for (const [problem, said = problem] of [["Invalid API key · Please run /login"], ["You've hit your usage limit", "Its limit is used up."], ["API Error: 400 too long"], ["API Error: 529 overloaded"]] as const) {
       connection(problem);
-      expect(await say("Hi")).toMatchObject({ status: 502, data: { error: "Claude: " + said } });
+      expect(await say("Hi")).toMatchObject({ status: 502, data: { error: "Claude Code: " + said } });
     }
   }
   expect([asked, (await call("GET", "/api/conversations")).data.conversations]).toEqual([[], []]);
@@ -245,7 +245,7 @@ it("looks at everything again when it goes out, and at the default model first",
   await run();
   expect(await queueOf(again)).toEqual([["Next", "held", "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself."]]);
   expect(await queueOf(words)).toEqual([["Words", "held", "{name}: {reason}"]]);
-  expect((await say("My OTP", {})).data.error).toBe("Claude: API Error: 401 Unauthorized");
+  expect((await say("My OTP", {})).data.error).toBe("Claude Code: API Error: 401 Unauthorized");
   connection("off");
   expect((await say("My OTP", {})).data.error).toBe(REACH + " It does not wait for a connection, because it has words that you exclude.");
   expect(got()).toEqual([]);
@@ -267,7 +267,7 @@ it("lets a model on this computer answer when the user wants that, and says whic
   local = [{ name: "far", remote_host: "https://ollama.com", says: "Elsewhere" }];
   expect((await say("Hi")).data.error).toBe(REACH + " There is no model on this computer that could answer instead.");
   local.unshift({ name: "embed" });
-  expect((await say("Hi")).data.error).toBe(REACH + " No model on this computer could answer instead. ollama/embed: Ollama: does not support chat");
+  expect((await say("Hi")).data.error).toBe(REACH + " No model on this computer could answer instead. embed (Ollama): does not support chat");
   local.push({ name: "small", says: "Here" });
   const { data } = await say("Hi");
   expect(data).toMatchObject({ reply: "Here", modelUsed: "ollama/small", routing: { reason: "Solum could not reach the service, so a model on this computer answered, as you chose in Settings.", skipped: [{ model: "claude", reason: REACH }] } });

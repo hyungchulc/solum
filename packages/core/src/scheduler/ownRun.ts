@@ -4,6 +4,7 @@ import { toMillis, type OneDb } from "../db/oneDb.js";
 import { HAPPENED_MS, RecordSearch } from "../db/recordSearch.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
+import { modelLabel } from "../models/aiAccounts.js";
 import { snapshotChatMemory } from "../models/chatMemory.js";
 import { computerZone, recordPlaceText, recordFacts } from "../models/recordFacts.js";
 import { homePolicy } from "../models/homePolicy.js";
@@ -284,7 +285,7 @@ export async function runOwnJob(call: StepCall, job: OwnJob, when: When, by: Own
   const names = happened.slice(0, 3).map(({ title }) => title.replace(/\s+/g, " ").slice(0, 80)).join(", ");
   const lines: (RunText | false | undefined)[] = silent ? [] : [
     !!happened.length && (happened.length > 3 ? `Started by ${names} and ${happened.length - 3} more.` : `Started by ${names}.`) as RunText,
-    `${modelUsed} answered with ${reply.length} characters.` as RunText, ...switched(routing) as RunText[],
+    `${modelLabel(modelUsed)} answered with ${reply.length} characters.` as RunText, ...switched(routing) as RunText[],
     job.result.note && "The answer is a new note in One DB.", found.noMemory && "The memory could not be read, so the answer is without it.",
     !!found.keptBack && `Kept back because of words that you exclude, or because it looks like a secret: ${found.keptBack}.` as RunText,
     !!job.stop?.when && !end && "The model did not say whether the job is to end, so it goes on.",
@@ -292,7 +293,7 @@ export async function runOwnJob(call: StepCall, job: OwnJob, when: When, by: Own
   ];
   // The note, the count and the end of the step are written together, so that a stop in between leaves no note that nobody knows of.
   const { result, written } = db.transaction(() => {
-    if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name: modelUsed }, "stopped");
+    if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name: modelLabel(modelUsed) }, "stopped");
     if (isIncognito(db)) throw told(IncognitoError, "Solum is incognito, so no job runs. Leave that first.");
     const note = !silent && job.result.note && db.createRecord({ type: "note", title: `${job.name} · ${format.format(now)}`, body: reply, provenance: "tool_output", properties: { job: job.name } });
     const ended = byItself ? own.answered(job, over) : undefined;

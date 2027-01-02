@@ -2309,7 +2309,7 @@ describe("limits", () => {
       const answer = await ok("POST", "/api/chat", { message: "Hi" });
       expect(answer).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } });
       const manual = await call("POST", "/api/chat", { message: "Hi", modelId: "claude" });
-      expect([manual.status, manual.data.text]).toEqual([502, { key: "{name}: {reason}", params: { name: "Claude",
+      expect([manual.status, manual.data.text]).toEqual([502, { key: "{name}: {reason}", params: { name: "Claude Code",
         reason: { key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { window: { key: "5-hour" }, resetsAt } } } }]);
       const warnings = async () => (await ok("GET", "/api/notices")).notices.filter(({ kind }: { kind: string }) => kind === "limit");
       const [notice, ...others] = await warnings();

@@ -195,17 +195,18 @@ describe("an outage", () => {
         .run(run, job, JSON.stringify({ kind: "prompt", prompt: { name: job } }), JSON.stringify({ key: "No model in your Auto list could answer. {reasons}", params: { reasons: [{ key: "{name}: {reason}", params: { name: "claude", reason } }] } }));
       return run;
     };
-    const direct = (job: string, n: number) => {
+    // An earlier version called it by another name.
+    const direct = (job: string, n: number, name = "Claude Code") => {
       const run = fails(job, n);
       db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state, summary, problem) VALUES (?, 0, ?, 'prompt', '{}', 'error', ?, ?)")
-        .run(run, job, signedOut(n), JSON.stringify({ key: "{name}: {reason}", params: { name: "Claude", reason: `Not logged in · Please run /login ${n}` } }));
+        .run(run, job, signedOut(n), JSON.stringify({ key: "{name}: {reason}", params: { name, reason: `Not logged in · Please run /login ${n}` } }));
       return run;
     };
-    const id = `run:${direct("a", 0)}`;
+    const id = `run:${direct("a", 0, "Claude")}`;
     auto("b", 1, { key: "{name}: {reason}", params: { name: "Claude", reason: "Invalid API key · Please run /login" } });
     await notices.markSeen([id]);
     auto("b", 2, { key: "It is not signed in." }); direct("c", 3);
-    expect(await failed()).toEqual([expect.objectContaining({ id, seen: true, since: hour(0), runs: 4, job: { id: "c", type: "own", name: "c" }, others: [{ id: "b", type: "own", name: "b" }, { id: "a", type: "own", name: "a" }], signIn: ["Claude"] })]);
+    expect(await failed()).toEqual([expect.objectContaining({ id, seen: true, since: hour(0), runs: 4, job: { id: "c", type: "own", name: "c" }, others: [{ id: "b", type: "own", name: "b" }, { id: "a", type: "own", name: "a" }], signIn: ["Claude Code"] })]);
     // The one that failed first works again. It is still the same outage for the others.
     works("a", 4);
     expect(await failed()).toMatchObject([{ id, seen: true, since: hour(1), runs: 3, others: [{ id: "b" }] }]);

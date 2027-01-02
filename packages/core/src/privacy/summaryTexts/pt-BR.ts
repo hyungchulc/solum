@@ -6,7 +6,7 @@ const PLAIN_HERE = "Os novos backups não são criptografados e só as permissõ
 const PLAIN_ELSEWHERE = "Os novos backups não são criptografados: quem conseguir abrir essa pasta pode lê-los; os que foram feitos com a criptografia ativada continuam criptografados com a frase secreta daquela época.";
 const ENCRYPTED = "Os novos backups são criptografados com a sua frase secreta; cada backup criptografado precisa da frase com que foi feito, e os que foram feitos antes de ativar a criptografia não são criptografados.";
 const backups = (where: string, encryption: string) => `${where} O ajuste pede para manter {kept} backups agendados deste espaço de trabalho; os agendados mais antigos além desse número só são removidos quando a rotina de backup é executada com sucesso. Backups danificados, o completo mais recente e os que você mesmo faz ficam, então pode haver menos ou mais que {kept}. ${encryption} Cada backup é uma cópia do banco de dados (com a lista do que foi enviado e o texto exato dos pedidos, se era guardado naquela época), dos arquivos de uploads e recordings que ele lista e das pastas de memória do espaço de trabalho, como eram então; arquivos que faltam no disco ou que são links, e pastas de memória fora do espaço de trabalho, ficam de fora, e o backup avisa quando não está completo. O que você apagar depois continua nos backups antigos, e o prazo de retenção não os apaga.`;
-const provider = (runs: string, search = "") => `${runs} com a conta que está conectada neste computador. Quando você o escolhe, o provedor recebe sua mensagem, as mensagens e respostas anteriores desse chat, notas do espaço de trabalho (trechos da memória e de arquivos anexados), trechos de registros quando você pergunta sobre seus registros, as ferramentas oferecidas e o que elas respondem quando você permite usá-las, e suas regras permanentes${search}. Usos nos últimos 30 dias: {used}.`;
+const provider = (runs: string, search = "", account = " com a conta que está conectada neste computador") => `${runs}${account}. Quando você o escolhe, o provedor recebe sua mensagem, as mensagens e respostas anteriores desse chat, notas do espaço de trabalho (trechos da memória e de arquivos anexados), trechos de registros quando você pergunta sobre seus registros, as ferramentas oferecidas e o que elas respondem quando você permite usá-las, e suas regras permanentes${search}. Usos nos últimos 30 dias: {used}.`;
 const SEARCH = "; também os resultados quando há uma busca na web";
 const messenger = (connected: string) => `${connected} O Solum lê o chat que você escolheu e envia suas respostas para lá.`;
 const NIGHTLY = "pela rotina Nightly Memory Maintenance quando ela é executada com sucesso (o Agendador e essa rotina precisam estar ativados)";
@@ -42,10 +42,12 @@ export const ptBR: SummaryTexts = {
   "local.exclusions": "Deixado de fora antes de guardar qualquer coisa. Apps excluídos: {apps}; apps de notificação excluídos: {notificationApps}; palavras-chave de notificação excluídas: {notificationKeywords}.",
   "leaves.routing.manual": "Os modelos só são executados quando você escolhe um em um chat ou em uma rotina.",
   "leaves.routing.quota": "Com a Cota, o Solum escolhe por você um dos seus programas conectados. Tarefas marcadas para ficar neste computador continuam usando o Solum Local.",
-  "leaves.provider.claude": provider("O Claude é executado como um comando", SEARCH),
+  "leaves.provider.claude": provider("O Claude Code é executado como um comando", SEARCH),
   "leaves.provider.codex": provider("O Codex é executado como um comando", SEARCH),
-  "leaves.provider.grok": provider("O Grok é executado como um comando"),
-  "leaves.provider.agy": provider("O Gemini é executado como o comando agy"),
+  "leaves.provider.grok": provider("O Grok CLI é executado como um comando"),
+  "leaves.provider.agy": provider("O Antigravity CLI é executado como o comando agy"),
+  "leaves.provider.cursor-agent": provider("O Grok Build é executado como um comando"),
+  "leaves.provider.opencode": provider("O OpenCode é executado como um comando", "", " e não precisa de conta"),
   "leaves.ollama.local": "O Ollama executa modelos neste computador. Os pedidos a eles ficam aqui.",
   "leaves.apple": "A Apple Intelligence responde neste Mac. Os pedidos a ela ficam aqui.",
   "leaves.ollama.other": "O Ollama está configurado para rodar em outro computador, então o que você envia a ele sai deste computador.",

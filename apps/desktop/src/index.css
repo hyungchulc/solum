@@ -664,6 +664,7 @@
 .settings-group-body .settings-hint { padding-inline: 0; }
 :is(.settings-group-body > *, .settings-row + *):is(p, .settings-hint):where(:not(:empty)) { margin: 0; padding: var(--density-pad) 16px; }
 :is(.settings-row, .settings-list) + .settings-hint { padding-block-start: 0; }
+.settings-hint + select { margin-block-start: 8px; }
 .settings-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-inline-size: 58%; min-inline-size: 0; }
 .settings-control select, .settings-control input { max-inline-size: 100%; inline-size: 220px; min-block-size: 30px; font: var(--type-callout); }
 .settings-control input[type="number"] { inline-size: 100px; text-align: end; font-variant-numeric: tabular-nums; }

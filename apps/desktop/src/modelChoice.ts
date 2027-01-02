@@ -39,7 +39,7 @@ export const hasModelSelection = (id: string) => !!id && id !== 'solum-local'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 type Named = readonly Pick<Bootstrap['models'][number], 'id' | 'name' | 'account'>[]
-/** With the account behind it, where the id names one: "Claude (Work)". What an account was called is known only as long as it is there. */
+/** With the account behind it, where the id names one: "Claude Code (Work)". What an account was called is known only as long as it is there. */
 export function modelName(models: Named, id: string, t: T): string {
   if (isChoosing(id)) return t(MODE_NAMES[id])
   const at = accountIn(id), named = (of: string) => models.find(model => model.id === of)?.name ?? (of.includes('/') ? of : brandNameOf(of))

@@ -3,6 +3,7 @@ import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { DEVICE_HOME_KEY, type DeviceHome } from "./adapters/devices.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
+import { PROGRAM_NAMES } from "./models/programNames.js";
 import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
 import { delayedCapture } from "./capture/interruptions.js";
 import { diskState } from "./db/diskSpace.js";
@@ -384,7 +385,7 @@ export class Notices {
     if (!limitWarnings) return [];
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
-        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, accountIn(model)!.program === "claude" ? "Claude" : "Codex") : model, window, usedPct, reached, resetsAt }]);
+        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, PROGRAM_NAMES[accountIn(model)!.program]) : model, window, usedPct, reached, resetsAt }]);
   }
 
   /** One at a time. That something has stopped is news also to who knows that there is little room. */

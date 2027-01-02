@@ -173,7 +173,7 @@ it('sends nothing to a program that keeps a history of its own, and says so befo
   expect(sending()).toBe(true)
   // Another model that forgets its runs can be chosen.
   expect(choicesIn('Provider')).not.toContain('Codex')
-  chooseIn('Provider', 'Claude')
+  chooseIn('Provider', 'Claude Code')
   await waitFor(() => expect(screen.queryByText(/^Grok CLI can keep a history of its own/)).toBeNull())
   expect(sending()).toBe(false)
 }, 20_000)

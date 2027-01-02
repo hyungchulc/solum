@@ -58,7 +58,7 @@ if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(n
  const entries=snapshot.data.models as Array<Record<string,unknown>>;
  expect(entries.filter(m=>m.room).map(m=>[m.id,m.room])).toEqual(["codex","codex/fixture-codex","codex/fixture-codex/fast","claude","agy"].map(id=>[id,{state:"unknown"}]));
  expect(entries.find(m=>m.id==="quota")).toMatchObject({takes:"codex"});
- expect(entries.find(m=>m.id==="claude")).toMatchObject({name:"Claude",available:true,efforts:expect.arrayContaining(["low"])});
+ expect(entries.find(m=>m.id==="claude")).toMatchObject({name:"Claude Code",available:true,efforts:expect.arrayContaining(["low"])});
  expect(entries.find(m=>m.id==="agy")).toMatchObject({name:"Antigravity CLI",available:true});
  expect(entries.find(m=>m.id==="grok")).toMatchObject({available:false});
  expect(entries.find(m=>m.id==="ollama/fixture-local")).toMatchObject({kind:"local",available:true});

@@ -103,8 +103,8 @@ fails if a maker has neither a logo file nor a reason, or if a reason is missing
 - Setup (`OnboardingModal.tsx`): "Your AI programs" (Claude Code, Codex, Antigravity CLI, Grok CLI, Grok Build, Cursor CLI when
   it is Cursor, OpenCode) and "On this computer".
 - The menus of the chat (`HomeModelControls.tsx`): every connected program with its mark, in the order that the person has set.
-- Settings → Models: "Programs that Solum may choose" (`ModelChoice.tsx`), "Which program answers" (`ModelPrograms.tsx`) and the
-  programs found here (`AiProgramsPanel.tsx`).
+- Settings → Models: "Programs that Solum may choose" (`ModelChoice.tsx`) and the programs found here (`AiProgramsPanel.tsx`), with their
+  installations under "Details" (`ModelPrograms.tsx`).
 - Connections: "Local agents" (`LocalAgents.tsx`).
 - Without a mark, by the same names: Usage, notices, the checks of the Doctor and everything else that asks `modelName`
   (`modelChoice.ts`).

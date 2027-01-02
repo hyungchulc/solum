@@ -129,7 +129,7 @@ it("puts the results of two providers together once, in the chat that began the 
   const { turn, receipt } = await told(runId);
   expect(turn).toMatchObject({ message: "", reply: "작업자 a(Claude)는 120m, 작업자 b(Codex)는 95m라고 답해 두 결과가 서로 다릅니다.", modelUsed: "claude" });
   expect(receipt).toEqual({ runId, recordId, title: "Fixture work", model: "claude", thinking: "default", workers: [
-    { role: "Part a", model: "claude/sonnet", thinking: "low", place: "Claude", state: "done" }, { role: "Part b", model: "codex", thinking: "default", place: "Codex", state: "done" }] });
+    { role: "Part a", model: "claude/sonnet", thinking: "low", place: "Claude Code", state: "done" }, { role: "Part b", model: "codex", thinking: "default", place: "Codex", state: "done" }] });
   const [sent, ...more] = asked("answer");
   expect(more).toEqual([]);
   expect(sent!.data).toEqual({ request: "작업을 나눠서 해 줘", onUserComputer: sent!.data.onUserComputer, workers: [
@@ -196,7 +196,7 @@ it("lists the results itself when nobody can put them together, also not a littl
   expect(receipt.model).toBeUndefined();
   expect(turn.modelUsed).toBe("solum-local");
   expect(turn.reply).toContain("결과를 낸 작업자: 2명 중 2명");
-  expect(turn.reply).toContain("**1. Part a** · Claude (claude/sonnet) · 완료\n\n> Result A\n> second line");
+  expect(turn.reply).toContain("**1. Part a** · Claude Code (claude/sonnet) · 완료\n\n> Result A\n> second line");
   expect(asked("answer")).toHaveLength(6);
   set({ answer: { says: "Together now" } });
   expect(await look(runId)).toMatchObject({ again: true });

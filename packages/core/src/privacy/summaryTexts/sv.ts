@@ -6,7 +6,7 @@ const PLAIN_HERE = "Nya säkerhetskopior krypteras inte och skyddas bara av filb
 const PLAIN_ELSEWHERE = "Nya säkerhetskopior krypteras inte: alla som kan öppna mappen kan läsa dem. Säkerhetskopior som gjordes med kryptering på förblir krypterade med den tidens lösenfras.";
 const ENCRYPTED = "Nya säkerhetskopior krypteras med din lösenfras. Varje krypterad säkerhetskopia kräver lösenfrasen som den gjordes med, och säkerhetskopior från tiden innan krypteringen slogs på är inte krypterade.";
 const backups = (where: string, encryption: string) => `${where} Enligt inställningen ska {kept} schemalagda säkerhetskopior av arbetsytan behållas. Äldre schemalagda utöver det tas bort först när jobbet för schemalagd säkerhetskopiering körs och lyckas. Skadade säkerhetskopior, den senaste fullständiga och de som du själv gör blir kvar, så det kan finnas färre eller fler än {kept}. ${encryption} Varje säkerhetskopia är en kopia av databasen (med listan över det som har skickats och de exakta orden i förfrågningar, om de sparades då), filerna som den anger i uploads och recordings och minnesmapparna i arbetsytan, som de var då. Filer som saknas på disken eller är länkar, och minnesmappar utanför arbetsytan, finns inte med, och en säkerhetskopia anger när den inte är fullständig. Det du raderar senare finns kvar i äldre säkerhetskopior, och tiderna för hur länge något sparas raderar det inte där.`;
-const provider = (runs: string, search = "") => `${runs} med kontot som är inloggat på den här datorn. När du väljer den får leverantören ditt meddelande, tidigare meddelanden och svar i chatten, anteckningar från arbetsytan (utdrag ur minnet och ur bifogade filer), utdrag ur poster när du frågar om dina poster, verktygen som erbjuds och deras svar när du tillåter verktyg, och dina fasta regler${search}. Användes {used} gånger de senaste 30 dagarna.`;
+const provider = (runs: string, search = "", account = " med kontot som är inloggat på den här datorn") => `${runs}${account}. När du väljer den får leverantören ditt meddelande, tidigare meddelanden och svar i chatten, anteckningar från arbetsytan (utdrag ur minnet och ur bifogade filer), utdrag ur poster när du frågar om dina poster, verktygen som erbjuds och deras svar när du tillåter verktyg, och dina fasta regler${search}. Användes {used} gånger de senaste 30 dagarna.`;
 const SEARCH = ", och vid en webbsökning även sökresultaten";
 const messenger = (connected: string) => `${connected} Solum läser chatten som du har valt och skickar dina svar dit.`;
 const NIGHTLY = "tas bort av jobbet Nightly Memory Maintenance när det körs och lyckas (schemaläggaren och jobbet måste vara på)";
@@ -42,10 +42,12 @@ export const sv: SummaryTexts = {
   "local.exclusions": "Utelämnat innan något sparas: undantagna appar: {apps}, appar vars notiser undantas: {notificationApps}, undantagna ord i notiser: {notificationKeywords}.",
   "leaves.routing.manual": "Modeller körs bara när du väljer en i en chatt eller ett jobb.",
   "leaves.routing.quota": "Med Kvot väljer Solum ett av dina anslutna program åt dig. Uppgifter som ska stanna på den här datorn använder fortfarande Solum Local.",
-  "leaves.provider.claude": provider("Claude körs som ett kommando", SEARCH),
+  "leaves.provider.claude": provider("Claude Code körs som ett kommando", SEARCH),
   "leaves.provider.codex": provider("Codex körs som ett kommando", SEARCH),
-  "leaves.provider.grok": provider("Grok körs som ett kommando"),
-  "leaves.provider.agy": provider("Gemini körs som kommandot agy"),
+  "leaves.provider.grok": provider("Grok CLI körs som ett kommando"),
+  "leaves.provider.agy": provider("Antigravity CLI körs som kommandot agy"),
+  "leaves.provider.cursor-agent": provider("Grok Build körs som ett kommando"),
+  "leaves.provider.opencode": provider("OpenCode körs som ett kommando", "", " och behöver inget konto"),
   "leaves.ollama.local": "Ollama kör modeller på den här datorn. Förfrågningar till dem stannar här.",
   "leaves.ollama.other": "Ollama är inställt på att köras på en annan dator. Det du skickar dit lämnar alltså den här datorn.",
   "leaves.ollama.cloud": "Ollama kör modeller på Ollamas servrar. Det du skickar till dem lämnar alltså den här datorn.",

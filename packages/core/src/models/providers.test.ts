@@ -122,7 +122,7 @@ describe("checkSignIn", () => {
       runnable(join(dir, command));
       return checkSignIn(command);
     };
-    expect(await status("claude", 0)).toEqual({ signedIn: true, note: "Claude is signed in." });
+    expect(await status("claude", 0)).toEqual({ signedIn: true, note: "Claude Code is signed in." });
     expect(await status("codex", 1)).toEqual({ signedIn: false, note: expect.stringContaining("codex") });
     expect(await status("codex", 2)).toMatchObject({ signedIn: null });
     expect(JSON.stringify([await status("claude", 0), await status("claude", 1)])).not.toContain("john");
@@ -323,7 +323,7 @@ describe("askModel", () => {
 
   it("passes on why a model could not answer", async () => {
     install("claude", print({ type: "result", is_error: true, result: "Not logged in · Please run /login" }) + "process.exitCode = 1;");
-    await expect(askModel("claude", request)).rejects.toThrow("Claude: Not logged in");
+    await expect(askModel("claude", request)).rejects.toThrow("Claude Code: Not logged in");
     install("codex", print({ type: "turn.failed", error: { message: "You've hit your usage limit." } }) + "process.exitCode = 1;");
     await expect(askModel("codex", request)).rejects.toThrow("Codex: Its limit is used up.");
     install("codex", 'console.error("error: unexpected argument"); process.exitCode = 2;');
@@ -340,13 +340,13 @@ describe("askModel", () => {
 
   it("stops a command that takes too long or is no longer needed", async () => {
     install("claude", "setInterval(() => {}, 1000);");
-    await expect(askModel("claude", request, { timeoutMs: 300 })).rejects.toThrow("Claude did not answer within");
+    await expect(askModel("claude", request, { timeoutMs: 300 })).rejects.toThrow("Claude Code did not answer within");
     // Timeout can beat even fake child startup under CI contention. To verify cancellation cleanup,
     // wait for a fresh actual child-start receipt rather than assuming startup finishes within 300ms.
     rmSync(join(dir, "call.json"), { force: true });
     const controller = new AbortController();
     const asked = askModel("claude", request, { signal: controller.signal, timeoutMs: 15_000 });
-    const stopped = expect(asked).rejects.toThrow("Claude was stopped");
+    const stopped = expect(asked).rejects.toThrow("Claude Code was stopped");
     try {
       await vi.waitFor(() => expect(lastCall().cwd).toEqual(expect.any(String)), { timeout: 5_000 });
       expect(existsSync(lastCall().cwd)).toBe(true);
@@ -496,7 +496,7 @@ describe("generateAssistantReply", () => {
     install("claude", "process.exitCode = 1;");
     expect(await generateAssistantReply({ ...input, message: "Build a dashboard", modelId: "claude" }))
       .toMatchObject({ modelUsed: "solum-local", generatedDashboard: { title: "Workspace overview" } });
-    await expect(generateAssistantReply({ ...input, message: "Hi", modelId: "claude" }, (request) => askModel("claude", request))).rejects.toThrow("Claude:");
+    await expect(generateAssistantReply({ ...input, message: "Hi", modelId: "claude" }, (request) => askModel("claude", request))).rejects.toThrow("Claude Code:");
   });
 });
 
@@ -518,7 +518,7 @@ describe("a service that is not reached", () => {
   it("is an error of its own, unless the service gave a status", async () => {
     const failed = (extra: object) => print({ type: "result", is_error: true, result: "API Error: Unable to connect to API (ENOTFOUND)", ...extra });
     install("claude", failed({}));
-    await expect(askModel("claude", request)).rejects.toMatchObject({ kind: "offline", message: "Solum could not reach the service of Claude. API Error: Unable to connect to API (ENOTFOUND)" });
+    await expect(askModel("claude", request)).rejects.toMatchObject({ kind: "offline", message: "Solum could not reach the service of Claude Code. API Error: Unable to connect to API (ENOTFOUND)" });
     install("claude", failed({ api_error_status: 400 }));
     await expect(askModel("claude", request)).rejects.toMatchObject({ kind: "failed" });
     install("codex", print({ type: "error", message: "Reconnecting... 5/5" }, { type: "turn.failed", error: { message: "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)" } }) + "process.exitCode = 1;");

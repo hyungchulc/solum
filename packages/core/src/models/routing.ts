@@ -4,7 +4,7 @@ import { chatModel, DEFAULT_RESERVE, defaultModelOf, getSettings, isChoosing, KN
 import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCategory, Tier } from "../types.js";
 import { knownAgyCatalog, namedChoice, namedModelRows, ledgerOf, providerOfChoice, type NamedChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
-import { accountLabel, accounts, atAccount, withAccounts } from "./aiAccounts.js";
+import { accounts, atAccount, modelLabel, withAccounts } from "./aiAccounts.js";
 import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, roomOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
@@ -13,15 +13,15 @@ import { hasRecentGroups, LimitChecks, quotaLimits } from "./limitChecks.js";
 import { outgoingCover, privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { ANNOTATION_CROP_MARKER, decideAnnotationCropDelivery } from "../capture/annotationCropDelivery.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelPictureSupport, type ModelRequest } from "./providers.js";
-import { hiddenPart, SentLog, type SentPart, type SentUse, type SentYes } from "./sentLog.js";
+import { hiddenPart, SentLog, type SentPart, type SentPlace, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
-import { inEnglish, reasonOf, reword, textOf, told, withText, type SolumText } from "../texts.js";
+import { bareReasonOf, inEnglish, reword, textOf, told, withText, type SolumText } from "../texts.js";
 import { grokCompatibilityText } from "./grokCompatibilityText.js";
 import { hasLearnConsent, isLearnModel } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 import { withModelUse } from "./modelDeletionGuard.js";
 import { ApiKeys } from "./apiKeys.js";
-import { PROGRAMS } from "./programNames.js";
+import { PROGRAM_NAMES, PROGRAMS } from "./programNames.js";
 import { connectedPrograms, programOrder } from "./programOrder.js";
 import { noteSignIn, signInOf, withSignIns } from "./signIns.js";
 import { API_BILLING_TERMS, apiChoice } from "./apiVendors.js";
@@ -188,7 +188,7 @@ function roomText({ state, window, left, resetsAt, at }: Room, reserve: number, 
   const number = state === "room" && { left: shownLeft(left!), window: { key: LIMIT_NAMES[window!] }, resetsAt: resetsAt! };
   return number ? now.getTime() - Date.parse(at!) > OLD_MS ? { key: "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.", params: { ...number, readAt: at! } }
     : { key: "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.", params: number }
-    : { key: "It has not said lately how much of its plan is left, so those that have come before it." };
+    : { key: "It has not said lately how much of its plan is left, so it comes after those that have." };
 }
 
 /** Why an attempt is made, in the order in which it was decided. */
@@ -304,7 +304,9 @@ export async function reachOf(db: OneDb, modelId: string, message: string, now =
   return { to, ...bounds(db, to, modelId) };
 }
 
-export const sameDestination = (one: Destination, other: Destination) => one.model === other.model && JSON.stringify(one.place) === JSON.stringify(other.place);
+/** In what earlier versions have stored, Claude Code is called "Claude". */
+const nameNow = (place: SentPlace): SentPlace => "name" in place ? { ...place, name: place.name.replace(/^Claude(?= \(|$)/, PROGRAM_NAMES.claude) } : place;
+export const sameDestination = (one: Destination, other: Destination) => one.model === other.model && JSON.stringify(nameNow(one.place)) === JSON.stringify(nameNow(other.place));
 
 /** Whether it goes no further than it was written for: to some of the same, in the same order, and with no more to spend. */
 export function staysWithin(now: Reach, written: Reach): boolean {
@@ -453,7 +455,7 @@ export async function runRouted(
     const asName = name ?? (Object.values(namesFor(db, accountingId, asked.work)).some(Boolean) ? null : undefined);
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own, except where Solum chooses.
-    let why = [...because, ...(account && account.account !== OWN_LOGIN ? [{ key: "Account: {name}." as const, params: { name: accountLabel(modelId) } }] : []), ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && (!bare || mode === "auto") ? level : [])], reason = why.map(inEnglish).join(" ");
+    let why = [...because, ...(account && account.account !== OWN_LOGIN ? [{ key: "Account: {name}." as const, params: { name: modelLabel(modelId) } }] : []), ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && (!bare || mode === "auto") ? level : [])], reason = why.map(inEnglish).join(" ");
     // Looked up right after the check that let it through, so it is this yes and not a later one.
     const { learnsConsent } = getSettings(db).models, key = apiChoice(modelId) && new ApiKeys(db).list().find(({ slot }) => slot === apiChoice(modelId)!.slot);
     const yes: SentYes[] = [{ yes: mode === "manual" ? "model" : "list" },
@@ -508,7 +510,7 @@ export async function runRouted(
         if (refused) throw new PassedOver(refused);
         if (mode === "manual" && atAccount(given) !== modelId) throw Object.assign(told(ModelError, "Another account was chosen for {name} just now, so nothing was sent. Try it again.", { name: providerOfChoice(given) }), { unsent: true as const });
         // A session can have begun while the request got ready.
-        if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelId, reason: KEEPS });
+        if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelLabel(modelId), reason: KEEPS });
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !privateNow.on)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         // Only the text of a marked part goes: a model not certainly on this computer gets nothing of it with `local_only`.
@@ -581,7 +583,7 @@ export async function runRouted(
   };
 
   if (mode === "manual") {
-    if (secret && !forgets(wanted)) throw told(ModelError, "{name}: {reason}", { name: wanted, reason: KEEPS });
+    if (secret && !forgets(wanted)) throw told(ModelError, "{name}: {reason}", { name: modelLabel(wanted), reason: KEEPS });
     const models = await modelsNow(db);
     const exact=namedChoice(wanted);
     if(exact){
@@ -620,7 +622,7 @@ export async function runRouted(
   let offline = false, unsent = true;
   const skip = (model: string, reason: string | SolumText, limit?: HitLimit, asked?: true) => {
     skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }), ...(asked && { asked }) });
-    reasons.push({ key: "{name}: {reason}", params: { name: accountLabel(model), reason } });
+    reasons.push({ key: "{name}: {reason}", params: { name: modelLabel(model), reason } });
   };
   await prepareGroups(db, asked, need(), models, now(), picked ?? undefined);
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), signedIn = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
@@ -673,7 +675,7 @@ export async function runRouted(
       if (certifiedUnsentOnly && error.unsent !== true) throw error;
       offline ||= error.kind === "offline";
       unsent &&= error.unsent === true;
-      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined, true);
+      skip(id, bareReasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined, true);
     }
   }
   throw reasons.length ? Object.assign(told(ModelError, "No program could answer. {reasons}", { reasons }, offline ? "offline" : "failed"), unsent && { unsent })

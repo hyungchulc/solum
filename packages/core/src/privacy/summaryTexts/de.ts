@@ -6,7 +6,7 @@ const PLAIN_HERE = "Neue Backups sind nicht verschlüsselt und nur durch Dateire
 const PLAIN_ELSEWHERE = "Neue Backups sind nicht verschlüsselt: Wer diesen Ordner öffnen kann, kann sie lesen; Backups, die bei eingeschalteter Verschlüsselung entstanden sind, bleiben mit der damaligen Passphrase verschlüsselt.";
 const ENCRYPTED = "Neue Backups werden mit deiner Passphrase verschlüsselt; jedes verschlüsselte Backup braucht die Passphrase, mit der es erstellt wurde, und Backups aus der Zeit vor dem Einschalten der Verschlüsselung sind nicht verschlüsselt.";
 const backups = (where: string, encryption: string) => `${where} Laut Einstellung sollen {kept} geplante Backups dieses Arbeitsbereichs bleiben; ältere geplante darüber hinaus werden erst entfernt, wenn der geplante Backup-Job läuft und erfolgreich ist. Beschädigte Backups, das neueste vollständige und die, die du selbst machst, bleiben, also können es weniger oder mehr als {kept} sein. ${encryption} Jedes Backup ist eine Kopie der Datenbank (mit der Liste dessen, was gesendet wurde, und dem genauen Wortlaut von Anfragen, falls er damals behalten wurde), der darin aufgeführten Dateien aus uploads und recordings und der Gedächtnisordner im Arbeitsbereich, so wie sie damals waren; Dateien, die auf dem Datenträger fehlen oder Links sind, und Gedächtnisordner außerhalb des Arbeitsbereichs fehlen darin, und ein Backup sagt, wenn es nicht vollständig ist. Was du später löschst, bleibt in älteren Backups, und die Aufbewahrungsdauer löscht sie nicht.`;
-const provider = (runs: string, search = "") => `${runs} mit dem Konto, das auf diesem Computer angemeldet ist. Wenn du es wählst, bekommt der Anbieter deine Nachricht, frühere Nachrichten und Antworten dieses Chats, Notizen aus dem Arbeitsbereich (Auszüge aus dem Gedächtnis und aus angehängten Dateien), Auszüge aus Einträgen, wenn du nach deinen Einträgen fragst, die angebotenen Werkzeuge und ihre Antworten, wenn du Werkzeuge erlaubst, und deine festen Regeln${search}. In den letzten 30 Tagen {used}-mal benutzt.`;
+const provider = (runs: string, search = "", account = " mit dem Konto, das auf diesem Computer angemeldet ist") => `${runs}${account}. Wenn du es wählst, bekommt der Anbieter deine Nachricht, frühere Nachrichten und Antworten dieses Chats, Notizen aus dem Arbeitsbereich (Auszüge aus dem Gedächtnis und aus angehängten Dateien), Auszüge aus Einträgen, wenn du nach deinen Einträgen fragst, die angebotenen Werkzeuge und ihre Antworten, wenn du Werkzeuge erlaubst, und deine festen Regeln${search}. In den letzten 30 Tagen {used}-mal benutzt.`;
 const SEARCH = "; bei einer Websuche auch die Suchergebnisse";
 const messenger = (connected: string) => `${connected} Solum liest den Chat, den du gewählt hast, und schickt deine Antworten dorthin.`;
 const NIGHTLY = "vom Job Nightly Memory Maintenance entfernt, wenn er läuft und erfolgreich ist (der Zeitplaner und dieser Job müssen eingeschaltet sein)";
@@ -42,10 +42,12 @@ export const de: SummaryTexts = {
   "local.exclusions": "Weggelassen, bevor etwas gespeichert wird – ausgeschlossene Apps: {apps}, ausgeschlossene Apps für Mitteilungen: {notificationApps}, ausgeschlossene Stichwörter in Mitteilungen: {notificationKeywords}.",
   "leaves.routing.manual": "Modelle laufen nur, wenn du in einem Chat oder Job eines wählst.",
   "leaves.routing.quota": "Mit Quota wählt Solum eines deiner verbundenen Programme für dich. Aufgaben, die auf diesem Computer bleiben sollen, nutzen weiterhin Solum Local.",
-  "leaves.provider.claude": provider("Claude läuft als Befehl", SEARCH),
+  "leaves.provider.claude": provider("Claude Code läuft als Befehl", SEARCH),
   "leaves.provider.codex": provider("Codex läuft als Befehl", SEARCH),
-  "leaves.provider.grok": provider("Grok läuft als Befehl"),
-  "leaves.provider.agy": provider("Gemini läuft als Befehl agy"),
+  "leaves.provider.grok": provider("Grok CLI läuft als Befehl"),
+  "leaves.provider.agy": provider("Antigravity CLI läuft als Befehl agy"),
+  "leaves.provider.cursor-agent": provider("Grok Build läuft als Befehl"),
+  "leaves.provider.opencode": provider("OpenCode läuft als Befehl", "", " und braucht kein Konto"),
   "leaves.ollama.local": "Ollama führt Modelle auf diesem Computer aus. Anfragen an sie bleiben hier.",
   "leaves.apple": "Apple Intelligence antwortet auf diesem Mac. Anfragen an sie bleiben hier.",
   "leaves.ollama.other": "Ollama ist so eingestellt, dass es auf einem anderen Computer läuft. Was du dorthin schickst, verlässt also diesen Computer.",

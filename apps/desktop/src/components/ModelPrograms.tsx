@@ -3,7 +3,7 @@ import { programName } from '../../../../packages/core/src/models/programNames'
 import type { FoundProgram, ProgramView } from '../../../../packages/core/src/models/programs'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
-import { Group, Row } from './settingsParts'
+import { Row } from './settingsParts'
 import { errorMessage, useAction } from './ui'
 import { brand, brandOfModel, ProgramMark } from './ProgramBrand'
 
@@ -29,7 +29,7 @@ export function ProgramPlaces({program}:{program:ProgramView}) {
 }
 
 /** Which file answers for each AI program. Opening this asks every one of them for its version, and nothing else. */
-export function ModelPrograms({changed,unnamed=false,inline=false}:{inline?:boolean;changed?:()=>void|Promise<void>;/** A name in the list of models waits for this look. */unnamed?:boolean}) {
+export function ModelPrograms({changed,unnamed=false}:{changed?:()=>void|Promise<void>;/** A name in the list of models waits for this look. */unnamed?:boolean}) {
   const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction(), [programs,setPrograms] = useState<ProgramView[]>(), [failure,setFailure] = useState('')
   const after = useRef({changed,unnamed})
   after.current = {changed,unnamed}
@@ -40,7 +40,7 @@ export function ModelPrograms({changed,unnamed=false,inline=false}:{inline?:bool
   },[api])
   const choose = (command:string,path:string) => run(command,async()=>{ setPrograms(await api.chooseProgram(command,path||null));void changed?.() })
   const here = programs?.filter(({found,gone})=>found.length>0||gone).toSorted((a,b)=>brandOrder(a)-brandOrder(b))
-  const content = <>
+  return <>
     {here?.map(program=>{
       const {command,found,gone,chosen,choice} = program, name = programLabel(program), listed = brandOfModel(command, name), label = t('Which {name} Solum uses',{name})
       return <div key={command}>
@@ -55,5 +55,4 @@ export function ModelPrograms({changed,unnamed=false,inline=false}:{inline?:bool
     {here && !here.length && <p className="muted">{t('No AI program was found on this computer.')}</p>}
     {(error||failure) && <p role="alert">{error||failure}</p>}
   </>
-  return inline ? content : <Group title={t('Which program answers')} hint={t('Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.')}>{content}</Group>
 }

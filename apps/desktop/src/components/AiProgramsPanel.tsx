@@ -180,8 +180,8 @@ export function AiProgramsPanel({ data, refresh, showLocalInventory = false }: {
     {showLocalInventory && !!local.length && <Group title={t('Local models in Ollama')}>{local.map(model =>
       <Row key={model.id} label={model.name}><StatusPill tone="success">{t('Available')}</StatusPill></Row>
     )}</Group>}
-    <Disclosure title={t('Which program answers')} onOpen={open => { if (open) setShowPaths(true) }}>
-      {showPaths && <ModelPrograms inline changed={refresh} unnamed={source.some(model=>model.id==='cursor-agent'&&model.installed&&model.name===model.id)}/>}
+    <Disclosure title={t('Details')} onOpen={open => { if (open) setShowPaths(true) }}>
+      {showPaths && <ModelPrograms changed={refresh} unnamed={source.some(model=>model.id==='cursor-agent'&&model.installed&&model.name===model.id)}/>}
     </Disclosure>
   </div>
 }

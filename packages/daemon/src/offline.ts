@@ -1,5 +1,5 @@
 import {
-  Conversations, getSettings, inEnglish, homePolicy, requireHomePolicy, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
+  bareReasonOf, Conversations, getSettings, inEnglish, homePolicy, requireHomePolicy, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelLabel, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
   type AnswerQueued, type Reach, type Routing, type SolumText,
 } from "@solum/core";
 import type { ChatParts, ChatQuestion, SolumContext } from "./app.js";
@@ -92,7 +92,7 @@ export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuest
       return !routing ? reply : { ...reply, routing: { ...routing, skipped: [{ model: question.chosen, reason: error.message }] } };
     } catch (failure) {
       if (!(failure instanceof ModelError) || failure.kind !== "failed") throw failure;
-      reasons.push({ key: "{name}: {reason}", params: { name: modelId, reason: reasonOf(failure) } });
+      reasons.push({ key: "{name}: {reason}", params: { name: modelLabel(modelId), reason: bareReasonOf(failure) } });
     }
   }
   throw told(ModelError, "{reason} No model on this computer could answer instead. {reasons}", { reason, reasons });

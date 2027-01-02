@@ -86,7 +86,7 @@ export const navigation = [
   { label: 'Scheduler', icon: CalendarClock, group: 'Automation', subtitle: 'Your routines, on time' },
   { label: 'Rules', icon: ScrollText, group: 'Automation', subtitle: 'How models work for you' },
   { label: 'Connections', icon: Plug, group: 'Automation', subtitle: 'Models, channels, and services' },
-  { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'Usage and routing, at a glance' },
+  { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'What is left, and what you have used' },
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
 const views = { Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }

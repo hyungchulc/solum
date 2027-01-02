@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { isIncognito } from "../incognito/session.js";
+import { sameDestination } from "../models/routing.js";
 import type { Destination } from "../models/providers.js";
 import { TaskAdmissions, type TaskPermission, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
 import { planQueue, type QueueTaskState, type QueueWait } from "./queuePlan.js";
@@ -83,7 +84,6 @@ export interface TaskWorkerActivity {
 }
 export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
 const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
-const same = (a: Destination,b: Destination) => a.model===b.model && a.place.at===b.place.at && ("name" in a.place ? a.place.name : undefined)===("name" in b.place ? b.place.name : undefined);
 const live = (state: unknown) => state === "claimed" || state === "sending";
 /** A worker only returns text, so one whose end Solum has not seen did nothing that could matter. It was interrupted. */
 const reasonOf = ({ state, reason, uncertain }: Record<string, unknown>) => (state === "held" && uncertain === 1 ? "interrupted" : reason) as string | null;
@@ -196,14 +196,14 @@ export class TaskDispatch {
   /** Called synchronously by a trusted transport immediately before sending. The durable sending marker is committed
    * first. With a different/unknown destination, a lease that is over, a cancellation or a setting against it nothing is sent. */
   private beforeSend(claim:Claim,permitted:TaskPermission,actual:Destination) {
-    if(!same(claim.worker.destination,actual)) throw new Error("Task destination changed.");
+    if(!sameDestination(claim.worker.destination,actual)) throw new Error("Task destination changed.");
     // Asked right before the send: a worker claimed before the session began sends nothing into an incognito one. It is
     // recorded as refused before dispatch, never as sent, and never replayed afterwards.
     if(isIncognito(this.db)) throw new Error("Solum is incognito, so no Task is dispatched.");
     const allowed=this.admissions.withCurrent(claim.runId,permitted,run=>{
       this.settle(claim.runId);
       const worker=run.plan.workers.find(worker=>worker.id===claim.worker.id),row=this.row(claim);
-      if(!worker||!same(worker.destination,actual)||!row||row.state!=="claimed"||!((this.active.get(claim.claimId)?.time.left()??0)>0)) return false;
+      if(!worker||!sameDestination(worker.destination,actual)||!row||row.state!=="claimed"||!((this.active.get(claim.claimId)?.time.left()??0)>0)) return false;
       return this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='sending',sent_at=? WHERE claim_id=? AND state='claimed'").run(this.now(),claim.claimId).changes===1;
     });
     if(!allowed){this.db.transaction(()=>this.settle(claim.runId));throw new Error("Task permission or claim changed.");}

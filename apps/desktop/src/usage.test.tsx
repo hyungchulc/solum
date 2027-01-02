@@ -139,7 +139,7 @@ describe('Usage dashboard',()=>{
     expect(await screen.findByText('No requests yet.')).toBeTruthy()
     // No large charts of nothing.
     expect(document.querySelector('.evil-chart')).toBeNull()
-    expect(screen.getByText('Routing decisions appear after your next message.')).toBeTruthy()
+    expect(screen.queryByText('Recent requests')).toBeNull()
   })
 
   it('speaks Korean',async()=>{

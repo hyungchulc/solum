@@ -223,10 +223,10 @@ describe("a run", () => {
     const wentOn = await run();
     expect(wentOn.status).toBe("error");
     // What went well is still said.
-    expect(wentOn.summary).toMatch(/^Choose a folder.*\nWords: Claude: The claude command was not found on PATH\.\nTop 1 /);
+    expect(wentOn.summary).toMatch(/^Choose a folder.*\nWords: Claude Code: The claude command was not found on PATH\.\nTop 1 /);
     expect(states(wentOn.id)).toEqual([["backup", "error"], ["prompt", "error"], ["retrieval_eval", "ok"]]);
     // With the keys, so that the app can say it in its own language: of the run, of the job and in the notice of the one cause.
-    const missing = { key: "{name}: {reason}", params: { name: "Words", reason: { key: "{name}: {reason}", params: { name: "Claude", reason: { key: "The {command} command was not found on PATH." } } } } };
+    const missing = { key: "{name}: {reason}", params: { name: "Words", reason: { key: "{name}: {reason}", params: { name: "Claude Code", reason: { key: "The {command} command was not found on PATH." } } } } };
     expect(wentOn.problems).toMatchObject([{ key: "Choose a folder for backups first." }, missing]);
     expect((await engine.listRuns())[0]!.problems).toEqual(wentOn.problems); expect((await engine.getJob(NIGHTLY))!.lastProblems).toEqual(wentOn.problems);
     expect((await new Notices(db, hub).list()).notices.flatMap((notice) => notice.kind === "job_failed" ? [notice.problems] : [])).toEqual(expect.arrayContaining([wentOn.problems!.slice(1)]));
@@ -366,7 +366,7 @@ describe("the user's own prompt", () => {
     expect(request!.input).toBe("Write me one kind sentence.");
     expect(request!.system).toMatch(/You have no tools/); expect(JSON.stringify(request)).not.toMatch(/MY RULES|MY NOTE/);
     expect(request!.args[request!.args.indexOf("--tools") + 1]).toBe("");
-    expect(ran).toMatchObject({ status: "ok", summary: "claude answered with 14 characters.", metrics: { answerCharacters: 14 } });
+    expect(ran).toMatchObject({ status: "ok", summary: "Claude Code answered with 14 characters.", metrics: { answerCharacters: 14 } });
     expect(engine.runDetail(NIGHTLY, ran.id)!.steps[0]).toMatchObject({ log: "PRIVATE ANSWER", hasLog: true, modelId: "claude" });
     expect(JSON.stringify([await engine.listRuns(), await engine.listJobs(), view()])).not.toContain("PRIVATE");
     expect([await hub.listProposals(), db.listRecords().some(({ body }) => body.includes("PRIVATE"))]).toEqual([[], false]);

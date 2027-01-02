@@ -111,7 +111,7 @@ afterEach(async () => {
 
 it("shows who could do it, starts it once at the press, and leaves the result on the task that the user has", async () => {
   const id = await task();
-  expect(await plan(id)).toEqual({ target: "local", reason: "cloud_unavailable", onlyHere: false, models: [{ id: "claude", name: expect.any(String), place: { at: "provider", name: "Claude" } }] });
+  expect(await plan(id)).toEqual({ target: "local", reason: "cloud_unavailable", onlyHere: false, models: [{ id: "claude", name: expect.any(String), place: { at: "provider", name: "Claude Code" } }] });
   // To look starts nothing, and makes no other record.
   expect([asked(), (await ok("GET", "/api/records?type=task")).records.length, (await ok("GET", "/api/activity")).items.length]).toEqual([[], 1, 0]);
   // Two windows, or a double press.
