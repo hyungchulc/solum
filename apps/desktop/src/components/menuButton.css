@@ -19,8 +19,8 @@
 .menu-row:focus { outline: none; }
 .menu-row[data-active] { background: var(--fill-active); }
 .menu-row[aria-disabled="true"] { color: var(--label-tertiary); }
-.menu-row[data-apart] { margin-block-start: 9px; }
-.menu-row[data-apart]::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -5px; block-size: 1px; background: var(--separator); }
+.menu-row + .menu-row[data-apart] { margin-block-start: 9px; }
+.menu-row + .menu-row[data-apart]::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -5px; block-size: 1px; background: var(--separator); }
 .menu-row svg { inline-size: 16px; block-size: 16px; flex: none; }
 .menu-row-name { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
 .menu-row-name small { display: block; font: var(--type-caption); color: var(--label-secondary); }
