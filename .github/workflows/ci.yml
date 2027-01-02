@@ -18,13 +18,24 @@ jobs:
     name: Detect native changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       native: ${{ steps.filter.outputs.native }}
+      tested: ${{ steps.same.outputs.tested }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The same files are not tested twice. A branch that takes main in, and had what is there already, has the files that were tested before.
+      - id: same
+        name: Look for a run that has tested these files
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/same-files.mjs
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
@@ -53,6 +64,8 @@ jobs:
 
   linux:
     name: Linux build and tests
+    needs: changes
+    if: ${{ !needs.changes.outputs.tested }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -76,6 +89,8 @@ jobs:
 
   layout:
     name: Layout spacing and alignment check
+    needs: changes
+    if: ${{ !needs.changes.outputs.tested }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -102,6 +117,8 @@ jobs:
 
   setup:
     name: Setup Next in real browsers (Chromium and WebKit)
+    needs: changes
+    if: ${{ !needs.changes.outputs.tested }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -126,6 +143,8 @@ jobs:
 
   website:
     name: Website build and tests
+    needs: changes
+    if: ${{ !needs.changes.outputs.tested }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -150,6 +169,8 @@ jobs:
 
   phone:
     name: Phone app types and tests
+    needs: changes
+    if: ${{ !needs.changes.outputs.tested }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -185,6 +206,8 @@ jobs:
 
   rust:
     name: Rust tests (Linux)
+    needs: changes
+    if: ${{ !needs.changes.outputs.tested }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -214,7 +237,7 @@ jobs:
   windows-launcher:
     name: Windows launcher
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: ${{ !needs.changes.outputs.tested && needs.changes.outputs.native == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -235,7 +258,7 @@ jobs:
   macos:
     name: macOS native tests
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: ${{ !needs.changes.outputs.tested && needs.changes.outputs.native == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -270,6 +293,7 @@ jobs:
   windows:
     name: Windows build and tests (${{ matrix.part }})
     needs: changes
+    if: ${{ !needs.changes.outputs.tested }}
     runs-on: windows-latest
     # The part with core and daemon takes 13 to 18 minutes, and a slow runner took more than 20.
     timeout-minutes: 30
@@ -348,7 +372,12 @@ jobs:
           MACOS: ${{ needs.macos.result }}
           WINDOWS: ${{ needs.windows.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
+          TESTED: ${{ needs.changes.outputs.tested }}
         run: |
+          if [ "$CHANGES" = "success" ] && [ -n "$TESTED" ]; then
+            echo "These files have passed already: $TESTED"
+            exit 0
+          fi
           echo "changes=$CHANGES linux=$LINUX website=$WEBSITE phone=$PHONE rust=$RUST macos=$MACOS windows=$WINDOWS native=$NATIVE"
           fail=0
           for r in "$CHANGES" "$LINUX" "$WEBSITE" "$PHONE" "$RUST" "$WINDOWS"; do
