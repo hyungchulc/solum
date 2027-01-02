@@ -698,7 +698,7 @@ function installWithPictures(command: "claude" | "codex", help: string) {
   runnable(join(dir, command));
   return { log, runs: (): any[] => existsSync(log) ? readFileSync(log, "utf8").trim().split(String.fromCharCode(10)).filter(Boolean).map((line) => JSON.parse(line)) : [] };
 }
-describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
+describe("pictures to Claude Code and Codex (#954)", () => {
   it("reads only the documented picture input from a program's own help", () => {
     expect(claudePictureInput(claudeHelp)).toBe(true);
     expect(claudePictureInput(claudeHelp.replace(/stream-json/g, "text"))).toBe(false);
@@ -717,10 +717,13 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
     installWithPictures("claude", claudeHelp);
     expect(await cliPictureSupport("claude")).toEqual({ seesPictures: true, onThisComputer: false });
     expect(await cliPictureSupport("claude/opus")).toEqual({ seesPictures: true, onThisComputer: false });
+    expect(await cliPictureSupport("claude", { noFile: true })).toEqual({ seesPictures: true, onThisComputer: false });
     installWithPictures("claude", claudeHelp.replace(/stream-json/g, "text"));
     expect(await cliPictureSupport("claude")).toEqual({ seesPictures: false, onThisComputer: false });
     installWithPictures("codex", codexHelp);
     expect(await cliPictureSupport("codex")).toEqual({ seesPictures: true, onThisComputer: false });
+    // It reads them from a file, which must not be there while nothing is kept.
+    expect(await cliPictureSupport("codex", { noFile: true })).toEqual({ seesPictures: false, onThisComputer: false });
     installWithPictures("codex", codexHelp.replace("--image", "--still"));
     expect(await cliPictureSupport("codex")).toEqual({ seesPictures: false, onThisComputer: false });
   });
@@ -741,21 +744,21 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
     expect(checks).toEqual([{ seesPictures: true, onThisComputer: false }]);
   });
 
-  it("sends no picture to Claude Code when its help does not declare it, no check allows it, or the picture is not a JPEG", async () => {
+  it("sends no picture to Claude Code when its help does not declare it, no check allows it, or the picture is not what it says", async () => {
     const none = installWithPictures("claude", claudeHelp.replace(/stream-json/g, "text"));
-    await expect(askModel("claude", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    await expect(askModel("claude", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This model cannot take the picture, so nothing was sent.") });
     expect(none.runs()).toEqual([]);
     const claude = installWithPictures("claude", claudeHelp);
     // Nobody checked whether the picture may leave: a model at its company gets none.
-    await expect(askModel("claude", { ...request, images: [markedImage] })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    await expect(askModel("claude", { ...request, images: [markedImage] })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This model cannot take the picture, so nothing was sent.") });
     expect(claude.runs()).toEqual([]);
     // The check refuses right before the call: the program is not started with the picture.
     await expect(askModel("claude", { ...request, images: [markedImage] }, { pictureCheck: () => { throw Object.assign(new Error("refused"), { unsent: true }); } })).rejects.toMatchObject({ unsent: true });
     expect(claude.runs()).toEqual([]);
-    // Not a JPEG, or another program: refused before anything is sent.
-    await expect(askModel("claude", { ...request, images: [{ mimeType: "image/jpeg", dataBase64: Buffer.from("not a jpeg").toString("base64") }] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    // No JPEG, or another program: refused before anything is sent.
+    await expect(askModel("claude", { ...request, images: [{ mimeType: "image/jpeg", dataBase64: Buffer.from("not a jpeg").toString("base64") }] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This model cannot take the picture, so nothing was sent.") });
     expect(claude.runs()).toEqual([]);
-    await expect(askModel("grok", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    await expect(askModel("grok", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This model cannot take the picture, so nothing was sent.") });
   });
 
   it("sends the picture to Codex as a 0600 file named with --image=, gone after the run", async () => {
@@ -778,39 +781,38 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
 
   it("sends no picture to Codex when its help does not declare --image", async () => {
     const none = installWithPictures("codex", codexHelp.replace("--image", "--still"));
-    await expect(askModel("codex", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    await expect(askModel("codex", { ...request, images: [markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This model cannot take the picture, so nothing was sent.") });
     expect(none.runs()).toEqual([]);
   });
 
-  it("sends the marked part and the whole screen together: two pictures, each on its own, and never three (#954)", async () => {
-    const wholeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("PICTURE-OF-THE-WHOLE-SCREEN")]);
-    const wholeImage = { mimeType: "image/jpeg" as const, dataBase64: wholeJpeg.toString("base64") };
-    expect(MODEL_IMAGE_LIMITS.count).toBe(2);
-    // Claude Code: two picture blocks of its stream-json input, the marked part first and the whole screen second.
+  it("sends several together, each on its own and as what it is, and never more than the bound", async () => {
+    const wholePng = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.from("PICTURE-OF-THE-WHOLE-SCREEN")]);
+    const wholeImage = { mimeType: "image/png" as const, dataBase64: wholePng.toString("base64") };
+    // Claude Code: two picture blocks of its stream-json input, in their order.
     const claude = installWithPictures("claude", claudeHelp);
     await askModel("claude", { ...request, images: [markedImage, wholeImage] }, { pictureCheck: () => {} });
     expect(JSON.parse(claude.runs()[0].input).message.content).toEqual([
       { type: "text", text: request.prompt },
       { type: "image", source: { type: "base64", media_type: "image/jpeg", data: markedImage.dataBase64 } },
-      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: wholeImage.dataBase64 } },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: wholeImage.dataBase64 } },
     ]);
     // Codex: two 0600 files, each named with its own `--image=`, both removed after the run.
     const codex = installWithPictures("codex", codexHelp);
     await askModel("codex", { ...request, images: [markedImage, wholeImage] }, { pictureCheck: () => {} });
     // The stand-ins of this test share one log: the Claude Code run is the first line and the Codex run the second.
     const run = codex.runs()[1];
-    expect(run.args.filter((arg: string) => arg.startsWith("--image="))).toEqual(["--image=picture.jpg", "--image=picture-2.jpg"]);
-    expect(run.files.sort()).toEqual(["picture-2.jpg", "picture.jpg"]);
+    expect(run.args.filter((arg: string) => arg.startsWith("--image="))).toEqual(["--image=picture.jpg", "--image=picture-2.png"]);
+    expect(run.files.sort()).toEqual(["picture-2.png", "picture.jpg"]);
     expect(run.pictures).toEqual([
       expect.objectContaining({ name: "picture.jpg", size: markedJpeg.length, dataBase64: markedImage.dataBase64 }),
-      expect.objectContaining({ name: "picture-2.jpg", size: wholeJpeg.length, dataBase64: wholeImage.dataBase64 }),
+      expect.objectContaining({ name: "picture-2.png", size: wholePng.length, dataBase64: wholeImage.dataBase64 }),
     ]);
     if (process.platform !== "win32") for (const picture of run.pictures) expect(picture.mode).toBe(0o600);
     for (const name of run.files) expect(existsSync(join(run.cwd, name))).toBe(false);
     await vi.waitFor(() => expect(existsSync(run.cwd)).toBe(false), 5000);
-    // A third picture is refused before anything is sent.
-    await expect(askModel("claude", { ...request, images: [markedImage, wholeImage, markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
-    await expect(askModel("codex", { ...request, images: [markedImage, wholeImage, wholeImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
+    const tooMany = Array(MODEL_IMAGE_LIMITS.count + 1).fill(markedImage);
+    for (const program of ["claude", "codex"])
+      await expect(askModel(program, { ...request, images: tooMany }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("This model cannot take the picture, so nothing was sent.") });
     expect(codex.runs()).toHaveLength(2);
   });
 });

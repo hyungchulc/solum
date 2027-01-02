@@ -1,38 +1,83 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { tokensOf, updateSettings } from "@solum/core";
 import { expect, it, vi } from "vitest";
-import { attachedSnippet, NOT_READ, roomForEach } from "./attachedText.js";
+import { attachedFiles, roomFor, shares, snippetOf, type SeenFile } from "./attachedText.js";
+import { madePdf, madePicture, readingProgram } from "./fileHelper.testProgram.js";
 import { HomeDesk } from "./homeTurns.testProgram.js";
 
-const text = (name: string, bytes: Buffer, mimeType = "text/plain", most = 20_000) => attachedSnippet({ name, mimeType, kind: "file" }, bytes, most);
-/** "계약서, 보증금은 돌려준다" and "契約書、カタカナとひらがな" as Windows writes them in Korea and in Japan. */
-const KOREAN = Buffer.from("b0e8bee0bcad2c20bab8c1f5b1ddc0ba20b5b9b7c1c1d8b4d9", "hex"), JAPANESE = Buffer.from("8c5f96f18f918141834a835e834a836982c682d082e782aa82c8", "hex");
+const seen = (name: string, text: string, more: Partial<SeenFile> = {}): SeenFile => ({ meta: { name, kind: "file" }, kind: "text", text, pictures: [], looks: async () => [], ...more });
+/** As it stands in a request, where the files are JSON. */
+const asJson = (text: string) => JSON.stringify(text).slice(1, -1);
+const LOOK = { mimeType: "image/jpeg", dataBase64: "/9j/" } as const;
+const picture = (name: string, words = "", more: Partial<SeenFile> = {}) => seen(name, "", { meta: { name, kind: "image" }, kind: "picture", pictures: [1], looks: async (numbers) => numbers.map(() => LOOK), words: async () => ({ text: words }), ...more });
 
-it("reads a long file to its end, and says so when it does not fit", () => {
+const upload = async (desk: HomeDesk, name: string, bytes: Buffer, mimeType = "application/octet-stream") => (await desk.send("POST", "/api/upload", { name, mimeType, contentBase64: bytes.toString("base64") })).data.attachment.id as string;
+
+it("gives a long file to its end, and says so when it does not fit", () => {
   const long = "가나다 ".repeat(2000) + "끝에 있는 위약금 조항";
-  expect(text("계약서.txt", Buffer.from(long))).toBe(`Attached file: 계약서.txt\n${long}`);
-  const cut = text("계약서.txt", Buffer.from(long), "text/plain", 700);
-  expect(cut).not.toContain("위약금"); expect(cut).not.toContain("\ufffd");
+  expect(snippetOf(seen("계약서.txt", long), 20_000)).toBe(`Attached file: 계약서.txt\n${long}`);
+  const cut = snippetOf(seen("계약서.txt", long), 700);
+  expect(cut).not.toContain("위약금"); expect(cut).not.toContain("\ufffd"); expect(tokensOf(cut)).toBeLessThan(800);
   expect(cut).toMatch(/\[Only the start of this file is here, about \d+% of it\. .*Say so/s);
+  // What was read is only a part of it already.
+  expect(snippetOf(seen("log.txt", "a b c", { share: 0.25 }), 700)).toMatch(/^Attached file: log\.txt\na b c\n\[Only the start of this file is here, about 25% of it\./);
+  expect(snippetOf(seen("book.pdf", "a b c", { kind: "pdf", cut: true }), 700)).toContain("[Only the start of this file is here. The rest did not fit.");
 });
 
-it("reads the letters that Windows writes in Korea and Japan, and those of Excel", () => {
-  expect(text("a.csv", KOREAN, "text/csv")).toContain("계약서, 보증금은 돌려준다");
-  expect(text("b.txt", JAPANESE)).toContain("契約書、カタカナとひらがな");
-  expect(text("c.txt", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("이름\t금액", "utf16le")]))).toContain("이름\t금액");
-  expect(text("d.txt", Buffer.from("\ufeff이름"))).toBe("Attached file: d.txt\n이름");
-  expect(text("f.txt", Buffer.concat([Buffer.from("가나다 ".repeat(50)), Buffer.from([0xff]), Buffer.from("끝")]))).toMatch(/가나다 \ufffd끝$/);
-  // Cut in the middle of a letter, it is still the same writing.
-  expect(text("e.txt", Buffer.concat(Array(3000).fill(KOREAN) as Buffer[]), "text/plain", 701)).toContain("보증금은 돌려준다계약서");
+it("gives each sheet of a workbook its share, so that a long one leaves room for the next", () => {
+  const book = snippetOf(seen("Budget.xlsx", `[Sheet "Log"]\n${"1\t2\t3\n".repeat(4000)}\f[Sheet "Sum"]\nTotal\t4711`, { kind: "office" }), 1000);
+  expect(book).toContain("Total\t4711"); expect(book).toMatch(/\[Only the start of this part is here, about \d+% of it\./); expect(tokensOf(book)).toBeLessThan(1200);
 });
 
-it("goes by what is in a file whose type nobody knows, such as Markdown on a Mac", () => {
-  expect(text("노트.md", Buffer.from("# 회의\n결정: 금요일 출시"), "application/octet-stream")).toContain("결정: 금요일 출시");
-  for (const [name, bytes, type] of [["a.pdf", Buffer.from("%PDF-1.7 plain"), "application/pdf"], ["b.hwp", Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0, 0]), "application/octet-stream"], ["c.pdf", Buffer.from("%PDF-1.7 plain"), "application/octet-stream"], ["d.png", Buffer.from("x"), "image/png"]] as const) {
-    expect(text(name, bytes, type)).toBe(`Attached file: ${name}\n${NOT_READ}`);
+it("says in a plain sentence why there is nothing of a file", () => {
+  expect(snippetOf(seen("a.txt", "", { why: "empty" }), 100)).toBe("Attached file: a.txt\n[The file is empty.]");
+  for (const [why, says] of [["locked", "A password protects this file"], ["damaged", "This file is damaged"], ["tooLarge", "too large for Solum to read"], ["elsewhere", "cannot read files of this kind on this computer"], ["unknown", "Solum cannot read what is in this file"], ["unheard", "could not write down what is said"]] as const) {
+    expect(snippetOf(seen("a.pdf", "", { kind: "pdf", why }), 100)).toMatch(new RegExp(`^Attached file: a\\.pdf\n\\[.*${says}.*only its name is here\\. Say so when`));
   }
-  expect(attachedSnippet({ name: "e.txt", mimeType: "text/plain", kind: "file" }, Buffer.alloc(0), 100)).toBe("Attached file: e.txt\n[The file is empty.]");
+});
+
+it("says of a sound how long it is and that words can be wrong, and of a film what is seen in it and when", async () => {
+  expect(snippetOf(seen("memo.m4a", "안녕하세요", { kind: "sound", note: "[It is 0:08 long.]" }), 700)).toBe("Attached recording: memo.m4a\n[It is 0:08 long.]\n안녕하세요");
+  expect(snippetOf(seen("memo.m4a", "", { kind: "sound", why: "empty" }), 700)).toMatch(/^Attached recording: memo\.m4a\n\[Solum has heard nobody speak in this file, so only its name is here\. Say so/);
+  const film = (more: Partial<SeenFile> = {}) => attachedFiles([seen("clip.mp4", "Welcome.", { kind: "film", pictures: [2.5, 62.5], looks: async (numbers) => numbers.map(() => LOOK), ...more })], { sees: async (modelId) => modelId === "claude" })!;
+  expect((await film().to("claude")).texts).toEqual(["Attached film: clip.mp4\n[What is seen in it at 00:02, 01:02 is attached as pictures 1, 2. Look at them.]\nWelcome."]);
+  expect((await film().to("agy")).texts).toEqual(["Attached film: clip.mp4\n[You cannot see what is shown in it. Say so when the message is about that.]\nWelcome."]);
+  expect((await film({ text: "", why: "empty" }).to("agy")).texts[0]).toMatch(/^Attached film: clip\.mp4\n\[Solum has heard nobody speak in this file, so only its name is here\./);
+  // Its pictures are worth something without what is said in it.
+  expect((await film({ text: "", why: "unheard" }).to("claude")).texts[0]).toMatch(/Look at them\.\]\n\[Solum could not write down what is said in this file\. Say so when the message is about what is said in it\.\]$/);
+});
+
+it("lets who sees pictures look at them, and gives everybody else the words in them and the truth", async () => {
+  const files = attachedFiles([picture("boat.jpg", "Hafen 7"), seen("notes.txt", "Zug um 9:40"), picture("plain.png")], { sees: async (modelId) => modelId === "claude" })!;
+  expect(files.pictures).toBe(true);
+  const eye = await files.to("claude");
+  expect(eye.images).toEqual([{ ...LOOK, name: "boat.jpg" }, { ...LOOK, name: "plain.png" }]);
+  expect(eye.texts).toEqual(["Attached image: boat.jpg\n[It is attached as picture 1. Look at it.]", "Attached file: notes.txt\nZug um 9:40", "Attached image: plain.png\n[It is attached as picture 2. Look at it.]"]);
+  const blind = await files.to("agy");
+  expect(blind.images).toBeUndefined();
+  expect(blind.texts[0]).toBe("Attached image: boat.jpg\n[You cannot see this picture. This is only the text that Solum has read in it. Say so when the message is about anything else in it.]\nHafen 7");
+  expect(blind.texts[2]).toBe("Attached image: plain.png\n[You cannot see this picture. Solum has found no text in it. Say so when the message is about what is on it.]");
+  // What nobody can turn into a picture is no picture that somebody sees.
+  const broken = await attachedFiles([picture("torn.jpg", "", { looks: async () => [undefined], words: async () => ({ text: "", why: "damaged" }) })], { sees: async () => true })!.to("claude");
+  expect(broken).toEqual({ texts: [expect.stringContaining("This file is damaged")] });
+});
+
+it("shows pages without text as pictures, says which, and takes turns between files when there are too many", async () => {
+  const scan = (name: string, pages: number[]) => seen(name, "[Page 1]\nEins", { kind: "pdf", note: "[It has 30 pages.]", pictures: pages, looks: async (numbers) => numbers.map((number) => ({ ...LOOK, dataBase64: `page${number}` })) });
+  const files = attachedFiles([scan("long.pdf", Array.from({ length: 30 }, (_, index) => index + 1)), picture("boat.jpg")], { sees: async () => true })!, { texts, images } = await files.to("claude");
+  expect(images!.map(({ name, dataBase64 }) => [name, dataBase64])).toEqual([...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((page) => ["long.pdf", `page${page}`]), ["boat.jpg", LOOK.dataBase64]]);
+  expect(texts[0]).toBe("Attached file: long.pdf\n[It has 30 pages.]\n[Pages 1 to 9 are attached as pictures 1 to 9, because there is no text in them but only a picture. Look at them.]\n[You cannot see pages 10 to 30, which are only a picture. What is written there was read by Solum.]\n[Page 1]\nEins");
+  expect(texts[1]).toContain("[It is attached as picture 10. Look at it.]");
+  // Those of a mark on the screen come first and are counted.
+  expect((await attachedFiles([picture("boat.jpg")], { sees: async () => true, before: 2 })!.to("claude")).texts[0]).toContain("picture 3");
+  expect((await attachedFiles([picture("boat.jpg")], { sees: async () => true })!.and([picture("old.jpg", "", { earlier: true })]).to("claude")).texts).toEqual([expect.stringContaining("picture 1."), "From an earlier message. Attached image: old.jpg\n[It is attached as picture 2. Look at it.]"]);
+});
+
+it("gives a long file what the model has room for, shares a small window among many, and leaves what one does not need to the others", () => {
+  expect(roomFor(1)).toBe(120_000); expect(roomFor(1, 1_000_000)).toBe(120_000); expect(roomFor(1, 200_000)).toBe(66_666); expect(roomFor(1, 4096)).toBe(1365); expect(roomFor(10, 4096)).toBe(1365);
+  expect(shares([10, 1000, 1000], 1000)).toEqual([10, 495, 495]); expect(shares([10, 20], 1000)).toEqual([10, 20]);
 });
 
 it("gives the model on Home all of a contract, and tells it which file it cannot read", async () => {
@@ -40,88 +85,54 @@ it("gives the model on Home all of a contract, and tells it which file it cannot
   vi.stubEnv("PATH", desk.env.PATH); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
   try {
     await desk.open();
-    const upload = async (name: string, mimeType: string, bytes: Buffer) => (await desk.send("POST", "/api/upload", { name, mimeType, contentBase64: bytes.toString("base64") })).data.attachment.id as string;
-    const attachmentIds = [await upload("계약서.txt", "text/plain", Buffer.from(`${"제1조 (목적) 이 계약은 가상의 집에 대한 것이다.\n".repeat(80)}제81조 위약금은 십만 원이다.`)), await upload("도면.pdf", "application/pdf", Buffer.from("%PDF-1.7"))];
+    const attachmentIds = [await upload(desk, "계약서.txt", Buffer.from(`${"제1조 (목적) 이 계약은 가상의 집에 대한 것이다.\n".repeat(80)}제81조 위약금은 십만 원이다.`), "text/plain"), await upload(desk, "도면.pdf", Buffer.from("%PDF-1.7"), "application/pdf")];
     expect((await (await desk.ask("이 계약서에 위약금이 얼마야?", { attachmentIds })).reply).status).toBe(200);
-    const got = desk.runs().at(-1)!.input;
-    for (const words of ["제81조 위약금은 십만 원이다.", "도면.pdf", "Solum cannot read what is in this file"]) expect(got).toContain(words);
-    // The next question is about the same file, which went along only once. The model knows that there was one.
-    await (await desk.ask("그건 몇 조에 있어?")).reply;
-    expect(desk.runs().at(-1)!.input).toMatch(/Attached to this message then: .*계약서\.txt.*도면\.pdf.*ask the user to attach it again/);
+    const [plan, answer] = desk.runs().slice(-2);
+    // Who only looks for what else is needed knows that they are there, and the next one has them.
+    expect(JSON.parse(plan!.input)).toMatchObject({ files: ["계약서.txt", "도면.pdf"] }); expect(plan!.input).not.toContain("위약금은 십만 원이다");
+    for (const words of ["제81조 위약금은 십만 원이다.", "도면.pdf", "Solum cannot read files of this kind on this computer"]) expect(answer!.input).toContain(words);
   } finally { await desk.close(); vi.unstubAllEnvs(); }
 });
 
-/** Letters of the header of a bank, as Windows writes them in Korea and Japan, and the word 中国,数据 as it does in China. */
-const BANK = Buffer.from("b0c5b7a1c0cf2cc3e2b1ddbed72cc0d4b1ddbed72cc0dcbed70d0a", "hex"), NAMES = Buffer.from("96bc914f2c8f5a8f8a0d0a", "hex"), CHINA = Buffer.from("d6d0b9fa2ccafdbedd0d0a", "hex");
-const withRows = (header: Buffer, count: number) => Buffer.concat([header, Buffer.from("2026-12-31,150000,0,2350000\r\n".repeat(count))]);
-
-it.each([1, 5, 20, 400])("reads the header of a CSV that has %i rows of numbers below it", (rows) => {
-  for (const type of ["text/csv", "application/octet-stream", "application/vnd.ms-excel"]) {
-    expect(text("a.csv", withRows(BANK, rows), type)).toMatch(/^Attached file: a\.csv\n거래일,출금액,입금액,잔액\r\n2026-12-31,150000/);
-    // No kana in it.
-    expect(text("b.csv", withRows(NAMES, rows), type)).toMatch(/^Attached file: b\.csv\n名前,住所\r\n2026-12-31,150000/);
-  }
+it("has the files of earlier messages for a question about them, when the model asks for them", async () => {
+  const desk = new HomeDesk();
+  vi.stubEnv("PATH", desk.env.PATH); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
+  try {
+    await desk.open();
+    const contract = await upload(desk, "계약서.txt", Buffer.from("제81조 위약금은 십만 원이다."), "text/plain"), list = await upload(desk, "목록.txt", Buffer.from("의자 네 개"), "text/plain");
+    for (const [message, id] of [["이 계약서 좀 봐줘", contract], ["이 목록은?", list]] as const) expect((await (await desk.ask(message, { attachmentIds: [id] })).reply).status).toBe(200);
+    desk.play([{ when: "몇 조", raw: '{"tool":"open_files","names":["계약서.txt"]}', say: ["제81조입니다."] }]);
+    const before = desk.runs().length, { data } = await (await desk.ask("그건 몇 조에 있어?")).reply;
+    expect(data.reply).toBe("제81조입니다.");
+    const [plan, answer] = desk.runs().slice(before);
+    expect(JSON.parse(plan!.input).earlierFiles).toEqual(["목록.txt", "계약서.txt"]); expect(plan!.input).toMatch(/Attached to this message then: .*계약서\.txt.*Do not guess it/); expect(plan!.input).not.toContain("위약금은");
+    expect(answer!.input).toContain(asJson("From an earlier message. Attached file: 계약서.txt\n제81조 위약금은 십만 원이다.")); expect(answer!.input).not.toContain("의자 네 개");
+    // One that does not say which means the last ones. And one that needs none answers at once.
+    desk.play([{ when: "다시", raw: '{"tool":"open_files"}', say: ["Fine."] }, { when: "고마워", say: ["천만에요."] }]);
+    await (await desk.ask("다시 봐줘")).reply; expect(desk.runs().at(-1)!.input).toContain("의자 네 개");
+    const count = desk.runs().length; expect((await (await desk.ask("고마워")).reply).data.reply).toBe("천만에요."); expect(desk.runs()).toHaveLength(count + 1);
+  } finally { await desk.close(); vi.unstubAllEnvs(); }
 });
 
-it("takes only what reads like Korean or Japanese for that, and not other text with letters that nobody can read", () => {
-  // "it’s", "déjà", "Straße" as Windows writes them in the West, and Chinese. Some of their bytes stand for a letter of Korea or Japan too.
-  for (const [bytes, wrong] of [[Buffer.from("it\x92s a caf\xe9table, d\xe9j\xe0, Stra\xdfe. ".repeat(3), "latin1"), /[가-힣一-龥ァ-ンｦ-ﾟ]/], [Buffer.from("it\x92s here", "latin1"), /[가-힣一-龥]/], [withRows(CHINA, 5), /[가-힣ｦ-ﾟ]/]] as const) {
-    expect(text("a.txt", bytes)).toContain("\ufffd"); expect(text("a.txt", bytes)).not.toMatch(wrong);
-  }
-  // Weekdays alone in their cells, a name of a bank in narrow letters, and UTF-8 of Japan with one broken letter.
-  expect(text("a.csv", Buffer.from("bff92cc8ad2cbcf62cb8f1", "hex"))).toContain("월,화,수,목");
-  expect(text("b.csv", Buffer.from("8c8e2c89ce2c9085", "hex"))).toContain("月,火,水");
-  expect(text("c.csv", Buffer.from("93fa95742ccccc2dbad02cccd8bad020c0db", "hex"))).toMatch(/日付,ﾌﾌ-ｺﾐ,ﾌﾘｺﾐ ﾀﾛ/);
-  expect(text("d.txt", Buffer.concat([Buffer.from("あいうえお、これは日本語です。"), Buffer.from([0x82]), Buffer.from("終わり")]))).toMatch(/日本語です。\ufffd終わり$/);
-});
-
-it("reads the syllables too that only Windows has, also in a small part of a file", () => {
-  // "어제 먹은 펩시, 똠얌꿍, 햏" and its last syllable cut in two.
-  const dishes = Buffer.from("beeec1a620b8d4c0ba20c6e9bdc32c208c63bee4b2e12c20c164", "hex");
-  expect(text("a.txt", dishes)).toContain("어제 먹은 펩시, 똠얌꿍, 햏");
-  expect(text("a.txt", dishes.subarray(0, -1))).toMatch(/펩시, 똠얌꿍, $|펩시, 똠얌꿍,$/);
-});
-
-it("reads UTF-16 that does not say so, whichever end comes first", () => {
-  const little = Buffer.from("이름,금액\r\n김 철수,3", "utf16le"), big = Buffer.from(little).swap16();
-  for (const bytes of [little, big, Buffer.from("name,sum", "utf16le")]) for (const type of ["text/csv", "application/octet-stream"]) expect(text("a.csv", bytes, type)).toMatch(/^Attached file: a\.csv\n(?:이름,금액\r\n김 철수,3|name,sum)$/);
-});
-
-it("says of a file of Word, Excel or PowerPoint that it cannot be read, in place of its bytes", () => {
-  // A zip as Office writes it: a header, the name of a part, and packed bytes.
-  const packed = Buffer.concat([Buffer.from("504b0304140006000800000021", "hex"), Buffer.from("[Content_Types].xml word/document.xml ".repeat(200))]), old = Buffer.concat([Buffer.from("d0cf11e0a1b11ae1", "hex"), Buffer.alloc(40), Buffer.from("Workbook".repeat(100))]);
-  const office = "application/vnd.openxmlformats-officedocument.";
-  for (const [name, type, bytes] of [["a.docx", `${office}wordprocessingml.document`, packed], ["b.xlsx", `${office}spreadsheetml.sheet`, packed], ["c.pptx", `${office}presentationml.presentation`, packed], ["d.docx", "application/octet-stream", packed], ["e.csv", "text/csv", packed],
-    ["f.odt", "application/vnd.oasis.opendocument.text", packed], ["g.doc", "application/msword", old], ["h.xls", "application/vnd.ms-excel", old], ["i.log", "text/plain", Buffer.from("a\0\0\0\0b")]] as const) {
-    expect(text(name, bytes, type)).toBe(`Attached file: ${name}\n${NOT_READ}`);
-  }
-  // What really is text of that kind stays readable.
-  for (const type of ["application/xml", "image/svg+xml", "application/ld+json", "application/json; charset=utf-8", "application/x-yaml", "application/javascript"]) expect(text("a", Buffer.from("<a>금액</a>"), type)).toContain("<a>금액</a>");
-});
-
-it("shares a small window among many files, and gives each of them something in a large one", () => {
-  expect(roomForEach(1)).toBe(20_000); expect(roomForEach(100)).toBe(700); expect(roomForEach(1, 4096)).toBe(1365);
-  expect(10 * roomForEach(10, 4096)).toBeLessThanOrEqual(1365);
-});
-
-/** A made-up Ollama with a model that has the usual window. */
-async function withOllama(work: (desk: HomeDesk, got: () => { system: string; prompt: string }[]) => Promise<void>) {
-  const got: { system: string; prompt: string }[] = [], desk = new HomeDesk();
+/** A made-up Ollama with a model that has the usual window. `says` is its answer to this request. */
+async function withOllama(work: (desk: HomeDesk, got: () => { system: string; prompt: string; images?: string[] }[]) => Promise<void>, { vision = false, says = () => "From here." }: { vision?: boolean; says?(prompt: string): string } = {}) {
+  const got: { system: string; prompt: string; images?: string[] }[] = [], desk = new HomeDesk();
   const ollama = http.createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     if (req.url === "/api/tags") { res.end(JSON.stringify({ models: [{ name: "small:latest" }] })); return; }
+    if (req.url === "/api/show" && vision) { res.end(JSON.stringify({ capabilities: ["completion", "vision"] })); return; }
     if (req.url !== "/api/chat") { res.writeHead(404).end("{}"); return; }
-    const { messages } = JSON.parse(body) as { messages: { role: string; content: string }[] }, of = (role: string) => messages.filter((one) => one.role === role).map(({ content }) => content).join("\n");
-    got.push({ system: of("system"), prompt: of("user") });
-    res.end(JSON.stringify({ message: { content: "From here." } }));
+    const { messages } = JSON.parse(body) as { messages: { role: string; content: string; images?: string[] }[] }, of = (role: string) => messages.filter((one) => one.role === role).map(({ content }) => content).join("\n"), images = messages.flatMap(({ images = [] }) => images);
+    got.push({ system: of("system"), prompt: of("user"), ...(images.length && { images }) });
+    res.end(JSON.stringify({ message: { content: says(of("user")) } }));
   });
   await new Promise<void>((resolve) => { ollama.listen(0, "127.0.0.1", resolve); });
   vi.stubEnv("PATH", desk.env.PATH); vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
   try { desk.program("ollama"); await desk.open(); await work(desk, () => got); } finally { await desk.close(); ollama.closeAllConnections(); ollama.close(); vi.unstubAllEnvs(); }
 }
 const LONG = `${"제1조 (목적) 이 계약은 가상의 집에 대한 것이다.\n".repeat(900)}끝`, FILE = "계약서.txt";
-const uploaded = async (desk: HomeDesk) => [(await desk.send("POST", "/api/upload", { name: FILE, mimeType: "text/plain", contentBase64: Buffer.from(LONG).toString("base64") })).data.attachment.id as string];
+const uploaded = async (desk: HomeDesk) => [await upload(desk, FILE, Buffer.from(LONG), "text/plain")];
 /** The whole request fits, and it says that only the start of the file is there. */
 const fits = (got: { system: string; prompt: string }[], share = 0.9) => {
   const { system, prompt } = got.findLast(({ prompt }) => prompt.includes("제1조"))!;
@@ -174,3 +185,58 @@ it("leaves room for the answer when there is a long chat before the file", () =>
   expect((await (await desk.ask("무슨 계약이야?", { modelId, onDevice: true, attachmentIds: await uploaded(desk) })).reply).status).toBe(200);
   fits(got(), 0.8);
 }), 60_000);
+
+// Only the Mac app has the program that makes a picture of any file.
+const onMac = it.skipIf(process.platform === "win32");
+/** What the stand-in makes of a picture, or of a page, as it goes to a model. */
+const made = (text: string) => Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer.from(text)]).toString("base64");
+const withReader = (desk: HomeDesk) => { const program = readingProgram(join(desk.dir, "app")); desk.ctx!.fileReading.readWith(program.helper); return program; };
+
+onMac("shows Claude Code an attached photo and the pages of a scan with nothing asked, and says so in what left the computer", () => withOllama(async (desk) => {
+  withReader(desk);
+  const attachmentIds = [await upload(desk, "boat.heic", madePicture({ shows: "a boat", words: "Hafen 7" }), "image/heic"), await upload(desk, "scan.pdf", madePdf(["Erste Seite", { looked: "둘째 쪽" }]), "application/pdf")];
+  const { status, data } = await (await desk.ask("뭐가 보여?", { attachmentIds })).reply;
+  expect(status, JSON.stringify(data)).toBe(200); expect(data.waiting).toBeUndefined();
+  const { pictures, input } = desk.runs().at(-1)!;
+  expect(pictures).toEqual([made("Upright: a boat"), made("Page 2")]);
+  for (const words of ["Attached image: boat.heic\n[It is attached as picture 1. Look at it.]", "[It has 2 pages.]\n[Page 2 is attached as picture 2", "[Page 1]\nErste Seite\n\n[Page 2]\n둘째 쪽"]) expect(input).toContain(asJson(words));
+  // It sees it, so nobody has to read it out.
+  expect(input).not.toContain("Hafen 7");
+  const { entries } = (await desk.send("GET", "/api/sent?limit=1")).data;
+  expect(entries[0].parts).toContainEqual(expect.objectContaining({ kind: "pictures", names: ["boat.heic", "scan.pdf"] }));
+}));
+
+onMac("keeps its promise about what stays here: no service gets the picture then, and private mode sends only its words", () => withOllama(async (desk, got) => {
+  withReader(desk);
+  const attachmentIds = [await upload(desk, "boat.heic", madePicture({ shows: "a boat", words: "Hafen 7" }), "image/heic")], ask = async (more: object) => { const { status, data } = await (await desk.ask("뭐가 보여?", { attachmentIds, ...more })).reply; expect(status, JSON.stringify(data)).toBe(200); return data; };
+  updateSettings(desk.ctx!.db, { models: { providerPriority: ["claude", "ollama"] } });
+  expect((await ask({ modelId: "quota", onDevice: true })).modelUsed).toBe("ollama/small:latest");
+  expect(got().at(-1)).toMatchObject({ images: [made("Upright: a boat")] }); expect(desk.runs()).toEqual([]);
+  updateSettings(desk.ctx!.db, { privacy: { privateMode: true } });
+  await ask({});
+  const { pictures, input } = desk.runs().at(-1)!;
+  expect(pictures).toEqual([]); expect(input).toContain("You cannot see this picture. This is only the text that Solum has read in it."); expect(input).toContain("Hafen 7");
+}, { vision: true }));
+
+onMac("goes with Quota to one that sees pictures, and has the photo for the next question, too", () => withOllama(async (desk, got) => {
+  withReader(desk);
+  desk.program("agy");
+  updateSettings(desk.ctx!.db, { models: { providerPriority: ["antigravity", "ollama"], providersOff: ["claude"] } });
+  const attachmentIds = [await upload(desk, "boat.heic", madePicture({ shows: "a boat" }), "image/heic")];
+  const first = (await (await desk.ask("왼쪽에 뭐가 있어?", { modelId: "quota", attachmentIds })).reply).data;
+  expect(first.modelUsed).toBe("ollama/small:latest"); expect(first.routing.reason).toContain("It can look at the picture."); expect(got().at(-1)!.images).toHaveLength(1);
+  const next = (await (await desk.ask("그럼 오른쪽은?", { modelId: "quota" })).reply).data;
+  expect(next.modelUsed).toBe("ollama/small:latest");
+  expect(got().at(-1)).toMatchObject({ images: [made("Upright: a boat")], prompt: expect.stringContaining(asJson("From an earlier message. Attached image: boat.heic\n[It is attached as picture 1. Look at it.]")) });
+}, { vision: true, says: (prompt) => (prompt.includes('"earlierFiles"') ? '{"tool":"open_files","names":["boat.heic"]}' : "From here.") }));
+
+onMac("has the photo in incognito as well, also for the next question, and writes nothing of it down", () => withOllama(async (desk, got) => {
+  withReader(desk);
+  expect((await desk.send("PUT", "/api/incognito", {})).status).toBe(200);
+  const attachmentIds = [await upload(desk, "boat.heic", madePicture({ shows: "a boat" }), "image/heic")], modelId = "ollama/small:latest";
+  const first = (await desk.send("POST", "/api/chat", { message: "왼쪽에 뭐가 있어?", attachmentIds, modelId })).data;
+  expect(got().at(-1)!.images).toEqual([made("Upright: a boat")]);
+  await desk.send("POST", "/api/chat", { message: "그럼 오른쪽은?", modelId, conversationId: first.conversation.id });
+  expect(got().at(-1)).toMatchObject({ images: [made("Upright: a boat")], prompt: expect.stringContaining("From an earlier message. Attached image: boat.heic") });
+  expect(desk.ctx!.db.sqlite.prepare("SELECT count(*) AS n FROM attachment_texts").get()!.n).toBe(0);
+}, { vision: true }));

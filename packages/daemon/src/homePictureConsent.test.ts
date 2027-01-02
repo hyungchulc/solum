@@ -358,7 +358,7 @@ it("looks again at the tag at the address that gets the body: a tag that was loc
     expect(stub.asked.some(({ path }) => path === "/api/chat"), JSON.stringify(asked.data)).toBe(true);
     // The turn had decided on the picture while the tag was local; at the call the tag was a cloud one, so nothing carried it.
     expect(asked.status, JSON.stringify(asked.data)).toBe(502);
-    expect(asked.data.error).toContain("The picture of the marked part cannot be used.");
+    expect(asked.data.error).toContain("This model cannot take the picture, so nothing was sent.");
     expect(stub.pictures()).toHaveLength(0);
     expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
   } finally { await stub.close(); }
@@ -503,7 +503,9 @@ it("sends the picture to Codex as a 0600 file named with --image=, and removes i
   expect(sent[0].files).toEqual(["picture.jpg"]);
   expect(sent[0].picture).toMatchObject({ size: jpeg.length, dataBase64: jpeg.toString("base64") });
   if (process.platform !== "win32") expect(sent[0].picture.mode).toBe(0o600); // Windows has no file modes.
-  expect(existsSync(sent[0].cwd)).toBe(false);
+  // The picture goes with the answer, and the folder as soon as the program has ended too.
+  expect(existsSync(join(sent[0].cwd, "picture.jpg"))).toBe(false);
+  await vi.waitFor(() => expect(existsSync(sent[0].cwd)).toBe(false), { timeout: 10_000 });
 });
 
 it("sends only the text to Claude Code when its own help does not declare the picture input", async () => {

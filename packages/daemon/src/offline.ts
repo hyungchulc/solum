@@ -41,12 +41,12 @@ export async function queueBehind(ctx: SolumContext, question: ChatQuestion, wri
   if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || isDashboardRequest(message)) return undefined;
   // Neither what nobody has allowed for the web, nor a model on this computer.
   if ((web && web !== chosen) || (await placeOf(chosen)).at === "here" || !waits()) return undefined;
-  if (tools || excluded(ctx, question)) throw refuse(409, "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.");
+  if (tools || await excluded(ctx, question)) throw refuse(409, "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.");
   return queue(ctx, question, written, false) ?? undefined;
 }
 
 /** Asked when it is written, so that the user knows at once. It is asked again when it goes out, about all that goes along. */
-const excluded = ({ db }: SolumContext, { message, attached }: ChatQuestion) => hasExcludedWords(db, [message, ...attached?.texts ?? []]);
+const excluded = async ({ db }: SolumContext, { message, attached }: ChatQuestion) => hasExcludedWords(db, [message, ...await attached?.texts() ?? []]);
 
 /** What the user has chosen for a message that did not reach the service. Any other failure stays what it is. */
 export async function unreachedChat(parts: ChatParts, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined, error: unknown, signal: AbortSignal) {
@@ -58,7 +58,7 @@ export async function unreachedChat(parts: ChatParts, question: ChatQuestion, wr
       return finish(question, await answerHere(parts, question, !!tools, error, signal));
     case "wait": {
       if (tools) throw told(ModelError, "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.", { reason: reasonOf(error) });
-      if (excluded(ctx, question)) throw told(ModelError, "{reason} It does not wait for a connection, because it has words that you exclude.", { reason: reasonOf(error) });
+      if (await excluded(ctx, question)) throw told(ModelError, "{reason} It does not wait for a connection, because it has words that you exclude.", { reason: reasonOf(error) });
       // It would arrive twice.
       if (!nobodyGot(error)) throw told(ModelError, "{reason} It may have arrived, so Solum does not send it again by itself.", { reason: reasonOf(error) });
       const queued = written && queue(ctx, question, written, true);

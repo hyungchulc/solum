@@ -28,7 +28,7 @@ export interface HomeActive {
  files?:string[];
 }
 /** What is going on before the next word, from a real event only. */
-export interface HomeDoing {kind:"web"|"tool"|"reading"|"thinking";name?:string;count?:number}
+export interface HomeDoing {kind:"web"|"tool"|"reading"|/** Writing down what is said in a file. */"hearing"|"thinking";name?:string;count?:number}
 /** A message that could not go out at once. `joining` goes into a running answer. `held` did not go out by itself, and waits for the person. */
 export interface HomeNext {
  id:string;message:string;onDevice:boolean;modelId?:string;effort?:Effort;files:{id:string;name:string}[];createdAt:string;revision:number;privateMode?:true;

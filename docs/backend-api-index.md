@@ -214,7 +214,11 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | DELETE | `/api/records/:id/bookmark` | — | write | — | — | Clears the bookmark flag |
 | PUT | `/api/records/:id/part-of/:whole` | — | write | — | — | Links record `:id` as part of `:whole` |
 | DELETE | `/api/records/:id/part-of/:whole` | — | write | — | — | Removes that link |
-| GET | `/api/attachments/:id/image` | — | read | — | — | Attachment image bytes |
+| GET | `/api/attachments/:id/image` | — | read | — | — | Attached picture as a data URL. One that a window cannot show, such as HEIC, is made anew by the packaged Mac app |
+| GET | `/api/attachments/:id/reading` | — | write | — | — | How far Solum is with reading the file, and begins it: `kind`, `reading`, `doneMs`/`totalMs` of a long sound, `why` when nothing of it can be read |
+| POST | `/api/attachments/:id/reading` | — | write | — | — | Reads it once more, such as a sound in another `language` |
+| DELETE | `/api/attachments/:id/reading` | — | write | — | — | Stops reading it |
+| GET | `/api/attachments/:id/text` | — | write | — | — | All that was read in the file (`kind`, `text`, `why`, `cut`, `seconds`, `language`), once that is done |
 | GET | `/api/attachments/:id/audio` | — | read | — | — | Attachment audio bytes |
 | GET | `/api/recording` | — | read | — | — | `{ recording }` state |
 | POST | `/api/recording` | — | write | — | — | Starts a recording (`title`, optional `lease`). `own` is the call for one that begins by itself, and is checked again. `others` in the answer: solumd puts the sound of the call app under it |
