@@ -30,6 +30,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # The same files are not tested twice. A branch that takes main in, and had what is there already, has the files that were tested before.
+      # What decides that is tested first: a change to it must not be what lets its own run leave the tests out.
+      - name: Test what looks for such a run
+        if: github.event_name != 'workflow_dispatch'
+        run: node --test scripts/same-files.test.mjs
       - id: same
         name: Look for a run that has tested these files
         if: github.event_name != 'workflow_dispatch'
