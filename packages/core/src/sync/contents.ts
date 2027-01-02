@@ -124,7 +124,11 @@ CREATE TABLE IF NOT EXISTS sync_links (
 CREATE TABLE IF NOT EXISTS sync_changed (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
 `;
 
-/** The screen is captured every few seconds, so captures do not even get as far as being looked at. */
+/**
+ * The screen is captured every few seconds, so captures do not even get as far as being looked at. A capture is a moment in
+ * its own store and no row of `records` any more (#957); the guards stay so that the rows an earlier version kept in `records`,
+ * deleted by the one-time move, are never noted for sync.
+ */
 const TRIGGERS: [name: string, on: string, kind: SyncKind, id: string, when?: string][] = [
   ["record_added", "INSERT ON records", "record", "NEW.id", "NEW.type <> 'capture'"],
   ["record_changed", "UPDATE ON records", "record", "NEW.id", "NEW.type <> 'capture'"],
@@ -173,13 +177,14 @@ export class SyncContents {
 
   /** Has everything looked at, for changes from when nobody watched. */
   noteAll(): void {
-    this.db.sqlite.exec(`INSERT OR IGNORE INTO sync_changed SELECT 'record', id FROM records WHERE type <> 'capture'
+    // `records` holds no capture any more (#957); a capture-shaped snapshot in the trash is left out by `read`.
+    this.db.sqlite.exec(`INSERT OR IGNORE INTO sync_changed SELECT 'record', id FROM records
       UNION SELECT 'record', json_extract(record, '$.id') FROM trash UNION SELECT 'chat', id FROM conversations`);
   }
 
   /** All that could go, before anybody has looked at it. */
   ids(kind: SyncKind): string[] {
-    return this.db.sqlite.prepare(kind === "chat" ? "SELECT id FROM conversations ORDER BY id" : "SELECT id FROM records WHERE type <> 'capture' UNION SELECT json_extract(record, '$.id') AS id FROM trash").all().map((row) => row.id as string);
+    return this.db.sqlite.prepare(kind === "chat" ? "SELECT id FROM conversations ORDER BY id" : "SELECT id FROM records UNION SELECT json_extract(record, '$.id') AS id FROM trash").all().map((row) => row.id as string);
   }
 
   /** What stays here whatever is chosen, by how many. */
@@ -222,6 +227,7 @@ export class SyncContents {
     const live = this.db.sqlite.prepare(`SELECT ${list(RECORD)} FROM records WHERE id = ?`).get(id) as Row | undefined, trashed = live ? undefined : this.inTrash(id);
     if (!live && !trashed) return null;
     const from = live ?? JSON.parse(trashed!.record as string) as Row, row = Object.fromEntries(RECORD.map((name) => [name, from[name] ?? null]));
+    // A moment put into the trash keeps the shape of the capture record it was, and stays on this computer (#957).
     if (row.type === "capture" || isUntouchedSample(row)) return undefined;
     const bookmark = live && this.db.sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(id);
     // Also a link that waits in the trash or here. So deleting the one record does not change the other.

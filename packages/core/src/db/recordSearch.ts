@@ -46,7 +46,7 @@ export interface RecordSearchFilters {
   type?: RecordType;
   /** Restrict to actual saved meeting events, not arbitrary calendar events. */
   meeting?:true;
-  /** False leaves out what was captured of the screen, which is usually most of all that is kept. */
+  /** False leaves the moments of the screen out, which are usually most of all that is kept. */
   captures?: false;
   /** The app a capture came from. */
   app?: string;
@@ -105,7 +105,7 @@ const toSaved = (row: Row): SavedSearch => ({
 
 const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) + (SELECT COUNT(*) FROM saved_moment_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
 
-function conditions({ type, captures, app, since, until, meeting, state }: RecordSearchFilters) {
+function conditions({ type, app, since, until, meeting, state }: RecordSearchFilters) {
   const clauses: string[] = [];
   const params: SQLInputValue[] = [];
   const filter = (clause: string, value: SQLInputValue | undefined) => {
@@ -115,7 +115,7 @@ function conditions({ type, captures, app, since, until, meeting, state }: Recor
   };
   filter("r.type = ?", type);
   filter("json_extract(r.properties, '$.kind') = ?",meeting?"meeting":undefined);
-  if (captures === false) clauses.push("r.type <> 'capture'");
+  // A capture is a moment in its own table (#957), so every row of `records` is a record whatever `captures` says.
   if (state) clauses.push(state === "open" ? "r.status NOT IN ('done', 'archived')" : "r.status IN ('done', 'archived')");
   // The system can give the name of an app in parts of letters, where a person or a model writes whole ones.
   if (app !== undefined) {

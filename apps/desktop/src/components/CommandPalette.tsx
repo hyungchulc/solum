@@ -167,7 +167,8 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         const part = { ...read(value), problem, over: --left === 0 }
         setAnswer(now => ({ ...(now?.scope === scope ? now : { scope }), ...part }))
       }
-      void take(() => api.searchRecords(term, { captures: false }, controller.signal, false), value => ({ records: (value?.hits ?? []).filter(hit => hit.type !== 'capture'), indexing: value?.indexing }))
+      // Records and moments are searched apart: `captures: false` reads `records` only and `type: 'capture'` reads `moments` only (issue 957).
+      void take(() => api.searchRecords(term, { captures: false }, controller.signal, false), value => ({ records: value?.hits ?? [], indexing: value?.indexing }))
       void take(() => api.searchRecords(term, { type: 'capture' }, controller.signal, false), value => ({ moments: (value?.hits ?? []).filter(hit => hit.type === 'capture') }))
       // Never search through a custom, errored, disconnected or unbound memory adapter from the palette.
       void take(
@@ -302,7 +303,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       }
       // Loaded titles and tags show immediately; bodies are searched only by the daemon.
       const recordHits: Item[] = records
-        ? records.filter(hit => hit.type !== 'capture' && recordIds.has(hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
+        ? records.filter(hit => recordIds.has(hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
         : rankItems(term, recordTitles)
           .slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) }))
       if (recordHits.length) add('records', recordHits)

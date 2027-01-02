@@ -97,7 +97,7 @@ function firstMode({settings,workspaceKey}:ViewProps['data']):RecordViewSpec['mo
 export type OneDbIntent = {kind:'new'} | {kind:'record'; record:OneDbRecord}
 
 /** `savedId` is the saved view that is open. The sidebar shows it too, so the app holds it. It starts with that view, and opening another one here changes it. */
-export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,openHome}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void; openHome?:()=>void}) {
+export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,openHome,openMoment}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void; openHome?:()=>void; /** Opens the Timeline at a moment that a record is linked to (issue 957). */ openMoment?:(moment:OneDbRecord)=>void}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
@@ -121,6 +121,11 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
   const uploadTarget=oneDb.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [shown,setShown]=useState(PAGE)
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
+  /** Opens another record in the form, or a moment in the Timeline where a link leads (issue 957). */
+  const openRecord=(next:OneDbRecord)=>{
+    if(next.type==='capture'){ if(openMoment){ setEditing(undefined); openMoment(next) } return }
+    setEditing(next)
+  }
   const [renaming,setRenaming]=useState<OneDbRecord>()
   const [trash,setTrash]=useState(false)
   const [transfer,setTransfer]=useState(false)
@@ -313,7 +318,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
       })}</div>}
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={oneDb} onRecordSelect={setEditing} refresh={refresh}/></div>}
     </div>
-    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={openRecord} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} close={()=>setEditing(undefined)}/>}
     {renaming&&<RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={()=>setRenaming(undefined)} save={name=>void renameRecord(name)}/>}
     {transfer&&<NoteTransfer workspace={data.workspaceDir} incognito={!!data.incognito?.session} captures={data.captures.total} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
