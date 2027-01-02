@@ -439,7 +439,7 @@ describe('HIG design contracts', () => {
     }
     expect(rule('.toolbar-heading h1')).toContain('flex-shrink: 0')
     expect(css).toMatch(/@supports \(field-sizing: content\) \{\s*:is\(\.composer,\.timeline-conversation-compose\) \.home-model-controls \.model-picker \{ field-sizing:content; max-inline-size:100%; \}/)
-    expect(css).toContain('[data-macos-overlay="true"] .timeline > .timeline-header { padding-left: 88px; }')
+    expect(css).toContain('[data-macos-overlay="true"] .timeline-caption { margin-left: 74px;')
   })
 
   it('keeps the shared spacing and alignment parts repaired (#948)', () => {

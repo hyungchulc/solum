@@ -165,6 +165,7 @@
   [data-theme="dark"] { --surface-sidebar: #131314; --surface-toolbar: #18181A; --surface-inspector: #151517; --scrim: rgba(0, 0, 0, 0.8); }
   .sidebar, .unified-toolbar, .inspector, dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .timeline :is(.timeline-glass, .timeline-shade, .timeline-note, .timeline-panel, .timeline-more-menu, .timeline-draw-tools, .timeline-conversation-panel .timeline-conversation) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .timeline .timeline-shade { --shade: linear-gradient(transparent, #000 40%); }
 }
 
 @theme inline {
@@ -916,13 +917,18 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .timeline-glass .icon[aria-pressed="true"] { background: var(--fill-active); color: var(--accent); }
 .timeline-caption { position: relative; gap: 8px; width: fit-content; max-width: min(100% - 340px, 640px); min-height: 38px; padding: 6px 10px; font: var(--type-caption); white-space: nowrap; }
 /* In the main window the three buttons of macOS are over the content. */
-[data-macos-overlay="true"] .timeline-caption { margin-left: 74px; }
-.timeline-caption > :not(.timeline-title) { flex: none; }
+[data-macos-overlay="true"] .timeline-caption { margin-left: 74px; max-width: min(100% - 414px, 640px); }
+.timeline-caption > * { flex: none; }
+/* The title gives way first, and the name of the app after it. */
+.timeline-caption > :is(strong, .timeline-title) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .timeline-caption > time { color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 .timeline-caption > svg { width: 14px; height: 14px; }
-.timeline-caption .timeline-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--label-secondary); }
-.timeline-header { position: absolute; z-index: 4; top: 12px; right: 18px; padding-inline: 7px; }
-.timeline-capture { display: inline-flex; align-items: center; gap: 6px; padding-inline: 5px; white-space: nowrap; color: var(--label-secondary); font: var(--type-caption); }
+.timeline-caption > .timeline-title { flex-shrink: 99; color: var(--label-secondary); }
+/* Never so wide that it meets the caption: the words of the recording give way. */
+.timeline-header { position: absolute; z-index: 4; top: 12px; right: 18px; max-width: max(328px, 100% - 764px); padding-inline: 7px; }
+.timeline-header > :not(.timeline-capture) { flex: none; }
+.timeline-capture { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 5px; white-space: nowrap; color: var(--label-secondary); font: var(--type-caption); }
+.timeline-capture > :last-child { overflow: hidden; text-overflow: ellipsis; }
 .timeline-capture .recording-dot { flex: none; width: 8px; height: 8px; background: var(--label-tertiary); }
 .timeline-capture[data-state="recording"] .recording-dot { background: var(--destructive); }
 .timeline-header .timeline-recording[data-active] { color: var(--destructive); }
@@ -964,12 +970,13 @@ span.timeline-app { border-radius: 5px; background: var(--app); color: #fff; fon
    read the rail on any picture (Reprise MemoryExplorerView.swift:205-214). */
 .timeline-shade { position: absolute; z-index: 1; inset: auto 0 0; height: 210px; pointer-events: none; background: linear-gradient(transparent, rgb(0 0 0 / 0.1)), var(--timeline-chrome); -webkit-backdrop-filter: blur(30px) saturate(1.5); backdrop-filter: blur(30px) saturate(1.5); -webkit-mask-image: var(--shade); mask-image: var(--shade); --shade: linear-gradient(transparent, rgb(0 0 0 / 0.45) 40%, #000); }
 [data-contrast="more"] .timeline-shade { --shade: linear-gradient(transparent, #000 40%); }
-@media (prefers-reduced-transparency: reduce) { .timeline-shade { --shade: linear-gradient(transparent, #000 40%); } }
 .timeline-dock { position: absolute; z-index: 3; inset: auto 0 0; }
 .timeline-dock[hidden] { display: none; }
 /* The calendar opens over everything else. */
 .timeline-dock:has(.timeline-calendar) { z-index: 6; }
 .timeline-row { display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 12px; height: 48px; padding-inline: 18px; }
+/* Without a rail under it, as far from the edge as what is at the top. */
+.timeline-row:last-child { margin-bottom: 8px; }
 .timeline-row > * { padding-inline: 8px; }
 .timeline-row .icon { height: 40px; }
 .timeline-play { justify-self: start; }
