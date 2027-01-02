@@ -7,6 +7,8 @@ private struct Request: Decodable {
     let privacy:NativeWirePolicy?
     let allowed:Bool?
     let fresh:Bool?
+    /// The picture format of a `capture`: `heic` (default, a stored capture) or `jpeg` (the frozen screen of #954).
+    let picture:String?
 }
 private struct Reply: Encodable {
     let type:String
@@ -65,7 +67,7 @@ public protocol NativeCaptureProtocolOwner:AnyObject {
     func ask()
     func warm() async throws
     func prepare(policy:NativeWirePolicy) async -> NativeWireContext?
-    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome
+    func capture(policy:NativeWirePolicy,fresh:Bool,picture:CapturePictureFormat,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome
 }
 
 /// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands or paths. It ends with the pipe.
@@ -92,7 +94,8 @@ public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) asyn
             guard channel.send(Reply(type:"prepared",id:request.id,permitted:owner.permitted(),context:context)) else{return}
         case "capture":
             guard let policy=request.privacy else{return}
-            let outcome=await owner.capture(policy:policy,fresh:request.fresh==true,authorize:{ context in
+            let format:CapturePictureFormat = request.picture=="jpeg" ? .jpeg : .heic
+            let outcome=await owner.capture(policy:policy,fresh:request.fresh==true,picture:format,authorize:{ context in
                 guard channel.send(Reply(type:"revalidate",id:request.id,permitted:owner.permitted(),context:context)),
                       let grant=await channel.next(),grant.type=="grant",grant.id==request.id else{return false}
                 return grant.allowed==true

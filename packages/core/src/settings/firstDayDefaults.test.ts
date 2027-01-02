@@ -45,12 +45,14 @@ describe("the defaults of the first day (#939)", () => {
       const settings = getSettings(db);
       expect(settings.general.defaultLandingView).toBe("Dashboard");
       expect(settings.models.reasoningEffort).toBe("auto");
+      // The pause of Reprise (#955): the first day's 10 seconds is no choice of the person, so 3 seconds takes over.
+      expect(settings.connections.captureIntervalSec).toBe(3);
       // Nothing about privacy, permissions or what is deleted gets less strict by itself.
       expect(settings.models).toMatchObject({ routingMode: "auto", defaultProvider: "codex", taskOverrides: { local_private: "ollama" } });
       expect(settings.privacy.gateStrictness).toBe("strict");
       expect(settings.advanced.dataRetentionDays).toBe(365);
       expect(firstDayDefaultsNotice(db)).toEqual({
-        adopted: ["general.defaultLandingView", "models.reasoningEffort"],
+        adopted: ["general.defaultLandingView", "models.reasoningEffort", "connections.captureIntervalSec"],
         offers: [
           { path: "advanced.dataRetentionDays", from: 365, to: 0 },
           { path: "privacy.gateStrictness", from: "strict", to: "standard" },
@@ -59,6 +61,7 @@ describe("the defaults of the first day (#939)", () => {
       // No row is left for what nobody chose; the ones that keep the old value stay.
       expect(rows(db).map(({ key }) => key)).not.toContain("general.defaultLandingView");
       expect(rows(db).map(({ key }) => key)).not.toContain("models.reasoningEffort");
+      expect(rows(db).map(({ key }) => key)).not.toContain("connections.captureIntervalSec");
       expect(rows(db).map(({ key }) => key)).toContain("privacy.gateStrictness");
       expect(rows(db).map(({ key }) => key)).toContain("advanced.dataRetentionDays");
     } finally { db.close(); }
@@ -69,6 +72,7 @@ describe("the defaults of the first day (#939)", () => {
       ...FIRST_DAY,
       general: changed(FIRST_DAY.general, { defaultLandingView: "Memory" }),
       models: changed(FIRST_DAY.models, { reasoningEffort: "high", routingMode: "manual", defaultProvider: "claude", taskOverrides: { ...FIRST_DAY.models.taskOverrides, local_private: "" } }),
+      connections: changed(FIRST_DAY.connections, { captureIntervalSec: 20 }),
       advanced: changed(FIRST_DAY.advanced, { dataRetentionDays: 90 }),
     });
     try {
@@ -77,8 +81,8 @@ describe("the defaults of the first day (#939)", () => {
       db.setSetting("privacy.gateStrictness", "strict");
       moveFirstDayDefaults(db); moveOldSettings(db);
       const settings = getSettings(db);
-      expect([settings.general.defaultLandingView, settings.models.reasoningEffort, settings.advanced.dataRetentionDays, settings.privacy.gateStrictness])
-        .toEqual(["Memory", "high", 90, "strict"]);
+      expect([settings.general.defaultLandingView, settings.models.reasoningEffort, settings.connections.captureIntervalSec, settings.advanced.dataRetentionDays, settings.privacy.gateStrictness])
+        .toEqual(["Memory", "high", 20, 90, "strict"]);
       expect(firstDayDefaultsNotice(db)).toBeUndefined();
       expect(db.getSetting(FIRST_DAY_DEFAULTS_KEY)).toMatchObject({ adopted: [], offers: [], seen: true });
     } finally { db.close(); }
@@ -144,7 +148,7 @@ describe("the defaults of the first day (#939)", () => {
       });
       expect(firstDayDefaultsNotice(db)?.offers.map(({ path }) => path)).toEqual([retention]);
       updateSettings(db, { advanced: { dataRetentionDays: 90 }, general: { defaultLandingView: "Home" } });
-      expect(firstDayDefaultsNotice(db)).toEqual({ adopted: ["models.reasoningEffort"], offers: [] });
+      expect(firstDayDefaultsNotice(db)).toEqual({ adopted: ["models.reasoningEffort", "connections.captureIntervalSec"], offers: [] });
       for (const path of [retention, gate]) expect(() => answerFirstDayDefaults(db, { accept: path })).toThrow("No new default");
       expect(getSettings(db).advanced.dataRetentionDays).toBe(90);
       updateSettings(db, { advanced: { dataRetentionDays: 365 } });

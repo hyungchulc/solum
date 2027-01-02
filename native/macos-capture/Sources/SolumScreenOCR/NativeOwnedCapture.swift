@@ -59,7 +59,7 @@ public struct NativeWirePolicy: Codable, Equatable, Sendable {
 public struct NativeWireFrame: Codable, Equatable, Sendable {
     public let context: NativeWireContext
     public let capturedAt: String
-    /// The picture as JPEG in Base64.
+    /// The picture as HEIC (JPEG for the frozen screen of #954) in Base64.
     public let picture: String
     public init(context: NativeWireContext, capturedAt: String, picture: String) {
         self.context = context; self.capturedAt = capturedAt; self.picture = picture
@@ -69,7 +69,7 @@ public struct NativeWireSample: Codable, Equatable, Sendable {
     public let context: NativeWireContext
     public let text: String
     public let capturedAt: String
-    /// The picture as JPEG in Base64. Missing when it could not be made small enough.
+    /// The picture as HEIC (JPEG for the frozen screen of #954) in Base64. Missing when it could not be made small enough.
     public let picture: String?
     public init(context:NativeWireContext,text:String,capturedAt:String,picture:String?=nil){
         self.context=context;self.text=text;self.capturedAt=capturedAt;self.picture=picture
@@ -118,9 +118,11 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         return NativeWireContext(context, secure:secure)
     }
     /// `fresh` when solumd did not keep the last one, so that a screen without a change since is not left out for good.
+    /// `picture` is the format solumd asked for: HEIC at 0.85 for a stored capture, JPEG for the frozen screen of #954.
     /// `frame` sends the picture at once, right after the pixels are checked and before the text is read; when it answers false,
     /// nothing is read from the screen. The returned sample carries the text only (no picture), and only when it was read.
-    public func capture(policy: NativeWirePolicy, fresh: Bool, authorize: @MainActor (NativeWireContext) async -> Bool,
+    public func capture(policy: NativeWirePolicy, fresh: Bool, picture format: CapturePictureFormat = .heic,
+                        authorize: @MainActor (NativeWireContext) async -> Bool,
                         frame: @MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome {
         guard let expected=prepared else{return .skipped}; prepared=nil
         if fresh { reader=ScreenOCRSession() }
@@ -149,7 +151,8 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
             let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
             let at=time.string(from:captured)
             // The picture goes before the text is read, so that it is stored while macOS still reads the text.
-            if let picture=CapturePicture.jpeg(image,cutTop:screen.menuBarRows),
+            let picture=format == .jpeg ? CapturePicture.jpeg(image,cutTop:screen.menuBarRows) : CapturePicture.heic(image,cutTop:screen.menuBarRows)
+            if let picture,
                !frame(NativeWireFrame(context:NativeWireContext(expected,secure:secureEver),capturedAt:at,picture:picture.base64EncodedString())) {
                 return .skipped
             }

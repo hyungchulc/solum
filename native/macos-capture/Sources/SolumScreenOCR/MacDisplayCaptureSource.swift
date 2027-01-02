@@ -130,7 +130,7 @@ public final class MacDisplayCaptureSource: OwnedDisplayCaptureSource {
         else if let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == display.displayID }) { scale = screen.backingScaleFactor }
         else { scale = 2 }
         let configuration = SCStreamConfiguration()
-        // Every pixel of the display. The JPEG is made to fit the pipe in CapturePicture.
+        // Every pixel of the display. The HEIC (JPEG for the frozen screen) is made to fit the pipe in CapturePicture.
         configuration.width = max(1, Int((current.displayBounds.width * scale).rounded()))
         configuration.height = max(1, Int((current.displayBounds.height * scale).rounded()))
         configuration.captureResolution = .best

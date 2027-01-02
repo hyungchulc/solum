@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureWindow, chooseCapture, mayCapture, OneDb, RecordSearch, SECURE_SKIPS_KEY, updateSettings } from "@solum/core";
-import { captureHelper, PICTURE, WINDOW } from "./nativeCapture.testPrograms.js";
+import { captureHelper, HEIC_PICTURE, PICTURE, WINDOW } from "./nativeCapture.testPrograms.js";
 import { NativeCaptureOwner } from "./nativeCaptureOwner.js";
 
 let root: string, db: OneDb, other: OneDb, owner: NativeCaptureOwner | undefined, helper: ReturnType<typeof captureHelper>;
@@ -30,8 +30,8 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     expect(await start()).toBe(true);
     expect([await owner!.capture(), helper.log()]).toEqual(["stored", ["start", "prepare", "pixels"]]);
     const [record] = db.listRecords({ captures: true });
-    expect(record).toMatchObject({ type: "capture", provenance: "ocr", body: "synthetic nightjar 예산안", properties: { source: "solum-native-screen" }, attachments: [{ mimeType: "image/jpeg", sizeBytes: PICTURE.length }] });
-    expect(readFileSync(join(root, "workspace", record!.attachments[0]!.relativePath))).toEqual(PICTURE);
+    expect(record).toMatchObject({ type: "capture", provenance: "ocr", body: "synthetic nightjar 예산안", properties: { source: "solum-native-screen" }, attachments: [{ name: "screen.heic", mimeType: "image/heic", sizeBytes: HEIC_PICTURE.length }] });
+    expect(readFileSync(join(root, "workspace", record!.attachments[0]!.relativePath))).toEqual(HEIC_PICTURE);
     expect(await new RecordSearch(db).search("예산안")).toMatchObject([{ recordId: record!.id }]);
     expect(captureWindow(db).frames).toMatchObject([{ id: record!.id, app: "Fixture editor", picture: record!.attachments[0]!.id }]);
     owner!.close(); expect(await owner!.capture()).toBe("skipped");
@@ -43,7 +43,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     const work = owner!.capture();
     await vi.waitFor(() => expect(db.listRecords({ captures: true })).toHaveLength(1), { timeout: 1200 });
     const [early] = db.listRecords({ captures: true });
-    expect(early).toMatchObject({ title: "Invented window", body: "", attachments: [{ mimeType: "image/jpeg", sizeBytes: PICTURE.length }] });
+    expect(early).toMatchObject({ title: "Invented window", body: "", attachments: [{ mimeType: "image/heic", sizeBytes: HEIC_PICTURE.length }] });
     expect(await new RecordSearch(db).search("nightjar")).toEqual([]);
     expect(await work).toBe("stored");
     const [record] = db.listRecords({ captures: true });
@@ -57,6 +57,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     expect(await owner.open()).toBe(true);
     const frozen = await owner.freeze(false);
     expect(frozen).toMatchObject({ state: "frozen", app: "Fixture editor", title: "Invented window", text: "synthetic nightjar 예산안" });
+    // The frozen screen of #954 keeps its JPEG, which its route and overlay take; it is asked for as `jpeg`.
     expect(Buffer.from(frozen.state === "frozen" ? frozen.picture : "", "base64")).toEqual(PICTURE);
     expect([db.countRecords({ type: "capture" }), db.listAttachments(), uploads()]).toEqual([0, [], []]);
     expect(helper.count("pixels")).toBe(1);
