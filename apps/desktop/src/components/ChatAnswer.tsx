@@ -136,7 +136,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     <AnswerHeader identity={identity} model={localCard?t('Dashboard'):nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
     {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
-    {answer.unfinished&&<p className="muted">{[t('This answer is not complete.'),homeReason(answer.problem,locale)].filter(Boolean).join(' ')}</p>}
+    {answer.unfinished&&<p className="muted">{answer.unfinished==='stopped'?t('Stopped'):[t('This answer is not complete.'),homeReason(answer.problem,locale)].filter(Boolean).join(' ')}</p>}
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
