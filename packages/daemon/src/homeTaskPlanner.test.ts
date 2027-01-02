@@ -401,15 +401,15 @@ it("runs exact named Claude and Codex workers concurrently, without a budget, an
   const home=await call("GET","/api/home/conversation");expect(home.data.conversation.id).toBe(conversationId);
   expect(home.data.turns[0].tools[0].taskProposal.runId).toBe(id);
 },15000);
-it("a named worker that fails is failed beside the result of the other one, and is never asked again by itself",async()=>{
+it.each(["the chat","its record"])("a named worker that fails is failed beside the result of the other one, and is only asked again on a press in %s",async where=>{
   writeFileSync(join(dir,"codex-fails"),"");
   const {id}=await named();await over(id);
   // First the answer from what there is, and then it can run again.
   await vi.waitFor(async()=>expect((await task(id)).again).toBe(true),{timeout:5000});
   expect(await task(id)).toMatchObject({start:"finished",workerSummary:{succeeded:1,failed:1},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"failed",reason:"no_answer"}]}});
   rmSync(join(dir,"codex-fails"));rmSync(join(dir,"claude-worker"));
-  // Only on a press, and only the one that had nothing.
-  expect((await call("POST","/api/task-runs/"+id+"/again",{})).status).toBe(200);
+  // Only the one that had nothing.
+  expect((await call("POST",where==="the chat"?`/api/task-runs/${id}/again`:`/api/task-runs/for/${(await task(id)).run.recordId}/start`,{})).status).toBe(200);
   expect((await over(id)).workerSummary.succeeded).toBe(2);expect(workers()).toEqual(["codex"]);
 },15000);
 it("another program does the part that came to nothing when nobody was named for it, and the Task tells who had it",async()=>{
