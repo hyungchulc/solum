@@ -76,7 +76,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   connections: {
     // A new look every 3 seconds as in Reprise, unless the person chooses another pause (#955).
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 3,
-    tailscaleBridgeEnabled: false,
+    tailscaleBridgeEnabled: false, agentTimelineEnabled: true,
   },
   // Nobody reads pages of the memory to write questions about them before the user picks who.
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "", questionModel: "" },

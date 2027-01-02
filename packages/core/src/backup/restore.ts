@@ -117,7 +117,8 @@ const LARGE = 64 * 1024 * 1024;
 const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backupDir", "advanced.backupsKept"];
 /** What lets somebody else in or something out, with the value that stops it. */
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
-  ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
+  ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false],
+  ["connections.agentTimelineEnabled", false], ["privacy.gateStrictness", "strict"],
   ["privacy.privateMode", true], ["privacy.privateLocalOnly", true], ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
   ["connections.tailscaleBridgeEnabled", false], ["scheduler.enabled", false], ["scheduler.briefModel", ""], ["memory.autoIndexCaptures", false],
   ["privacy.homeLocalOnly", true], ["privacy.homeWebSearch", false], ["models.autoTaskProposals", false],

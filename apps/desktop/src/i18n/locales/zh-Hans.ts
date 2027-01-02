@@ -2,6 +2,8 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Let agents read the Timeline": "允许智能体读取时间线",
+  "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.": "关闭后，任何工具都不会向智能体提供屏幕上的文字，包括时间线、搜索或按时刻的 id 读取。",
   "Nothing new": "没有新内容",
   "When it tells you": "通知时机",
   "Only when there is something new. A run that finds nothing new stays silent.": "只有在有新内容时才通知。没有新内容的运行会保持静默。",

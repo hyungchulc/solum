@@ -2,6 +2,8 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "Let agents read the Timeline": "Låt agenter läsa tidslinjen",
+  "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.": "Av: ingen agent får text från skärmen från något verktyg, varken tidslinjen, en sökning eller ett ögonblick via dess id.",
   "Nothing new": "Inget nytt",
   "When it tells you": "När det hör av sig",
   "Only when there is something new. A run that finds nothing new stays silent.": "Bara när något är nytt. En körning som inte hittar något nytt förblir tyst.",

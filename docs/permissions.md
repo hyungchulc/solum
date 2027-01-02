@@ -364,7 +364,9 @@ Memory Forest grants and prompts, and `clearRestoredForestProposals` the proposa
   For a tool that changes something or reaches outside, see [below](#a-tool-that-is-always-allowed). The call goes through
   the execution gate as `approved_plan` bound to that call, never as `user_direct`.
 - Reading asks nothing for what is not Memory Forest: an agent over MCP reads records, the timeline, meetings and
-  settings as long as the switch for agents is on. Memory Forest pages and memory resources need the per-agent grant
+  settings as long as the switch for agents is on. The timeline can be switched off on its own
+  (`connections.agentTimelineEnabled`, on by default): then no tool of the Timeline, the search or a record read by id
+  gives a moment of the screen. Memory Forest pages and memory resources need the per-agent grant
   above (#524), and a proposed Memory Forest change needs that grant in `propose` mode.
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.

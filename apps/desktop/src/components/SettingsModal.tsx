@@ -623,6 +623,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
       case 'connections': return <>
         <Group title={t('Services')}>
           {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
+          {field('connections','agentTimelineEnabled','Let agents read the Timeline',undefined,'Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.')}
         </Group>
         <RecordSources data={data} settings={settings} goTo={goTo} openConnections={openConnections&&(()=>navigate(openConnections))}/>
       </>

@@ -869,6 +869,11 @@ export interface SolumSettings {
     captureIntervalSec: number;
     /** The address for Grok Bot is the one on a VM that a tunnel leads from. The tunnel itself is the user's. */
     tailscaleBridgeEnabled: boolean;
+    /**
+     * Whether agents connected to Solum may read the Timeline: the moments of the screen, through the tools of the Timeline, a
+     * search or a record read by id (#957). On unless the user switches it off, because that is what was allowed before the switch.
+     */
+    agentTimelineEnabled: boolean;
   };
   scheduler: {
     /** Off pauses every job. Each one can still be run by hand. */

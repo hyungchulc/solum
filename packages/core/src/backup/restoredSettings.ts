@@ -157,6 +157,8 @@ export const RESTORED: {
       mcpServerEnabled: offWins, mcpHttpEnabled: offWins, repriseCaptureEnabled: offWins,
       captureIntervalSec: { pick: (now, backup) => Math.max(now, backup), narrowest: 86_400 },
       tailscaleBridgeEnabled: offWins,
+      // What lets agents read the screen history. A restore is no new yes: switched off in either one, it stays off here.
+      agentTimelineEnabled: offWins,
     },
     scheduler: {
       enabled: offWins, timeZone: "back", evalAlertPct: "back",

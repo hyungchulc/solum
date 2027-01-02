@@ -91,7 +91,7 @@ describe("the decisions of a restore", () => {
 
 /** What the backup has, what this workspace has, and what is there after the restore. */
 const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
-  ...["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.repriseCaptureEnabled", "connections.tailscaleBridgeEnabled", "memory.autoIndexCaptures", "models.autoFallbackOnRateLimit", "scheduler.enabled", "privacy.keepSentText"]
+  ...["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.repriseCaptureEnabled", "connections.tailscaleBridgeEnabled", "connections.agentTimelineEnabled", "memory.autoIndexCaptures", "models.autoFallbackOnRateLimit", "scheduler.enabled", "privacy.keepSentText"]
     .flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   ...["privacy.flagSuspiciousDirectives", "privacy.skipSecureFields", "privacy.scrubCaptures"].flatMap((path) => [[path, false, true, true], [path, true, false, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   ["privacy.gateStrictness", "standard", "strict", "strict"], ["privacy.gateStrictness", "strict", "standard", "strict"],
