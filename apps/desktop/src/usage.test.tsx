@@ -272,7 +272,7 @@ describe('limits that programs report',()=>{
     render(<UsageConnections data={data} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]} busy={false} refresh={vi.fn()} error=""/>)
     const list=within(screen.getByRole('list',{name:'Limits of your subscriptions'})), head=list.getByText('Example Models',{selector:'.quota-family'}), title=list.getByRole('heading',{name:'Example Models'})
     expect([head.title,title.nextElementSibling?.textContent]).toEqual(['Example Models: Example One, Example Two','Example One, Example Two'])
-    expect(list.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label'))).toEqual(['Antigravity CLI, Example Models, 5-hour limit','Antigravity CLI, Example Models, weekly limit'])
+    expect(list.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label')!.replace(/^[^,]+, /,''))).toEqual(['Example Models, 5-hour limit','Example Models, weekly limit'])
     expect(list.queryByText(/\+1/)).toBeNull()
     cleanup()
     render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]}/>)
@@ -284,7 +284,23 @@ describe('limits that programs report',()=>{
     const rows:QuotaRow[]=[limit({window:'seven_day',usedPct:10,at:now}),{...limit({window:'seven_day',usedPct:30,at:now}),group:'Opus'}]
     render(<UsageConnections data={data} live={[{model:'claude',at:now,signedIn:true,supported:true,readings:rows}]} busy={false} refresh={vi.fn()} error=""/>)
     expect([...document.querySelectorAll('.limit-name')].map(name=>name.textContent)).toEqual(['weekly limit','weekly limit · Opus'])
-    expect(screen.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label'))).toEqual(['Claude CLI, weekly limit','Claude CLI, Opus, weekly limit'])
+    expect(screen.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label')!.replace(/^[^,]+, /,''))).toEqual(['weekly limit','Opus, weekly limit'])
+  })
+
+  it('has every figure of a closed row in one column, and the name of a group below the name of its program',()=>{
+    const data=fixture(),now=at(0),row=(model:string,window:'five_hour'|'seven_day',usedPct:number,group?:string):QuotaRow=>({...limit({model,window,usedPct,at:now}),...(group&&{group})})
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''},{id:'grok',name:'Grok',kind:'cli',available:true,note:''})
+    const status=(model:string,readings:QuotaRow[],more:Partial<QuotaStatus>={}):QuotaStatus=>({model,at:now,signedIn:true,supported:true,readings,...more})
+    render(<UsageConnections data={data} busy={false} refresh={vi.fn()} error="" live={[status('claude',[row('claude','seven_day',0,'Opus'),row('claude','seven_day',18)]),status('codex',[row('codex','seven_day',0),row('codex','five_hour',60)]),
+      status('agy',[row('agy','five_hour',91,'One'),row('agy','seven_day',0,'One'),row('agy','five_hour',0,'Two'),row('agy','seven_day',62,'Two')]),status('grok',[],{failed:true})]}/>)
+    const afterName=(program:RegExp)=>{const name=[...document.querySelectorAll('.subscription-quota-card summary > strong')].find(one=>program.test(one.textContent!))!
+      return [...name.parentElement!.children].slice(2).map(part=>part.childElementCount?[...part.children].map(one=>one.textContent):part.textContent)}
+    expect(afterName(/Claude/)).toEqual([['weekly 82% left'],'Opus',['weekly 100% left']])
+    expect(afterName(/Codex/)).toEqual([['5-hour 40% left','weekly 100% left']])
+    expect(afterName(/Gemini|Antigravity/)).toEqual(['One',['5-hour 9% left','weekly 100% left'],'Two',['5-hour 100% left','weekly 38% left']])
+    expect(afterName(/Grok/)).toEqual(['The check failed'])
+    // The first of two windows has the room of the widest one in every line.
+    expect([...new Set([...document.querySelectorAll<HTMLElement>('.quota-stat[data-room]')].map(one=>one.dataset.room!))].map(room=>room.split('\n').sort())).toEqual([['5-hour 100% left','5-hour 40% left','5-hour 9% left']])
   })
 
   it('uses exact edge values and localized compact captions without turning partial quota into zero or full',()=>{
@@ -418,6 +434,7 @@ describe('limits that programs report',()=>{
     fireEvent.click(summary)
     expect(rows[0]!.querySelector('details')!.open).toBe(true)
     expect(rows[0]!.querySelectorAll('.api-model-row')[1]!.textContent).toBe('secondRequests 1No tokens reportedNo cost reported')
+    expect(new Set([...apis.querySelectorAll<HTMLElement>('[data-room]')].map(one=>one.dataset.room))).toEqual(new Set(['Requests 2\nRequests 1','Tokens 100 Estimated\nNo tokens reported\nTokens 12']))
     expect(rows[0]!.textContent).toContain('Estimated')
   })
 
