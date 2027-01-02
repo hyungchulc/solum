@@ -51,7 +51,9 @@ To guarantee crisp, consistent typography across native macOS Tauri WebKit and h
 - **Pretendard Variable** (`PretendardVariable.woff2`, `OFL-Pretendard.txt`): Korean (Hangul) typography with optical weight matching Inter.
 - **Per-language fallbacks:** `:root:lang(ko)`, `:root:lang(ja)`, `:root:lang(zh)`, `:root:lang(zh-Hant)` and the `:root:lang(es)`, `:lang(fr)`, `:lang(de)`, `:lang(sv)` rules in `apps/desktop/src/index.css` switch to regional system fonts when they are installed (see [docs/i18n.md](i18n.md)).
 
-Line breaking follows the root document language: Korean wraps at word boundaries (`keep-all`) with emergency breaks for overlong tokens, Japanese uses strict line-break rules, and other languages retain their defaults.
+All text has one font. What a person or a model has written (a message, a rule, a page, the instructions of a job) stands in `--font-sans` too, with its line breaks: `<pre>` and the class `.plain-text` do that. `--font-mono` is only for code, commands, keys and paths, which stand in `<code>`.
+
+A line never ends inside of a Korean word (`keep-all`), in every language of the app that writes spaces between words. Japanese and Chinese end a line between any two letters, Japanese by its strict rules. A Markdown text says its own language (`lang`), so it does this right in an app of another language too. What is too long for a line breaks anywhere.
 
 ```css
 --font-sans: "Inter Variable", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;

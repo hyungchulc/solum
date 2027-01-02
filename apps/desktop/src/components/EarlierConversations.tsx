@@ -98,7 +98,7 @@ function Preview({ data, preview, choice, busy, again, make }: {
       {projects.map(({ folder, name, sessions, since, until }) => <div key={folder}><label className="flex items-start gap-2"><input type="checkbox" checked={!out.includes(folder)} onChange={() => toggle(folder)}/>
         <span className="min-w-0 break-words">{name} <span className="muted">{t('Conversations: {count}', { count: number(sessions) })} · {since.slice(0, 10) === until.slice(0, 10) ? day(until) : `${day(since)} – ${day(until)}`}<span className="block font-mono break-all">{folder}</span></span></span></label>
         {forest && !changed && <Messages choice={choice} receipt={preview.receipt} folder={folder}/>}</div>)}
-      {choice.scope.excludeProjects.map(folder => <label key={folder} className="flex items-start gap-2"><input type="checkbox" checked={!out.includes(folder)} onChange={() => toggle(folder)}/><span className="muted font-mono break-all">{folder || t('Conversations without a folder')}</span></label>)}
+      {choice.scope.excludeProjects.map(folder => <label key={folder} className="flex items-start gap-2"><input type="checkbox" checked={!out.includes(folder)} onChange={() => toggle(folder)}/><span className={folder ? 'muted font-mono break-all' : 'muted'}>{folder || t('Conversations without a folder')}</span></label>)}
     </fieldset>}
     {(!!left.length || counts.redacted > 0) && <div><h4>{t('Left out')}</h4><ul className="list-disc pl-5">
       {left.map(([name, text]) => <li key={name}>{t(text, { count: number(counts[name]!) })}</li>)}

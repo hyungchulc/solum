@@ -80,7 +80,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
       {size:size(plan.bytes),records:count(plan.counts.records),captures:count(plan.counts.captures),trash:count(plan.counts.trash),chats:count(plan.counts.chats),meetings:count(plan.counts.meetings),files:count(plan.counts.files)})}</p>}
     {!!plan?.elsewhere.length && <fieldset className="space-y-1" disabled={running||!!busy}>
       <legend>{t('Memory folders elsewhere are only named in the export. Choose the ones that you want copied too.')}</legend>
-      {plan.elsewhere.map(item=><label key={key(item)} className="flex items-center gap-2 break-all"><input type="checkbox" checked={chosen.includes(key(item))}
+      {plan.elsewhere.map(item=><label key={key(item)} className="flex items-center gap-2 wrap-anywhere"><input type="checkbox" checked={chosen.includes(key(item))}
         onChange={event=>setChosen(event.target.checked?[...chosen,key(item)]:chosen.filter(one=>one!==key(item)))}/>{memoryNames[item.system as keyof typeof memoryNames]}: {item.dir}{item.leadsTo && ` (${t('It is a link to {path}.',{path:item.leadsTo})})`}</label>)}
     </fieldset>}
     <label className="block space-y-1"><span>{t('Folder that gets the export')}</span>
@@ -94,12 +94,12 @@ export function ExportPanel({workspace}:{workspace:string}) {
         <span className="muted">{t('Written so far: {size}',{size:size(work.written.bytes)})}</span>
         <button type="button" className="btn" disabled={busy==='stop'} onClick={()=>void run('stop',async()=>{try{setWork(await api.stopExport(work.id))}finally{setKnown(false);setPlan(undefined);setChosen([]);setRecheck(value=>value+1)}})}>{t('Stop')}</button>
       </div>}
-      <p role="status" className="break-all">{running ? t(steps[work.step]) : result ? t('Exported to {folder}. Files: {count}. Size: {size}.',{folder:result.folder,count:count(result.files),size:size(result.bytes)})
+      <p role="status" className="wrap-anywhere">{running ? t(steps[work.step]) : result ? t('Exported to {folder}. Files: {count}. Size: {size}.',{folder:result.folder,count:count(result.files),size:size(result.bytes)})
         : t(work.stopped?'The export was stopped.':'The export has failed.')}</p>
       {work.error!==undefined && <p role="alert">{errorText(work.error,work.errorText,locale)}</p>}
       {work.left && <p role="alert">{t('A part of it is still in {folder}. It is not encrypted. Delete that folder.',{folder:work.left})}</p>}
       {!!result?.leftOut.length && <details><summary>{t('Not in it: {count}',{count:count(result.leftOut.length)})}</summary>
-        <ul className="muted max-h-40 overflow-y-auto break-all">{result.leftOut.slice(0,MOST_SHOWN).map(({what,reason},index)=><li key={index}>{what}: {t(reasons[reason])}</li>)}</ul>
+        <ul className="muted max-h-40 overflow-y-auto wrap-anywhere">{result.leftOut.slice(0,MOST_SHOWN).map(({what,reason},index)=><li key={index}>{what}: {t(reasons[reason])}</li>)}</ul>
         {result.leftOut.length>MOST_SHOWN && <p className="muted">{t('The first {count} are shown.',{count:count(MOST_SHOWN)})}</p>}</details>}
       {!!result?.unknown.length && <p role="alert">{t('This version of Solum does not know these parts of the database, so they are not in it: {names}',{names:result.unknown.join(', ')})}</p>}
       {!!result?.unfinished.length && <p>{t('Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}',{folders:result.unfinished.join(', ')})}</p>}

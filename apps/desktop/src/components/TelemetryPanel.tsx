@@ -89,17 +89,17 @@ export function TelemetryPanel({ shareSetting, changed }: { shareSetting?: boole
       </Row>
       <h4>{t('Next payload (preview)')}</h4>
       {preview.next
-        ? <pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto text-xs" tabIndex={0} aria-label={t('Next payload (preview)')}>{json(preview.next)}</pre>
+        ? <pre className="max-h-64 overflow-auto" tabIndex={0} aria-label={t('Next payload (preview)')}><code>{json(preview.next)}</code></pre>
         : <p className="muted">{t('No payload is built while sharing is off.')}</p>}
       <h4>{t('Last sent payload')}</h4>
       {preview.last
-        ? <pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto text-xs" tabIndex={0} aria-label={t('Last sent payload')}>{json(preview.last)}</pre>
+        ? <pre className="max-h-64 overflow-auto" tabIndex={0} aria-label={t('Last sent payload')}><code>{json(preview.last)}</code></pre>
         : <p className="muted">{t('Nothing has been sent yet.')}</p>}
       <h4>{t('Send history')}</h4>
       {preview.history.length ? <ul className="divide-y divide-[var(--separator)]" aria-label={t('Send history')}>
         {preview.history.map((entry, index) => <li key={`${entry.at}-${index}`} className="py-1">
           <details><summary><time dateTime={entry.at}>{formatMoment(locale, entry.at)}</time></summary>
-            <pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto text-xs" tabIndex={0}>{json(entry.payload)}</pre></details>
+            <pre className="max-h-64 overflow-auto" tabIndex={0}><code>{json(entry.payload)}</code></pre></details>
         </li>)}
       </ul> : <p className="muted">{t('Nothing has been sent yet.')}</p>}
       <p className="flex flex-wrap items-center gap-2">

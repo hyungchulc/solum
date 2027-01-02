@@ -202,6 +202,11 @@ it('allows a tool for good from the question and refreshes the current grant for
   api.askHome.mockRejectedValueOnce(new Error('No')); await write('Another message'); expect(api.askHome).toHaveBeenLastCalledWith(expect.objectContaining({message:'Another message',tools:'claude',toolsGrant:'g2'}))
 })
 
+it('says in plain lines what a tool got, and nothing when it got nothing',()=>{
+  render(<ToolsUsed steps={[{server:'Mail',tool:'find',input:{query:'library',limit:3,tags:['book']},outcome:'answered',text:'Two letters'},{server:'Mail',tool:'list',input:{},outcome:'answered',text:'Five letters'}]}/>)
+  expect([...document.querySelectorAll('pre')].map(pre=>pre.textContent)).toEqual(['query: library\nlimit: 3\ntags: ["book"]','Two letters','Five letters'])
+})
+
 it('says which answer of a tool was kept from the models',()=>{
   const step={server:'Mail',tool:'find',input:{},outcome:'answered' as const,text:'a bluebird'}
   render(<ToolsUsed steps={[step,{...step,withheld:true}]}/>)

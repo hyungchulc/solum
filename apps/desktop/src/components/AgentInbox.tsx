@@ -76,7 +76,7 @@ function AnswerFiles({files,name,shown}:{files:NonNullable<InboxTask['answer']>[
   if (!files?.length) return null
   return <div className="space-y-2">
     <p className="muted">{t('Files from {name}. Nobody has checked them, and Solum does not open them. They are kept with this task until you save one or delete the task.',{name})}</p>
-    <ul className="space-y-1">{files.map(file=>{ const kind = FILE_KINDS.find(([start])=>file.type.startsWith(start)); return <li key={file.id} className="flex items-center gap-2 flex-wrap"><Paperclip className="shrink-0"/><span className="min-w-0 break-all" dir="auto">{file.name}</span>
+    <ul className="space-y-1">{files.map(file=>{ const kind = FILE_KINDS.find(([start])=>file.type.startsWith(start)); return <li key={file.id} className="flex items-center gap-2 flex-wrap"><Paperclip className="shrink-0"/><span className="min-w-0 wrap-anywhere" dir="auto">{file.name}</span>
       <span className="muted">{[kind && t(kind[1]),formatBytes(locale,file.size)].filter(Boolean).join(', ')}</span>
       {file.savedAs ? <span className="muted ml-auto">{t('Saved in One DB')}</span>
         : <button className="btn ml-auto" disabled={!!busy} aria-label={t('Save into One DB: {file}',{file:file.name})} onClick={()=>void run('save',async()=>shown(await api.saveInboxFile(file.id)))}>{t('Save into One DB')}</button>}</li> })}</ul>
@@ -208,7 +208,7 @@ function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:D
     {active && <Disclosure title={t('Set up {name}',{name})} defaultOpen={!lastSeenAt}>
       {door.url ? <div className="space-y-2">
         <p>{t(kind==='muse'?'Copy this text into the chat with {name}. When it opens its secure prompt, put the token there.':kind==='pickle'?'Copy this text into the chat with {name}. When it shows its secret card, put the token there.':'Copy this text to {name}. Put the token only where it keeps secrets.',{name})}</p>
-        <CopyText text={setupText(kind,locale,door.url)}/>
+        <CopyText words text={setupText(kind,locale,door.url)}/>
         <p className="muted">{t('The token is not in the text, only the name {secret}.',{secret:INBOX_SECRET})}</p>
         <p className="muted">{t(kind==='other'?'Nobody has tried this with a real agent yet.':'Nobody has tried this text with a real {name} account yet. It follows what others have written about it, so the app can answer differently.',{name})}</p>
       </div> : <p>{t('First give the public address of the inbox above. The text for {name} needs it.',{name})}</p>}
@@ -216,7 +216,7 @@ function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:D
     {agent.hello && <div className="space-y-1"><p className="muted">{t('What {name} says about itself, {time}. Nobody has checked it, and it allows nothing:',{name,time:stamp(agent.hello.at,locale)})}</p>
       <Written text={[agent.hello.about,...agent.hello.can.map(one=>'- '+one)].join('\n')} flag={flag}/></div>}
     {active && <Disclosure title={t('What {name} can reach',{name})}><div className="space-y-2">
-      {door.url && <p className="break-all">{t('It comes to {address}. Solum never calls it.',{address:door.url})}</p>}
+      {door.url && <p className="wrap-anywhere">{t('It comes to {address}. Solum never calls it.',{address:door.url})}</p>}
       <p>{t('Its token gives it only the tasks that you leave here for it. It can also see the shortened names of the accounts you have connected, and ask for them and for your Memory Forest. It gets nothing from there before you say yes.')}</p>
       <p>{t('Not possible: to give it files, or to stop it when it has begun a task.')}</p></div></Disclosure>}
     <Tasks agent={agent} flag={flag} shown={shown}/>

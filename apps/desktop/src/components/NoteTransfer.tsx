@@ -224,7 +224,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
       {preview.format === 'notion' && <Differences preview={preview} direct={!!asked.source.notion} run={run} busy={waiting}/>}
       {!!preview.views.length && <Views views={preview.views} chosen={views} choose={setViews} busy={waiting}/>}
       {!!preview.leftOut.length && <details><summary>{t('Left out: {count}', count(preview.leftOut.length))}</summary>
-        <ul className="muted max-h-40 overflow-y-auto break-all">{preview.leftOut.slice(0, MOST_SHOWN).map(file => <li key={file.path}>{file.path}: {t(leftOut[file.reason])}</li>)}</ul></details>}
+        <ul className="muted max-h-40 overflow-y-auto wrap-anywhere">{preview.leftOut.slice(0, MOST_SHOWN).map(file => <li key={file.path}>{file.path}: {t(leftOut[file.reason])}</li>)}</ul></details>}
       {preview.notes.length ? <ul className="space-y-2 max-h-72 overflow-y-auto" aria-label={t('What would happen')}>{preview.notes.slice(0, MOST_SHOWN).map(note => <Planned key={note.source} note={note} memory={preview.destination === 'memory'}/>)}</ul> : <p>{t('No notes were found.')}</p>}
       {preview.notes.length > MOST_SHOWN && <p className="muted">{t('The first {count} are shown.', count(MOST_SHOWN))}</p>}
       <div className="actions"><button className="btn primary" disabled={waiting || !writes || preview.readOnly} onClick={bring}>{t('Import {count}', count(writes))}</button></div>
@@ -233,7 +233,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     {result && <div role="status" className="space-y-2">
       <p>{[(!!result.created || !(result.proposed || result.updated || result.views)) && t('Imported: {count}.', count(result.created)), !!result.updated && t('Brought up to date: {count}.', count(result.updated)), !!result.views && t('Views: {count}.', count(result.views)), !!result.proposed && t('Waiting for you in Memory: {count}.', count(result.proposed))].filter(Boolean).join(' ')}</p>
       {!!result.failed.length && <details open><summary>{t('Not imported: {count}', count(result.failed.length))}</summary>
-        <ul className="max-h-40 overflow-y-auto break-all">{result.failed.slice(0, MOST_SHOWN).map(({ source, reason }) => <li key={source}>{source}: {typeof reason === 'string' ? reason : inLocale(reason, locale)}</li>)}</ul></details>}
+        <ul className="max-h-40 overflow-y-auto wrap-anywhere">{result.failed.slice(0, MOST_SHOWN).map(({ source, reason }) => <li key={source}>{source}: {typeof reason === 'string' ? reason : inLocale(reason, locale)}</li>)}</ul></details>}
     </div>}
   </>
 }

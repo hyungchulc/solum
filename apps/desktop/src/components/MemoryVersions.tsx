@@ -3,7 +3,7 @@ import { Trash2, Undo2 } from 'lucide-react'
 import type { DeletedPage, MemoryForgetPlan, MemoryPage, MemoryPageVersion, PageVersion, VersionAuthor } from '../api'
 import { useApi } from '../workspace'
 import { formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
-import { Disclosure, errorMessage, stamp, useAction } from './ui'
+import { ChangedLines, Disclosure, errorMessage, stamp, useAction } from './ui'
 
 const PART = 20, LINKS_SHOWN = 10
 const actions = {created:'Created',changed:'Changed',deleted:'Deleted',restored:'Went back to an earlier version',imported:'Imported'} satisfies Record<PageVersion['action'],MessageKey>
@@ -22,7 +22,7 @@ function useWho() {
 }
 
 const Text = ({label,text,none}:{label:string;text:string|null;none:string}) => <div className="space-y-1">
-  <h4>{label}</h4>{text===null?<p className="muted">{none}</p>:<pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0} aria-label={label}>{text}</pre>}</div>
+  <h4>{label}</h4>{text===null?<p className="muted">{none}</p>:<pre className="max-h-64 overflow-auto" tabIndex={0} aria-label={label}>{text}</pre>}</div>
 
 /** The page now and the earlier text, one above the other. Nothing is put back before the user has them here. */
 function Compare({instance,path,revision,close,putBack,refresh}:{instance:string;path:string;revision:string;close:()=>void;putBack:PutBack;refresh:Refresh}) {
@@ -69,7 +69,7 @@ function Difference({instance,path,revision}:{instance:string;path:string;revisi
   if (!found) return <p role="status">{t('Loading…')}</p>
   if (found.diff===undefined) return <><p className="muted">{t('Another program changed the page right after this, so only the text from before is known.')}</p>
     <Text label={t('Before this change')} text={found.before} none={t('There was no page before this change.')}/></>
-  return found.diff?<pre className="pipeline-text" tabIndex={0} aria-label={t('What was different')}>{found.diff.split('\n').map((line,index)=><span key={index} className="diff-line" data-mark={line[0]}>{line+'\n'}</span>)}</pre>
+  return found.diff?<ChangedLines diff={found.diff} label={t('What was different')}/>
     :<p className="muted">{t('The text is the same.')}</p>
 }
 
@@ -103,9 +103,9 @@ export function PageVersions({instance,path,reading,seen,comparing,putBack,refre
         <ol className="space-y-3" aria-label={t('Changes of this page')}>{found.versions.map(version=><li key={version.revision} className="card !p-3 space-y-2">
           <p>{t(actions[version.action])} <span className="muted">· {who(version)} · {stamp(version.at,locale)}</span></p>
           {version.changedOutside&&<p className="muted">{t('After this, something else changed the page.')}</p>}
-          <button type="button" className="btn" aria-expanded={open===version.revision} onClick={()=>setOpen(open===version.revision?undefined:version.revision)}>{t('What was different')}</button>
-          {' '}{version.sameAsNow?<span className="muted">{t('The page has the text from before this now.')}</span>
-            :<button type="button" className="btn" disabled={!!busy} onClick={()=>back(version)}><Undo2/>{t(version.there?'Put back the text from before this':'Take the page out again')}</button>}
+          <div className="flex flex-wrap items-center gap-2"><button type="button" className="btn" aria-expanded={open===version.revision} onClick={()=>setOpen(open===version.revision?undefined:version.revision)}>{t('What was different')}</button>
+            {version.sameAsNow?<span className="muted">{t('The page has the text from before this now.')}</span>
+              :<button type="button" className="btn" disabled={!!busy} onClick={()=>back(version)}><Undo2/>{t(version.there?'Put back the text from before this':'Take the page out again')}</button>}</div>
           {open===version.revision&&<Difference instance={instance} path={path} revision={version.revision}/>}
         </li>)}</ol>
         {found.total>found.versions.length&&<button type="button" className="btn" onClick={()=>setLimit(limit+PART*5)}>{t('Show more')}</button>}
@@ -210,7 +210,7 @@ export function KeptPages({instance,reading,busy:locked,putBack,refresh}:Reading
       {!pages?!failure&&<p role="status">{t('Loading…')}</p>:!pages.length?<p className="muted">{t('No deleted pages.')}</p>
         :<ul className="space-y-2" aria-label={t('Deleted pages')}>{pages.map(page=><li key={page.revision} className="card !p-3 space-y-2">
           <div className="flex flex-wrap items-center gap-2"><div className="flex-1 min-w-40 break-words"><p className="font-medium">{page.title}</p>
-            <p className="muted break-all">{page.path} · {t('Deleted {date}',{date:stamp(page.at,locale)})} · {who(page)}</p></div>
+            <p className="muted wrap-anywhere">{page.path} · {t('Deleted {date}',{date:stamp(page.at,locale)})} · {who(page)}</p></div>
             <button type="button" className="btn" disabled={!!busy||locked} aria-label={t('Restore {title}',{title:page.title})} onClick={()=>void run('restore',async()=>{ await putBack({path:page.path,revision:page.revision}); await load() })}>{t('Restore')}</button></div>
           <Forget instance={instance} path={page.path} refresh={after} button="Delete permanently"/>
         </li>)}</ul>}

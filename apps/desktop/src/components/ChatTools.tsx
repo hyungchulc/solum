@@ -8,7 +8,8 @@ import { AskPosition, type PositionDecision } from './AskPosition'
 import { AskPicture } from './AskPicture'
 import { Disclosure } from './ui'
 
-const shown = (input:Record<string,unknown>) => JSON.stringify(input,null,2)
+/** A line for each thing that a tool got. */
+const linesOf = (input:Record<string,unknown>) => Object.entries(input).map(([name,value])=>`${name}: ${typeof value==='string'?value:JSON.stringify(value)}`).join('\n')
 
 /**
  * The tools that a model could use here. `grant` stands for exactly these: solumd takes no other one, so what the user allows holds
@@ -64,7 +65,7 @@ function AllowTool({call,model,busy,decide}:{call:ToolCall; model:string; busy:b
   const back = () => { setThinking(undefined);requestAnimationFrame(()=>first.current?.focus()) }
   return <div role="group" aria-label={t('Allow this call?')} className="warning rounded-lg p-3 space-y-2">
     <p>{t('{model} wants to use {tool} of {server}. It gets exactly this:',{model,tool:call.tool,server:call.server.name})}</p>
-    <pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto">{shown(call.input)}</pre>
+    <pre className="max-h-64 overflow-auto"><code>{JSON.stringify(call.input,null,2)}</code></pre>
     {call.description && <p className="muted break-words">{call.description}</p>}
     {!!call.personal?.length&&<p>{t('Private mode covers this for a model, but the tool needs it as it is: {kinds}. So Solum asks each time, also when you let the tool run without asking.',{kinds:call.personal.map(kind=>t(HIDDEN_KINDS[kind])).join(', ')})}</p>}
     <p>{t(call.readOnly?'The server says that it changes nothing. Solum cannot check that.':'It may change something. This cannot be undone by Solum.')}{call.readOnly&&call.outside&&' '+t('It also says that the tool reaches outside.')}</p>
@@ -77,7 +78,7 @@ function AllowTool({call,model,busy,decide}:{call:ToolCall; model:string; busy:b
       {acts && <p>{t('Solum still asks when a call does not fit what you have just written, or when it cannot find that out, and always in a meeting. To find it out, the model gets one more short request before each such call.')}</p>}
       <p className="muted">{t('This is only for this tool of this server as it is described now. When the server says something else about it, it is off. You can take it back in Security.')}</p>
       <div className="actions"><button type="button" className="btn" disabled={busy} onClick={back}>{t('Back')}</button>
-        {acts&&call.to ? <><button type="button" className="btn primary break-all" disabled={busy} onClick={()=>decide('always-to')}>{t('Always to {to}',{to})}</button>
+        {acts&&call.to ? <><button type="button" className="btn primary wrap-anywhere" disabled={busy} onClick={()=>decide('always-to')}>{t('Always to {to}',{to})}</button>
           <button type="button" className="btn danger" disabled={busy} onClick={()=>decide('always')}>{t('Always, to anybody')}</button></>
           : <button type="button" className={acts?'btn danger':'btn primary'} disabled={busy} onClick={()=>decide('always')}>{t('Allow it always')}</button>}</div>
     </div> : <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>decide(false)}>{t('Do not allow')}</button>
@@ -92,8 +93,8 @@ export function ToolsUsed({steps,prominentWarnings=false}:{steps:ToolStep[];prom
   const {t} = useI18n()
   return <Disclosure title={t('Tools used ({count})',{count:steps.length})}>
     {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(prominentWarnings&&step.outcome==='failed'?'Failed':OUTCOMES[step.outcome])}</p>
-      <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{shown(step.input)}</pre>
-      {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}
+      {!!Object.keys(step.input).length && <pre className="max-h-40 overflow-auto">{linesOf(step.input)}</pre>}
+      {step.text && <pre className="muted max-h-40 overflow-auto">{step.text}</pre>}
       {!prominentWarnings&&step.takenBack && <p className="muted">{t('You took the permission back while it ran, so Solum stopped it.')}</p>}
       {!prominentWarnings&&step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
   </Disclosure>

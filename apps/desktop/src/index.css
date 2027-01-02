@@ -56,10 +56,13 @@
 :root:lang(es), :root:lang(pt), :root:lang(fr), :root:lang(de), :root:lang(sv) {
   --font-sans: "Inter Variable", "SF Pro Text", "Segoe UI", "Noto Sans", -apple-system, system-ui, sans-serif;
 }
-/* Korean UI copy wraps between words; an overlong token still has an emergency break.
-   Japanese keeps CJK wrapping and the strict line-start prohibitions. Other locales keep their defaults. */
-:root:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
-:root:lang(ja) { line-break: strict; }
+/* Korean ends a line between its words, like every language that writes spaces, so what somebody has written in it does that in all of them.
+   Japanese and Chinese have no spaces and end a line between any two letters, Japanese by its strict rules. What is too long for a line still breaks. */
+:root, [lang="ko"] { word-break: keep-all; }
+:root { overflow-wrap: break-word; }
+:root:lang(ko) { overflow-wrap: anywhere; }
+[lang="ja"], [lang^="zh"] { word-break: normal; }
+[lang="ja"] { line-break: strict; }
 :root[dir="rtl"] { --panel-shadow-direction: -1; }
 
 :root, [data-theme="light"] {
@@ -228,7 +231,9 @@
   h3 { font: var(--type-title3); letter-spacing: -0.015em; }
   label, legend { display: block; font: var(--type-headline); color: var(--label-secondary); letter-spacing: -0.006em; }
   input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }
-  code, pre { font-family: var(--font-mono); font-size: calc(11.5px * var(--text-scale)); }
+  code { font-family: var(--font-mono); font-size: calc(11.5px * var(--text-scale)); }
+  /* Words that a person or a model has written, with their line breaks. Only what stands in <code> has the letters of code. */
+  pre, .plain-text { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
   time, td, dd, input[type="date"], .tabular-nums { font-variant-numeric: tabular-nums; }
   dialog { margin: auto; width: 540px; max-width: 94vw; max-height: 90dvh; overflow: auto; overscroll-behavior: none; border: 1px solid var(--separator); border-radius: 14px; padding: 24px; background: var(--bg-elevated); color: var(--label-primary); box-shadow: 0 24px 80px var(--shadow-color); }
   dialog::backdrop { background: var(--scrim); backdrop-filter: blur(8px); }
@@ -502,7 +507,7 @@
   .markdown hr { border-color: var(--separator); }
   .markdown code { font-size: .92em; background: var(--fill-subtle); border-radius: 4px; padding: 1px 4px; }
   .markdown-code { position: relative; }
-  .markdown-code pre { overflow: auto; background: var(--fill-subtle); border-radius: 10px; padding: 12px 40px 12px 14px; direction: ltr; text-align: left; }
+  .markdown-code pre { white-space: pre; overflow: auto; background: var(--fill-subtle); border-radius: 10px; padding: 12px 40px 12px 14px; direction: ltr; text-align: left; }
   .markdown-code pre code { background: none; padding: 0; }
   .markdown-code .copy-button { position: absolute; top: 6px; right: 6px; }
   .markdown-table { overflow-x: auto; }
@@ -515,9 +520,10 @@
   .score-parts > div { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: center; }
   .score-parts dd { display: flex; align-items: center; gap: 10px; }
   .score-parts progress { flex: 1; height: 6px; accent-color: var(--accent); }
-  /* Words that a person or a model has written: the normal font, with their line breaks. */
-  .plain-text { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .rules-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: 7px; background: var(--fill-subtle); }
+  .rules-text, .pipeline-text, .licence-text, .report-text { padding: 10px 12px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
+  .pipeline-text, .licence-text, .report-text { max-block-size: 320px; overflow: auto; }
+  .pipeline-text.line-clamp-3 { padding-block: 0; border-block: 10px solid transparent; background-clip: border-box; }
+  .licence-text { margin-block-start: 6px; }
   /* Every choice stays readable at any window width: the bar wraps instead of clipping its last models. */
   .rules-scopes .segments { display: flex; flex-wrap: wrap; overflow-x: visible; }
   .rules-scopes .segments button { white-space: normal; text-align: start; }
@@ -626,7 +632,6 @@
 .licence-table th { font: var(--type-subheadline); color: var(--label-secondary); }
 .licence-table details summary { cursor: pointer; color: var(--label-secondary); }
 .licence-file { display: block; font: var(--type-caption); color: var(--label-tertiary); }
-.licence-text { max-block-size: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; margin-block-start: 6px; padding: 10px; border-radius: 7px; background: var(--fill-subtle); }
 .settings-group h3, .settings-list h4 { font: var(--type-headline); margin-block-end: 9px; }
 /* A heading inside a row has no margin of its own, so it sits on the row's centre with the controls beside it. */
 .settings-list-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -729,13 +734,12 @@
 .help-keys th, .help-keys td { padding-block: 6px; border-block-start: 1px solid var(--separator); }
 .help-keys td { text-align: end; white-space: nowrap; }
 .help-keys kbd { margin-inline-start: 6px; padding: 2px 7px; border: 1px solid var(--separator); border-radius: 5px; font: var(--type-callout); }
-.extension-diff { max-block-size: 320px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--fill-subtle); font-size: calc(12px * var(--text-scale)); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.extension-diff { max-block-size: 320px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--fill-subtle); font-family: var(--font-mono); font-size: calc(12px * var(--text-scale)); user-select: text; }
 .extension-diff .put { color: var(--success-text); }
 .extension-diff .taken { color: var(--destructive); }
 .extension-facts { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); gap: 6px 16px; }
 .extension-facts dt { color: var(--label-secondary); }
 @media (max-width: 700px) { .skill-facts { grid-template-columns: minmax(0, 1fr); } .skill-facts dd { margin-block-end: 6px; } }
-.report-text { max-block-size: 320px; overflow: auto; padding: 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--fill-subtle); font-family: ui-monospace, monospace; font-size: calc(12px * var(--text-scale)); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 @media (max-width: 700px) { .help-window .settings-sidebar { max-block-size: 30dvh; } }
 .settings-control .accent-picker { gap: 10px; padding: 4px; }
 .settings-control .accent-swatch { inline-size: 18px; block-size: 18px; flex-shrink: 0; }
@@ -837,7 +841,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .memory-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; flex: 1 1 220px; min-width: 0; color: var(--label-secondary); }
 .memory-crumbs li { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
 .memory-crumbs li:last-child { color: var(--label-primary); font-weight: 500; }
-.memory-editor { min-height: 380px; resize: vertical; font-family: var(--font-mono); font-size: calc(12.5px * var(--text-scale)); line-height: 1.65; }
+.memory-editor { min-height: 380px; resize: vertical; line-height: 1.65; }
 .memory-backlink { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: start; padding: 9px 10px; margin-bottom: 6px; border: 1px solid var(--separator); border-radius: 8px; }
 .memory-hit { text-align: start; }
 .memory-hit:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -1098,11 +1102,12 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .pipeline-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 10px 16px; font: var(--type-callout); }
 .pipeline-facts dt { color: var(--label-secondary); }
 .pipeline-facts .field { width: auto; max-width: 100%; margin-block-start: 2px; }
-.pipeline-text { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
-.pipeline-text.line-clamp-3 { padding-block: 0; border-block: 8px solid transparent; background-clip: border-box; }
+.diff-line { display: block; padding-inline-start: 16px; text-indent: -16px; }
+.diff-line::before { content: attr(data-mark); display: inline-block; inline-size: 16px; text-indent: 0; }
 .diff-line[data-mark="+"] { color: var(--success-text); }
 .diff-line[data-mark="-"] { color: var(--destructive); }
 .diff-line[data-mark="@"] { color: var(--label-secondary); }
+.diff-line[data-mark="@"]::before { content: none; }
 .pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }
 
 /* Long provider-supplied group labels remain readable in Usage and never widen the sidebar. */
@@ -1568,7 +1573,7 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .activity-detail-header h2 {font:var(--type-title2);min-width:0;overflow-wrap:anywhere}
 .activity-detail-header .icon {flex:none}
 .activity-detail-body>*+*,.activity-step>*+* {margin-block-start:8px}
-.activity-detail-body pre,.task-worker-detail pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;padding:8px;background:var(--fill-subtle);border-radius:6px;}
+.activity-detail-body pre,.task-worker-detail pre {max-height:18rem;overflow:auto;padding:8px;background:var(--fill-subtle);border-radius:6px;}
 .activity-step {border-block-start:1px solid var(--separator);padding-block-start:8px;}
 .task-worker-detail {margin-block-start:6px}
 

@@ -128,11 +128,18 @@ export function GuideLink({file}:{file:string}) {
   return <a className="inline-flex items-center gap-1 text-accent hover:underline" href={`https://github.com/hyungchulc/solum/blob/main/docs/${file}`} target="_blank" rel="noreferrer">{t('Open the guide on GitHub')}<ExternalLink/></a>
 }
 
-export function CopyText({text}:{text:string}) {
+/** What `lineDiff` has found in a page. The mark of a line stands before its words and is none of them. */
+export function ChangedLines({diff,label}:{diff:string;label?:string}) {
+  const {t} = useI18n()
+  return <pre className="pipeline-text" tabIndex={0} aria-label={label}>{diff.split('\n').map((line,index)=><span key={index} className="diff-line" data-mark={line[0]}>{(line[0]==='@'?t('Line {line}',{line:line.slice(2)}):line.slice(1))+'\n'}</span>)}</pre>
+}
+
+/** A command, a key or an address, which stands in the letters of code unless it is `words`. */
+export function CopyText({text,words=false}:{text:string;words?:boolean}) {
   const {t}=useI18n()
   const [state,setState]=useState<MessageKey>()
   return <div className="copy-text">
-    <pre className="flex-1 min-w-0 whitespace-pre-wrap break-all text-xs p-1 select-all">{text}</pre>
+    <pre className="flex-1 min-w-0 p-1 select-all">{words?text:<code>{text}</code>}</pre>
     <button className="icon" aria-label={t('Copy')} title={t('Copy')} onClick={async()=>{
       try {await navigator.clipboard.writeText(text);setState('Copied')}
       catch {setState('Select and copy manually')}

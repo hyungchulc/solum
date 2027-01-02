@@ -35,7 +35,7 @@ function TagEditor({label,initial,name}:{label:string; initial:string[]; name:st
     <div className="flex flex-wrap gap-1.5 max-h-28 overflow-auto">
       {items.map(item=><span className="chip whitespace-normal max-w-full" key={item}>
         <input type="hidden" name={name+'-tag'} value={item}/>
-        <span className="break-all">{item}</span>
+        <span className="wrap-anywhere">{item}</span>
         <button type="button" aria-label={t('Remove {item} from {label}',{item,label})} onClick={()=>setItems(items.filter(i=>i!==item))}><X/></button>
       </span>)}
     </div>

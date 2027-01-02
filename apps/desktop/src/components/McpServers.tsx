@@ -112,7 +112,7 @@ function SignIn({server,changed}:{server:McpServerInfo; changed:(server:McpServe
     {signingIn ? <div className="space-y-2">
       {ready ? <>
         <p>{t('You sign in at {host}. This server has named that address, and Solum cannot check who is behind it. Go there only if you know it.',{host:ready.host})}</p>
-        {host(ready.issuer)!==ready.host && <p className="muted break-all">{t('It belongs to the service {issuer}.',{issuer:ready.issuer})}</p>}
+        {host(ready.issuer)!==ready.host && <p className="muted wrap-anywhere">{t('It belongs to the service {issuer}.',{issuer:ready.issuer})}</p>}
         {!!ready.scopes.length && <p className="muted break-words">{t('Solum asks there for these rights: {scopes}',{scopes:ready.scopes.join(', ')})}</p>}
         <p><a className="btn primary" href={ready.address} target="_blank" rel="noreferrer">{t('Go to {host}',{host:ready.host})}</a></p>
         <Disclosure title={t('Or copy the address into your browser')}><CopyText text={ready.address}/></Disclosure>

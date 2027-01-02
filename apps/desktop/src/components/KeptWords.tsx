@@ -13,7 +13,7 @@ export function KeptWords({ workspace, session }: { workspace: string; session?:
   if (!words.length) return null
   return <div className="refresh-notice" role="status">
     <div className="flex-1 min-w-0"><p>{t('What you were writing when something went wrong:')}</p>
-      <div className="max-h-40 overflow-auto">{words.map(({ text }) => <CopyText key={text} text={text}/>)}</div></div>
+      <div className="max-h-40 overflow-auto">{words.map(({ text }) => <CopyText key={text} words text={text}/>)}</div></div>
     <button type="button" className="icon" aria-label={t('Close')} title={t('Close')} onClick={keptWords.clear}><X/></button>
   </div>
 }

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import axe from 'axe-core'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { lineDiff } from '../../../packages/core/src/memory/lineDiff'
 import { api, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList, type PageVersion } from './api'
 import { MemoryPages, memoryDrafts } from './components/MemoryPages'
 import { initializeI18n } from './i18n'
@@ -25,7 +26,7 @@ beforeEach(() => {
   vi.spyOn(api, 'memoryPage').mockImplementation(async () => { if (now===null) throw Object.assign(new Error('Not found.'), { status: 404 }); return pageNow() })
   vi.spyOn(api, 'pageVersions').mockImplementation(async () => ({ instance: 'one', total: changes.length, versions: changes.map((one, i) => ({
     there: one.before!==null, isNow: one.after===now, sameAsNow: one.before===now, changedOutside: (changes[i+1]?.before??now)!==one.after, ...one } as PageVersion)).reverse() }))
-  vi.spyOn(api, 'pageVersion').mockImplementation(async (_, __, revision) => { const one = changes.find(item => item.revision===revision)!; return { instance: 'one', path, revision, before: one.before, now, seen: seenOf(now), isNow: one.after===now, diff: '@ 1\n-'+one.before+'\n+'+one.after } })
+  vi.spyOn(api, 'pageVersion').mockImplementation(async (_, __, revision) => { const one = changes.find(item => item.revision===revision)!; return { instance: 'one', path, revision, before: one.before, now, seen: seenOf(now), isNow: one.after===now, diff: lineDiff(one.before ?? '', one.after ?? '') } })
   vi.spyOn(api, 'putPageBack').mockImplementation(async ({ revision, seen }) => {
     const one = changes.find(item => item.revision===revision)!
     if (seen===undefined ? one.after!==now : seen!==seenOf(now)) conflict('Changed since.')
@@ -56,7 +57,7 @@ it('puts a page back at once when nothing has changed it since, and takes that b
   const list = await history()
   expect(list.getAllByRole('listitem').map(item => item.querySelector('p')!.textContent!.replace(/ · [^·]*$/, ''))).toEqual(['Changed · codex, approved by you', 'Created · You'])
   fireEvent.click(list.getAllByRole('button', { name: 'What was different' })[0]!)
-  expect((await screen.findByLabelText('What was different')).textContent).toContain('+# Plan\n\nFriday')
+  expect([...(await screen.findByLabelText('What was different')).children].map(line => [line.getAttribute('data-mark'), line.textContent])).toEqual([['@', 'Line 1\n'], [' ', '# Plan\n'], [' ', '\n'], ['-', 'Monday\n'], ['+', 'Friday\n']])
   expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([])
   fireEvent.click(list.getByRole('button', { name: 'Put back the text from before this' }))
   await screen.findByText(path+' is as it was before that change.')

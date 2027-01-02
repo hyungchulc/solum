@@ -289,7 +289,7 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
       {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} blocked={changed||!!conflict} busy={!!busy} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})}/>}
       {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
       <RecordProperties values={Object.fromEntries(Object.entries(properties).filter(([key])=>!hidden.includes(key)))} change={values=>{setProperties({...values,...Object.fromEntries(Object.entries(properties).filter(([key])=>hidden.includes(key)))});change()}} records={records} fixed={record?.type==='capture'} reserved={hidden}/>
-      {record&&<div className="space-y-2">{attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
+      {record&&<div className="space-y-2">{attachments.map(a=><p key={a.id} className="muted wrap-anywhere">{a.name}</p>)}
         <label className={'btn'+(uploads.pending?' upload-disabled':'')}><Paperclip/>{t(uploads.pending?'Uploading…':'Attach files')}<input className="sr-only" type="file" multiple disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),record.id);e.target.value=''}}/></label>
         {uploads.error&&<p role="alert">{uploads.error}</p>}</div>}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}

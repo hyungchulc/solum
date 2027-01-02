@@ -79,13 +79,13 @@ export function RemovalPanel({workspace}:{workspace:string}) {
   const heading = (place:Place) => <>{title(place)}{place.bytes>0 && <span className="muted"> · {size(place.bytes)}</span>}</>
   const about = (place:Place) => <>
     <p className="muted break-all">{place.path}</p>
-    {place.leadsTo && <p className="muted break-all">{t('It is a link to {path}.',{path:place.leadsTo})}</p>}
+    {place.leadsTo && <p className="muted wrap-anywhere">{t('It is a link to {path}.',{path:place.leadsTo})}</p>}
     {!place.there && <p className="muted">{t('It is not there now, such as on a disk that is not connected.')}</p>}
     {place.parts && <ul className="muted">{place.parts.map(part=><li key={part.kind}>{t(parts[part.kind])}: {size(part.bytes)}</li>)}</ul>}
     {place.kind==='backups' && place.items.length>0 && <p className="muted break-all">{names(place.items.map(({path})=>path.split(/[\\/]/).pop()!))}</p>}
     {!!place.encrypted && <p>{t('Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.',{count:count(place.encrypted)})}</p>}
-    {place.stays && <p className="break-all">{t("Not Solum's, or connected by you, so it stays: {names}",{names:names(place.stays)})}</p>}
-    {place.unsure && <p className="break-all">{t('Not sure whose, so it stays: {names}',{names:names(place.unsure)})}</p>}
+    {place.stays && <p className="wrap-anywhere">{t("Not Solum's, or connected by you, so it stays: {names}",{names:names(place.stays)})}</p>}
+    {place.unsure && <p className="wrap-anywhere">{t('Not sure whose, so it stays: {names}',{names:names(place.unsure)})}</p>}
     {!!place.others && <p className="muted">{t('Backups of other workspaces or that cannot be read, which stay: {count}',{count:count(place.others)})}</p>}
   </>
 
@@ -93,7 +93,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
   const called = ({kind,name,programs}:Pick<AddedEntry,'kind'|'name'|'programs'>) => kind==='server' ? t('MCP server {name} in {programs}',{name,programs:programs.join(', ')})
     : programs.length ? t('Skill {name}, which these read: {programs}',{name,programs:programs.join(', ')}) : t('Skill {name}. No program on this computer reads it now.',{name})
   const added = (entry:AddedEntry) => <li key={entry.kind+entry.file+entry.name} className="space-y-1"><p className="break-words">{called(entry)}</p><p className="muted break-all">{entry.file}</p>
-    {entry.commands?.map(command=><p key={command} className="muted break-all">{t('Solum runs this for it: {command}',{command})}</p>)}
+    {entry.commands?.map(command=><p key={command} className="muted wrap-anywhere">{t('Solum runs this for it: {command}',{command})}</p>)}
     {entry.notes.map(note=><p key={note.message} className="break-words">{because(note)}</p>)}</li>
 
   /** In the order in which they have to happen. */
@@ -152,7 +152,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
         {commands && <><p className="muted">{t('Or with this command, which moves it to the trash too:')}</p>{commands.map(command=><CopyText key={command} text={command}/>)}</>}</li>)}</ol>
       <p className="muted">{t(byHand(list!.platform))}</p>
       <h4>{t('The whole plan as text')}</h4>
-      <CopyText text={asText!}/>
+      <CopyText words text={asText!}/>
     </section>}
   </div>
 }

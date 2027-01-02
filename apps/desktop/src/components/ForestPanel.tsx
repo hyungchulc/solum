@@ -119,7 +119,7 @@ function Agent({status,change,edit}:{status:ForestStatus; change:(status:ForestS
     {report && <div role="status" className="space-y-2">
       <ul className="divide-y">{report.checks.map(({name,state,evidence})=><li key={name} className="py-2 space-y-1"><div className="flex items-center gap-2">{CHECKS[name]?t(CHECKS[name]):name}<span className="ml-auto"><StatusPill tone={STATES[state]?.[1]}>{STATES[state]?t(STATES[state][0]):state}</StatusPill></span></div>
         <p className="muted break-words">{evidence}</p></li>)}</ul>
-      {agent.conversations!=='none' && (report.phrase ? <><p>{t('Write this in a chat, wait for the answer, and check again. That proves that chats come in.')}</p><CopyText text={report.phrase}/></>
+      {agent.conversations!=='none' && (report.phrase ? <><p>{t('Write this in a chat, wait for the answer, and check again. That proves that chats come in.')}</p><CopyText words text={report.phrase}/></>
         : <button className="btn" disabled={!!busy} onClick={()=>void run('phrase',async()=>setReport((await api.checkForest(true)).report))}>{t('Prove that chats come in')}</button>)}
     </div>}
     {error && <p role="alert">{error}</p>}

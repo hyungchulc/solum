@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { SUPPORTED_LOCALES } from './index'
 
 const css = readFileSync(new URL('../index.css', import.meta.url), 'utf8')
 
@@ -11,19 +12,22 @@ describe('locale layout preparation',()=>{
       expect(css).toMatch(new RegExp(':root:lang\\('+lang+'\\)[^{]*\\{[^}]*'+font))
     }
   })
-  it('scopes Korean word-based wrapping and Japanese strict breaks to their root languages',()=>{
-    const ruleBodies = (selector: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-      .filter(([, head])=>head.trim().endsWith(selector))
-      .map(([, , body])=>body)
-    const korean = ruleBodies(':root:lang(ko)').join('\n')
-    const japanese = ruleBodies(':root:lang(ja)').join('\n')
-    expect(korean).toMatch(/word-break:\s*keep-all/)
-    expect(korean).toMatch(/overflow-wrap:\s*anywhere/)
-    expect(japanese).toMatch(/line-break:\s*strict/)
-    expect(japanese).not.toMatch(/word-break:\s*keep-all/)
-    // A global keep-all would also stop ordinary Chinese and Japanese character wrapping.
-    expect(css.match(/word-break:\s*keep-all/g)).toHaveLength(1)
-    expect(css.match(/line-break:\s*strict/g)).toHaveLength(1)
+  it('has the letters of code only for code, and keeps the line breaks of what somebody has written',()=>{
+    const mono = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body])=>/font(?:-family)?:[^;]*(?:--font-mono|monospace)/.test(body!)).map(([, head])=>head!.replace(/\/\*.*?\*\//gs,'').trim())
+    expect(mono.filter(head=>/(?:^|[\s,])(?:pre|textarea|p)\b/.test(head))).toEqual([])
+    expect(css).toMatch(/\n  pre, \.plain-text \{ font: inherit; white-space: pre-wrap;/)
+  })
+  it('never ends a line inside of a Korean word, and ends Japanese and Chinese ones between any two letters',()=>{
+    const rules = [...css.matchAll(/^(:root[^{}]*|\[lang[^{}]*)\{([^{}]*)\}/gm)].map(([, heads, body])=>({heads:heads!.split(',').map(head=>head.trim()),body:body!}))
+    /** What counts for an element with this language. They all weigh the same, so the last one wins. */
+    const breaks = (lang: string, root: boolean) => rules.filter(({heads})=>heads.some(head=>
+      head===':root' ? root : head===`[lang="${lang}"]` || head==='[lang^="zh"]' && lang.startsWith('zh'))).flatMap(({body})=>/(?:^|[;\s])word-break:\s*([\w-]+)/.exec(body)?.[1]??[]).at(-1)
+    // The language of the app, which everything in it has that says nothing else.
+    expect(SUPPORTED_LOCALES.map(lang=>breaks(lang,true))).toEqual(SUPPORTED_LOCALES.map(lang=>/^(ja|zh)/.test(lang)?'normal':'keep-all'))
+    // A text in another language than the app says so itself.
+    expect(['ko','ja','zh-CN','en'].map(lang=>breaks(lang,false))).toEqual(['keep-all','normal','normal',undefined])
+    expect(css).toMatch(/^:root \{[^}]*overflow-wrap:\s*break-word/m)
+    expect(css).toMatch(/^\[lang="ja"\] \{[^}]*line-break:\s*strict/m)
   })
   it('uses logical borders, positioning and alignment for workspace panels',()=>{
     expect(css).toMatch(/\.sidebar\s*\{[^}]*border-inline-end:/)
