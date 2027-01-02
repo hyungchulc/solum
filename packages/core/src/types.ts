@@ -822,6 +822,8 @@ export interface SolumSettings {
   models: {
     routingMode: ChatRouting; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort;
+    /** Who answers a question about a marked part of the screen: the soonest model of the chosen program, or the same as in the chat. */
+    screenAnswers: "quick" | "chat";
     /** The user's order of the programs. A connected one that is not in it comes after those that are, see `programOrder`. */
     providerPriority: string[];
     /** The programs that neither Quota nor the choice for workers and jobs asks. */

@@ -486,6 +486,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             <HomeModelControls id="settings-models-chat" models={forDefault} picked={defaultModel} defaultModel="solum-local" effort={settings.models.reasoningEffort === 'auto' ? undefined : settings.models.reasoningEffort} disabled={busy} label={t('In the chat')}
               change={({ modelId: id, effort }) => { if (id) pickModel(id, () => void save({ models: isChoosing(id) ? { routingMode: 'quota', reasoningEffort: effort ?? 'auto' } : { routingMode: 'manual', defaultProvider: id, reasoningEffort: effort ?? 'auto' } })) }}/>
           </Row>
+          {field('models','screenAnswers','Questions about your screen',options([['quick','The quickest model'],['chat','Same as in the chat']]),'“The quickest model” is the one of that program that answers soonest. It draws too.')}
           {!hasModelSelection(defaultModel) && !forDefault.some(model => model.available && !isChoosing(model.id)) && <div className="settings-list"><p role="status">{t('No AI is connected yet.')}</p></div>}
           {defaultGone && <div className="settings-list"><p role="status">{t('The default model is not available now. No other model answers in its place. Choose another one here.')}</p></div>}
         </Group>

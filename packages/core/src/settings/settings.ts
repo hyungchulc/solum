@@ -61,7 +61,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   models: {
     // Messages and notes leave this computer only once the user picks a program or Quota.
-    routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
+    routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto", screenAnswers: "quick",
     providerPriority: ["codex", "claude", "ollama"], providersOff: [],
     taskOverrides: perRole(() => ""), roles: perRole((): RoleSettings => ({ effort: "", min: "light", max: "top", order: [] })),
     autoTaskProposals: true, tierModels: {}, reserves: {}, quotaTurns: false,
@@ -149,6 +149,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "memory.openaiEmbedding": ["", ...OPENAI_EMBEDDING_MODEL_IDS],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", ...EFFORTS],
+  "models.screenAnswers": ["quick", "chat"],
   "models.roles.*.effort": ["", "auto", ...EFFORTS],
   "models.roles.*.min": TIERS,
   "models.roles.*.max": TIERS,

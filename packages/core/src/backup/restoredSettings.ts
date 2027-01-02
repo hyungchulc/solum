@@ -111,6 +111,7 @@ export const RESTORED: {
       openaiAuthMode: "now",
       // How hard a model thinks, not which one. What that costs has its limits below.
       reasoningEffort: "back",
+      screenAnswers: "back",
       // Only models that are in both. The first one gets most messages, so the order is the user's of now, if they ever chose one.
       providerPriority: { pick: (now, backup, chosen) => chosen ? now.filter((id) => backup.includes(id)) : backup.filter((id) => now.includes(id)), narrowest: [] },
       // Whoever is switched off in one of them stays off.
