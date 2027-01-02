@@ -34,7 +34,7 @@ describe('Quick Ask compact presentation',()=>{
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(askInput().rows).toBe(1)
     expect(nativeQuickAsk.apps).not.toHaveBeenCalled()
-    expect(document.activeElement).toBe(askInput())
+    await waitFor(()=>expect(document.activeElement).toBe(askInput()))
     expect(askInput().closest('form')!.compareDocumentPosition(screen.getByRole('log')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.change(askInput(),{target:{value:'Fixture question'}})
     expect(daemon.ask).not.toHaveBeenCalled()
