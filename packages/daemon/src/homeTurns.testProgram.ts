@@ -24,7 +24,7 @@ const SELF: Record<string, { version: string; help?: string }> = {
   agy: { version: "1.9.0" },
   grok: { version: "grok 1.0.122 (abc1234) [stable]", help: grokHelp() },
   "cursor-agent": { version: "grok 2.0.31 (def5678, public 1.0.122) [unified]", help: grokHelp("whoami") },
-  opencode: { version: "1.9.0" },
+  opencode: { version: "opencode v2.2.6" },
   // Only looked at, to see that it is there. It answers over HTTP.
   ollama: { version: "ollama version is 0.12.0" },
 };

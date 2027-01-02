@@ -1538,6 +1538,7 @@ export const en = {
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.": "Installed, but Solum does not ask it yet, and has not looked whose program it is.",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.": "The program that you chose for this is not there any more. Choose one in Settings → Models.",
   "The program with this name says that it is another one, so Solum sends nothing to it.": "The program with this name says that it is another one, so Solum sends nothing to it.",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.": "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.",
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.": "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.": "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.",
   "Solum does not find this program any more, so nothing was changed. Look at the list again.": "Solum does not find this program any more, so nothing was changed. Look at the list again.",

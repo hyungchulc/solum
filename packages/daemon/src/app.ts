@@ -794,7 +794,7 @@ function observeModels(ctx:SolumContext,display=false):Promise<ModelProviderInfo
   const active=display?observingDisplay:observingModels;
   const pending=active.get(ctx);if(pending?.setup===setup)return pending.promise;
   const next=(async()=>{
-    const raw=await detectAvailableModels({ checkGrok: setup });
+    const raw=await detectAvailableModels({ look: setup });
     const detected=display?await displayModels(ctx,raw):raw;
     if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
     const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup,displayScope:display?ctx:undefined})];

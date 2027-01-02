@@ -1504,6 +1504,7 @@ export const ja = {
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.": "インストール済みですが、Solum はまだ使わず、どこのプログラムかもまだ確認していません。",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.": "選んだプログラムはもうありません。設定 → モデルで選び直してください。",
   "The program with this name says that it is another one, so Solum sends nothing to it.": "この名前のプログラムは自分を別のものだと示しているため、Solum は何も送りません。",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.": "Solum が使えるのは OpenCode 2 からです。このコンピューターのものはそれより古いため、何も送りません。",
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.": "{name} 用に選んだプログラムはもうありません:{path}。Solum が勝手に別のものを使うことはありません。設定 → モデルで選び直してください。",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.": "{path} のプログラムは {name} ではなく {other} です。Solum は {name} 宛てのものをここには送りません。",
   "Solum does not find this program any more, so nothing was changed. Look at the list again.": "このプログラムはもう見つからないため、何も変更していません。一覧をもう一度確認してください。",

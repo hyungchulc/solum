@@ -1571,6 +1571,7 @@ export const sv: LoadedTexts = {
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.": "Installerat, men Solum frågar det inte än och har inte tittat efter vems program det är.",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.": "Programmet du valde för detta finns inte längre. Välj ett i Inställningar → Modeller.",
   "The program with this name says that it is another one, so Solum sends nothing to it.": "Programmet med det här namnet säger att det är ett annat, så Solum skickar inget dit.",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.": "Solum kan fråga OpenCode från version 2. Den på den här datorn är äldre, så inget skickas till den.",
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.": "Programmet du valde för {name} finns inte längre: {path}. Solum tar inget annat på egen hand. Välj ett i Inställningar → Modeller.",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.": "Programmet på {path} är {other} och inte {name}. Solum skickar inget dit som är avsett för {name}.",
   "Solum does not find this program any more, so nothing was changed. Look at the list again.": "Solum hittar inte programmet längre, så inget ändrades. Titta på listan igen.",

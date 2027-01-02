@@ -26,7 +26,7 @@ import {GROK_CONTROL_ENV,cachedGrok,grokArgsFor,grokEnvironment,grokIdentity,gro
 import {grokCompatibilityText} from "./grokCompatibilityText.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
-import {goneProgram,isOther,programProblem,programSaid} from "./programs.js";
+import {askedProgram,goneProgram,isOther,programProblem,programSaid,type ProgramSaid} from "./programs.js";
 import {programName} from "./programNames.js";
 import { APPLE_NAME, appleModels, runApple } from "./appleModel.js";
 import { APPLE_MODEL } from "./modelsHere.js";
@@ -644,7 +644,6 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       },
     },
   },
-  // Version 2. Version 1 knows no --standalone and stops there, before it reads the message.
   // Grok Build 2.x is its own program with its own sign-in, models and limit (#941).
   "cursor-agent": grokProvider("Grok Build"),
   opencode: {
@@ -718,6 +717,9 @@ const UNASKED = {
 } as const;
 const GONE = "The program that you chose for this is not there any more. Choose one in Settings → Models.";
 const OTHER = "The program with this name says that it is another one, so Solum sends nothing to it.";
+const OLD_OPENCODE = "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.";
+/** Version 1 has neither the switches that Solum starts it with nor the rules that keep its tools away. It prints its help and ends before it has read anything. */
+const isOldOpenCode = (said: ProgramSaid | undefined) => said?.is === "opencode" && Number(/^\d+/.exec(said.version ?? "")?.[0] ?? 2) < 2;
 
 interface Runner {
   command: string;
@@ -912,6 +914,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   if (wrong) throw Object.assign(withText(new ModelError(inEnglish(wrong)), wrong), { unsent: true as const });
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
+  if (command === OPENCODE && isOldOpenCode(await programSaid(path))) throw Object.assign(told(ModelError, OLD_OPENCODE), { unsent: true as const });
   // The picture of a marked part goes only to a program whose own help declares the documented picture input here, with
   // a check that it may still go (a model at its company is never on this computer). Anything else gets no picture.
   let pictures: string[] = [], pictureProof: CatalogIdentity | undefined;
@@ -1597,11 +1600,12 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
 }
 
 /** Its models by name when it is installed. Which of them are free changes there, and one that is gone says so when it is asked. */
-async function openCodeModels(): Promise<ModelProviderInfo[]> {
+async function openCodeModels(look: boolean): Promise<ModelProviderInfo[]> {
   const entry = { kind: "cli", command: OPENCODE } as const;
   const path = await findExecutable(OPENCODE);
   if (!path) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: await goneProgram(OPENCODE) ? GONE : "Command unavailable on PATH." }];
-  if (isOther(OPENCODE, await programSaid(path))) return [{ ...entry, id: OPENCODE, name: "OpenCode", installed: true, available: false, note: OTHER }];
+  const said = await (look ? askedProgram(OPENCODE, path) : programSaid(path)), why = isOther(OPENCODE, said) ? OTHER : isOldOpenCode(said) ? OLD_OPENCODE : undefined;
+  if (why) return [{ ...entry, id: OPENCODE, name: "OpenCode", installed: true, available: false, note: why }];
   return Object.entries(OPENCODE_MODELS).map(([model, { name, terms }]) => ({
     ...entry, id: `${OPENCODE}/${model}`, name: `${name} (OpenCode)`, model, available: true, note: OPENCODE_NOTES[terms], ...(terms === "learns" && { learns: true }),
   }));
@@ -1621,10 +1625,10 @@ export function ollamaPlace(models: readonly ModelProviderInfo[]): "absent" | "t
   return !found.length ? "absent" : found.some(({ kind }) => kind !== "local") ? "ollama-cloud" : "this-computer";
 }
 
-export async function detectAvailableModels({ includeOllama = true, checkGrok = false }: {
+export async function detectAvailableModels({ includeOllama = true, look = false }: {
   includeOllama?: boolean;
-  /** After Setup only. Inspect the local version and controls without a login or prompt. */
-  checkGrok?: boolean;
+  /** After Setup only. Ask Grok and OpenCode for their version, and Grok for its controls, without a login or a prompt. */
+  look?: boolean;
 } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
     ...Object.entries(CLI_PROVIDERS).filter(([id]) => id !== OPENCODE).map(([id, { name }]) => ({ id, name, why: undefined as string | undefined })),
@@ -1634,7 +1638,7 @@ export async function detectAvailableModels({ includeOllama = true, checkGrok = 
     const executable=await findExecutable(id),found=executable!==undefined,said=executable?await programSaid(executable):undefined;
     const absent=!found&&await goneProgram(id)?GONE:"Command unavailable on PATH.";
     if (executable && (id === "grok" || id === "cursor-agent")) {
-      const evidence = await cachedGrok(executable) ?? (checkGrok ? await probeGrok(executable) : undefined);
+      const evidence = await cachedGrok(executable) ?? (look ? await probeGrok(executable) : undefined);
       const family = evidence?.family ?? said?.is, version = evidence ? evidence.version : said?.version;
       if (isOther(id, { is: family ?? "unknown", version: version ?? null })) return { id, name: id, kind: "cli", command: id, installed: true, available: false, note: OTHER };
       if (id === "cursor-agent" && family !== "grok") {
@@ -1662,7 +1666,7 @@ export async function detectAvailableModels({ includeOllama = true, checkGrok = 
     { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
       note: "Offline workspace tools; no language model." },
     ...(await Promise.all(clis)),
-    ...(await openCodeModels()),
+    ...(await openCodeModels(look)),
     // Apple's last, because it is the smallest.
     ...(includeOllama ? [...await ollamaModels(), ...await appleModels()] : []),
   ];

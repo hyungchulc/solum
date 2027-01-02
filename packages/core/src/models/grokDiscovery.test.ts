@@ -131,7 +131,7 @@ it("discovers only supported Grok models after Setup and keeps each program's ch
   expect(await providerCatalog("grok", true)).toEqual([]);
   expect(await namedModelRows(await detectAvailableModels({ includeOllama: false }))).toEqual([]);
   expect(existsSync(log)).toBe(false);
-  const models = await detectAvailableModels({ includeOllama: false, checkGrok: true });
+  const models = await detectAvailableModels({ includeOllama: false, look: true });
   expect(await namedModelRows(models)).toEqual([]);
   expect(calls().every(call => !call.auth && call.args[0].startsWith("--"))).toBe(true);
   const choices = await namedModelRows(models, { includeCliCatalogs: true, includeAccountCatalogs: true });

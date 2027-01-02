@@ -1567,6 +1567,7 @@ export const ptBR: LoadedTexts = {
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.": "Instalado, mas o Solum ainda não o usa e não verificou de quem é o programa.",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.": "O programa que você escolheu para isto não está mais lá. Escolha um em Ajustes → Modelos.",
   "The program with this name says that it is another one, so Solum sends nothing to it.": "O programa com este nome diz que é outro, então o Solum não envia nada a ele.",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.": "O Solum pode perguntar ao OpenCode a partir da versão 2. A deste computador é anterior, então nada é enviado a ela.",
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.": "O programa que você escolheu para {name} não está mais lá: {path}. O Solum não usa outro por conta própria. Escolha um em Ajustes → Modelos.",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.": "O programa em {path} é {other}, e não {name}. O Solum não envia a ele nada que seja para {name}.",
   "Solum does not find this program any more, so nothing was changed. Look at the list again.": "O Solum não encontra mais este programa, então nada foi alterado. Confira a lista de novo.",

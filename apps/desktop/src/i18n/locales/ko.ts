@@ -1539,6 +1539,7 @@ export const ko = {
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.": "설치되어 있지만 Solum은 아직 여기에 묻지 않고, 누구의 프로그램인지도 아직 확인하지 않았습니다.",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.": "고른 프로그램이 더는 없습니다. 설정 → 모델에서 다시 고르세요.",
   "The program with this name says that it is another one, so Solum sends nothing to it.": "이 이름의 프로그램이 스스로 다른 프로그램이라고 밝혀서 Solum은 아무것도 보내지 않습니다.",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.": "Solum은 OpenCode 2부터 쓸 수 있습니다. 이 컴퓨터의 버전은 그보다 낮아서 아무것도 보내지 않습니다.",
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.": "{name}용으로 고른 프로그램이 더는 없습니다: {path}. Solum이 알아서 다른 것을 쓰지는 않습니다. 설정 → 모델에서 다시 고르세요.",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.": "{path}의 프로그램은 {name}이(가) 아니라 {other}입니다. Solum은 {name}에 보낼 것을 여기로 보내지 않습니다.",
   "Solum does not find this program any more, so nothing was changed. Look at the list again.": "이 프로그램을 더는 찾을 수 없어 아무것도 바꾸지 않았습니다. 목록을 다시 확인하세요.",

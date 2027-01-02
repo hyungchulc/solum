@@ -131,7 +131,7 @@ async function portCheck(port: number): Promise<DoctorCheck> {
 }
 
 async function modelChecks(config: Config | null, seen: readonly ProgramView[], signal?: AbortSignal): Promise<DoctorCheck[]> {
-  const models = await detectAvailableModels({ includeOllama: false, checkGrok: true });
+  const models = await detectAvailableModels({ includeOllama: false, look: true });
   const required = new Set([config?.settings.models.defaultProvider, ...Object.values(config?.settings.models.taskOverrides ?? {})]);
   // A program with several models is one program.
   const programs = new Map(models.filter((model) => model.kind === "cli").map((model) => [model.command!, model]));

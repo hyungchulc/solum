@@ -1567,6 +1567,7 @@ export const de: LoadedTexts = {
   "Installed, but Solum does not ask it yet, and has not looked whose program it is.": "Installiert, aber Solum fragt es noch nicht und hat nicht nachgesehen, von wem das Programm ist.",
   "The program that you chose for this is not there any more. Choose one in Settings → Models.": "Das Programm, das du dafür gewählt hast, ist nicht mehr da. Wähle eines unter Einstellungen → Modelle.",
   "The program with this name says that it is another one, so Solum sends nothing to it.": "Das Programm mit diesem Namen gibt sich als ein anderes aus, deshalb sendet Solum ihm nichts.",
+  "Solum can ask OpenCode from version 2 on. The one on this computer is older, so nothing is sent to it.": "Solum kann OpenCode ab Version 2 fragen. Die auf diesem Computer ist älter, deshalb wird ihr nichts gesendet.",
   "The program that you chose for {name} is not there any more: {path}. Solum takes no other one by itself. Choose one in Settings → Models.": "Das Programm, das du für {name} gewählt hast, ist nicht mehr da: {path}. Solum nimmt nicht von selbst ein anderes. Wähle eines unter Einstellungen → Modelle.",
   "The program at {path} is {other}, and not {name}. Solum sends it nothing that is meant for {name}.": "Das Programm unter {path} ist {other} und nicht {name}. Solum sendet ihm nichts, was für {name} bestimmt ist.",
   "Solum does not find this program any more, so nothing was changed. Look at the list again.": "Solum findet dieses Programm nicht mehr, deshalb wurde nichts geändert. Sieh dir die Liste noch einmal an.",

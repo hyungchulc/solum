@@ -87,6 +87,20 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
   expect(await until(() => !existsSync(cwd))).toBe(true);
 });
 
+it("does not offer version 1, and sends nothing to it", async () => {
+  const says = (version: string) => install("opencode", `if (process.argv[2] === "--version") { fs.rmSync(log); console.log("${version}"); } else { ${print(text("Hello."), finish())} }`);
+  const found = async (look: boolean) => (await detectAvailableModels({ includeOllama: false, look })).filter(({ command }) => command === "opencode");
+  says("1.18.25");
+  // Before Setup is done no program is started, so nothing is known of it.
+  expect((await found(false)).length).toBeGreaterThan(1);
+  expect(await found(true)).toEqual([{ id: "opencode", name: "OpenCode", kind: "cli", command: "opencode", installed: true, available: false, note: expect.stringContaining("from version 2 on") }]);
+  await expect(askModel(MODEL, request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("from version 2 on") });
+  expect(called()).toBeUndefined();
+  says("opencode v2.2.6");
+  expect((await found(true)).every(({ available }) => available)).toBe(true);
+  expect(await askModel(MODEL, request)).toMatchObject({ text: "Hello." });
+});
+
 it("does not give OpenCode the home, cache, API keys, tokens, proxies or SSH agent of the user", async () => {
   const sensitive = {
     HOME: "/home/me", USERPROFILE: "/home/me", XDG_CACHE_HOME: "/home/me/.cache",
