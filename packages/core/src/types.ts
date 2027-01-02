@@ -929,6 +929,8 @@ export interface SolumSettings {
   advanced: {
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
+    /** Captures are removed oldest first when they take more than this many GB, every night. 0 keeps them all. */
+    captureStorageLimitGB: number;
     /** Pictures of captures older than this are made half the size every night. 0 keeps them as they are. */
     shrinkCapturePicturesDays: number;
     /** The sound of meetings older than this is removed every night, and their text stays. 0 keeps it all. */

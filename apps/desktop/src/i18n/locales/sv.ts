@@ -7154,4 +7154,5 @@ export const sv: LoadedTexts = {
   "The whole screen": "Hela skärmen",
   "The part that you marked": "Delen som du markerade",
   "The picture of the whole screen cannot be used.": "Bilden av hela skärmen kan inte användas.",
+  "Keep captures under (GB)": "Behåll skärmbilder under (GB)",
 }

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createBackup, removeOldBackups } from "../backup/backup.js";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
-import { CaptureStorage } from "../db/storage.js";
+import { CAPTURE_LIMIT, CaptureStorage, captureLimitBytes } from "../db/storage.js";
 import { removeOldSound } from "../meetings/soundStorage.js";
 import { CapturePictures } from "../timeline/pictureStorage.js";
 import { ForestAgent } from "../memory/forestAgent.js";
@@ -297,13 +297,30 @@ export function stepWarnings(steps: readonly PipelineStep[]): SolumText[] {
 const lines = (...all: (string | number | false | undefined)[]) => all.filter(Boolean).join("\n");
 
 async function oldCaptures(db: OneDb): Promise<StepResult | null> {
-  const keepDays = () => getSettings(db).advanced.dataRetentionDays;
-  const days = keepDays();
-  if (!days) return null;
-  const { captures, kept, filesLeft, stopped } = await new CaptureStorage(db).clean(days, new Date(), keepDays);
+  const advanced = () => getSettings(db).advanced;
+  const keepDays = () => advanced().dataRetentionDays;
+  const limitBytes = () => captureLimitBytes(advanced().captureStorageLimitGB);
+  const days = keepDays(), limit = limitBytes();
+  if (!days && !limit) return null;
+  const storage = new CaptureStorage(db);
+  // By age first, as before. After it, the cap that Reprise kept: oldest captures go until what is left fits in the GB set.
+  const byAge = days ? await storage.clean(days, new Date(), keepDays) : undefined;
+  // The cap is read again for every batch, so turning it off stops a run that is already going on.
+  const bySize = limit ? await storage.cleanOverLimit(limit, { currentMaxBytes: limitBytes }) : undefined;
+  const captures = (byAge?.captures ?? 0) + (bySize?.captures ?? 0);
+  // Starred captures and those a note or task leads to are never removed. The cap pass sees every one of them past the recent window,
+  // so its count already includes what the pass by age kept.
+  const kept = bySize ? bySize.kept : byAge?.kept ?? 0;
+  // The last pass to run is the one that tried the files that were still left to remove.
+  const filesLeft = bySize ? bySize.filesLeft : byAge?.filesLeft ?? 0;
+  const gb = bySize ? bySize.limitBytes / CAPTURE_LIMIT.bytesPerGb : 0;
   return {
-    summary: lines(`Removed ${captures} captures older than ${days} days.`, kept && `Kept ${kept} that are bookmarked or in use.`,
-      stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`),
+    summary: lines(
+      byAge && `Removed ${byAge.captures} captures older than ${days} days.`,
+      bySize && `Removed ${bySize.captures} captures to keep them under ${gb} GB.`,
+      kept && `Kept ${kept} that are bookmarked or in use.`,
+      (byAge?.stopped || bySize?.stopped) && "Stopped, because you chose to keep them all.",
+      filesLeft && `${filesLeft} of their files could not be removed yet.`),
     metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
   };
 }

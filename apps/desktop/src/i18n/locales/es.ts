@@ -7124,4 +7124,5 @@ export const es: LoadedTexts = {
   "The whole screen": "Toda la pantalla",
   "The part that you marked": "La parte que marcaste",
   "The picture of the whole screen cannot be used.": "No se puede usar la imagen de toda la pantalla.",
+  "Keep captures under (GB)": "Conservar las capturas por debajo de (GB)",
 }

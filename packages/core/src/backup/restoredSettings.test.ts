@@ -115,7 +115,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["models.tierModels", { claude: { top: "opus" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }], ["models.tierModels", { claude: { top: "opus" } }, {}, {}],
   ["models.autoDifficulty", true, false, false], ["models.autoDifficulty", false, true, true], ["models.quotaTurns", true, false, true],
   ["connections.captureIntervalSec", 1, 60, 60], ["connections.captureIntervalSec", 60, 1, 60],
-  ...["advanced.dataRetentionDays", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "advanced.versionRetentionDays", "privacy.sentRetentionDays"]
+  ...["advanced.dataRetentionDays", "advanced.captureStorageLimitGB", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "advanced.versionRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   // The one-time line about the memory that Setup skipped follows this computer, never the backup.
