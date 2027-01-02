@@ -132,7 +132,7 @@ describe('the Timeline calendar popover', () => {
     initializeI18n().setPreference('ko')
     mount()
     expect(screen.getByRole('button', { name: '오늘' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '메모리 열기' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '이 순간으로 이동' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '이전' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: '분' })).toBeTruthy()
   })
