@@ -4865,7 +4865,6 @@ export const zhHans: LoadedTexts = {
   "It got what this task says. Files, other notes and your memory did not go along.": "它只收到此任务中写的内容。文件、其他笔记和你的记忆没有一同发送。",
   "Putting the results together…": "正在汇总结果…",
   "Working": "进行中",
-  "Details": "详情",
   "It took too long.": "用时过长。",
   "It could not be reached, so it got nothing.": "无法连接到它，所以它什么也没有收到。",
   "It needs another part that did not come.": "它需要的另一部分没有完成。",

@@ -4853,7 +4853,6 @@ export const sv: LoadedTexts = {
   "It got what this task says. Files, other notes and your memory did not go along.": "Den fick det som står i uppgiften. Filer, andra anteckningar och ditt minne följde inte med.",
   "Putting the results together…": "Sammanställer resultaten…",
   "Working": "Arbetar",
-  "Details": "Detaljer",
   "It took too long.": "Det tog för lång tid.",
   "It could not be reached, so it got nothing.": "Den gick inte att nå, så den fick inget.",
   "It needs another part that did not come.": "Den behöver en annan del som inte kom.",

@@ -4864,7 +4864,6 @@ export const es: LoadedTexts = {
   "It got what this task says. Files, other notes and your memory did not go along.": "Recibió lo que dice esta tarea. Los archivos, otras notas y tu memoria no fueron con ello.",
   "Putting the results together…": "Reuniendo los resultados…",
   "Working": "En curso",
-  "Details": "Detalles",
   "It took too long.": "Tardó demasiado.",
   "It could not be reached, so it got nothing.": "No se pudo contactar con él, así que no recibió nada.",
   "It needs another part that did not come.": "Necesita otra parte que no llegó.",

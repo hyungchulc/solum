@@ -4865,7 +4865,6 @@ export const zhHant: LoadedTexts = {
   "It got what this task says. Files, other notes and your memory did not go along.": "它只收到這項任務中寫的內容。檔案、其他筆記和你的記憶沒有一併傳送。",
   "Putting the results together…": "正在彙整結果…",
   "Working": "進行中",
-  "Details": "詳細資料",
   "It took too long.": "花費的時間太長。",
   "It could not be reached, so it got nothing.": "無法連線到它，所以它什麼也沒有收到。",
   "It needs another part that did not come.": "它需要的另一部分沒有完成。",

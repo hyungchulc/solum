@@ -335,7 +335,7 @@ describe("Quota", () => {
     models({ dailyTokenLimits: { codex: 101 }, monthlyBudgetUsd: 3 });
     expect(why("codex/gpt-6-mini")).toBeUndefined();
     models({ dailyTokenLimits: { codex: 100 } });
-    expect(why("codex/gpt-6-mini")).toEqual({ key: "Your limit for Auto of {limit} tokens a day for it is reached.", params: { limit: "100" } });
+    expect(why("codex/gpt-6-mini")).toEqual({ key: "Your limit of {limit} tokens a day for it is reached.", params: { limit: "100" } });
     models({ dailyTokenLimits: {}, monthlyBudgetUsd: 2 });
     expect([why("codex"), why("ollama/small", true)]).toEqual([{ key: "This month's budget of ${limit} is used up.", params: { limit: 2 } }, undefined]);
   });

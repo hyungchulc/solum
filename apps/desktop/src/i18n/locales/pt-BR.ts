@@ -4864,7 +4864,6 @@ export const ptBR: LoadedTexts = {
   "It got what this task says. Files, other notes and your memory did not go along.": "Recebeu o que esta tarefa diz. Arquivos, outras notas e sua memória não foram junto.",
   "Putting the results together…": "Reunindo os resultados…",
   "Working": "Em andamento",
-  "Details": "Detalhes",
   "It took too long.": "Demorou demais.",
   "It could not be reached, so it got nothing.": "Não foi possível alcançá-lo, então ele não recebeu nada.",
   "It needs another part that did not come.": "Precisa de outra parte que não chegou.",

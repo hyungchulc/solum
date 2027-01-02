@@ -1,8 +1,7 @@
 import {
-  accountIn, atAccount, connectedPrograms, detectAvailableModels, getSettings, hasLearnConsent, isLanguageModel, modelsHere, namedModelRows, placeOf, programOrder, recentAgyCatalog, taskProgramOf,
+  accountIn, atAccount, connectedPrograms, detectAvailableModels, getSettings, hasLearnConsent, isLanguageModel, modelsHere, namedModelRows, placeOf, programOrder, recentAgyCatalog, taskProgramOf, withSignIns,
   type ModelProviderInfo, type OneDb, type TaskProgram, type TaskRecipient,
 } from "@solum/core";
-import { displayModelSignIns } from "./modelSignInDisplay.js";
 
 /** What else the user could call a program, for whoever plans. */
 const MAKERS: Partial<Record<TaskProgram, string>> = { claude: "Anthropic", codex: "OpenAI, GPT", agy: "Google, Gemini", grok: "xAI", "cursor-agent": "xAI", ollama: "on this computer" };
@@ -10,7 +9,7 @@ const called = (program: TaskProgram, name: string) => MAKERS[program] ? `${name
 
 /** What is on this computer. Nobody is asked anything, and a program that has said that nobody is signed in counts as absent. */
 export async function aiHere(db: OneDb) {
-  const installed = displayModelSignIns(db, await detectAvailableModels());
+  const installed = withSignIns(db, await detectAvailableModels());
   return { installed, exact: await namedModelRows(installed), here: await modelsHere(db, installed) };
 }
 
