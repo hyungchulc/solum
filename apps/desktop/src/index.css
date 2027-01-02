@@ -820,6 +820,13 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .usage-cli { display: inline-block; margin-block-start: 8px; color: var(--label-tertiary); font: var(--type-caption); }
 .routing-feed { list-style: none; padding: 0; margin: 12px 0 0; }
 .routing-feed > li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
+.routing-feed > li:last-child { padding-block-end: 0; }
+/* Without a heading above it, the list begins where the card does. */
+.usage-panel > :is(.routing-feed, .usage-note):first-child { margin-block-start: 0; }
+.routing-feed:first-child > li:first-child { padding-block-start: 0; border: 0; }
+.routing-feed + .btn { margin-block-start: 16px; }
+.sent-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sent-filters .field { width: auto; max-width: 100%; }
 .sent-parts { margin-block-start: 8px; padding-inline-start: 18px; list-style: disc; color: var(--label-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .routing-feed-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .routing-feed time { margin-inline-start: auto; font: var(--type-caption); color: var(--label-tertiary); }
