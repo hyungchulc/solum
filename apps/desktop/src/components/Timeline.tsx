@@ -24,10 +24,14 @@ import { actualSize, moveView, PICTURE_AT_REST, zoomStep, ZOOM_STEPS, type Pictu
 import type { Mark } from '../timelineDraw'
 import type { Api, RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
-import { NEEDS_PERMISSION, PREPARING, RecordingOffer } from './ScreenRecording'
+import { RecordingOffer } from './ScreenRecording'
 import { errorMessage } from './ui'
 import { useContextMenu } from '../contextMenu'
 import { copyText } from '../contextMenus'
+import { createTimelinePlayback, reducedMotionPreferred, type PlaybackDirection, type TimelinePlayback } from '../timelinePlayback'
+import { CopyTextButton, PlaybackButton, RecordingControls, TimelineMoreMenu } from './TimelineToolbarExtras'
+import { useRecorder } from './RecordingBar'
+import { recorder } from '../recorder'
 
 const SIZES: StripSizes = { step: 136, gap: 116, gapMs: 5 * 60_000 }
 /** More is loaded when the frame in the middle is this near to an end. And this many are held at most. */
@@ -161,8 +165,6 @@ function Said({ at: moment, line, back }: { at: number; line?: string; /** From 
 
 /** A panel that lies over the picture and opens when it is wanted. */
 export type TimelinePanel = 'conversation' | 'said' | 'text'
-/** The words of the state of the recording of the screen. */
-const CAPTURE_WORDS = { off: 'Off', paused: 'Capture paused', waiting: 'Waiting', recording: 'Recording the screen' } as const
 
 /** A capture to go to. One of what was said has no picture. */
 export interface Moment { id: string; at: number; spoken?: true }
@@ -199,6 +201,14 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   const [view,setView]=useState<PictureView>(PICTURE_AT_REST)
   /** How the recording of the screen stands, when this computer can record it. */
   const [captureStatus,setCaptureStatus]=useState<CaptureStatus>()
+  /** A change of the recording of the screen is on its way to solumd. */
+  const [captureBusy,setCaptureBusy]=useState(false)
+  /** Whether the Timeline moves on by itself, one capture every 0.65 s, as Reprise does. */
+  const [playing,setPlaying]=useState(false)
+  const playback=useRef<TimelinePlayback|undefined>(undefined)
+  const playStep=useRef<(direction:PlaybackDirection)=>boolean>(()=>false), playCanStep=useRef<(direction:PlaybackDirection)=>boolean>(()=>false)
+  /** What the microphone recording is doing, where this window can record a meeting. */
+  const {step:meetingStep}=useRecorder()
   const stage=useRef<HTMLDivElement>(null)
   const dragging=useRef<{x:number;y:number;view:PictureView}|undefined>(undefined)
   const tryClose=()=>{const guard=beforeClose.current;if(!guard)close();else void guard().then(ok=>{if(ok)close()})}
@@ -267,10 +277,15 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   const canZoom = !!current?.picture && shown === current.id
   const beforeSearch=useRef<Moment>(undefined)
   const showSearch=()=>{
+    playback.current?.interrupt('modal')
     setPanels(all=>[...all.filter(one=>one!=='conversation'),'conversation'])
     dialog.current?.querySelector<HTMLElement>('.timeline-conversation-panel textarea,.timeline-conversation-panel input')?.focus()
   }
-  const togglePanel=(name:TimelinePanel)=>setPanels(all=>all.includes(name)?all.filter(one=>one!==name):name==='conversation'?[...all,name]:[...all.filter(one=>one==='conversation'),name])
+  const togglePanel=(name:TimelinePanel)=>{
+    // A panel over the picture takes it over; the Timeline stays where it is.
+    if(!panels.includes(name))playback.current?.interrupt('modal')
+    setPanels(all=>all.includes(name)?all.filter(one=>one!==name):name==='conversation'?[...all,name]:[...all.filter(one=>one==='conversation'),name])
+  }
   /** Where the picture lies and how large it is at its actual size, as the screen shows it now. */
   const viewBounds=(zoom:number)=>{
     const picture=dialog.current?.querySelector<HTMLElement>('.timeline-picture')?.getBoundingClientRect()
@@ -293,14 +308,18 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
     setView(moveView(from.view,event.clientX-from.x,event.clientY-from.y,viewBounds(from.view.zoom)))
   }
   const onStagePointerUp=()=>{dragging.current=undefined}
+  /** Deletes a capture and goes to the nearest one that is left. */
+  const deleteFrame = (frame: TimelineFrame) => {
+    const again = () => goTo(frame.at, found => ({ index: nearestFrame(found, frame.at) }))
+    return api.remove(frame.id).then(again, error => setProblem({ error, again }))
+  }
   const pictureMenu = useContextMenu(() => {
     const frame = display
     if (!frame) return []
-    const again = () => goTo(frame.at, found => ({ index: nearestFrame(found, frame.at) }))
     return [
       { id: 'copy-text', label: t('Copy text'), disabled: !frame.text.trim(), run: () => { void copyText(frame.text) } },
       { id: 'ask', label: t('Ask about this'), disabled: !frame.text.trim() || !takeMark.current, run: () => { void takeMark.current?.().then(taken => { if (taken) showSearch() }) } },
-      { id: 'delete', label: t('Delete'), run: () => { void api.remove(frame.id).then(again, error => setProblem({ error, again })) } },
+      { id: 'delete', label: t('Delete'), run: () => { void deleteFrame(frame) } },
     ]
   })
   // What was drawn belongs to the picture under it.
@@ -347,6 +366,41 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
       return all?.length ? { ...now!, shift: 0, index: Math.min(Math.max(find(now!.index, all), 0), all.length - 1) } : now
     })
   }
+  /** One capture further for the playback; false at the end of the loaded window, which stops it. */
+  playStep.current = direction => {
+    const by = direction === 'older' ? -1 : 1
+    if (!place) return false
+    const next = place.index + by
+    if (next < 0 || next >= place.history.frames.length) return false
+    select(at => at + by)
+    return true
+  }
+  playCanStep.current = direction => {
+    const by = direction === 'older' ? -1 : 1
+    const next = (place?.index ?? 0) + by
+    return !!place && next >= 0 && next < place.history.frames.length
+  }
+  useEffect(() => {
+    const controller = createTimelinePlayback({
+      step: direction => playStep.current(direction),
+      canStep: direction => playCanStep.current(direction),
+      reducedMotion: () => reducedMotionPreferred(),
+      onChange: status => setPlaying(status.state === 'playing'),
+    })
+    playback.current = controller
+    // Hidden or minimized, the Timeline does not move on by itself.
+    const hidden = () => { if (document.visibilityState === 'hidden') controller.interrupt('hidden') }
+    document.addEventListener('visibilitychange', hidden)
+    return () => { document.removeEventListener('visibilitychange', hidden); controller.dispose(); playback.current = undefined }
+  }, [])
+  /** Applies a change of the screen recording, as Reprise's record button does in its top bar. */
+  const changeCapture = (change: { on: boolean } | { paused: boolean }) => {
+    if (typeof api.changeCapture !== 'function' || captureBusy) return
+    setCaptureBusy(true)
+    api.changeCapture(change).then(next => { if (open.current) setCaptureStatus(next) }).catch(() => undefined).finally(() => { if (open.current) setCaptureBusy(false) })
+  }
+  // The native overlay may only switch the recording on (the switch of an empty Timeline); pausing is in the app.
+  const canChangeCapture = typeof api.changeCapture === 'function' && !!captureStatus?.supported && (!nativeOverlay || captureStatus.state === 'off' || captureStatus.why === 'scope')
   /** At least one frame further, also when nothing was captured in between. */
   const jump = (ms: number) => select((from, all) => {
     const found = nearestFrame(all, all[from]!.at + ms)
@@ -381,6 +435,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
       if(nativeOverlay && target instanceof Element && !element.contains(target)
         && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-text-panel,.timeline-empty,.timeline-lookup,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
       event.preventDefault()
+      playback.current?.interrupt('scroll')
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
       setMoving(true)
       move(delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientWidth : 1))
@@ -395,6 +450,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   const items = useMemo(() => place ? stripAround(place.history.frames, place.index, place.shift, width / 2, { ...SIZES, pauses: place.history.pauses }) : [], [place, width])
   const onPointerDown = (event: PointerEvent) => {
     if (event.button) return
+    playback.current?.interrupt('drag')
     drag.current = { x: event.clientX, far: 0 }
     strip.current!.setPointerCapture?.(event.pointerId)
   }
@@ -491,7 +547,6 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
 
   const zoomed = view.zoom > 1 && canZoom
   const atRest = view.zoom === 1
-  const captureWords = (status: CaptureStatus) => t(status.why === 'permission' ? NEEDS_PERMISSION : status.why === 'preparing' ? PREPARING : CAPTURE_WORDS[status.state])
   const hasChat = panels.includes('conversation'), hasSaid = panels.includes('said'), hasText = panels.includes('text')
   const chatHere = !!(workspaceKey && onExpandHome)
   const spokenControl = <button type="button" className="btn" aria-pressed={hasSaid} onClick={() => togglePanel('said')}><MessageSquareQuote aria-hidden="true"/>{t('What was said')}</button>
@@ -520,7 +575,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
     </div>
     <div className="timeline-header">
       <h2 className="sr-only">{t('Timeline')}</h2>
-      {current && captureStatus?.supported && <span className="timeline-capture" data-state={captureStatus.state} title={captureWords(captureStatus)}><span className="recording-dot" aria-hidden="true"/>{captureWords(captureStatus)}</span>}
+      {current && captureStatus?.supported && <RecordingControls capture={captureStatus} busy={captureBusy} onChangeCapture={canChangeCapture ? changeCapture : undefined} meeting={meetingStep} onToggleMeeting={meetingStep !== 'off' ? () => recorder.stop() : undefined}/>}
       <span className="timeline-tools">
         {onFreeze && <button type="button" className="btn" title={t('Freeze the screen now, draw on it, and ask about a part of it.')} onClick={onFreeze}><Pencil aria-hidden="true"/>{t('Freeze screen')}</button>}
         {!current && heard && spokenControl}
@@ -532,6 +587,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
           <button type="button" className="icon" aria-label={t('Actual size')} title={t('Actual size')} disabled={!canZoom || atRest} onClick={() => setView(PICTURE_AT_REST)}><Scan/></button>
         </>}
         <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={tryClose}><X/></button>
+        {display && <TimelineMoreMenu onDelete={() => { void deleteFrame(display) }}/>}
       </span>
     </div>
     <p className="timeline-note" role="status">{[note, edge && pausedText(edge)].filter(Boolean).join(' ')}</p>
@@ -542,7 +598,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
     </section>}
     {hasText && <section className="timeline-text-panel" data-timeline-panel aria-label={t('Text on this screen')}>
       <h3>{t('Text on this screen')}</h3>
-      {display?.text.trim() ? <div className="timeline-text">{display.text}</div> : <p className="muted">{t('No text')}</p>}
+      {display?.text.trim() ? <><div className="timeline-text">{display.text}</div><CopyTextButton text={display.text}/></> : <p className="muted">{t('No text')}</p>}
     </section>}
     <div className="timeline-conversation-panel" data-timeline-panel hidden={!hasChat}>
       {chatHere?<TimelineConversation workspaceKey={workspaceKey!} onExpandHome={onExpandHome!} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} pictureChoice={pictureChoice}
@@ -560,8 +616,9 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
         <span className="timeline-tools">
           <input className="field" type="date" aria-label={t('Go to a day')} value={day ?? (current ? localDay(current.at) : '')} onChange={event => goToDay(event.target.value)} onBlur={() => setDay(undefined)}/>
           <button type="button" className="btn" onClick={() => jump(-JUMP_MS)} aria-disabled={!current} title={t('30 seconds back') + ' (' + fixedKey('jumpBack') + ')'}><ChevronLeft/>{t('30 s')}</button>
+          <PlaybackButton playing={playing} disabled={!current} onToggle={() => { playback.current?.toggle() }}/>
           <button type="button" className="btn" onClick={() => jump(JUMP_MS)} aria-disabled={!current} title={t('30 seconds on') + ' (' + fixedKey('jumpOn') + ')'}>{t('30 s')}<ChevronRight/></button>
-          <button type="button" className="btn" onClick={goToNewest}>{t('Newest')}</button>
+          <button type="button" className="btn" onClick={() => { playback.current?.pause('user'); goToNewest() }}>{t('Newest')}</button>
         </span>
       </div>
     <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
