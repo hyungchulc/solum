@@ -845,6 +845,8 @@ export const es: LoadedTexts = {
   "Delete the view": "Eliminar la vista",
   "Save as a view": "Guardar como vista",
   "Filters: {count}": "Filtros: {count}",
+  "Maybe the same as a record already here:": "Quizá sea la misma que un registro que ya existe:",
+  "Open: {title}": "Abrir: {title}",
   "Filters": "Filtros",
   "Name of the view": "Nombre de la vista",
   "Delete the view “{name}”? Its records stay.": "¿Eliminar la vista “{name}”? Sus registros se quedan.",

@@ -108,6 +108,12 @@ it('says in the log what an agent only says of itself, in each language, and lea
   for (const [locale, words] of [['ko', '이번만 허락: 기록 추가'], ['ja', '今回だけ許可: レコードの追加']] as const) { cleanup(); act(() => initializeI18n().setPreference(locale)); await open(); screen.getByRole('button', { name: words }) }
 })
 
+it('shows the records that may be the same as the one an agent asks to add, beside the question (#903)', async () => {
+  asks = [{ ...record, similar: { candidates: [{ recordId: 't0', title: 'Old ferns', reasons: ['same-title'] }], staysFinished: [{ recordId: 't1', title: 'Done ferns', reasons: ['same-title'] }] } }]
+  await open()
+  expect(text()).toContain('Maybe the same as a record already here: Old ferns · Done ferns')
+})
+
 it('shows what agents have added in the last day, with Undo', async () => {
   asks = []; const seen: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {

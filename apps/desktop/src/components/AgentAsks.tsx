@@ -84,6 +84,14 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
   </dl>{flag && <DirectiveWarning text={[title, body, ...tags ?? []].join('\n')}/>}</>
 }
 
+/** #903: records that look like the one an agent asks to add. A notice only; nothing is merged or dropped. */
+function Similar({ to }: { to?: AgentAsk['similar'] }) {
+  const { t } = useI18n()
+  const rows = [...(to?.candidates ?? []), ...(to?.staysFinished ?? [])]
+  if (!rows.length) return null
+  return <p className="muted break-words">{t('Maybe the same as a record already here:')} {rows.map(({ title }) => title).join(' · ')}</p>
+}
+
 /** What agents over MCP want to change and may not yet, jobs of theirs that were cut off, and what nobody answered in time. Nothing shows while there is none. */
 export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>) {
   const api = useApi(), { t, locale } = useI18n(), { run, busy, error } = useAction()
@@ -133,6 +141,7 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
         <h3>{title}</h3>
         <p className="break-words">{agentWords(t, ask.way, ask.agent, ask.known)}</p>
         <What ask={ask} flag={data.settings.privacy.flagSuspiciousDirectives}/>
+        <Similar to={ask.similar}/>
         <p className="muted text-xs">{t('Asked {time}. It waits until {until}.', { time: formatMoment(locale, ask.at), until: formatMoment(locale, ask.until) })}</p>
         <div className="actions">
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Refuse: {what}', { what: title })} onClick={() => void answer(ask, 'refuse')}>{t(connection ? 'Not now' : 'Do not allow')}</button>

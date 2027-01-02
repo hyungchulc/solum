@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  AGENT_ASK_LIMITS, AgentAsks, CONNECTION_ASK, CONNECTION_BROKER_LIMITS, connectionAskWaits, connectorDefinition, connectorService, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, askUntil, ChangeReceipts, assertExecutionAllowed, getSettings, isIncognito, eventPlace, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
-  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type ConnectionRequestDecision, type ConnectionWish, type CreateRecordInput, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RepeatScope, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
+  AGENT_ASK_LIMITS, AgentAsks, CONNECTION_ASK, CONNECTION_BROKER_LIMITS, connectionAskWaits, connectorDefinition, connectorService, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, askUntil, ChangeReceipts, assertExecutionAllowed, duplicateNoticeOf, getSettings, isIncognito, eventPlace, lookForExisting, nextDue, PermissionStore, putSettings, recoveryStatus, repeatFor, repeatPatch, settingPaths, taskPlaceOf, told,
+  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type AskBrief, type ConnectionRequestDecision, type ConnectionWish, type CreateRecordInput, type DuplicateNotice, type ExpiredAsk, type OneDbRecord, type ProtectedActionType, type RepeatScope, type RowScope, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk, type UpdateRecordInput,
 } from "@solum/core";
 import { AgentView } from "./agentView.js";
 import type { SolumContext } from "./app.js";
@@ -31,6 +31,8 @@ interface Change {
   target(input: never): string;
   /** With what it is about as that is now. Nothing when it is so already. Throws when it cannot be done at all. It waits for nothing, so that it can be read in the transaction that makes the change. */
   shown(ctx: SolumContext, input: never): AgentChange | undefined;
+  /** #903: what is already in One DB that looks like the record it asks to add. A notice shown beside the question; it blocks nothing and is left out of the digest. */
+  similar?(ctx: SolumContext, input: never): DuplicateNotice | undefined;
   /** Of a right that goes on after the yes, for how long. */
   lasts?(input: never): number;
   /** In the transaction of the yes, for this question. `until` is the end of what `lasts`. */
@@ -47,6 +49,19 @@ const settingAt = (settings: object, path: string) => path.split(".").reduce<unk
 
 /** A record as an agent may have it, which can be nothing. */
 const seenBy = (db: SolumContext["db"], id: string) => { const record = db.getRecord(id); return (record && new AgentView(db).record(record)) ?? null; };
+
+/** #903: what looks like the record an agent asks to add, from One DB as it is now. A notice only: nothing is merged or dropped. */
+function similarOf(db: SolumContext["db"], record: Omit<CreateRecordInput, "provenance">, exceptId?: string): DuplicateNotice | undefined {
+  return duplicateNoticeOf(lookForExisting(record, db.listRecords({ type: record.type }), { ...(exceptId && { exceptId }) }));
+}
+/** The same notice as the agent hears it: a record that the user keeps from agents is left out, not even counted. */
+function similarForAgent(db: SolumContext["db"], record: Omit<CreateRecordInput, "provenance">, exceptId?: string): DuplicateNotice | undefined {
+  const found = similarOf(db, record, exceptId);
+  if (!found) return undefined;
+  const view = new AgentView(db), allowed = (list: DuplicateNotice["candidates"]) => list.filter(({ recordId }) => { const one = db.getRecord(recordId); return !!one && !!view.record(one); });
+  const candidates = allowed(found.candidates), staysFinished = allowed(found.staysFinished);
+  return candidates.length || staysFinished.length ? { candidates, staysFinished } : undefined;
+}
 
 /** What an agent wants of an event. A field that is null goes away. */
 export interface EventWish { id: string; title?: string; startAt?: string; endAt?: string | null; location?: string | null; body?: string | null; scope?: RowScope }
@@ -97,6 +112,8 @@ const CHANGES: Record<string, Change> = {
     action: "create_record", keepMs: DAY, target: () => "create_record",
     // How it repeats is shown as Solum would keep it, or refused here.
     shown: (_ctx, record: Omit<CreateRecordInput, "provenance">) => ({ kind: "record", record: { ...record, ...(record.repeat && { repeat: repeatFor("", record.dueAt, record.repeat) }) } }),
+    // #903: records that look like it are shown beside the question and returned after the yes. Nothing is blocked, merged or dropped.
+    similar: ({ db }, record: Omit<CreateRecordInput, "provenance">) => similarOf(db, record),
     // With the name that the agent gave itself, as the user has seen it in the question. What it asks for can hold no properties of its own.
     // The question that the user said yes to is the receipt.
     make: ({ db }, input: Omit<CreateRecordInput, "provenance">, { id, way, agent }) => {
@@ -106,7 +123,10 @@ const CHANGES: Record<string, Change> = {
     },
     idOf: ({ record }: { record: OneDbRecord }) => record.id,
     // The user can have written something into it since.
-    again: ({ db }, id) => ({ record: seenBy(db, id!) }),
+    again: ({ db }, id, input: Omit<CreateRecordInput, "provenance">) => {
+      const similar = id ? similarForAgent(db, input, id) : undefined;
+      return { record: seenBy(db, id!), ...(similar && { similar }) };
+    },
   },
   db_change_event: {
     action: "change_record", keepMs: DAY, target: () => "change_record",
@@ -251,7 +271,10 @@ function look(ctx: SolumContext, { id, at, until, way, agent, known, tool, input
   try { change = CHANGES[tool]?.shown(ctx, input as never); } catch { /* It cannot be done any more. */ }
   if (!change) return undefined;
   const ask = { id, at: new Date(at).toISOString(), until: new Date(until).toISOString(), way, ...(agent && { agent }), ...(known && { known }), change };
-  return { ...ask, digest: digestOf([ask, tool]) };
+  // #903: similar records are a notice beside the question; they are not part of the digest of what the yes is for.
+  let similar: DuplicateNotice | undefined;
+  try { similar = CHANGES[tool]?.similar?.(ctx, input as never); } catch { /* It does not keep the question from being shown. */ }
+  return { ...ask, ...(similar && { similar }), digest: digestOf([ask, tool]) };
 }
 
 /** Only a job can be unclear, because anything else is made in one transaction. It can be gone by now. */
