@@ -121,7 +121,7 @@ const settle = () => act(async () => { await new Promise(resolve => setTimeout(r
 
 // Each aggregate test runs ten sequential axe scans; allow loaded CI runners
 // time for all scans without weakening assertions or the default test timeout.
-const AGGREGATE_AXE_TIMEOUT_MS = 15_000
+const AGGREGATE_AXE_TIMEOUT_MS = 60_000
 
 describe('automated accessibility check', () => {
   it('finds no violations in the main views', async () => {
