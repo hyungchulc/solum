@@ -32,5 +32,11 @@
   {"method": "POST", "path": "/api/records/12345678-1234-4234-8234-123456789abc/changes/12345678-1234-4234-8234-123456789abc/undo", "body": "{}"},
   {"method": "GET", "path": "/api/harness/versions?ids=7,12"},
   {"method": "POST", "path": "/api/home/calls/12345678-1234-4234-8234-123456789abc", "confirmed": true, "body": "{\"approved\": true, \"always\": true, \"warned\": true, \"covers\": \"recipients\"}"},
-  {"method": "POST", "path": "/api/home/calls/12345678-1234-4234-8234-123456789abc", "confirmed": true, "body": "{\"approved\": true, \"always\": true, \"warned\": true, \"covers\": \"any\"}"}
+  {"method": "POST", "path": "/api/home/calls/12345678-1234-4234-8234-123456789abc", "confirmed": true, "body": "{\"approved\": true, \"always\": true, \"warned\": true, \"covers\": \"any\"}"},
+  {"method": "GET", "path": "/api/home/calls/12345678-1234-4234-8234-123456789abc/picture", "confirmed": true},
+  {"method": "POST", "path": "/api/home/calls/12345678-1234-4234-8234-123456789abc", "confirmed": true, "body": "{\"approved\": true, \"pictureChoice\": \"this_time\"}"},
+  {"method": "POST", "path": "/api/home/moment", "confirmed": true, "body": "{\"id\": \"12345678-1234-4234-8234-123456789abc\"}"},
+  {"method": "POST", "path": "/api/home/moment", "confirmed": true, "body": "{\"id\": \"12345678-1234-4234-8234-123456789abc\", \"region\": {\"x\": 0.25, \"y\": 0.5, \"width\": 0.5, \"height\": 0.25}, \"picture\": \"/9j/4AAQ+w==\", \"whole\": \"/9j/4AAQ+w==\"}"},
+  {"method": "GET", "path": "/api/home/live?turn=12345678-1234-4234-8234-123456789abc&after=0", "confirmed": true},
+  {"method": "POST", "path": "/api/home/cancel", "confirmed": true, "body": "{\"id\": \"12345678-1234-4234-8234-123456789abc\"}"}
 ]

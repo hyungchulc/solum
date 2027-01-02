@@ -1082,8 +1082,9 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
     if call_picture.is_some() && request.method == "GET" {
         return request.body.is_none();
     }
-    // Only a moment can bring a picture of the part that was marked. solumd takes 1.5 MB of it, which is 2 MB in Base64.
-    let most = if request.path == "/api/home/moment" { 2 * 1024 * 1024 } else { 128 * 1024 };
+    // Only a moment can bring pictures: of the part that was marked, and of the whole screen beside it. solumd takes 1.5 MB
+    // of each, which is 2 MB in Base64.
+    let most = if request.path == "/api/home/moment" { 4 * 1024 * 1024 } else { 128 * 1024 };
     let Some(body) = request.body.as_deref().filter(|b| b.len() <= most) else {
         return false;
     };
@@ -1188,9 +1189,10 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                 .is_some_and(transport::valid_request_id)
                 && optional("region", region())
                 && optional("picture", fields.contains_key("region") && base64("picture"))
+                && optional("whole", fields.contains_key("picture") && base64("whole"))
                 && fields
                     .keys()
-                    .all(|k| matches!(k.as_str(), "id" | "region" | "picture"))
+                    .all(|k| matches!(k.as_str(), "id" | "region" | "picture" | "whole"))
         }
         ("POST", "/api/home/cancel") => {
             fields.len() == 1
@@ -2672,6 +2674,7 @@ mod timeline_scope_tests {
         for marked in [
             r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0.5,"width":1,"height":0.25}}"#,
             r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0.5,"width":1,"height":0.25},"picture":"/9j/4AAQ+w=="}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0.5,"width":1,"height":0.25},"picture":"/9j/4AAQ+w==","whole":"/9j/4AAQ+w=="}"#,
         ] {
             request.body = Some(marked.into());
             assert!(timeline_request(&request));
@@ -2685,13 +2688,16 @@ mod timeline_scope_tests {
             r#"{"id":"12345678-1234-4234-8234-123456789abc","picture":"/9j/"}"#,
             r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"picture":"../settings"}"#,
             r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"picture":5}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"whole":"/9j/"}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"picture":"/9j/","whole":"../settings"}"#,
             r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"path":"/tmp"}"#,
         ] {
             request.body = Some(bad.into());
             assert!(!timeline_request(&request));
         }
-        let marked = |size: usize| format!(r#"{{"id":"12345678-1234-4234-8234-123456789abc","region":{{"x":0,"y":0,"width":1,"height":1}},"picture":"{}"}}"#, "A".repeat(size));
-        request.body = Some(marked(1024 * 1024));
+        let marked = |size: usize| format!(r#"{{"id":"12345678-1234-4234-8234-123456789abc","region":{{"x":0,"y":0,"width":1,"height":1}},"picture":"{0}","whole":"{0}"}}"#, "A".repeat(size));
+        // 1.5 MB in Base64 is what solumd still takes of each of the two.
+        request.body = Some(marked(1_500_000_usize.div_ceil(3) * 4));
         assert!(timeline_request(&request));
         request.body = Some(marked(2 * 1024 * 1024));
         assert!(!timeline_request(&request));
