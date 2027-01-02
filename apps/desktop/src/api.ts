@@ -893,7 +893,7 @@ export const api = {
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   /** Answers the line about the defaults of today: take one over, keep the old one, or close it (#939). */
   answerFirstDayDefaults: (body: {accept?: string; keep?: string; close?: boolean}) => post<{settings: SolumSettings; defaultsNotice?: FirstDayDefaultsNotice}>('settings/first-day-defaults', body),
-  resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
+  resetSettings: (section?: SettingsSection, keys?: string[]) => post<{settings: SolumSettings}>('settings/reset', section ? {section,keys} : {}),
   bootstrap: async(previous?:Bootstrap,resume=false):Promise<Bootstrap>=>{
     type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}
     const validSlice=(value:unknown):value is Pick<Bootstrap,'workspaceKey'|'records'|'captures'>=>{

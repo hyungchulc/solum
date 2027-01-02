@@ -36,28 +36,34 @@ export function QuickWriteSettings(props: Props) {
   return <Here {...props}/>
 }
 
-function Here({ settings: { general }, busy, status, quickAskShortcut, change, openApps }: Props) {
+/** Its three keys, which work in every app while it is on. */
+export function QuickWriteKeys({ general, busy, status, quickAskShortcut, change }: { general: SolumSettings['general'] } & Pick<Props, 'busy' | 'status' | 'quickAskShortcut' | 'change'>) {
   const { t } = useI18n()
   const [conflict, setConflict] = useState<QuickWriteShortcut>()
+  return <>{(Object.keys(KEYS) as QuickWriteShortcut[]).map(action => {
+    const [name, hint] = KEYS[action], setting = QUICK_WRITE_SHORTCUTS[action], id = `settings-general-${setting}`
+    return <Row key={action} label={t(name)} id={id} hint={t(hint)}>
+      <ShortcutRecorder id={id} label={t(name)} value={general[setting]} disabled={busy} onSave={async shortcut => {
+        const taken = !!quickAskShortcut && shortcutsClash(shortcut, quickAskShortcut)
+        setConflict(taken ? action : undefined)
+        return !taken && change(setting, shortcut)
+      }}/>
+      {conflict === action && <span role="alert" className="muted">{t('This is the shortcut of Quick Ask. Choose another one.')}</span>}
+      {status[action] === 'fallback' && <span role="alert" className="muted">{t('macOS or another app has this shortcut. Choose another one.')}</span>}
+      {status[action] === 'release_failed' && <span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+    </Row>
+  })}</>
+}
+
+function Here({ settings: { general }, busy, status, quickAskShortcut, change, openApps }: Props) {
+  const { t } = useI18n()
   const toggle = (key: 'quickWrite' | 'quickWriteCleanUp' | 'quickWriteContext' | 'quickWriteHistory', label: MessageKey, hint: MessageKey) => <Row label={t(label)} id={`settings-general-${key}`} hint={t(hint)}>
     <button id={`settings-general-${key}`} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={general[key]} disabled={busy} onClick={() => void change(key, !general[key])}><span/></button>
   </Row>
   return <Group title={t('Quick write')} hint={t('What a model writes always waits for your look, unless you choose otherwise below. Solum never writes into a password field, into its own windows or into an app on your list, and it uses the pasteboard for a moment and then puts back what was on it.')}>
     {toggle('quickWrite', 'Quick write', 'Puts what you say, or what a model writes for you, at the cursor of any app. Off by default. Its shortcuts can override those of other apps.')}
     {general.quickWrite && <>
-      {(Object.keys(KEYS) as QuickWriteShortcut[]).map(action => {
-        const [name, hint] = KEYS[action], setting = QUICK_WRITE_SHORTCUTS[action], id = `settings-general-${setting}`
-        return <Row key={action} label={t(name)} id={id} hint={t(hint)}>
-          <ShortcutRecorder id={id} label={t(name)} value={general[setting]} disabled={busy} onSave={async shortcut => {
-            const taken = !!quickAskShortcut && shortcutsClash(shortcut, quickAskShortcut)
-            setConflict(taken ? action : undefined)
-            return !taken && change(setting, shortcut)
-          }}/>
-          {conflict === action && <span role="alert" className="muted">{t('This is the shortcut of Quick Ask. Choose another one.')}</span>}
-          {status[action] === 'fallback' && <span role="alert" className="muted">{t('macOS or another app has this shortcut. Choose another one.')}</span>}
-          {status[action] === 'release_failed' && <span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
-        </Row>
-      })}
+      <QuickWriteKeys general={general} busy={busy} status={status} quickAskShortcut={quickAskShortcut} change={change}/>
       <Permissions/>
       {toggle('quickWriteContext', 'Use the open window and my memory', 'For “Write for me” and “Type instead”. The model that you use then also gets the text of the window in front and notes from your memory that fit. You see what it got next to the result.')}
       {toggle('quickWriteCleanUp', 'Clean up dictation', 'A model sets punctuation and leaves out filler words. It gets what you said. When it cannot, you get the words as you said them.')}

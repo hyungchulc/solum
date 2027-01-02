@@ -287,14 +287,14 @@ describe('the shortcuts that work in every app', () => {
   })
   it('are switched in Settings, which says when another app has the keys', async () => {
     const toggle = vi.fn(), device = { enabled: false, status: 'inactive' as const, failed: false, toggle }
-    const view = (captions: object, answer: object = device) => <SettingsModal data={fixture()} overApps={{ captions: { ...device, ...captions }, answer: { ...device, ...answer } }} close={() => {}} onSettings={() => {}}/>
+    const view = (captions: object, answer: object = device) => <SettingsModal data={fixture()} initialTab="shortcuts" overApps={{ captions: { ...device, ...captions }, answer: { ...device, ...answer } }} close={() => {}} onSettings={() => {}}/>
     const page = render(view({}))
     const on = (name: string) => screen.getByRole('switch', { name }) as HTMLButtonElement
-    expect([on('Captions over other apps on this device').getAttribute('aria-checked'), on('Global answer shortcut on this device').disabled]).toEqual(['false', true])
-    fireEvent.click(on('Captions over other apps on this device')); expect(toggle).toHaveBeenCalledExactlyOnceWith(true)
+    expect([on('Live captions in every app').getAttribute('aria-checked'), on('Answer to what was said last in every app').disabled]).toEqual(['false', true])
+    fireEvent.click(on('Live captions in every app')); expect(toggle).toHaveBeenCalledExactlyOnceWith(true)
     page.rerender(view({ enabled: true, status: 'active' }, { enabled: true, status: 'fallback' }))
-    screen.getByText('Shows and hides the live captions from any app.')
+    screen.getByText('Shows and hides them. In every app, they stay in a small window above the one that you use.')
     screen.getByText('The global shortcut is unavailable. The shortcut still works in Solum.')
-    expect(on('Global answer shortcut on this device').disabled).toBe(false)
+    expect(on('Answer to what was said last in every app').disabled).toBe(false)
   })
 })
