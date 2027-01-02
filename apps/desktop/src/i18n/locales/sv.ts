@@ -5399,7 +5399,6 @@ export const sv: LoadedTexts = {
   "Find an app": "Hitta en app",
   "Type an app name to find it on this computer.": "Skriv namnet på en app för att hitta den på den här datorn.",
   "Finding apps…": "Letar efter appar…",
-  "No matching apps": "Inga matchande appar",
   "Sync the draft before closing Quick Ask.": "Synka utkastet innan du stänger Snabbfråga.",
   "Quick Ask could not be opened.": "Snabbfråga kunde inte öppnas.",
   "Loading Quick Ask…": "Läser in Snabbfråga…",

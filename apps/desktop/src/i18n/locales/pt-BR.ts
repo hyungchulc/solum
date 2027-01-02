@@ -5412,7 +5412,6 @@ export const ptBR: LoadedTexts = {
   "Find an app": "Encontrar um app",
   "Type an app name to find it on this computer.": "Digite o nome de um app para encontrá-lo neste computador.",
   "Finding apps…": "Procurando apps…",
-  "No matching apps": "Nenhum app encontrado",
   "Sync the draft before closing Quick Ask.": "Sincronize o rascunho antes de fechar a Pergunta Rápida.",
   "Quick Ask could not be opened.": "Não foi possível abrir a Pergunta Rápida.",
   "Loading Quick Ask…": "Carregando a Pergunta Rápida…",

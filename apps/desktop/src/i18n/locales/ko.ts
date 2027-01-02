@@ -5703,7 +5703,6 @@ export const ko = {
   "Find an app": "앱 찾기",
   "Type an app name to find it on this computer.": "이 컴퓨터에서 찾을 앱 이름을 입력하세요.",
   "Finding apps…": "앱 찾는 중…",
-  "No matching apps": "일치하는 앱 없음",
   "Sync the draft before closing Quick Ask.": "빠른 질문을 닫기 전에 작성 중인 내용을 동기화하세요.",
   "Quick Ask could not be opened.": "빠른 질문을 열 수 없습니다.",
   "Loading Quick Ask…": "빠른 질문 불러오는 중…",

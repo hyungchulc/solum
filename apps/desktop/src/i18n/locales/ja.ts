@@ -5703,7 +5703,6 @@ export const ja = {
   "Find an app": "アプリを探す",
   "Type an app name to find it on this computer.": "このコンピューターで探すアプリ名を入力してください。",
   "Finding apps…": "アプリを検索中…",
-  "No matching apps": "一致するアプリがありません",
   "Sync the draft before closing Quick Ask.": "クイック質問を閉じる前に下書きを同期してください。",
   "Quick Ask could not be opened.": "クイック質問を開けませんでした。",
   "Loading Quick Ask…": "クイック質問を読み込み中…",

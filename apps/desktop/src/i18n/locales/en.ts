@@ -5701,7 +5701,6 @@ export const en = {
   "Find an app": "Find an app",
   "Type an app name to find it on this computer.": "Type an app name to find it on this computer.",
   "Finding apps…": "Finding apps…",
-  "No matching apps": "No matching apps",
   "Sync the draft before closing Quick Ask.": "Sync the draft before closing Quick Ask.",
   "Quick Ask could not be opened.": "Quick Ask could not be opened.",
   "Loading Quick Ask…": "Loading Quick Ask…",
