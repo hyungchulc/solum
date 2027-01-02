@@ -28,7 +28,8 @@ const reasons = () => (desk.ctx!.db.sqlite.prepare("SELECT reason FROM model_usa
 
 it("answers with one request to the model that answers soonest, which sees both pictures and may draw", async () => {
   desk.play([{ when: "How does this work", say: ["It is the lens. ", "It makes the small picture large."] }]);
-  const { status, data } = await ask("How does this work?", { modelId: "claude", effort: "high" });
+  // The app lets a program that somebody chose search the web too.
+  const { status, data } = await ask("How does this work?", { modelId: "claude", effort: "high", web: "claude" });
   expect(status, JSON.stringify(data)).toBe(200);
   expect(data.reply).toBe("It is the lens. It makes the small picture large.");
   const [run, ...others] = desk.runs();
