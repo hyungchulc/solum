@@ -1541,8 +1541,6 @@ export const ptBR: LoadedTexts = {
   "You sign in with your ChatGPT account.": "Você entra com a sua conta do ChatGPT.",
   "Its free models need no account.": "Os modelos gratuitos dele não precisam de conta.",
   "Solum sends nothing to it yet.": "O Solum ainda não envia nada para ele.",
-  "Which program answers": "Qual programa responde",
-  "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.": "O Solum pergunta a cada programa a versão dele, e nada mais. Não altera nem remove nenhum. Sem uma escolha, usa o primeiro que encontrar.",
   "Which {name} Solum uses": "Qual {name} o Solum usa",
   "The first one that is found": "O primeiro que for encontrado",
   "Gone: {path}": "Não existe mais: {path}",

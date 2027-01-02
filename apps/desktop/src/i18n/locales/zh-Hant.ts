@@ -1542,8 +1542,6 @@ export const zhHant: LoadedTexts = {
   "You sign in with your ChatGPT account.": "使用你的 ChatGPT 帳號登入。",
   "Its free models need no account.": "它的免費模型不需要帳號。",
   "Solum sends nothing to it yet.": "Solum 目前不會傳送任何內容給它。",
-  "Which program answers": "由哪個程式回答",
-  "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.": "Solum 只會詢問每個程式的版本，不做其他事，也不會更改或移除任何程式。如果沒有選擇，則使用找到的第一個。",
   "Which {name} Solum uses": "Solum 使用哪個 {name}",
   "The first one that is found": "找到的第一個",
   "Gone: {path}": "已不存在：{path}",

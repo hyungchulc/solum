@@ -1541,8 +1541,6 @@ export const fr: LoadedTexts = {
   "You sign in with your ChatGPT account.": "Vous vous connectez avec votre compte ChatGPT.",
   "Its free models need no account.": "Ses modèles gratuits ne demandent pas de compte.",
   "Solum sends nothing to it yet.": "Solum ne lui envoie encore rien.",
-  "Which program answers": "Quel programme répond",
-  "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.": "Solum demande sa version à chaque programme, et rien d’autre. Il n’en modifie ni n’en supprime aucun. Sans choix de votre part, il utilise le premier qu’il trouve.",
   "Which {name} Solum uses": "Quel {name} Solum utilise",
   "The first one that is found": "Le premier trouvé",
   "Gone: {path}": "Disparu : {path}",

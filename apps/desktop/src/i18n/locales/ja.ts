@@ -1472,8 +1472,6 @@ export const ja = {
   "You sign in with your ChatGPT account.": "ChatGPT のアカウントでサインインします。",
   "Its free models need no account.": "無料のモデルはアカウントなしで使えます。",
   "Solum sends nothing to it yet.": "Solum はまだここに何も送りません。",
-  "Which program answers": "どのプログラムが答えるか",
-  "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.": "Solum は各プログラムにバージョンだけを尋ねます。プログラムを変更も削除もしません。選ばなければ、最初に見つかったものを使います。",
   "Which {name} Solum uses": "Solum が使う {name}",
   "The first one that is found": "最初に見つかったもの",
   "Gone: {path}": "なくなりました:{path}",

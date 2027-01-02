@@ -1545,8 +1545,6 @@ export const sv: LoadedTexts = {
   "You sign in with your ChatGPT account.": "Du loggar in med ditt ChatGPT-konto.",
   "Its free models need no account.": "Dess gratismodeller kräver inget konto.",
   "Solum sends nothing to it yet.": "Solum skickar inget dit än.",
-  "Which program answers": "Vilket program som svarar",
-  "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.": "Solum frågar varje program efter dess version, inget annat. Solum ändrar inget av dem och tar inte bort något. Utan ditt val används det första som hittas.",
   "Which {name} Solum uses": "Vilket {name} Solum använder",
   "The first one that is found": "Det första som hittas",
   "Gone: {path}": "Borta: {path}",

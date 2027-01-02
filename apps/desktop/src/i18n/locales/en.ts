@@ -1506,8 +1506,6 @@ export const en = {
   "You sign in with your ChatGPT account.": "You sign in with your ChatGPT account.",
   "Its free models need no account.": "Its free models need no account.",
   "Solum sends nothing to it yet.": "Solum sends nothing to it yet.",
-  "Which program answers": "Which program answers",
-  "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.": "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.",
   "Which {name} Solum uses": "Which {name} Solum uses",
   "The first one that is found": "The first one that is found",
   "Gone: {path}": "Gone: {path}",

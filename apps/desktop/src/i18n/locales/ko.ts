@@ -1507,8 +1507,6 @@ export const ko = {
   "You sign in with your ChatGPT account.": "ChatGPT 계정으로 로그인합니다.",
   "Its free models need no account.": "무료 모델은 계정 없이 쓸 수 있습니다.",
   "Solum sends nothing to it yet.": "Solum은 아직 여기에 아무것도 보내지 않습니다.",
-  "Which program answers": "어느 프로그램이 답하는지",
-  "Solum asks each program for its version, and nothing else. It changes and removes none of them. Without a choice, it uses the first one that it finds.": "Solum은 각 프로그램에 버전만 묻습니다. 프로그램을 바꾸거나 지우지 않습니다. 고르지 않으면 처음 찾은 것을 씁니다.",
   "Which {name} Solum uses": "Solum이 쓸 {name}",
   "The first one that is found": "처음 찾은 것",
   "Gone: {path}": "없어짐: {path}",
