@@ -90,6 +90,30 @@ it('shows in Home the picture, or the text that the model gets', async () => {
   expect(picture).toHaveBeenCalledOnce()
 })
 
+it('shows in Home what an answer has drawn on the screen on the picture of that, large after a press', async () => {
+  const name = '2027-01-02 10.00 Notes', whole = name + ' (whole screen).jpg', drawing = '\n\n```solum-drawing\npicture\ncircle out 70,30 5 red "Nozzle"\n```'
+  mockHome('key', { turns: [homeTurnFixture('Where does it come out?', { reply: 'Here.' + drawing, files: [{ id: 'words', name: name + '.txt' }, { id: 'part', name: name + '.jpg' }, { id: 'whole', name: whole }] })] })
+  reading({ whole: { kind: 'picture' } })
+  const picture = vi.spyOn(api, 'attachedPicture').mockResolvedValue({ dataUrl: 'data:image/jpeg;base64,/9j/' }), figure = () => document.querySelector<HTMLElement>('.answer-drawing')!
+  const { unmount } = show('Home'); await field()
+  await waitFor(() => expect(figure().querySelector('img')?.src).toBe('data:image/jpeg;base64,/9j/'))
+  // The question shows the part that it is about, in place of its three files.
+  const sent = document.querySelector<HTMLElement>('.sent-files')!
+  await waitFor(() => expect(sent.querySelector('.sent-mark img')).toBeTruthy()); expect([within(sent).getAllByRole('button').length, sent.textContent]).toEqual([1, ''])
+  expect(picture.mock.calls.map(([id]) => id).sort()).toEqual(['part', 'whole'])
+  expect(figure().querySelectorAll('.answer-on-picture path').length).toBeGreaterThan(0); expect(within(figure()).getByRole('listitem').textContent).toBe('Circle “Nozzle”')
+  fireEvent.click(within(figure()).getByRole('button', { name: 'Open ' + whole }))
+  const large = await screen.findByRole('img', { name: whole })
+  expect(large.parentElement!.querySelectorAll('.answer-on-picture path').length).toBeGreaterThan(0)
+  unmount()
+  // When that file is gone, only what was drawn is left, and not a large empty card around it.
+  picture.mockRejectedValue(new Error('Not found.')); show('Home'); await field()
+  await waitFor(() => expect(figure().querySelector('img, .drawn-picture')).toBeNull())
+  await waitFor(() => expect(within(document.querySelector<HTMLElement>('.sent-files')!).getAllByRole('button').map(button => button.textContent)).toEqual([name + '.txt', name + '.jpg', whole]))
+  const [, , width, height] = figure().querySelector('svg')!.getAttribute('viewBox')!.split(' ').map(Number) as [number, number, number, number]
+  expect([width < 300, height < 300]).toEqual([true, true])
+})
+
 it('shows what is said in a sound of a message that was sent, and writes it down as another language when that is picked', async () => {
   mockHome('key', { turns: [homeTurnFixture('Sum it up', { files: [{ id: 'memo.m4a', name: 'memo.m4a' }, { id: '', name: 'from elsewhere.pdf' }] })] })
   reading({ 'memo.m4a': { kind: 'sound' } })
