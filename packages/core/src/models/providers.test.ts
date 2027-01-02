@@ -748,7 +748,8 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
     expect(run.args).toEqual(expect.arrayContaining(["exec", "--json", "--ephemeral", "--sandbox", "read-only"]));
     expect(run.input).toBe(`Be brief.\n\n${request.prompt}`);
     expect(run.files).toEqual(["picture.jpg"]);
-    expect(run.picture).toEqual({ name: "picture.jpg", mode: 0o600, size: markedJpeg.length, dataBase64: markedImage.dataBase64 });
+    expect(run.picture).toMatchObject({ name: "picture.jpg", size: markedJpeg.length, dataBase64: markedImage.dataBase64 });
+    if (process.platform !== "win32") expect(run.picture.mode).toBe(0o600); // Windows has no file modes.
     // The folder of the run, and the picture in it, are gone after the run.
     expect(existsSync(run.cwd)).toBe(false);
     expect(checks).toEqual([{ seesPictures: true, onThisComputer: false }]);

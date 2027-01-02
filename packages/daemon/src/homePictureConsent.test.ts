@@ -501,7 +501,8 @@ it("sends the picture to Codex as a 0600 file named with --image=, and removes i
   expect(sent[0].args.at(-1)).toBe("-");
   expect(sent[0].input).toContain("Explain the part that I marked.");
   expect(sent[0].files).toEqual(["picture.jpg"]);
-  expect(sent[0].picture).toEqual({ mode: 0o600, size: jpeg.length, dataBase64: jpeg.toString("base64") });
+  expect(sent[0].picture).toMatchObject({ size: jpeg.length, dataBase64: jpeg.toString("base64") });
+  if (process.platform !== "win32") expect(sent[0].picture.mode).toBe(0o600); // Windows has no file modes.
   expect(existsSync(sent[0].cwd)).toBe(false);
 });
 
