@@ -10,7 +10,7 @@ import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type Limit
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
 import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
-import { endTree, inGroup } from "../processTree.js";
+import { endTree, inGroup, QUIET_MS } from "../processTree.js";
 import { startProgram } from "../startProgram.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
@@ -798,23 +798,28 @@ interface Run {
   env: NodeJS.ProcessEnv;
   input: string;
   signal: AbortSignal;
-  /** Gets the output while it comes. An error from here stops the program. */
-  read(chunk: string): void;
+  /** Gets the output while it comes, and says whether all of the answer is there now. An error from here stops the program. */
+  read(chunk: string): boolean;
 }
+/** Without a `code`, it had answered and was still at work. `gone` is when it is not any more. */
+interface Ran { code?: number | null; stderr: string; gone: Promise<void> }
 
 /**
- * Runs a program to its end. Also when it was stopped, nothing of it writes into its folder any more once this returns. What has left
- * the process group (a group or session of its own) is out of reach and can go on. On Windows, so is what a program has left behind that
- * ended by itself.
+ * Runs a program until it ends, or until all of its answer is there: some need most of a second after that for things of their own, and
+ * nobody waits for those. It gets a moment for them and is ended then. Once it has ended, also when it was stopped, nothing of it writes
+ * into its folder any more. What has left the process group (a group or session of its own) is out of reach and can go on. On Windows, so
+ * is what a program has left behind that ended by itself.
  */
-function runProgram(path: string, args: string[], { cwd, env, input, signal, read }: Run): Promise<{ code: number | null; stderr: string }> {
+function runProgram(path: string, args: string[], { cwd, env, input, signal, read }: Run): Promise<Ran> {
+  let over!: () => void;
+  const gone = new Promise<void>((resolve) => { over = resolve; });
   return new Promise((resolve, reject) => {
     // One that was stopped before it starts sends nothing at all.
     if (signal.aborted) { reject(new Error("It was stopped.")); return; }
     let child;
     // Windows says at once when a file is no program, and the other systems a moment later (`error` below).
     try { child = startProgram(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS }); } catch (error) { reject(Object.assign(error as Error, { unsent: true })); return; }
-    let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
+    let failed: Error | undefined, answered = false, stderr = "", late: NodeJS.Timeout | undefined;
     // The group is ours only until the program has ended. After that, the same number can belong to another one.
     let owned = true;
     const kill = (atExit = false) => { if (owned) endTree(child, { atExit }); };
@@ -838,8 +843,13 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
     running.add(kill);
     const done = () => { owned = false; clearTimeout(late); running.delete(kill); signal.removeEventListener("abort", aborted); };
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      if (failed) return;
-      try { read(chunk); } catch (error) { stop(error as Error); }
+      if (failed || answered) return;
+      // One that is stopped while it is read has no answer.
+      try { answered = read(chunk) && !failed; } catch (error) { return stop(error as Error); }
+      if (!answered) return;
+      signal.removeEventListener("abort", aborted);
+      late = setTimeout(() => stop(new Error("It went on after its answer.")), QUIET_MS);
+      resolve({ stderr, gone });
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
     child.on("error", (error) => {
@@ -854,11 +864,12 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
       if (GROUPS) kill();
       owned = false;
       running.delete(kill);
-      if (failed) sweep();
+      if (failed || answered) sweep();
     });
     child.on("close", (code) => {
       done();
-      if (failed) reject(failed); else resolve({ code, stderr });
+      over();
+      if (failed) reject(failed); else resolve({ code, stderr, gone });
     });
     // A command that exits before reading its input closes the pipe. Its exit code says why.
     child.stdin.on("error", () => {});
@@ -945,7 +956,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   let grokHome: string | undefined;
   if (grokCommand) grokHome = await mkdtemp(join(tmpdir(), `solum-grok-${grokEvidence?.flavor ?? "cli"}-`));
   const over = account && useAccount(account.id);
-  let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
+  let limits: LimitReading[] | undefined, began = new Date(), stdout = "", atWork: Promise<void> | undefined;
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
@@ -994,12 +1005,12 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     const grokAuth = grokCommand ? grokLoginPath(account?.env ?? process.env, account?.home ?? grokEvidence?.identity.profile) : undefined;
     const runEnv = grokCommand ? grokEnvironment(account?.env ?? process.env, grokHome!, grokAuth)
       : raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env);
-    let seen = 0, wrote = 0, guardSeen = 0;
+    let seen = 0, wrote = 0, said: Json[] = [];
     // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
     const pieces = shown && live && linesOf(shown, live);
-    let outcome: { code: number | null; stderr: string } | undefined;
+    let outcome: Ran | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
-      stdout = ""; seen = 0; wrote = 0; guardSeen = 0;
+      stdout = ""; seen = 0; wrote = 0; said = [];
       if (attempt && grokEvidence && (await grokIdentity(path))?.key !== grokEvidence.identity.key)
         throw told(ModelError, "The model executable changed after catalog verification. No request was sent.");
       outcome = await runProgram(grokEvidence?.identity.executable ?? path, args, {
@@ -1009,19 +1020,15 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         read: (chunk) => {
           wrote += chunk.length;
           if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
-          if (provider.guard) {
-            const end = stdout.lastIndexOf("\n") + 1;
-            if (end > guardSeen) {
-              const stray = eventsOf(stdout.slice(guardSeen, end)).some(provider.guard);
-              guardSeen = end;
-              if (stray) throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
-            }
-          }
-          if (!tools) return;
-          // A tool of its own ends the run at once, and nothing that came before it counts.
-          const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools!.stray(event, tools)).find(Boolean);
+          const end = stdout.lastIndexOf("\n") + 1, now = eventsOf(stdout.slice(seen, end));
           seen = end;
+          if (provider.guard && now.some(provider.guard)) throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+          // A tool of its own ends the run at once, and nothing that came before it counts.
+          const stray = tools && now.map((event) => provider.tools!.stray(event, tools)).find(Boolean);
           if (stray) throw told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) });
+          said.push(...now);
+          // One with tools of its own can still be at work on the computer after its answer, and that is no time to end it.
+          return !raised && !!now.length && provider.isFinal(said);
         },
       });
       // A sandboxed start can fail when another run starts without one at the same moment. One more try solves it (#941).
@@ -1029,9 +1036,10 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         && !eventsOf(stdout).some((event) => event.type === "text" || event.type === "end")) continue;
       break;
     }
-    // The pictures of a marked part are removed as soon as the program has ended; a run that threw removes the folder below.
+    // The pictures of a marked part are removed as soon as the answer is there; a run that threw removes the folder below.
     for (const file of pictureFiles) await rm(file, { force: true }).catch(() => {});
-    const { code, stderr: diagnostics } = outcome!;
+    const { code, stderr: diagnostics, gone } = outcome!;
+    if (code === undefined) atWork = gone;
     const stderr = command === "codex" ? codexDiagnostic(diagnostics) : diagnostics;
     if (pieces) stdout += pieces.rest();
     if (start) start.exitCode = code;
@@ -1049,15 +1057,15 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     if ((code === 0 || provider.isFinal(events)) && answer?.text.trim()) {
       const lists = tools && provider.tools?.lists;
       if (lists && !events.some(lists)) throw told(ModelError, "It did not say which tools it has, so nothing of its work was kept. An older version may not be able to.");
-      const left = afterAnswer(limits, request.model), said: Partial<ModelAnswer> = { ...(left.length && { limits: left }), ...(code !== 0 && { ended: endOf(code, stderr) }) };
-      if (!request.web) return { ...answer, ...said };
+      const left = afterAnswer(limits, request.model), more: Partial<ModelAnswer> = { ...(left.length && { limits: left }), ...(code !== 0 && code !== undefined && { ended: endOf(code, stderr) }) };
+      if (!request.web) return { ...answer, ...more };
       const used = events.flatMap(provider.web!.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
-      return { ...answer, ...said, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
+      return { ...answer, ...more, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
     }
     if (hit) throw withText(new ModelError(inEnglish(limitText(hit)), "limit"), limitText(hit));
     if (stderr.trim()) throw new ModelError(stderr.trim());
-    throw code === 0 ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
+    throw code === 0 || code === undefined ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
   } catch (error) {
     // One that was stopped can have reported a limit before, or what it has used. That it was stopped stays the reason.
     limits ??= provider.limits(eventsOf(stdout), began, new Date());
@@ -1067,11 +1075,14 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     if (error instanceof Error) Object.assign(error, limits.length && { limits }, usage && { usage });
     throw error;
   } finally {
-    over?.();
-    // Windows keeps files locked for a moment after a program has ended, and a folder as long as something runs in it that the program has
-    // left behind. The answer counts all the same, and the next Solum removes the folder (`clearLeftovers`).
-    if (grokHome) await rm(grokHome, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
-    await rm(cwd, { recursive: true, force: true, maxRetries: 5 }).catch((error: unknown) => { if (GROUPS) throw error; });
+    const clear = async () => {
+      over?.();
+      // Windows keeps files locked for a moment after a program has ended, and a folder as long as something runs in it that the program has
+      // left behind. The answer counts all the same, and the next Solum removes the folder (`clearLeftovers`).
+      if (grokHome) await rm(grokHome, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+      await rm(cwd, { recursive: true, force: true, maxRetries: 5 }).catch((error: unknown) => { if (GROUPS && !atWork) throw error; });
+    };
+    if (atWork) void atWork.then(clear); else await clear();
   }
 }
 

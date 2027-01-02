@@ -172,7 +172,7 @@ describe("askModel", () => {
     expect(system).toBe("Be brief.");
     expect(args).toEqual(expect.arrayContaining(["--strict-mcp-config", "--no-session-persistence"]));
     expect(files).toEqual(["instructions.txt"]);
-    expect(existsSync(cwd)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(cwd)).toBe(false), 5000);
   });
 
   it("runs Codex read-only with its tools off", async () => {
@@ -768,8 +768,9 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
     expect(run.files).toEqual(["picture.jpg"]);
     expect(run.picture).toMatchObject({ name: "picture.jpg", size: markedJpeg.length, dataBase64: markedImage.dataBase64 });
     if (process.platform !== "win32") expect(run.picture.mode).toBe(0o600); // Windows has no file modes.
-    // The folder of the run, and the picture in it, are gone after the run.
-    expect(existsSync(run.cwd)).toBe(false);
+    // The picture is gone with the answer, and the folder with the program.
+    expect(existsSync(join(run.cwd, "picture.jpg"))).toBe(false);
+    await vi.waitFor(() => expect(existsSync(run.cwd)).toBe(false), 5000);
     expect(checks).toEqual([{ seesPictures: true, onThisComputer: false }]);
   });
 
@@ -803,7 +804,8 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
       expect.objectContaining({ name: "picture-2.jpg", size: wholeJpeg.length, dataBase64: wholeImage.dataBase64 }),
     ]);
     if (process.platform !== "win32") for (const picture of run.pictures) expect(picture.mode).toBe(0o600);
-    expect(existsSync(run.cwd)).toBe(false);
+    for (const name of run.files) expect(existsSync(join(run.cwd, name))).toBe(false);
+    await vi.waitFor(() => expect(existsSync(run.cwd)).toBe(false), 5000);
     // A third picture is refused before anything is sent.
     await expect(askModel("claude", { ...request, images: [markedImage, wholeImage, markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
     await expect(askModel("codex", { ...request, images: [markedImage, wholeImage, wholeImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
