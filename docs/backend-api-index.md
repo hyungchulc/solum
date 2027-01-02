@@ -375,7 +375,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/memory/status` | — | read | — | — | Memory adapters' status, active kind, proposals, vectors |
-| GET | `/api/memory/search` | yes | read | — | — | Searches the active memory |
+| GET | `/api/memory/search` | yes | read | — | — | Searches the active memory. With `words=true` only by the words that the pages have, without the model that compares by meaning |
 | GET | `/api/memory/read` | yes | read | — | — | Reads a memory page |
 | GET | `/api/memory/timeline` | yes | read | — | — | Memory timeline |
 | GET | `/api/memory/recent` | yes | read | — | — | Recent memory changes |
@@ -388,9 +388,9 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | POST | `/api/memory/propose` | — | write | — | — | Proposes a memory change |
 | POST | `/api/memory/commit` | — | write | — | — | Commits a pending memory proposal |
 | POST | `/api/memory/reject` | — | write | — | — | Rejects a pending memory proposal |
-| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`). With `soon=true` it does not wait for the titles: `reading` says how many pages go by their file names, and asking again gives more |
+| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`). With `soon=true` it does not wait for the titles: `reading` says how many pages go by their file names, and asking again gives more. Each page has its `first` sentence and when it was changed. `upkept` is one that Solum keeps by itself, and `starter` the greeting of a new memory |
 | GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
-| POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
+| POST | `/api/memory/page` | — | write | — | — | Saves what the user wrote, at once and in every layer. 409 with the page as it is now when that is not the one that was `seen`. Without `path`, a new page gets its place by its heading and, in a Memory Forest, by `layer` |
 | GET | `/api/memory/versions` | yes | read | — | #744 | What happened to a page, newest first (`instance`, `path`, `limit`) |
 | GET | `/api/memory/versions/one` | yes | read | — | #744 | One change: the text before it, what was different, and the page now (`revision`) |
 | POST | `/api/memory/versions/put-back` | — | write | — | #744 | Gives a page the text from before a change. 409 with the page as it is now when that has changed and `seen` does not fit |

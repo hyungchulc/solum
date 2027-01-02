@@ -1,10 +1,10 @@
 import { readdirSync } from "node:fs";
 import {
-  backlinksOf, checkReaderPath, dailyFolder, dailyNotes, dropOldVectors, forgetProposalTexts, isPluginKind, layerOfPath, lineDiff, pageHash, pageIndex, resolveLinks,
-  StalePageError, suggestedPathFor, titleOf, told, type MemoryAdapter, type MemoryHub, type MemoryPageListing, type MemoryVersions, type OneDb,
+  backlinksOf, checkReaderPath, dailyFolder, dailyNotes, dropOldVectors, forgetProposalTexts, isPluginKind, layerOfPath, lineDiff, newPagePath, pageHash, pageIndex, resolveLinks,
+  StalePageError, suggestedPathFor, titleOf, told, type MemoryAdapter, type MemoryHub, type MemoryLayer, type MemoryPageListing, type MemoryVersions, type OneDb,
 } from "@solum/core";
 import { refuse } from "./refuse.js";
-import { InputError, optString, reqString, type Input } from "./validate.js";
+import { InputError, MEMORY_LAYERS, optEnum, optString, reqString, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
 const MOST = { chars: 1_000_000, backlinks: 200, graphEdges: 65_536, skippedLinks: 20_000 };
@@ -71,7 +71,7 @@ export async function listPages(hub: MemoryHub, instance: string, soon = false) 
   const listed = async (): Promise<Partial<MemoryPageListing>> => (soon && memory.outlinesSoon ? memory.outlinesSoon() : { pages: await memory.outlines?.() });
   const [{ pages, reading }, { readOnly }] = await Promise.all([listed(), memory.status()]);
   shown(hub, instance);
-  const sorted = (pages ?? []).map(({ path, title, layer, updatedAt }) => ({ path, title, layer, updatedAt })).sort((a, b) => a.path.localeCompare(b.path));
+  const sorted = (pages ?? []).map(({ links: _links, ...page }) => page).sort((a, b) => a.path.localeCompare(b.path));
   return {
     instance, readOnly: !!readOnly, listed: !!pages, versions: versionsIn(memory), ...(reading && { reading }),
     pages: sorted, ...(pages && !reading && { graph: pageGraph(pages, sorted) }),
@@ -95,34 +95,72 @@ export async function readPage(hub: MemoryHub, instance: string, path: string) {
   };
 }
 
+/** Asked before a change of a layer where others would have to wait for a yes. */
+type Allow = (path: string) => void;
+
+function written({ content }: Input) {
+  if (typeof content !== "string") throw new InputError("content must be a string.");
+  if (content.length > MOST.chars) throw refuse(413, "This page is too large to save here.");
+  return content;
+}
+
+/** In every layer at once: only what others want to write waits. Without `seen`, only where no page is. */
+async function write(memory: MemoryAdapter, page: { path: string; layer: MemoryLayer; content: string; baseRevision: string }, seen: string | null, allow: Allow) {
+  const proposal = await memory.proposeWrite({ ...page, mode: "replace", seen: seen ?? pageHash(null), authorModel: UI_ACTOR, provenance: "user_direct", evidenceRefs: [] });
+  if (proposal.status !== "pending") return;
+  try {
+    allow(page.path);
+    await memory.commitWrite(proposal.id, UI_ACTOR, "user_direct");
+  } catch (error) {
+    await memory.rejectWrite(proposal.id, "user_direct").catch(() => {});
+    throw error;
+  }
+}
+
 /**
- * Saves what the user wrote. `seen` is that of the page as it was read, or null for a page that was not there. A layer that needs
- * approval gets a proposal, and the page changes once that is approved. Each change can be put back, see `putBack`.
+ * Saves what the user wrote. `seen` is that of the page as it was read, or null for a page that was not there. The answer has that
+ * of the text that is there now. Each change can be put back, see `putBack`.
  */
-export async function savePage(hub: MemoryHub, body: Input) {
+export async function savePage(hub: MemoryHub, body: Input, allow: Allow) {
   const memory = shown(hub, reqString(body, "instance"));
-  const path = reqString(body, "path"), { content, seen } = body;
+  const path = reqString(body, "path"), { seen } = body;
   checked(path);
   const layer = layerOfPath(memory.kind, path);
   if (!layer) throw refuse(400, "This is not a page of this memory: {path}", { path });
-  if (typeof content !== "string") throw new InputError("content must be a string.");
-  if (content.length > MOST.chars) throw refuse(413, "This page is too large to save here.");
+  const content = written(body);
   if (seen !== null && (typeof seen !== "string" || !/^[\da-f]{64}$/.test(seen))) {
     throw new InputError("seen must come from the page as it was read, or be null for a new page.");
   }
-  const status = await memory.status();
-  if (status.readOnly) throw refuse(403, "This memory is read-only in Solum.");
+  const { readOnly, currentRevision: baseRevision } = await memory.status();
+  if (readOnly) throw refuse(403, "This memory is read-only in Solum.");
   const stored = await memory.read(path).then((page) => page.content, (error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
   // Whatever was seen: the page is as the user wants it.
-  if (stored === content) return { saved: true, unchanged: true, path };
-  const proposal = await memory.proposeWrite({
-    path, layer, content, mode: "replace", baseRevision: status.currentRevision, seen: seen ?? pageHash(null),
-    authorModel: UI_ACTOR, provenance: "user_direct", evidenceRefs: [],
-  });
-  return { saved: proposal.status === "committed", unchanged: false, path };
+  if (stored === content) return { unchanged: true, path, seen: pageHash(content) };
+  await write(memory, { path, layer, content, baseRevision }, seen, allow);
+  return { unchanged: false, path, seen: pageHash(content) };
+}
+
+/** A new page, which goes by its heading or by what it says first. `layer` is where it goes in a Memory Forest. */
+export async function addPage(hub: MemoryHub, body: Input, allow: Allow) {
+  const memory = shown(hub, reqString(body, "instance")), content = written(body);
+  const layer = optEnum(body, "layer", MEMORY_LAYERS) ?? (memory.kind === "memory-forest" ? "ltm" : "wiki");
+  const { readOnly, currentRevision: baseRevision } = await memory.status();
+  if (readOnly) throw refuse(403, "This memory is read-only in Solum.");
+  const taken = (await memory.outlines?.() ?? []).map(({ path }) => path);
+  for (;;) {
+    const path = newPagePath(memory.kind, layer, content, taken);
+    try {
+      await write(memory, { path, layer: layerOfPath(memory.kind, path) ?? layer, content, baseRevision }, null, allow);
+      return { unchanged: false, path, seen: pageHash(content) };
+    } catch (error) {
+      // Written by another program meanwhile.
+      if (!(error instanceof StalePageError)) throw error;
+      taken.push(path);
+    }
+  }
 }
 
 /** What happened to a page, newest first, without the texts. */

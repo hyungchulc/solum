@@ -1,7 +1,8 @@
 import { posix } from "node:path";
 import type { MemoryLayer, MemorySystemKind } from "../types.js";
+import { firstSentence } from "../markdown.js";
 import { isDay } from "./newest.js";
-import { folders, validatePath } from "./memoryForest.js";
+import { folders, headingOf, validatePath } from "./memoryForest.js";
 import { decoded, linksIn, type MemoryPageOutline, type RawMemoryLink } from "./links.js";
 
 /** A page as the reader lists it. */
@@ -109,10 +110,23 @@ export function layerOfPath(kind: MemorySystemKind, path: string): MemoryLayer |
 }
 
 /** Where new pages of a layer go in this memory system. */
-export function newPageFolder(kind: MemorySystemKind, layer: "stm" | "daily" | "wiki" = "stm") {
+export function newPageFolder(kind: MemorySystemKind, layer: MemoryLayer = "stm") {
   if (kind === "llm-wiki") return layer === "wiki" ? "topics" : "topics/" + folders[layer];
   if (layer === "wiki") return kind.startsWith("custom:") ? "" : folders.mtm;
   return folders[layer];
+}
+
+/** In letters. With four bytes for each, the name and a number still fit on every disk. */
+const NAME_LENGTH = 60;
+
+/** A place of its own for a new page, which goes by its heading or by what it says first. Many disks take `A.md` for `a.md`. */
+export function newPagePath(kind: MemorySystemKind, layer: MemoryLayer, content: string, taken: readonly string[]) {
+  const used = new Set(taken.map((path) => path.normalize("NFC").toLowerCase()));
+  const name = fileName([...(headingOf(content) ?? firstSentence(content))].slice(0, NAME_LENGTH).join("")).slice(0, -3);
+  for (let number = 1; ; number++) {
+    const path = posix.join(newPageFolder(kind, layer), name + (number === 1 ? "" : ` ${number}`) + ".md");
+    if (!used.has(path.toLowerCase())) return path;
+  }
 }
 
 /** Where a missing link would create its page. */

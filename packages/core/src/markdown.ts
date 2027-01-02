@@ -239,3 +239,36 @@ function plainBlocks(blocks:Block[]):string {
 
 /** The same text for a place that shows no Markdown, such as a messenger. */
 export const plainMarkdown = (source:string):string => plainBlocks(parseMarkdown(hideMarkdownComments(source)))
+
+/** How much of a text is read for what it says first, and how long that can be. */
+const FIRST = {read:8000,least:12,most:160}
+/** What a page can begin with for other programs, such as its tags. */
+export const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n(?:[^]*?\r?\n)??(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/
+/** A link with its address, or to a page by its name. */
+const LINK = /!?\[([^\]\n]*)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?: +"[^"\n]*")?\)|!?\[\[([^\]|#\\\n]+)(?:#[^\]|\\\n]*)?(?:\\?\|([^\]\n]*))?\]\]/g
+/** Not after "e.g." where a small letter follows, and not within a date such as `2026. 12. 29.`. */
+const SENTENCE = /[^]+?(?:(?:[!?…]|\D\.(?!\s+[\p{Ll}\d])|\d\.(?=\s+\p{Lu}|\s*$))["'”’)\]]*(?=\s|$)|[。！？]["'”’」』）]*|$)/gu
+
+/** What stands before the words of a line of a list or a quote. */
+const MARKER = /^\s*(?:>\s*)*(?:(?:•|\d+\.)\s+)?(?:[☐☑]\s+)?/
+const withNames = (source:string) => source.replace(LINK,(_,label,page,alias)=>label??alias??page)
+
+/** Some lines of a page as one line of words, without marks and with its links by their names. */
+export const plainLine = (source:string):string => plainMarkdown(withNames(source)).split('\n').map(line=>line.replace(MARKER,'').trim()).filter(Boolean).join(' ')
+
+/** What a text says first, in one line without marks: a sentence, and the next one too where that is only a word or two. */
+export function firstSentence(source:string):string {
+  const start = withNames(hideMarkdownComments(source.slice(0,FIRST.read).replace(FRONT_MATTER,'')).replace(/<!--[^]*$/,''))
+  for (const block of parseMarkdown(start)) {
+    if (block.kind==='heading'||block.kind==='code'||block.kind==='rule') continue
+    const lines = plainBlocks([block]).split('\n').map(line=>(block.kind==='text'?line:line.replace(MARKER,'')).trim()).filter(Boolean)
+    let said = ''
+    for (const sentence of (block.kind==='text'?[lines.join(' ')]:lines).flatMap(line=>line.match(SENTENCE)??[])) {
+      said += (!said?'':/\p{P}$/u.test(said)?' ':' · ')+sentence.trim()
+      if (said.length>=FIRST.least) break
+    }
+    if (said.length>FIRST.most) said = said.slice(0,FIRST.most).replace(/\s+\S{0,20}$/,'')+'…'
+    if (said) return said
+  }
+  return ''
+}

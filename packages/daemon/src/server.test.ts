@@ -2648,9 +2648,9 @@ describe("notices", () => {
       path: "02-ltm/notice.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await ctx.memoryHub.status()).currentRevision,
       authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
     });
-    const mine = (list: { title?: string }[]) => list.filter(({ title }) => title === "02-ltm/notice.md");
-    const [notice] = mine((await ok("GET", "/api/notices")).notices) as { id: string }[];
-    expect(notice).toMatchObject({ kind: "proposal", author: "claude", seen: false });
+    const mine = (list: { id: string; kind: string; title?: string }[]) => list.filter(({ kind, title }) => kind === "proposal" && title === "notice");
+    const [notice] = mine((await ok("GET", "/api/notices")).notices);
+    expect(notice).toMatchObject({ kind: "proposal", change: "new", authorModel: "claude", seen: false });
     expect((await call("POST", "/api/notices/seen", {})).status).toBe(400);
     expect(mine((await ok("POST", "/api/notices/seen", { ids: [notice!.id] })).notices)).toMatchObject([{ seen: true }]);
     await ok("POST", "/api/memory/reject", { proposalId: notice!.id.split(":").at(-1) });

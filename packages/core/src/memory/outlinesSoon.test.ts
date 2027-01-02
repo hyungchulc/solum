@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -64,6 +64,26 @@ it("has what was changed, added and deleted while it was reading, once it says t
   while (list.reading) list = await slow.outlinesSoon();
   expect(titles(list)).toMatchObject({ "03-mtm/page-00.md": "A much longer title than before", "03-mtm/page-99.md": "New" });
   expect(titles(list)).not.toHaveProperty(["03-mtm/page-01.md"]);
+});
+
+it("knows when each page was changed before it has read any, and what each says first afterwards", async () => {
+  const slow = await memory(), at = new Date("2026-11-02T08:00:00.000Z");
+  writeFileSync(join(dir, "03-mtm/page-07.md"), "# Travel\n\nBooks a **window seat**. Two bags at most.\n");
+  utimesSync(join(dir, "03-mtm/page-07.md"), at, at);
+  const page = async () => (await slow.outlinesSoon(50)).pages.find(({ path }) => path === "03-mtm/page-07.md");
+  await vi.waitFor(async () => expect(await page()).toEqual({ path: "03-mtm/page-07.md", title: "page-07", layer: "mtm", updatedAt: at.toISOString() }));
+  slow.let();
+  await vi.waitFor(async () => expect(await page()).toMatchObject({ title: "Travel", first: "Books a window seat.", updatedAt: at.toISOString() }));
+});
+
+it("tells the pages that came with the memory, as long as nobody has written there", async () => {
+  const slow = new SlowMemory(dir);
+  slow.let();
+  await slow.init();
+  const starters = async () => (await slow.outlines()).filter(({ starter }) => starter).map(({ path }) => path), [index, day] = await starters();
+  expect([index, day]).toEqual(["01-xltm/index.md", expect.stringMatching(/^05-daily\/.+\.md$/)]);
+  writeFileSync(join(dir, index!), "# Memory Forest\n\nAnswer in Korean.\n");
+  expect(await starters()).toEqual([day]);
 });
 
 it("does not say forever that it reads when a page cannot be read", async () => {

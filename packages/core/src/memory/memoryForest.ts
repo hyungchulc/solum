@@ -12,6 +12,7 @@ import type {
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, PageMark, ProvenanceTag, ReviewedChange,
 } from "../types.js";
 import { outlinedLinks, withoutCode, type MemoryPageListing, type MemoryPageOutline } from "./links.js";
+import { proposedText } from "./proposedChange.js";
 import { forestProposalReviewDigest } from "./forestReview.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
@@ -19,6 +20,7 @@ import { byTime, decidedAt, pageKey, settledTexts, versionAuthor, type DeletedPa
 import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
 import { replaceFile } from "../replaceFile.js";
+import { firstSentence } from "../markdown.js";
 
 const READ_AT_ONCE = 16;
 const LOOK_AT_ONCE = 128;
@@ -282,9 +284,12 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return (await stat(await this.local(path))).mtime;
   }
 
+  /** The same, or undefined where that is not known. */
+  protected async knownChange(path: string): Promise<Date | undefined> { return this.changedAt(path); }
+
   /** The day on which a page was changed last, by the calendar of this computer. Undefined where that is not known. */
   protected async changedOn(path: string): Promise<string | undefined> {
-    const at = await this.changedAt(path).catch(() => undefined);
+    const at = await this.knownChange(path).catch(() => undefined);
     return at && [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
   }
 
@@ -589,8 +594,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     if (this.checkPage(path) !== proposal.layer || this.kind !== proposal.system) throw new Error("Invalid proposal");
     const before = await this.load(path);
     if (hash(before) !== state.baseHashes[proposal.id]) throw told(Error, "Page changed since proposal");
-    const after = proposal.mode === "append" && before
-      ? before + (before.endsWith("\n") ? "" : "\n") + content : content;
+    const after = proposedText(proposal, before);
     const { revisionId, at } = await this.snapshot(state, { path, before, actor, provenance, afterHash: hash(after), action: "changed" });
     proposal.status = "committed";
     proposal.committedAt = at;
@@ -653,6 +657,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /** A page that Solum writes itself, and would write again. */
   protected upkept(_path: string) { return false; }
+
+  /** The texts that `seed` writes. */
+  protected readonly starters: readonly string[] = [];
 
   /** What was kept of the pages before each change. Missing where Solum cannot promise anything about it. */
   readonly versions: MemoryVersions | undefined = {
@@ -717,7 +724,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       // Nobody keeps the text after a change. It is the one before the next change, the page now, or what the proposal said.
       const written = async () => {
         const proposal = state.proposals.find((one) => one.revisionId === revisionId), text = proposal && (proposal.content || await this.load(textFile(proposal.id)));
-        return text === undefined || text === null ? undefined : proposal!.mode === "append" && before ? before + (before.endsWith("\n") ? "" : "\n") + text : text;
+        return text === undefined || text === null ? undefined : proposedText({ ...proposal!, content: text }, before);
       };
       let after: string | null | undefined;
       for (const text of [async () => (item.afterHash === hash(null) ? null : undefined), async () => now, async () => (found[at + 1] ? textBefore(found[at + 1]!.id) : undefined), written]) {
@@ -936,30 +943,51 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     }
   }
 
+  /** What a list has of a page before it is read. */
+  private listed(path: string) { return { path, layer: this.checkPage(path), ...(this.upkept(path) && { upkept: true as const }) }; }
+
   private outlined = new Map<string, { stamp?: string; outline: MemoryPageOutline }>();
 
-  /** Reads only the pages that have changed since the last time, because a memory can be large. */
-  async outlines(began?: (paths: string[]) => void): Promise<MemoryPageOutline[]> {
+  /**
+   * Reads only the pages that have changed since the last time, because a memory can be large. `began` gets all of them before the
+   * first is read, and when each was changed as soon as that is known.
+   */
+  async outlines(began?: (paths: string[], times: ReadonlyMap<string, string>) => void): Promise<MemoryPageOutline[]> {
     const missed = new Set<string>(), paths = await this.pages(missed), known = this.outlined, next: typeof known = new Map();
-    const outline = async (path: string, checked: Looks) => {
+    const stamps = new Map<string, string>(), times = new Map<string, string>();
+    const careful = async <T>(path: string, look: () => Promise<T>) => {
       try {
-        // Before the text, so that a change in between counts as one the next time.
-        const stamp = (await this.stampOf(path, checked))?.stamp, old = known.get(path);
-        if (stamp !== undefined && old?.stamp === stamp) return old;
-        const content = await this.loadListed(path, missed, checked);
-        if (content === null) return undefined;
-        const found = { stamp, outline: { path, title: titleOf(path, content), layer: this.checkPage(path),
-          updatedAt: (stamp === undefined ? await this.changedAt(path) : changedIn(stamp)).toISOString(), links: outlinedLinks(content) } };
-        // At once and not at the end, for `outlinesSoon` and for another list that is asked for meanwhile.
-        known.set(path, found);
-        return found;
+        return await look();
       } catch (error) {
         if (unreadable(error)) missed.add(path);
         else if (!missing(error)) throw error;
         return undefined;
       }
     };
-    began?.(paths);
+    const outline = (path: string, checked: Looks) => careful(path, async () => {
+      if (missed.has(path)) return undefined;
+      const stamp = stamps.get(path), old = known.get(path);
+      if (stamp !== undefined && old?.stamp === stamp) return old;
+      const content = await this.loadListed(path, missed, checked);
+      if (content === null) return undefined;
+      const found = { stamp, outline: { ...this.listed(path), title: titleOf(path, content), first: firstSentence(content),
+        updatedAt: times.get(path) ?? (await this.knownChange(path))?.toISOString(),
+        ...(this.starters.includes(content) && { starter: true as const }), links: outlinedLinks(content) } };
+      // At once and not at the end, for `outlinesSoon` and for another list that is asked for meanwhile.
+      known.set(path, found);
+      return found;
+    });
+    began?.(paths, times);
+    // Of all pages before the texts, so that a change in between counts as one the next time, and the newest page is known at once.
+    for (let i = 0; i < paths.length; i += LOOK_AT_ONCE) {
+      const checked: Looks = new Map();
+      await Promise.all(paths.slice(i, i + LOOK_AT_ONCE).map((path) => careful(path, async () => {
+        const stamp = (await this.stampOf(path, checked))?.stamp;
+        if (stamp === undefined) return;
+        stamps.set(path, stamp);
+        times.set(path, changedIn(stamp).toISOString());
+      })));
+    }
     for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
       const batch = paths.slice(i, i + READ_AT_ONCE), checked: Looks = new Map();
       for (const [j, found] of (await Promise.all(batch.map((path) => outline(path, checked)))).entries()) if (found) next.set(batch[j]!, found);
@@ -969,7 +997,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return [...next.values()].map((found) => found.outline);
   }
 
-  private outlining: { all: Promise<MemoryPageOutline[]>; paths: Promise<string[]> } | undefined;
+  private outlining: { all: Promise<MemoryPageOutline[]>; begun: Promise<[paths: string[], times: ReadonlyMap<string, string>]> } | undefined;
 
   /**
    * The list for somebody who looks at the screen. The first time, each page has to be read for its title, which takes seconds in a
@@ -978,7 +1006,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
    */
   async outlinesSoon(patienceMs = 150): Promise<MemoryPageListing> {
     const underWay = this.outlining, waited = new AbortController();
-    const { all, paths } = underWay ?? (this.outlining = this.startOutlining());
+    const { all, begun } = underWay ?? (this.outlining = this.startOutlining());
     try {
       const pages = await Promise.race([all, sleep(patienceMs, undefined, { signal: waited.signal })]);
       if (pages && !underWay) return { pages };
@@ -988,20 +1016,20 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     // Another one began to read before this question. Once it is through, there is only a look at each page left.
     if (!this.outlining && underWay) return { pages: await this.outlines() };
     // The same list that is being read, because to go through the folders once more would have to wait behind all of that.
-    const left = new Set(this.missedLast), listed = (await paths).filter((path) => !left.has(path));
+    const left = new Set(this.missedLast), [paths, times] = await begun, listed = paths.filter((path) => !left.has(path));
     const reading = listed.filter((path) => !this.outlined.has(path)).length;
     if (!reading) return { pages: underWay ? await all.then(() => this.outlines(), () => this.outlines()) : await all };
-    return { reading, pages: listed.map((path) => this.outlined.get(path)?.outline ?? { path, title: basename(path, ".md"), layer: this.checkPage(path) }) };
+    return { reading, pages: listed.map((path) => this.outlined.get(path)?.outline ?? { ...this.listed(path), title: basename(path, ".md"), updatedAt: times.get(path) }) };
   }
 
   private startOutlining() {
     let all!: Promise<MemoryPageOutline[]>;
-    const paths = new Promise<string[]>((resolve, reject) => {
-      all = this.outlines(resolve).finally(() => { this.outlining = undefined; });
+    const begun = new Promise<[string[], ReadonlyMap<string, string>]>((resolve, reject) => {
+      all = this.outlines((...found) => resolve(found)).finally(() => { this.outlining = undefined; });
       all.catch(reject);
     });
-    paths.catch(() => {});
-    return { all, paths };
+    begun.catch(() => {});
+    return { all, begun };
   }
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */
@@ -1095,10 +1123,12 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
 /** The first page of a day in a new memory. Solum wrote it, not the user. */
 export const WELCOME_NOTE = "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n";
+const FIRST_INDEX = "# Memory Forest\n\nKeep enduring workspace principles here.\n";
 
 export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapter {
   readonly kind = "memory-forest";
   protected readonly directories = Object.values(folders);
+  protected override readonly starters = [FIRST_INDEX, WELCOME_NOTE];
 
   protected layerOf(path: string) {
     return (Object.keys(folders) as Array<keyof typeof folders>).find(layer => path.startsWith(folders[layer] + "/"));
@@ -1106,7 +1136,7 @@ export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapte
 
   protected async seed(paths: string[]) {
     if (paths.length) return;
-    await this.save("01-xltm/index.md", "# Memory Forest\n\nKeep enduring workspace principles here.\n");
+    await this.save("01-xltm/index.md", FIRST_INDEX);
     // The local day. Before nine in the morning in Seoul, it is still yesterday in UTC.
     const now = new Date(), day = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
     await this.save("05-daily/" + day + ".md", WELCOME_NOTE);

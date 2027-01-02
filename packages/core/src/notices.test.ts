@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import { MemoryHub } from "./memory/memoryHub.js";
@@ -247,14 +247,14 @@ describe("an outage", () => {
 });
 
 describe("memory proposals", () => {
-  const propose = async (path: string, provenance: "agent_service" | "user_direct") => hub.proposeWrite({
-    path, layer: "ltm", mode: "replace", content: "x", baseRevision: (await hub.status()).currentRevision, authorModel: "claude", provenance, evidenceRefs: [],
+  const propose = async (path: string, provenance: "agent_service" | "user_direct", more: Partial<Parameters<typeof hub.proposeWrite>[0]> = {}) => hub.proposeWrite({
+    path, layer: "ltm", mode: "replace", content: "x", baseRevision: (await hub.status()).currentRevision, authorModel: "claude", provenance, evidenceRefs: [], ...more,
   });
 
   it("are a notice until they are decided, except the user's own", async () => {
     const { id } = await propose("02-ltm/a.md", "agent_service");
     await propose("02-ltm/b.md", "user_direct");
-    expect(await list()).toMatchObject([{ kind: "proposal", title: "02-ltm/a.md", author: "claude", seen: false }]);
+    expect(await list()).toMatchObject([{ kind: "proposal", title: "a", change: "new", authorModel: "claude", seen: false }]);
     await notices.markSeen((await list()).map((notice) => notice.id));
     // While the folder is away, nothing is known about it. What was seen stays seen.
     await hub.markUnavailable("memory-forest", "/gone");
@@ -263,6 +263,21 @@ describe("memory proposals", () => {
     expect((await list()).map(({ seen }) => seen)).toEqual([true]);
     await hub.rejectWrite(id, "user_direct");
     expect(await list()).toEqual([]);
+  });
+
+  it("name the page as the user knows it, and say what would happen to it", async () => {
+    const mine = await propose("02-ltm/trips.md", "user_direct", { content: "# Travel\n\nBy train.\n" });
+    await hub.commitWrite(mine.id, "desktop_ui", "user_direct");
+    const read = vi.spyOn(hub.active, "read");
+    await propose("02-ltm/trips.md", "agent_service", { mode: "append", content: "- A window seat.", agent: "claude-code" });
+    await propose("02-ltm/trips.md", "agent_service", { content: "# Trips\n" });
+    await propose("02-ltm/boats.md", "agent_service", { mode: "append", content: "# Boats\n" });
+    const said = async () => (await list()).map((notice) => notice.kind === "proposal" && [notice.title, notice.change, notice.agent]).sort();
+    expect(await said()).toEqual([["Boats", "new", undefined], ["Travel", "add", "claude-code"], ["Travel", "change", undefined]]);
+    // The bell looks every minute, and nothing of this can be another one by then.
+    expect(read).toHaveBeenCalledTimes(3);
+    await said();
+    expect(read).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -273,7 +288,7 @@ describe("another memory", () => {
       authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
     });
     expect(hub.activeKind).toBe("memory-forest");
-    expect(await notices.list()).toMatchObject({ notices: [{ kind: "proposal", system: "llm-wiki", title: "entities/a.md" }], unchecked: [] });
+    expect(await notices.list()).toMatchObject({ notices: [{ kind: "proposal", system: "llm-wiki", title: "a" }], unchecked: [] });
     await hub.markUnavailable("llm-wiki", "/gone");
     expect(await notices.list()).toEqual({ notices: [], unchecked: ["llm-wiki"] });
   });

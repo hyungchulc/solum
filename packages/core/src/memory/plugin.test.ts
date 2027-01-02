@@ -307,6 +307,16 @@ describe("memory plugins", () => {
     }
   });
 
+  it("gives a page no time when its store does not tell", async () => {
+    const hub = new MemoryHub(join(dir, "ws")), page = 'pages.set("off.md", "# Off\\n\\nThe line is switched off.")';
+    await hub.init();
+    for (const [more, updatedAt] of [[`, extra: ${page}`, undefined], [`, extra: ${page}, updatedAt: async () => "2020-01-01"`, "2020-01-01T00:00:00.000Z"]] as const) {
+      await hub.switchSystem(await hub.usePlugin(await plugin(memory(more))));
+      expect(await hub.active.outlines!()).toEqual([{ path: "off.md", title: "Off", layer: "wiki", first: "The line is switched off.", updatedAt, links: [] }]);
+      await new Promise((done) => setTimeout(done, 20));
+    }
+  });
+
   it("loads a changed main file again", async () => {
     const hub = new MemoryHub(join(dir, "ws"));
     const folder = await plugin(memory(", updatedAt: async () => '2020-01-01'"));
