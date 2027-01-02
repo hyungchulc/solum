@@ -1274,18 +1274,35 @@ fn capture_switch(request: &NativeRequest) -> bool {
         ("POST", "/api/capture/permission", Some(r#"{"ask":true}"# | r#"{"ask":false}"#)) => {
             confirmed
         }
-        // One picture of the screen for a mark, and letting go of one that was not asked about (#954).
-        ("POST", "/api/capture/freeze", Some(r#"{"ask":true}"# | r#"{"ask":false}"#)) => {
-            confirmed
-        }
-        ("DELETE", path, None) => {
-            confirmed
-                && path
-                    .strip_prefix("/api/capture/freeze/")
-                    .is_some_and(transport::valid_request_id)
-        }
+        // One picture of the screen for a mark (#954).
+        ("POST", SCREEN_PICTURE, Some(body)) => confirmed && picture_of_screen(body),
+        ("DELETE", _, None) => confirmed && lets_go_of_picture(request),
         _ => false,
     }
+}
+const SCREEN_PICTURE: &str = "/api/capture/freeze";
+/// Whether macOS may be asked for it, and the point that says which display is meant.
+fn picture_of_screen(body: &str) -> bool {
+    let point = |at: &serde_json::Value| {
+        at.as_object().is_some_and(|at| {
+            at.len() == 2 && ["x", "y"].iter().all(|side| at.get(*side).is_some_and(|v| v.is_number()))
+        })
+    };
+    body.len() <= 200
+        && serde_json::from_str::<serde_json::Value>(body).is_ok_and(|body| {
+            body.as_object().is_some_and(|fields| {
+                fields.get("ask").is_some_and(|v| v.is_boolean())
+                    && fields.len() == 1 + usize::from(fields.get("at").is_some_and(point))
+            })
+        })
+}
+/// One that nobody asked about.
+fn lets_go_of_picture(request: &NativeRequest) -> bool {
+    request.method == "DELETE"
+        && request
+            .path
+            .strip_prefix("/api/capture/freeze/")
+            .is_some_and(transport::valid_request_id)
 }
 
 /// What private mode would take out of the words in the field. solumd answers it by itself and sends nothing.
@@ -1392,7 +1409,7 @@ fn speech_language(request: &NativeRequest) -> bool {
             .and_then(|v| v.as_str())
             .is_some_and(spoken_language_name)
 }
-/// The words of one sound that the frozen screen heard itself (#954): its language and a WAV in Base64, as Home sends them.
+/// The words of one sound that Draw and ask heard itself (#954): its language and a WAV in Base64, as Home sends them.
 fn speech_sound(request: &NativeRequest) -> bool {
     if request.method != "POST"
         || request.confirmed != Some(true)
@@ -1447,7 +1464,7 @@ fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/private-mode/try" {
         return private_preview(request);
     }
-    // The frozen screen speaks its question through the same speech helper as Home (#954), and only with the fields that takes.
+    // A question about the screen is spoken through the same speech helper as Home (#954), and only with the fields that takes.
     if request.path == "/api/speech/language" {
         return speech_language(request);
     }
@@ -1486,20 +1503,22 @@ fn timeline_request(request: &NativeRequest) -> bool {
     }
     false
 }
+/// `picture`: without one of the screen this opening has nothing to show.
 fn timeline_phase_allows(
     request: &NativeRequest,
     visible: bool,
     preparing: bool,
     closing: bool,
+    picture: bool,
 ) -> bool {
     if fault_note(request) {
         // It can fail before it is shown and while it closes, too.
         true
     } else if closing {
-        // Only the final revisioned draft flush can outlive dismissal.
-        request.method == "PATCH" && request.path == "/api/home/draft"
+        // Only the final revisioned draft flush can outlive dismissal, and letting go of a picture.
+        request.method == "PATCH" && request.path == "/api/home/draft" || lets_go_of_picture(request)
     } else if preparing || !visible {
-        preparing && request.method == "GET"
+        preparing && (request.method == "GET" || picture && request.path == SCREEN_PICTURE)
     } else {
         true
     }
@@ -1790,6 +1809,7 @@ pub async fn managed_daemon_request(
                 window.is_visible().unwrap_or(false),
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
+                crate::native_timeline::over_the_screen(),
             ))
     {
         return Err(NOT_THIS_WINDOW.into());
@@ -2506,10 +2526,10 @@ mod timeline_scope_tests {
             ask.method = word("method").into();
             ask.path = word("path").into();
             assert!(timeline_request(&ask));
-            assert!(timeline_phase_allows(&ask, true, false, false));
+            assert!(timeline_phase_allows(&ask, true, false, false, false));
             // Not while the window opens or closes.
-            assert!(!timeline_phase_allows(&ask, false, true, false));
-            assert!(!timeline_phase_allows(&ask, true, false, true));
+            assert!(!timeline_phase_allows(&ask, false, true, false, false));
+            assert!(!timeline_phase_allows(&ask, true, false, true, false));
             ask.workspace = None;
             assert!(!timeline_request(&ask));
         }
@@ -2826,20 +2846,58 @@ mod timeline_scope_tests {
             workspace: Some("fixture".into()),
             confirmed: Some(true),
         };
-        assert!(!timeline_phase_allows(&request, true, false, true));
-        assert!(!timeline_phase_allows(&request, false, true, false));
-        assert!(timeline_phase_allows(&request, true, false, false));
+        assert!(!timeline_phase_allows(&request, true, false, true, false));
+        assert!(!timeline_phase_allows(&request, false, true, false, false));
+        assert!(timeline_phase_allows(&request, true, false, false, false));
         request.path = "/api/home/calls/12345678-1234-4234-8234-123456789abc".into();
-        assert!(!timeline_phase_allows(&request, false, false, true));
+        assert!(!timeline_phase_allows(&request, false, false, true, false));
         request.method = "GET".into();
         request.path = "/api/timeline/context".into();
-        assert!(!timeline_phase_allows(&request, false, false, true));
-        assert!(!timeline_phase_allows(&request, false, false, false));
-        assert!(timeline_phase_allows(&request, false, true, false));
+        assert!(!timeline_phase_allows(&request, false, false, true, false));
+        assert!(!timeline_phase_allows(&request, false, false, false, false));
+        assert!(timeline_phase_allows(&request, false, true, false, false));
         request.method = "PATCH".into();
         request.path = "/api/home/draft".into();
-        assert!(timeline_phase_allows(&request, false, false, true));
-        assert!(!timeline_phase_allows(&request, false, true, false));
+        assert!(timeline_phase_allows(&request, false, false, true, false));
+        assert!(!timeline_phase_allows(&request, false, true, false, false));
+    }
+    #[test]
+    fn a_picture_of_the_screen_is_taken_before_the_window_shows_and_let_go_of_while_it_closes() {
+        let ask = |method: &str, path: &str, body: Option<&str>| NativeRequest {
+            request_id: "fixture".into(),
+            method: method.into(),
+            path: path.into(),
+            body: body.map(str::to_owned),
+            workspace: Some("fixture".into()),
+            confirmed: Some(true),
+        };
+        let take = ask("POST", SCREEN_PICTURE, Some(r#"{"ask":false,"at":{"x":-720.5,"y":450}}"#));
+        assert!(timeline_request(&take));
+        assert!(timeline_phase_allows(&take, true, true, false, true));
+        // Not for the Timeline or Quick Ask, which show something else, and no other question either.
+        assert!(!timeline_phase_allows(&take, true, true, false, false));
+        let moment = ask("POST", "/api/home/moment", None);
+        assert!(!timeline_phase_allows(&moment, true, true, false, true));
+        assert!(!timeline_phase_allows(&take, false, false, false, true));
+        assert!(!timeline_phase_allows(&take, true, false, true, true));
+        let drop = ask("DELETE", "/api/capture/freeze/12345678-1234-4234-8234-123456789abc", None);
+        assert!(timeline_request(&drop));
+        assert!(timeline_phase_allows(&drop, false, false, true, true));
+        for bad in [
+            r#"{}"#,
+            r#"{"ask":1}"#,
+            r#"{"ask":false,"at":null}"#,
+            r#"{"ask":false,"at":{"x":1}}"#,
+            r#"{"ask":false,"at":{"x":1,"y":"2"}}"#,
+            r#"{"ask":false,"at":{"x":1,"y":2,"z":3}}"#,
+            r#"{"ask":false,"at":{"x":1,"y":2},"all":true}"#,
+            r#"{"at":{"x":1,"y":2}}"#,
+        ] {
+            assert!(!timeline_request(&ask("POST", SCREEN_PICTURE, Some(bad))), "{bad}");
+        }
+        for path in ["/api/capture/freeze", "/api/capture/freeze/all", "/api/capture/freeze/../x"] {
+            assert!(!timeline_request(&ask("DELETE", path, None)), "{path}");
+        }
     }
     #[test]
     fn overlay_may_note_a_fault_without_a_message_in_every_phase() {
@@ -2861,7 +2919,8 @@ mod timeline_scope_tests {
                 &note(good),
                 visible,
                 preparing,
-                closing
+                closing,
+                false
             ));
         }
         assert!(timeline_request(&note(good)));
@@ -2915,7 +2974,7 @@ mod timeline_scope_tests {
         }
     }
     #[test]
-    fn the_frozen_screen_asks_the_speech_helper_only_for_its_two_fields() {
+    fn a_question_about_the_screen_reaches_the_speech_helper_only_with_its_two_fields() {
         let ask = |method: &str, path: &str, body: Option<&str>, confirmed: Option<bool>, workspace: Option<&str>| {
             timeline_request(&NativeRequest {
                 request_id: "fixture".into(),

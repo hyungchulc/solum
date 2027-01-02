@@ -49,7 +49,7 @@ fn trusted_owned(dev: bool, label: &str, focused: bool, owned: bool, url: Option
             url.scheme() == "tauri" && url.host_str() == Some("localhost")
                 && url.port().is_none() && url.username().is_empty() && url.password().is_none())
 }
-/// Speech recognition may also be asked from the frozen-screen overlay for voice (#954).
+/// Speech recognition may also be asked where somebody speaks a question about the screen (#954).
 fn trusted_window(window: &WebviewWindow) -> bool {
     let overlay = window.label() == crate::native_timeline::LABEL && crate::native_timeline::owns(window);
     trusted_owned(
@@ -73,9 +73,9 @@ extern "C" {
     fn solum_speech_permission_result() -> i32;
 }
 
-// Explicit actions in the focused main window, including the last Setup step, and the
-// owned frozen-screen overlay for voice (#954). Invoke only from the explicit permission
-// buttons: of a transcript, of a message that is spoken in Home (#184) or on the frozen
+// Explicit actions in the focused main window, including the last Setup step, and in the
+// overlay that owns this opening (#954). Invoke only from the explicit permission buttons:
+// of a transcript, of a message that is spoken in Home (#184) or of a question about the
 // screen (#954). No startup, automatic retry, quick-capture, onboarding, or background calls.
 #[tauri::command]
 pub async fn request_speech_recognition(window: WebviewWindow) -> Result<SpeechRecognitionPermission, String> {
@@ -91,7 +91,11 @@ pub async fn request_speech_recognition(window: WebviewWindow) -> Result<SpeechR
         let answer = if guard.load(Ordering::Acquire) || Instant::now() >= admission || !usable(&caller) {
             -1
         } else {
-            unsafe { solum_request_speech_permission() }
+            let answer = unsafe { solum_request_speech_permission() };
+            if answer == 0 {
+                crate::native_timeline::keep_open_for_review(&caller);
+            }
+            answer
         };
         let _ = tx.send(answer);
     }).map_err(|_| "Speech recognition permission unavailable.")?;

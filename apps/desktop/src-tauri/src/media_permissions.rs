@@ -146,7 +146,11 @@ pub async fn request_microphone_permission(
             {
                 -1
             } else {
-                unsafe { solum_request_microphone_permission() }
+                let answer = unsafe { solum_request_microphone_permission() };
+                if answer == 0 {
+                    crate::native_timeline::keep_open_for_review(&caller);
+                }
+                answer
             };
             let _ = tx.send(answer);
         })

@@ -40,6 +40,8 @@ mod speech_permission;
 #[cfg(target_os = "macos")]
 mod device_permissions;
 #[cfg(desktop)]
+mod displays;
+#[cfg(desktop)]
 mod native_captions;
 #[cfg(desktop)]
 mod native_shortcuts;
