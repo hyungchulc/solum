@@ -15,16 +15,19 @@ const passed = { event: "workflow_dispatch", status: "completed", conclusion: "s
 test("only a whole run that passed in this repository, by hand and not long ago, stands for the same files", () => {
   const found = (change = {}) => testedBy("tree", [{ ...passed, head_commit: { tree_id: "other" } }, { ...passed, ...change }], { repository, now })?.html_url;
   assert.equal(found(), passed.html_url);
+  assert.equal(found({ created_at: "2026-12-31T12:01:00Z" }), passed.html_url);
   for (const change of [{ event: "pull_request" }, { event: "push" }, { conclusion: "failure" }, { status: "in_progress", conclusion: null }, { head_repository: { full_name: "somebody/repo" } }, { head_repository: null },
-    { head_commit: { tree_id: "another" } }, { head_commit: null }, { created_at: "2026-12-30T11:59:00Z" }]) assert.equal(found(change), undefined, JSON.stringify(change));
+    { head_commit: { tree_id: "another" } }, { head_commit: null }, { created_at: "2026-12-31T11:59:00Z" }]) assert.equal(found(change), undefined, JSON.stringify(change));
 });
 
 test("says the run to the workflow, and nothing when there is none or GitHub does not answer", () => {
   const folder = mkdtempSync(join(tmpdir(), "solum-same-files-")), output = join(folder, "output");
   try {
     const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: root, encoding: "utf8" }).trim();
+    // It knows only the runs of this workflow. Those of another one have not tested these files.
+    const asked = `repos/${repository}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&per_page=100`;
     const say = (body) => {
-      runnable(join(folder, "gh"), `#!${process.execPath}\n${body}`); rmSync(output, { force: true });
+      runnable(join(folder, "gh"), `#!${process.execPath}\nif (process.argv.slice(2).join(" ") !== ${JSON.stringify("api " + asked)}) process.exit(1);\n${body}`); rmSync(output, { force: true });
       const { status } = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: folder + delimiter + process.env.PATH, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output } });
       return [status, readFileSync(output, "utf8")];
     };
@@ -42,6 +45,9 @@ test("every job that tests something is left out for the same files, and a manua
     assert.match(body, /^ {4}needs: changes$/m, name); assert.match(body, /^ {4}if: \$\{\{ !needs\.changes\.outputs\.tested(?: && [^}]+)? \}\}$/m, name);
   }
   assert.match(jobs.changes, /- id: same\n.*\n {8}if: github\.event_name != 'workflow_dispatch'\n/);
+  assert.match(jobs.changes, /run: node --test scripts\/same-files\.test\.mjs\n {6}- id: same\n/);
+  assert.match(jobs.changes, /^ {6}tested: \$\{\{ steps\.same\.outputs\.tested \}\}$/m);
+  assert.match(jobs.required, /^ {10}TESTED: \$\{\{ needs\.changes\.outputs\.tested \}\}$/m);
   assert.match(jobs.changes, /^ {4}permissions:\n {6}contents: read\n {6}actions: read$/m);
 });
 

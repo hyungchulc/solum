@@ -17,7 +17,7 @@ export function testedBy(tree, runs, { repository, now = Date.now() }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const repository = process.env.GITHUB_REPOSITORY, read = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 2 ** 20 });
+  const repository = process.env.GITHUB_REPOSITORY, read = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 2 ** 20, timeout: 60_000 });
   let run;
   try {
     const { workflow_runs } = JSON.parse(read("gh", ["api", `repos/${repository}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&per_page=100`]));
