@@ -42,8 +42,9 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
   const { t, locale } = useI18n(), { text, setText, active, waiting, done, doing, sending, busy, blocked, choice, problem } = question
   const [speech] = useState(() => createVoice()), spoken = useSyncExternalStore(speech.watch, speech.get), speaks = spoken.step !== 'off', hold = useRef<ReturnType<typeof setTimeout>>(undefined), held = useRef(false)
   useEffect(() => { field.current?.focus({ preventScroll: true }) }, [field])
-  // The microphone takes the focus from the field, and gives it back only with words.
-  useEffect(() => { if (!speaks && document.activeElement === document.body) field.current?.focus({ preventScroll: true }) }, [speaks, field])
+  // What took the focus from the field can be gone: the microphone, which gives it back only with words, the menu of the models, and what the answer asks first.
+  const call = active?.phase === 'waiting' ? active.waiting : undefined
+  useEffect(() => { if (!speaks && document.activeElement === document.body) field.current?.focus({ preventScroll: true }) }, [speaks, !!choice, !!call, field])
   useLayoutEffect(() => {
     const box = field.current
     if (!box) return
@@ -74,7 +75,7 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
     hold.current = setTimeout(() => microphone.current?.hold(since), HOLD_MS)
   }
 
-  const words = drawn.hasDrawingBlock ? drawn.sentences : question.answer, picture = drawn.drawing, call = active?.phase === 'waiting' ? active.waiting : undefined
+  const words = drawn.hasDrawingBlock ? drawn.sentences : question.answer, picture = drawn.drawing
   const now = !busy ? '' : waiting ? t('Waiting') : active?.phase === 'waiting' ? t('Waiting for your approval') : active?.phase === 'cancelling' ? t('Stopping…')
     : words ? '' : t(doing?.kind === 'web' ? 'Searching the web…' : doing?.kind === 'reading' ? 'Reading…' : 'Thinking…')
   const ended = active?.phase === 'interrupted' ? active.end === 'stopped' ? t('Cancelled') : [t('Interrupted'), homeReason(active.problem, locale)].filter(Boolean).join(' · ')
