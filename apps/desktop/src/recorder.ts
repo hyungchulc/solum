@@ -34,7 +34,7 @@ export async function samplesOf(stream: MediaStream, samples: (samples: Float32A
     source.connect(node)
     await context.resume()
     return { rate: context.sampleRate, close, follow(next: MediaStream) {
-      source.disconnect(); source = context.createMediaStreamSource(next); source.connect(node)
+      source.disconnect(); node.port.postMessage('another'); source = context.createMediaStreamSource(next); source.connect(node)
       void context.resume().catch(() => undefined)
     } }
   } catch (error) { close(); throw error }

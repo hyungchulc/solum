@@ -28,7 +28,7 @@ class Engine {
 let give: ((samples: Float32Array) => void)[]
 const microphoneOf = vi.fn<() => Promise<unknown>>()
 class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} }); resume = async () => {}; close = async () => {} }
-class Node { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
+class Node { port = { postMessage: () => {}, onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
 
 type Voice = Parameters<typeof DrawAndAsk>[0]['voice']
 const VOICE: Voice = { language: '', elsewhere: false, privateMode: false, speaksHere: true, incognito: false, sendOnRelease: false, captionSpoken: '' }

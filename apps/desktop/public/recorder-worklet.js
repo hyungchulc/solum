@@ -7,6 +7,8 @@ class Recorder extends AudioWorkletProcessor {
     this.filled = 0
     /** Which channels have ever had a sound. A microphone that has one can come with a second one that stays empty, and would be half as loud with it. */
     this.used = []
+    /** Another microphone comes now. */
+    this.port.onmessage = () => { this.used = [] }
   }
 
   process([input]) {

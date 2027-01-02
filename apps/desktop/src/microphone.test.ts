@@ -15,7 +15,7 @@ const newTrack = () => { const track: Track = { onended: null, stop: vi.fn() }; 
 const getUserMedia = vi.fn(async (_: MediaStreamConstraints) => streamOf(newTrack()))
 const open = () => tracks.filter(({ stop }) => !stop.mock.calls.length).length
 /** What the engine is asked for: with the sound of the speakers in it, or without that. */
-const wanted = (echoless: boolean) => ({ audio: { channelCount: 1, echoCancellation: echoless, noiseSuppression: echoless, autoGainControl: true } })
+const wanted = (echoless: boolean) => ({ audio: { channelCount: 1, echoCancellation: echoless, noiseSuppression: true, autoGainControl: true } })
 
 class Engine {
   static made: Engine[] = []
@@ -43,7 +43,7 @@ const next = (id: string) => getUserMedia.mockImplementationOnce(async () => dev
 beforeEach(() => {
   vi.useFakeTimers(); showWorkspace('key'); tracks = []; Engine.made = []; permission = { state: 'granted', onchange: null }
   vi.stubGlobal('AudioContext', class { state = 'running'; sampleRate = RATE; audioWorklet = { addModule: async () => {} }; createMediaStreamSource(stream: MediaStream) { return { connect: () => { plugged = stream.getTracks()[0] }, disconnect: () => { plugged = undefined } } } async resume() {} async close() {} })
-  vi.stubGlobal('AudioWorkletNode', class { port = { set onmessage(listener: (event: { data: Float32Array }) => void) { speak = data => listener({ data }) } } })
+  vi.stubGlobal('AudioWorkletNode', class { port = { postMessage: () => {}, set onmessage(listener: (event: { data: Float32Array }) => void) { speak = data => listener({ data }) } } })
   Object.assign(navigator, { mediaDevices: Object.assign(new EventTarget(), { getUserMedia, enumerateDevices: async () => devices }), permissions: { query: async () => permission } })
 })
 afterEach(() => { showWorkspace(undefined); expect([microphone.used(), open()]).toEqual([false, 0]); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -263,9 +263,27 @@ it('opens a microphone that ends at once with the speakers taken out of it once 
   next('Two in one'); const second = talk(); await second.stream(); expect([getUserMedia.mock.calls.length, asked()[1], owner.echoes()]).toEqual([3, wanted(false), true]); second.release()
   next('Headset'); next('Headset'); const third = talk(); await third.stream()
   expect([getUserMedia.mock.calls.length, asked(), owner.echoes(), open()]).toEqual([5, [wanted(false), wanted(true)], false, 1])
-  // It has worked that way, so only the headset is gone.
-  third.heard(); next('Built-in'); tracks.at(-1)!.onended!(); await pass(0)
-  expect([asked()[1], owner.echoes(), ended.mock.calls.length]).toEqual([wanted(true), false, 0]); third.release()
+  // It has worked that way, so only the headset is gone, and a part of a sentence with it.
+  third.heard(); tracks.at(-1)!.onended!(); await pass(0)
+  expect([getUserMedia.mock.calls.length, owner.echoes(), ended.mock.calls, open()]).toEqual([5, false, [['gone']], 0])
+})
+
+it('does not hold it against a microphone that it was unplugged before its first sound', async () => {
+  const owner = createMicrophone(), ended = vi.fn(), talk = owner.hold('talk', false, ended, vi.fn())
+  next('Headset'); await talk.stream()
+  getUserMedia.mockImplementationOnce(async () => { throw new DOMException('None', 'NotFoundError') }); next('Headset')
+  tracks[0]!.onended!(); await pass(1000)
+  expect([getUserMedia.mock.calls.map(([wants]) => wants), owner.echoes(), open(), ended.mock.calls.length]).toEqual([[wanted(true), wanted(false), wanted(true)], false, 1, 0]); talk.release()
+})
+
+it('says that one is gone when it was open for a while, also when nobody had said a word yet', async () => {
+  const owner = createMicrophone(), ended = vi.fn(), captions = owner.hold('captions', false, ended, vi.fn())
+  await captions.stream()
+  for (let i = 0; i < 8; i++) { await pass(6000); tracks.at(-1)!.onended!(); await pass(0) }
+  expect([ended.mock.calls.length, open()]).toEqual([0, 1])
+  await pass(6000); getUserMedia.mockImplementation(async () => { throw new DOMException('None', 'NotFoundError') })
+  tracks.at(-1)!.onended!(); await pass(10_000)
+  expect(ended.mock.calls).toEqual([['gone']]); getUserMedia.mockImplementation(async () => streamOf(newTrack()))
 })
 
 it('says that no sound came when every microphone ends before it gives any, and that it is gone when one did', async () => {
