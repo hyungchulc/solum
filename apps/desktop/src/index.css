@@ -616,6 +616,7 @@
 .settings-label label { font: var(--type-body); }
 .settings-label p, .settings-hint { font: var(--type-caption); color: var(--label-secondary); margin-block-start: 6px; }
 .settings-hint { padding-inline: 2px; line-height: 1.55; }
+.settings-hint + select { margin-block-start: 8px; }
 .settings-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-inline-size: 58%; min-inline-size: 0; }
 .settings-control select, .settings-control input { max-inline-size: 100%; inline-size: 220px; min-block-size: 30px; font: var(--type-callout); }
 .settings-control input[type="number"] { inline-size: 100px; text-align: end; font-variant-numeric: tabular-nums; }

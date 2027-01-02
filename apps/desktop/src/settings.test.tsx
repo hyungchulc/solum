@@ -433,15 +433,16 @@ describe('Settings window integration',()=>{
     }finally{LOCALES.de=german}
   })
   it('sets who answers in the chat, the order, and who does one kind of work',async()=>{
-    modal('models')
+    const data=fixture();data.models.push({id:'grok',name:'Grok CLI',kind:'cli',command:'grok',available:true,note:''})
+    render(<SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
     expect(screen.queryByRole('combobox',{name:/Claude.*auth/})).toBeNull()
     // Only what is connected, and never what is no model.
-    expect(choicesIn('Provider',chat())).toEqual(['Quota','Codex','Ollama'])
+    expect(choicesIn('Provider',chat())).toEqual(['Quota','Codex','Ollama','Grok CLI'])
     expect(screen.queryByRole('option',{name:'Solum Local'})).toBeNull()
     chooseIn('Provider','Codex',chat());await saved();select('Coding','ollama/small');await saved()
-    fireEvent.click(screen.getByRole('button',{name:'Move Ollama up'}));await saved()
+    fireEvent.click(screen.getByRole('button',{name:'Move Grok CLI up'}));await saved()
     // Claude is not here now and keeps its place.
-    expect(stored.models).toMatchObject({routingMode:'manual',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'},providerPriority:['ollama','codex','claude'],providersOff:[]})
+    expect(stored.models).toMatchObject({routingMode:'manual',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'},providerPriority:['grok','codex','claude','ollama'],providersOff:[]})
     chooseIn('Provider','Quota',chat());await saved()
     expect(stored.models).toMatchObject({routingMode:'quota',taskOverrides:{coding:'ollama/small'}})
   })
