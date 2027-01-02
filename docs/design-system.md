@@ -133,4 +133,5 @@ The `data-accent` attribute on the root selects one of 6 accents. Each has a lig
   - **Segmented control:** macOS-style pill track (`--fill-subtle`) with elevated active segment and subtle shadow.
   - **Disclosure:** Collapsible macOS disclosure triangle + label hiding technical details (raw logs, provenance metadata, MCP JSON config).
   - **Empty states:** Centered tinted icon well, calm headline, one-line guidance, single primary CTA.
+  - **Done card** (`DoneCard`): What Solum did for a message. A check mark, the title, one line below it with the kind and the time, and a quiet **Undo** at the end, all in the language of the message (`MessageLanguage`). When it is not so any more, the check mark and Undo are gone and the line says why.
   - **Glanceable Metric Widget:** Rounded `11px` (`--radius-card`) elevated card with `caption` label, `largeTitle` tabular figure, and optional status dot.

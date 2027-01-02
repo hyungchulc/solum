@@ -76,9 +76,6 @@ describe('terminology consistency', () => {
       'Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.',
       'None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.',
       'I can only read text here, not pictures, voice messages or other files. Write to me what it is about.',
-      // What the chat says of a note it saved, next to its Undo button
-      '“{title}” is in the trash.',
-      '“{title}” is not in Solum any more.',
       // What a person says with a button
       'It is wrong',
       'Not from my notes',

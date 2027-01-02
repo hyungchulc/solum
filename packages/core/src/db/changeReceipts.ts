@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import type { RepeatScope } from "../calendar/repeat.js";
+import type { RecordType } from "../types.js";
 import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { followRepeat } from "./repeats.js";
 import { RECORD_COLUMNS, fieldsOf, HANGS_ON, noteChange, noteEdit, RecordTrash, type RecordField } from "./recordTrash.js";
@@ -34,6 +35,7 @@ export interface ChangeState {
   state: "current" | "changed" | "undone" | "trash" | "missing" | "unverified";
   made?: "create" | "edit";
   title?: string;
+  type?: RecordType;
   before?: Fields;
   after?: Fields;
   /** Of a changed one: which fields are not as the change left them. Empty when something else holds on to a created record, such as a file. */
@@ -121,7 +123,7 @@ export class ChangeReceipts {
     }
     const found = this.find(recordId, receiptId);
     if (!found) return { state: "unverified" };
-    const { id, made, before, stored } = found, said = { made, title: now.title as string, before: fieldsOf(before), after: fieldsOf(stored.after) };
+    const { id, made, before, stored } = found, said = { made, title: now.title as string, type: now.type as RecordType, before: fieldsOf(before), after: fieldsOf(stored.after) };
     if (stored.undone !== undefined) return { state: "undone", ...said };
     // Who brought a record back from the trash wants it, also when it is just as it was made. Nothing that others have put on it goes with it.
     const wanted = made === "create" && (!!sqlite.prepare("SELECT 1 FROM record_changes WHERE record_id = ? AND id > ? AND action = 'restore'").get(recordId, id)

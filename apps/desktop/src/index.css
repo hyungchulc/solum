@@ -383,6 +383,9 @@
   .btn, .icon, .send, .prompts button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 7px; border-radius: var(--radius-control); font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); letter-spacing: -0.008em; }
   .btn, .prompts button { min-height: 29px; padding: 5px 12px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); box-shadow: 0 1px 2px var(--shadow-color); }
   .btn:enabled:hover, .prompts button:enabled:hover { background: var(--fill-subtle); }
+  /* For what is rarely wanted, at the end of something that is done. */
+  .btn.quiet { padding-inline: 9px; border-color: transparent; background: transparent; box-shadow: none; color: var(--label-secondary); }
+  .btn.quiet:enabled:hover { background: var(--fill-subtle); color: var(--label-primary); }
   .icon { width: 27px; height: 27px; color: var(--label-secondary); }
   .icon:enabled:hover { background: var(--fill-subtle); color: var(--label-primary); }
   .primary, .send { color: var(--accent-contrast); background: var(--accent); border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px var(--shadow-color); }
@@ -1495,6 +1498,16 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer-detail-body { padding:6px 0 8px; color:var(--label-primary); overflow-wrap:anywhere; }
 .chat-answer-detail-body > * + * {margin-block-start:8px}
 .chat-answer-detail-body .routing-rationale { margin-block-start:0; }
+/* What Solum did for a message: a check mark, what it is, a line about it below, and Undo at the end. */
+.done-card { display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:9px; align-items:start; width:min(100%,calc(440px * var(--text-scale))); margin-block-start:7px; padding:8px 8px 8px 12px; border:1px solid var(--separator); border-radius:var(--radius-card); background:var(--bg-elevated); overflow-wrap:anywhere; }
+.done-card > svg { width:15px; height:15px; margin-block-start:calc((20px * var(--text-scale) - 15px) / 2); color:var(--success-text); }
+.done-card[data-over] > svg, .done-card[data-over] .done-card-title { color:var(--label-secondary); }
+.done-card-title { display:block; font:var(--type-body); font-weight:500; text-align:start; overflow-wrap:anywhere; }
+button.done-card-title:hover, .done-card-link:hover { color:var(--accent); }
+.done-card-link { color:var(--label-primary); font:inherit; text-align:start; text-decoration:underline; text-decoration-color:var(--separator); text-underline-offset:2px; }
+.done-card p.muted, .done-card select { margin-block-start:2px; }
+/* In the middle of the title and the line below it, also where more follows. */
+.done-card > .btn { margin-block-start:calc(10px * var(--text-scale) - 5px); }
 .chat-answer-warning { margin-block-start:6px; font:var(--type-caption); color:var(--label-primary); border-inline-start:2px solid var(--separator); padding-inline-start:7px; }
 .chat-citation { color:var(--accent); text-decoration:underline; text-underline-offset:2px; font:inherit; }
 .chat-answer-detail-body [data-chat-citation]:focus { outline:var(--focus-width) solid var(--focus-ring); outline-offset:2px; }

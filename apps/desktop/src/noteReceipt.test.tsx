@@ -6,7 +6,7 @@ import { ChatAnswer } from './components/ChatAnswer'
 import { initializeI18n } from './i18n'
 
 const answer = { reply: 'Saved as a note.', modelUsed: 'claude', context: [], tools: [{ server: 'Solum', tool: 'save_note', input: {}, outcome: 'answered' as const, text: '', savedNote: { recordId: 'n1', receiptId:'receipt1', title: '우유 사기' } }] }
-const undo = () => screen.queryByRole('button', { name: 'Undo' })
+const undo = () => screen.queryByRole('button', { name: /^Undo: / })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); act(() => initializeI18n().setPreference('en')) })
 
 describe('a note saved from the chat', () => {
@@ -22,7 +22,7 @@ describe('a note saved from the chat', () => {
     await waitFor(() => expect(undo()).toBeTruthy())
     await act(async () => { fireEvent.click(undo()!) })
     expect(back).toHaveBeenCalledExactlyOnceWith('n1','receipt1')
-    expect(screen.getByText('“우유 사기” is in the trash.')).toBeTruthy()
+    expect(screen.getByText('It is in the trash.')).toBeTruthy()
     expect(undo()).toBeNull()
   })
 
@@ -39,7 +39,7 @@ describe('a note saved from the chat', () => {
     act(() => initializeI18n().setPreference('ko'))
     render(<ChatAnswer answer={answer} modelName={id => id} visible/>)
     expect(await screen.findByText('메모로 저장했어요.')).toBeTruthy()
-    expect(await screen.findByRole('button', { name: '되돌리기' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: '되돌리기: 우유 사기' })).toBeTruthy()
   })
 
   it('offers no Undo for one that was worked on or is gone, and claims no trash without knowing', async () => {
@@ -47,9 +47,9 @@ describe('a note saved from the chat', () => {
     const show = () => { cleanup(); render(<ChatAnswer answer={answer} modelName={id => id} visible/>) }
     show(); expect(await screen.findByText('우유와 계란')).toBeTruthy(); expect(undo()).toBeNull()
     look.mockResolvedValue({ state: 'trash', title: '우유 사기' })
-    show(); expect(await screen.findByText('“우유 사기” is in the trash.')).toBeTruthy(); expect(undo()).toBeNull()
+    show(); expect(await screen.findByText('It is in the trash.')).toBeTruthy(); expect(undo()).toBeNull()
     look.mockResolvedValue({ state: 'missing' })
-    show(); expect(await screen.findByText('“우유 사기” is not in Solum any more.')).toBeTruthy(); expect(undo()).toBeNull()
+    show(); expect(await screen.findByText('It is not in Solum any more.')).toBeTruthy(); expect(undo()).toBeNull()
     look.mockRejectedValue(new Error('No connection.'))
     show(); await act(async () => { await Promise.resolve() })
     expect(screen.getByText('우유 사기')).toBeTruthy(); expect(screen.queryByText(/trash|any more/)).toBeNull(); expect(undo()).toBeNull()

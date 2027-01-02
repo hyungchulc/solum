@@ -112,7 +112,7 @@ describe('on the first screen', () => {
     vi.spyOn(api, 'undoRecordChange').mockImplementation(async () => { made.tasks[0]!.done = false; return { state: 'undone', title: 'Rent' } as never })
     await press('Undo: Rent', card())
     expect(card().getByRole('checkbox', { name: 'Mark as done: Rent' })).toBeTruthy()
-    fireEvent.click(card().getByRole('button', { name: /^Rent/ })); expect(open).toHaveBeenLastCalledWith('t1')
+    fireEvent.click(within(card().getByRole('list')).getByRole('button', { name: /^Rent/ })); expect(open).toHaveBeenLastCalledWith('t1')
   })
 
   it('writes a note and puts its question into the chat', async () => {
