@@ -366,6 +366,8 @@ describe('protected native timeline window',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Freeze screen'}))
     const svg=await screen.findByRole('application',{name:'Frozen screen to draw on'})
     fireEvent.load(svg.parentElement!.querySelector('img')!)
+    // The question panel loads the shared draft on its own; the pen can hand over a mark only once the field is ready.
+    await waitFor(()=>expect((screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Message Solum',hidden:true})).disabled).toBe(false))
     // The pen is the one tool: no circle, arrow or highlighter to pick.
     expect(screen.queryByRole('button',{name:'Circle'})).toBeNull()
     expect(screen.queryByRole('button',{name:'Arrow'})).toBeNull()
