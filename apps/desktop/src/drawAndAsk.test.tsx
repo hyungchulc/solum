@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FreezeRefusal } from '../../../packages/core/src/capture/screenFreeze'
 import { api } from './api'
 import { DrawAndAsk } from './components/DrawAndAsk'
-import { mockHomeNext } from './homeNextFixture'
+import { activeFixture, mockHomeNext } from './homeNextFixture'
 import { initializeI18n } from './i18n'
+import { chooseIn } from './menuTestFixture'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
 import { WorkspaceApi } from './workspace'
 
@@ -30,7 +31,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,/9j/')
   home = mockHomeNext()
   vi.spyOn(api, 'homeModelChoices').mockResolvedValue({ workspaceKey: 'key', defaultModel: 'claude', models: [
-    { id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '', efforts: ['low', 'high'] }, { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }] })
+    { id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '', efforts: ['low', 'high'] }, { id: 'quota', name: 'Quota', kind: 'builtin', available: true, note: '' }] })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: '', meeting: '' } } as never)
   vi.spyOn(api, 'freezeScreen').mockResolvedValue({ freeze: FROZEN })
   vi.spyOn(api, 'releaseFreeze').mockResolvedValue({ released: true })
@@ -243,6 +244,16 @@ describe('the one draft and the one conversation of Home', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('stays with its question when another one is asked beside it', async () => {
+    await open(); circle(); write('What is this?'); key('Enter')
+    await waitFor(() => expect(home.read().active?.message).toBe('What is this?'))
+    act(() => home.set({ beside: [{ ...home.read().active!, partial: 'A l' }], active: activeFixture('And the weather?', { partial: 'Rain.' }) }))
+    expect(await told('A l')).toBeTruthy()
+    act(() => home.finishBeside('What is this?', 'A lens.'))
+    expect(await told('A lens.')).toBeTruthy()
+    expect(screen.queryByText('Rain.')).toBeNull()
+  })
+
   it('goes on in Home', async () => {
     await open(); circle(); key('Enter')
     await waitFor(() => expect(home.ask).toHaveBeenCalledOnce())
@@ -272,7 +283,7 @@ describe('which model answers', () => {
   it('stays on this computer where that is the rule', async () => {
     await open({ policyLocalOnly: true }); circle(); write('What is this?'); key('Enter')
     await waitFor(() => expect(home.ask).toHaveBeenCalledOnce())
-    expect(home.ask.mock.calls[0]![0]).toMatchObject({ onDevice: true, modelId: 'auto' })
+    expect(home.ask.mock.calls[0]![0]).toMatchObject({ onDevice: true, modelId: 'quota' })
   })
 
   it('gets the picture of the part only after the yes that is asked for right there', async () => {
@@ -299,8 +310,7 @@ describe('which model answers', () => {
     write('What is this?'); key('Enter')
     expect(button('Ask').disabled).toBe(true)
     expect(home.ask).not.toHaveBeenCalled()
-    const menu = screen.getByRole('combobox', { name: 'Chat model' })
-    menu.focus(); fireEvent.change(menu, { target: { value: 'codex' } })
+    chooseIn('Provider', 'Codex')
     await waitFor(() => expect([button('Ask').disabled, document.activeElement]).toEqual([false, field()]))
     key('Enter')
     await waitFor(() => expect(home.ask.mock.calls[0]?.[0].modelId).toBe('codex'))

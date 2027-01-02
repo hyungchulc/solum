@@ -51,7 +51,7 @@ export function insteadText(locale: SupportedLocale, routing: Routing | undefine
 export function anotherThan(asked: string, { models, limits = [], settings }: Pick<Bootstrap, 'models' | 'limits' | 'settings'>, now = new Date()): Bootstrap['models'][number] | undefined {
   const programOf = (id: string) => withoutAccount(id).split('/')[0]
   const others = models.filter(model => model.available && model.signedIn !== false && !model.learns && !model.account && isLanguageModel(model) && programOf(model.id) !== programOf(asked))
-  const programs = others.filter(({ id, kind }) => kind === 'cli' && !limits.some(({ model, reached, window }) => model === id && reached && countsFor(window)))
+  const programs = others.filter(({ id, kind }) => kind === 'cli' && !settings.models.providersOff.includes(id) && !limits.some(({ model, reached, window }) => model === id && reached && countsFor(window)))
   const [best] = byQuota(programs, { limits, reserve: id => settings.models.reserves[id] ?? DEFAULT_RESERVE, turns: false, busy: new Map(), now }).filter(({ room }) => room.state !== 'used')
   return best ?? others.find(({ kind }) => kind === 'local')
 }

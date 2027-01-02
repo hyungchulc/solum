@@ -8,10 +8,10 @@ import { errorMessage } from './components/ui'
 import { isAbout } from './drawAsk'
 import { helpOf, offersTools, searchesWeb } from './homeHelp'
 import { useI18n } from './i18n'
-import { MODE_NAMES, modelName } from './modelChoice'
+import { modelName } from './modelChoice'
 import { holdTimelineDraft } from './timelinePresentation'
 import { turnCount, useCanonicalHome, type HomeSnapshot, type SharedHomeDraft } from './useCanonicalHome'
-import { isRunning, useDecision, useHomeSend, useLiveAnswer } from './useHomeTurn'
+import { homeTurns, isRunning, useDecision, useHomeSend, useLiveAnswer } from './useHomeTurn'
 import { useApi } from './workspace'
 
 type Canonical = ReturnType<typeof useCanonicalHome>
@@ -42,8 +42,8 @@ function useAnsweringModel({ workspaceKey, draft, editDraft }: Canonical, { show
   const models = known?.models ?? [], isLocal = (id: string) => isChoosing(id) || id === 'solum-local' || models.some(item => item.id === id && item.kind === 'local')
   // What is switched on in Home holds for the words that are there, and without any for the next message, which is this one.
   const localOnly = policyLocalOnly || draft.onDevice && isEmpty(draft)
-  const standard = modelDefault || known?.defaultModel, wanted = draft.modelId ?? standard, id = wanted && localOnly && !isLocal(wanted) ? 'auto' : wanted, same = id === wanted
-  const named = (id: string) => isChoosing(id) ? t(MODE_NAMES[id]) : modelName(models, id, t)
+  const standard = modelDefault || known?.defaultModel, wanted = draft.modelId ?? standard, id = wanted && localOnly && !isLocal(wanted) ? 'quota' : wanted, same = id === wanted
+  const named = (id: string) => modelName(models, id, t)
   /** Only what the daemon said for this window: Home asks for the yes, and there it can be given. */
   const learns = (id: string) => models.find(item => item.id === id)?.learns === true
   const available = known && !!id && availabilityOfChoice(models, id) && (!localOnly || isLocal(id))
@@ -55,17 +55,18 @@ function useAnsweringModel({ workspaceKey, draft, editDraft }: Canonical, { show
       : id && learns(id) ? t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.', { model: named(id) }) : undefined,
     asks: { modelId: same ? draft.modelId : id, effort: same ? draft.effort : undefined, failed: tools.look,
       more: ({ onDevice }: SharedHomeDraft) => ({ ...(id && helpOf(onDevice, id, !localOnly && searchesWeb(models, id), !localOnly && offersTools(id, tools) ? tools.grant : undefined)), quick: true as const }) },
-    choice: known && standard ? { models: models.filter(item => !localOnly || isLocal(item.id)), picked: same ? draft.modelId ?? '' : id!, defaultModel: localOnly && !isLocal(standard) ? 'auto' : standard,
-      effort: same ? draft.effort : undefined, needsConsentInHome: learns, change: (next: Pick<SharedHomeDraft, 'modelId' | 'effort'>) => editDraft(next) } : undefined,
+    choice: known && standard ? { models: models.filter(item => !localOnly || isLocal(item.id)), picked: same ? draft.modelId ?? '' : id!, defaultModel: localOnly && !isLocal(standard) ? 'quota' : standard,
+      effort: same ? draft.effort : undefined, defaultEffort: known.defaultEffort, needsConsentInHome: learns, change: (next: Pick<SharedHomeDraft, 'modelId' | 'effort'>) => editDraft(next) } : undefined,
   }
 }
 
-/** `turns` and `active` are what the conversation had before it, so that an older question with the same words is not taken for it. */
-interface Asked { question: string; typed: string; turns: number; active?: string }
+/** `turns` and `before` are what the conversation had before it, so that an older question with the same words is not taken for it. */
+interface Asked { question: string; typed: string; turns: number; before: string[] }
 function find(asked: Asked | undefined, snapshot: HomeSnapshot | undefined) {
   if (!asked || !snapshot) return {}
-  const here = (item: Parameters<typeof isAbout>[1]) => isAbout(asked.question, item), turn = snapshot.active
-  if (turn && here(turn) && (turn.id !== asked.active || turn.additions?.some(here))) return { active: turn }
+  const here = (item: Parameters<typeof isAbout>[1]) => isAbout(asked.question, item)
+  const active = homeTurns(snapshot).findLast(turn => here(turn) && (!asked.before.includes(turn.id) || turn.additions?.some(here)))
+  if (active) return { active }
   const waiting = snapshot.next?.find(here)
   return waiting ? { waiting } : { done: snapshot.turns.slice(Math.max(0, asked.turns - (snapshot.earlier?.count ?? 0))).findLast(here) }
 }
@@ -84,7 +85,7 @@ export function useMarkQuestion(workspaceKey: string, place: QuestionPlace) {
   const attempt = useRef(0), aside = useRef<Words>(undefined), last = useRef<string>(undefined)
   const { send, sending, why, error, setError } = useHomeSend(canonical, { onDevice: model.localOnly, available: model.available, needsYes: model.needsYes, ...model.asks })
   const live = useLiveAnswer(canonical), { deciding, decide } = useDecision(canonical, setProblem)
-  const { active, waiting, done } = find(asked, snapshot)
+  const { active, waiting, done } = find(asked, snapshot), newest = active === snapshot?.active ? live : undefined
   const latest = useRef({ canonical, going, asked }); latest.current = { canonical, going, asked }
   const say = (problem: string) => { setError(''); setProblem(problem) }
   /** solumd gives a question without an answer back into the draft. */
@@ -116,7 +117,7 @@ export function useMarkQuestion(workspaceKey: string, place: QuestionPlace) {
     if (why) { say(t(why.key)); void end(false); return }
     last.current = going.files.join()
     setGoing({ ...going, sent: true })
-    setAsked({ question: going.question, typed: going.typed, turns: turnCount(snapshot), active: snapshot?.active?.id })
+    setAsked({ question: going.question, typed: going.typed, turns: turnCount(snapshot), before: homeTurns(snapshot).map(turn => turn.id) })
     void send(going.question, going.files)
   })
   useEffect(() => { if (going?.sent && !sending) void end(!!(active || waiting || done)) }, [going, sending])
@@ -133,7 +134,7 @@ export function useMarkQuestion(workspaceKey: string, place: QuestionPlace) {
   return {
     text, setText, active, waiting, done, stopping, deciding, decide, named: model.named, localOnly: model.localOnly, canonical,
     /** What there is of the answer. */
-    answer: active ? live.partial ?? '' : done ? answerText(done, t, locale) : '', doing: live.doing,
+    answer: active ? newest?.partial ?? active.partial ?? '' : done ? answerText(done, t, locale) : '', doing: newest?.doing ?? active?.doing,
     problem: problem || error,
     blocked: model.blocked ?? (snapshot?.queue.length ? t('A previous message is kept. New requests wait until it is resolved.') : undefined), choice: model.blocked ? model.choice : undefined,
     /** solumd does not have the question yet. */
