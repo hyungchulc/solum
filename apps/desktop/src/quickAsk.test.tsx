@@ -47,9 +47,11 @@ describe('Quick Ask compact presentation',()=>{
     expect(daemon.ask.mock.lastCall?.[0].message).toBe('Fixture question')
     expect(daemon.ask.mock.lastCall?.[0].quick).toBe(true)
     expect(daemon.read().conversation?.id).toBe('continuous')
-    expect(await screen.findByText('Fixture question')).toBeTruthy()
-    fireEvent.keyDown(askInput(),{key:'Escape'})
+    // The answer alone: the question has just been written here.
+    expect(await screen.findByText('Answer')).toBeTruthy()
     expect(screen.queryByText('Fixture question')).toBeNull()
+    fireEvent.keyDown(askInput(),{key:'Escape'})
+    expect(screen.queryByText('Answer')).toBeNull()
     expect(daemon.read().turns.at(-1)?.message).toBe('Fixture question')
     expect(screen.queryByText('Old question')).toBeNull()
   })

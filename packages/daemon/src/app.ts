@@ -38,6 +38,7 @@ import {
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
+import type { RunningTurns } from "./homeWorks.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { homeWidgetOffer, localWidgetAnswer, localWidgetPlan, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
@@ -128,7 +129,7 @@ import { chatsNow, finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { WaitingNotices } from "./waitingNotices.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
-import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, homeIsPrivate, type HomeAttempt } from "./homeConversation.js";
+import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns, homeIsPrivate, type HomeAttempt, type SentMessage } from "./homeConversation.js";
 import { addsToWhich, choicesOf, NEXT_HELD, NextMessages, policyNow, shownNext, type NextHelp, type NextRow } from "./homeNext.js";
 import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
@@ -793,7 +794,7 @@ function observeModels(ctx:SolumContext,display=false):Promise<ModelProviderInfo
   const active=display?observingDisplay:observingModels;
   const pending=active.get(ctx);if(pending?.setup===setup)return pending.promise;
   const next=(async()=>{
-    const raw=await detectAvailableModels({ checkGrok: setup });
+    const raw=await detectAvailableModels({ look: setup });
     const detected=display?await displayModels(ctx,raw):raw;
     if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx,display);
     const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup,displayScope:display?ctx:undefined})];
@@ -1823,7 +1824,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,moment,quick,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live,...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent,check).catch(error=>{
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,moment,quick,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live,...(canonicalToken&&conversationId&&{running:runningBeside(ctx,canonicalToken)}),...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
       if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
       throw error;
@@ -1953,6 +1954,8 @@ async function chat(call: RouteCall) {
   const model = (typeof body.modelId === "string" && body.modelId) || chosenNow(ctx.db, undefined);
   const hidden = isIncognito(ctx.db) || (typeof body.conversationId === "string" && !!ctx.incognito.get(body.conversationId));
   const id = ctx.live.begin({ kind: "chat", agent: model, model, status: "running", ...(hidden ? { task: "", incognito: true } : { task: typeof body.message === "string" ? body.message : "Chat" }) });
+  const attempt = call.canonicalToken && !isIncognito(ctx.db) ? homeConversation(ctx).attempts.get(call.canonicalToken) : undefined;
+  if (attempt) attempt.activity = id;
   const end = (status: "done" | "failed" | "waiting") => { if (hidden) ctx.live.drop(id); else endLive(ctx, id, status); };
   try {
     const result = await answerChatRequest(call);
@@ -1994,12 +1997,12 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   };
   /** What is sent once the files of the message, and the picture of a marked part when it goes along (#520), are known. */
   const continueWith = async (snippets: PictureSnippets) => {
-    const question: ChatQuestion = { ...base, ...snippets, ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }) };
+    const question: ChatQuestion = { ...base, ...snippets, ...(canonicalToken && { live: homeConversation(ctx).attempts.get(canonicalToken)?.live }) };
     requireHomePolicy(ctx.db,home);
     // A complete card request can be answered here, before a model, an external tool or the offline queue sees it.
     if (asked && canonicalToken && conversationId && !fromDevice && !ctx.recoveryOnly &&
         !files.length && !question.attached && !localSearchSession && question.widgetId === undefined && !signal.aborted) {
-      const card = localWidgetAnswer(message, () => homeWidgetOffer(ctx.db, { message, conversationId, onDevice }, () =>
+      const card = localWidgetAnswer(message, appLanguage(ctx.db), () => homeWidgetOffer(ctx.db, { message, conversationId, onDevice }, () =>
         homeConversation(ctx).store.canCommit(canonicalToken, conversationId, message)));
       if (card) return finishChat(ctx, question, card);
     }
@@ -2008,14 +2011,14 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
     try {
       return await answerNow(ctx, question, tools, body, signal, resend?.check);
     } catch (error) {
-      if (canonicalToken && error instanceof ModelError && homeConversation(ctx).attempt?.again) delete error.unsent;
+      if (canonicalToken && error instanceof ModelError && homeConversation(ctx).attempts.get(canonicalToken)?.again) delete error.unsent;
       return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
     }
   };
   // A window can answer about a picture that would go to a model outside this computer (#520). A message from a phone,
   // one that goes out by itself after waiting and a job of the scheduler have nobody to ask.
   if (asked === true && !fromDevice && !byItself) {
-    const live = canonicalToken ? homeConversation(ctx).attempt?.live : undefined;
+    const live = canonicalToken ? homeConversation(ctx).attempts.get(canonicalToken)?.live : undefined;
     const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask, staysHere).then(continueWith));
     return goOn(ctx, { run, finish: () => run.work, live }, undefined, signal);
   }
@@ -2153,12 +2156,12 @@ function homeMoment(call:RouteCall) {
 }
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   if(isIncognito(ctx.db))throw told(IncognitoError,"Solum is incognito, so this waits until you leave that. Nothing was saved.");
-  const owner=homeConversation(ctx),{attempt}=owner;
-  if(attempt?.id!==id)return result;
+  const owner=homeConversation(ctx),attempt=owner.attempts.get(id);
+  if(!attempt)return result;
   if(chatReplyKind(result)==="waiting"){
     const waiting=(result as {waiting:ToolCall}).waiting;
     if(attempt.controller.signal.aborted){
-      dropCall({ctx,params:[waiting.id]} as RouteCall);owner.end(attempt,false);
+      dropCall({ctx,params:[waiting.id]});owner.end(attempt,false);
       throw new HttpError(409,"The shared turn was cancelled.");
     }
     owner.store.waiting(id,waiting.id);attempt.waiting=waiting;attempt.tools=(result as {tools?:ToolStep[]}).tools;
@@ -2193,41 +2196,53 @@ function homeTaskAccess(call:RouteCall,attempt:HomeAttempt,message:string):HomeT
   if(Object.keys(access).length===2&&typeof scopeDigest==="string"&&/^[a-f0-9]{64}$/.test(scopeDigest)&&acceptsSoftBudget===true)
     return {scopeDigest,acceptsSoftBudget};
 }
-/** Answers the running turn. When something is added to it, its request is stopped and the same turn asks once more with all of it. */
+/** Answers one turn, beside the others that run. When something is added to it, its request is stopped and the same turn asks once more with all of it. */
 async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:string) {
-  const {ctx}=call,owner=homeConversation(ctx),covered=owner.store.answersPrivately();
+  const {ctx}=call,owner=homeConversation(ctx),covered=owner.store.answersPrivately(attempt.id);
   try {
+    if(call.body.tools)await giveToRunning(ctx,attempt);
     for(;;){
+      // Another turn answers it, or it waits for the end of that one.
+      if(attempt.given)return new Accepted({next:{id:attempt.id}});
       const round=attempt.round=new AbortController(),{message,files}=owner.store.running(attempt.id)??{message:reqString(call.body,"message"),files:[]};
       try {
         // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
         const result=await inPrivatePlace(covered,()=>chat({...call,taskAccess:homeTaskAccess(call,attempt,message),body:{...call.body,message,attachmentIds:files,conversationId},signal:AbortSignal.any([attempt.controller.signal,round.signal]),canonicalToken:attempt.id}));
         return finishHomeAttempt(ctx,attempt.id,result);
       }catch(error){
-        if(!round.signal.aborted||attempt.controller.signal.aborted||owner.attempt!==attempt||isIncognito(ctx.db))throw error;
+        if(attempt.given)continue;
+        if(!round.signal.aborted||attempt.controller.signal.aborted||owner.attempts.get(attempt.id)!==attempt||isIncognito(ctx.db))throw error;
         attempt.again=true;
       }
     }
   }catch(error){
     // In incognito the row of the shared conversation is not written; leaving incognito settles what the session ended.
-    if(owner.attempt===attempt&&!isIncognito(ctx.db))owner.end(attempt,false,error);
+    if(owner.attempts.get(attempt.id)===attempt&&!isIncognito(ctx.db))owner.end(attempt,false,error);
     throw error;
   }
 }
+/** With tools of the user, a model first gets those and not the list of what runs. So it is asked apart, before anything is done for the message. */
+async function giveToRunning(ctx:SolumContext,attempt:HomeAttempt):Promise<void> {
+  const owner=homeConversation(ctx),next=attempt.next??attempt.sent,earlier=owner.alike(attempt.choices).filter(({id})=>id!==attempt.id);
+  if(!next||!earlier.length)return;
+  const to=await asksWhich(ctx,next,earlier,attempt.controller.signal).catch((error:unknown)=>{
+    if(!(error instanceof ModelError)&&!attempt.controller.signal.aborted)console.error("Whether a message adds to another one could not be asked:",error);
+  });
+  if(to)owner.give(attempt,to);
+}
 /** How often Solum looks whether it is time for another try. That look asks nobody anything. */
 const LOOK_MS=5_000;
-/** Lets the first message that waits go, when nothing else is answered. It was sent already, so nobody has to press anything. */
+/** Lets the first message that waits go as soon as there is room. It was sent already, so nobody has to press anything. */
 function sendNext(ctx:SolumContext):void {
   const owner=existingHomeConversation(ctx);
   if(!owner||ctx.closing?.signal.aborted)return;
-  const {next:rows}=owner.store;
-  if(!owner.look&&rows.offline().length)owner.look=setTimeout(()=>{owner.look=undefined;sendNext(ctx);},LOOK_MS).unref();
-  if(owner.attempt||owner.going||owner.store.busy||isIncognito(ctx.db))return;
+  if(!owner.look&&owner.store.next.offline().length)owner.look=setTimeout(()=>{owner.look=undefined;sendNext(ctx);},LOOK_MS).unref();
+  if(owner.going||isIncognito(ctx.db))return;
   owner.settle();
-  const next=rows.first(rows.first()?.state==="offline"&&ctx.chatQueue.due());
+  const next=owner.ready(()=>ctx.chatQueue.due());
   if(!next)return;
   // A chat of the older route would end first.
-  if(ctx.live.current().some(item=>item.kind==="chat")){setTimeout(()=>sendNext(ctx),500).unref();return;}
+  if(owner.olderChat){setTimeout(()=>sendNext(ctx),500).unref();return;}
   owner.going=true;
   void ctx.db.writing(()=>goOut(ctx,next)).catch((error:unknown)=>console.error("A message that waited could not be answered:",error)).finally(()=>sendNext(ctx));
 }
@@ -2254,31 +2269,38 @@ async function goOut(ctx:SolumContext,next:NextRow):Promise<void> {
     attempt=owner.begin(next.id,choicesOf(next),next);conversationId=claimed.conversationId;
   }catch(error){
     // Nothing of it has gone out.
-    if(!isIncognito(ctx.db)&&owner.store.next.get(next.id)?.revision===next.revision){owner.store.next.hold(next.id,reasonOf(error as Error));owner.holdBehind(next);}
+    if(!isIncognito(ctx.db)&&owner.store.next.get(next.id)?.revision===next.revision){owner.store.next.hold(next.id,reasonOf(error as Error));owner.holdBehind(next.id,next);}
     return;
   }finally{owner.going=false;}
+  // Another one may have room beside it.
+  sendNext(ctx);
   // Why there is no answer stands at the message.
   await runHomeTurn({ctx,params:[],query:{},body,signal:attempt.controller.signal,asked:true,taskAuthorized:next.authorized,workspaceSeen:ctx.workspaceKey,waiting:next.waits&&next.waits!=="here"?next.waits.consent:"",home,resend,byItself:true},attempt,conversationId).catch(()=>{});
 }
-/** Asks the model whether a message that waits belongs to one before it. Until it says so, and when it cannot be asked, it is a message of its own. */
+/** Asks the model that the message is for to which of these it belongs, if to any. */
+async function asksWhich(ctx:SolumContext,next:SentMessage,earlier:{id:string;message:string}[],stop:AbortSignal):Promise<string|undefined> {
+  return inPrivatePlace(()=>!!next.help.privateMode||homeConversation(ctx).store.private(),()=>addsToWhich(ctx.db,next,chosenNow(ctx.db,next.modelId),earlier,AbortSignal.any([stop,...(ctx.closing?[ctx.closing.signal]:[])]),()=>{
+    stop.throwIfAborted();
+    if(isIncognito(ctx.db)||policyNow(ctx.db)!==next.policy||whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.privacy,undefined,"stopped");
+  }));
+}
+/** Whether a message that waits belongs to one before it. Until the model says so, and when it cannot be asked, it is a message of its own. */
 async function judgeNext(ctx:SolumContext,id:string):Promise<void> {
   const owner=homeConversation(ctx),{next:rows}=owner.store,next=rows.get(id);
   if(next?.state!=="waiting")return;
   // A complete, local card request gets its own turn. No model needs it to decide whether to join two messages.
   if (!next.files.length && next.help.widget === undefined && localWidgetPlan(next.message)) return;
-  const running=owner.joinable(next)?owner.store.running(owner.attempt!.id):undefined,choices=choicesOf(next);
+  const choices=choicesOf(next);
   // Only what goes to the same place in the same way can be in one request with it. One that belongs to another is no message of its own.
-  const earlier=[...(running?[{id:owner.attempt!.id,message:running.message}]:[]),...rows.list().filter(row=>row.number<next.number&&row.state==="waiting"&&!row.addsTo&&choicesOf(row)===choices)];
+  const earlier=[...owner.alike(choices),...rows.list().filter(row=>row.number<next.number&&row.state==="waiting"&&!row.addsTo&&choicesOf(row)===choices)];
   if(!earlier.length)return;
   const stop=new AbortController();
   owner.forget(id);owner.judging.set(id,stop);
   try {
-    const to=await inPrivatePlace(()=>!!next.help.privateMode||owner.store.private(),()=>addsToWhich(ctx.db,next,chosenNow(ctx.db,next.modelId),earlier,AbortSignal.any([stop.signal,...(ctx.closing?[ctx.closing.signal]:[])]),()=>{
-      stop.signal.throwIfAborted();
-      if(isIncognito(ctx.db)||policyNow(ctx.db)!==next.policy||whoNow(ctx,next.modelId)!==next.chosen)throw told(ModelError,NEXT_HELD.privacy,undefined,"stopped");
-    }));
+    const to=await asksWhich(ctx,next,earlier,stop.signal);
     if(!to||stop.signal.aborted||isIncognito(ctx.db))return;
-    if(owner.attempt?.id===to)owner.join(next);else if(rows.get(to))rows.belongs(id,next.revision,to);
+    // What a running answer cannot take any more goes out right after it.
+    if(!owner.join(next,to)&&(owner.attempts.has(to)||rows.get(to)))rows.belongs(id,next.revision,to);
   }catch(error){
     if(!(error instanceof ModelError))console.error("Whether a message adds to another one could not be asked:",error);
   }finally{if(owner.judging.get(id)===stop)owner.judging.delete(id);}
@@ -2335,15 +2357,15 @@ async function homeAsk(call:RouteCall) {
   const waits=await waitsAs(call,{message,modelId,onDevice,help},call.waiting);
   requireHomePolicy(ctx.db,call.home);assertNotIncognito(ctx.db);
   owner.settle();
-  // It waits for its turn while something else is answered, and behind what was sent before it.
-  if(owner.attempt||owner.going||owner.store.next.first()){
+  // It is answered at once beside what runs already. Only without room, or behind one that was sent before it and has to go first, it waits.
+  if(!owner.goesNow({onDevice,chosen,waits})){
     const id=owner.store.enqueue({message,onDevice,modelId,effort,files:attached.map(({id,name})=>({id,name})),help,chosen:whoNow(ctx,modelId),authorized:!!call.taskAuthorized,waits},homeRevision(body));
     // The user is there, so it is worth another try.
     if(owner.store.next.get(id)?.state==="offline")ctx.chatQueue.hint();
     judge(ctx,id);sendNext(ctx);
     return new Accepted({next:{id}});
   }
-  if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))
+  if(owner.olderChat)
     throw new HttpError(409,"Let the previous chat finish before sending a shared turn.");
   const after=owner.store.next.last(),claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosen,effort,!!help.privateMode);
   const sent={id:claimed.id,message,onDevice,modelId,effort,files:[],help,chosen:whoNow(ctx,modelId),authorized:!!call.taskAuthorized,waits,policy:policyNow(ctx.db),revision:0,createdAt:new Date().toISOString()};
@@ -2351,13 +2373,12 @@ async function homeAsk(call:RouteCall) {
 }
 async function homeDecide(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
-  const owner=canonicalOwner(call),attempt=owner.attempt,id=call.params[0]!;
-  if(!attempt||attempt.waiting?.id!==id)throw new HttpError(409,"This shared tool question is no longer open.");
-  const waiting=attempt.waiting;
+  const owner=canonicalOwner(call),id=call.params[0]!,attempt=owner.asking(id),waiting=attempt?.waiting;
+  if(!attempt||!waiting)throw new HttpError(409,"This shared tool question is no longer open.");
   owner.store.resume(attempt.id,id);attempt.waiting=undefined;
-  try { return finishHomeAttempt(call.ctx,attempt.id,await inPrivatePlace(owner.store.answersPrivately(),()=>decideCall({...call,signal:attempt.controller.signal}))); }
+  try { return finishHomeAttempt(call.ctx,attempt.id,await inPrivatePlace(owner.store.answersPrivately(attempt.id),()=>decideCall({...call,signal:attempt.controller.signal}))); }
   catch(error){
-    if(owner.attempt?.id===attempt.id&&!isIncognito(call.ctx.db)){
+    if(owner.attempts.has(attempt.id)&&!isIncognito(call.ctx.db)){
       // A refused standing approval can leave the exact original question open; no new turn can slip in.
       if(call.ctx.toolRuns.has(id)&&!attempt.controller.signal.aborted){owner.store.waiting(attempt.id,id);attempt.waiting=waiting;}
       else owner.end(attempt,false,error);
@@ -2365,25 +2386,41 @@ async function homeDecide(call:RouteCall) {
     throw error;
   }
 }
+/** Stops one turn. The question that it waits for goes too. */
+function stopTurn(ctx:SolumContext,attempt:HomeAttempt) {
+  const owner=homeConversation(ctx),{waiting}=attempt;
+  owner.store.cancelling(attempt.id);attempt.controller.abort();
+  if(waiting){dropCall({ctx,params:[waiting.id]});owner.end(attempt,false);}
+}
+/** What a message can do with the answers that are made beside it. */
+function runningBeside(ctx:SolumContext,own:string):RunningTurns {
+  const owner=homeConversation(ctx),{attempts}=owner;
+  return {
+    own,nowOf:id=>attempts.get(id)?.live.state(),
+    add:id=>{const attempt=attempts.get(own);if(attempt)owner.give(attempt,id);},
+    stop:id=>{const attempt=attempts.get(id);if(!attempt||attempt.controller.signal.aborted)return false;stopTurn(ctx,attempt);return true;},
+  };
+}
 function homeDrop(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
-  const owner=canonicalOwner(call),attempt=owner.attempt;
-  if(!attempt||attempt.waiting?.id!==call.params[0])throw new HttpError(409,"This shared tool question is no longer open.");
-  owner.store.cancelling(attempt.id);attempt.controller.abort();
-  const result=dropCall(call);owner.end(attempt,false);return result;
+  const attempt=canonicalOwner(call).asking(call.params[0]!);
+  if(!attempt)throw new HttpError(409,"This shared tool question is no longer open.");
+  stopTurn(call.ctx,attempt);
+  return {dropped:true};
 }
 function homeCancel(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
-  const owner=canonicalOwner(call),attempt=owner.attempt,id=reqString(call.body,"id");
-  if(!attempt||attempt.id!==id)throw new HttpError(409,"The shared turn is no longer active.");
-  if(attempt.waiting){homeDrop({...call,params:[attempt.waiting.id]});return {active:owner.state().active};}
-  owner.store.cancelling(attempt.id);attempt.controller.abort();return {active:owner.state().active};
+  const owner=canonicalOwner(call),id=reqString(call.body,"id"),attempt=owner.attempts.get(id);
+  if(attempt)stopTurn(call.ctx,attempt);
+  // One that has no answer any more stands there only until the user puts it away.
+  else if(!owner.store.putAway(id))throw new HttpError(409,"The shared turn is no longer active.");
+  return {active:owner.state().active};
 }
-/** What there is of the running answer, as soon as it is more than `after`. It neither opens the conversation nor writes anything. */
+/** What there is of a running answer, as soon as it is more than `after`. It neither opens the conversation nor writes anything. */
 async function homeLive({ctx,query,signal,workspaceSeen}:RouteCall) {
   if(workspaceSeen!==ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
-  const turn=reqString(query,"turn"),after=optCount(query,"after")??0,live=existingHomeConversation(ctx)?.attempt?.live;
-  if(live?.turn!==turn)return {turn,at:after,partial:"",ended:true};
+  const turn=reqString(query,"turn"),after=optCount(query,"after")??0,live=existingHomeConversation(ctx)?.attempts.get(turn)?.live;
+  if(!live)return {turn,at:after,partial:"",ended:true};
   return live.next(after,signal);
 }
 function homeReset(call:RouteCall) {
@@ -2536,8 +2573,8 @@ export function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | und
 /** The question is no longer open, so the chat must not stay waiting on the Dashboard. */
 export function expireCall(ctx: SolumContext, id: string): void {
   letGo(ctx, id)?.run.close();
-  const owner=existingHomeConversation(ctx);
-  if(owner?.attempt?.waiting?.id===id)owner.end(owner.attempt,false);
+  const owner=existingHomeConversation(ctx),attempt=owner?.asking(id);
+  if(attempt)owner!.end(attempt,false);
   const live = ctx.liveCalls.get(id);
   ctx.liveCalls.delete(id);
   if (live) endLive(ctx, live, "failed");
@@ -2577,7 +2614,7 @@ async function decideCall(call: RouteCall) {
   }
 }
 
-function dropCall({ ctx, params }: RouteCall) {
+function dropCall({ ctx, params }: Pick<RouteCall, "ctx" | "params">) {
   const chat = letGo(ctx, params[0]!);
   const live = ctx.liveCalls.get(params[0]!);
   ctx.liveCalls.delete(params[0]!);
@@ -2617,6 +2654,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
       const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[],...inPrivateProject(ctx,kept)},undefined,
         ()=>homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&current(scope));
       if(!conversation)throw new HttpError(409,"Task receipt turn changed. Nothing was created.");
+      homeConversation(ctx).store.kept(canonicalToken,conversations.lastTurn(conversationId));
       return {reply,modelUsed:answer.modelUsed,routing:answer.routing,tools,contextSnippets:[],conversation,taskProposal:receipt};
     },access);
     bringToForest(ctx);
@@ -2637,6 +2675,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
         () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message,here));
       // Thrown and not returned, so that the note or the change goes too.
       if (!conversation) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
+      homeConversation(ctx).store.kept(canonicalToken, chats.lastTurn(conversationId));
       if (step.savedNote) new RecordTrash(ctx.db).registerSavedNote(step.savedNote.recordId,step.savedNote.receiptId,conversationId);
       if (step.change) new ChangeReceipts(ctx.db).bindTurn(step.change.recordId, step.change.receiptId, chats.lastTurn(conversationId)!);
       return { conversation, tools: withReceipt };
@@ -2654,6 +2693,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
       message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), ...(usageId&&{usageId}), ...(pages?.length&&{pages}), files: files.map(({ id, name }) => ({ id, name })), ...inPrivateProject(ctx, kept),
     }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId,message):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
     if (!saved && kept) throw refuse(409, "This chat was deleted while Solum was answering.");
+    if (saved && canonicalToken) homeConversation(ctx).store.kept(canonicalToken, conversations.lastTurn(saved.id));
     return saved;
   });
   if (conversation && !take && !canonicalToken) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
@@ -2800,7 +2840,7 @@ const sentFilter = (query: Input): SentFilter => ({
 
 async function restoreSettings({ ctx, body }: RouteCall) {
   ctx.forest.begin();
-  const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
+  const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS), optStrings(body, "keys"));
   // Resetting the privacy section (or everything) puts the telemetry switch back off: the folder goes with it.
   if (settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
   forgetVectors(ctx, settings);

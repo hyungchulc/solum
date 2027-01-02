@@ -121,6 +121,15 @@ export function matchesShortcut(event: ShortcutKeyboardEvent, shortcut: string, 
   return !!parsed && !event.isComposing && keyOf(event.code) === parsed.key && holds(event, parsed, mac);
 }
 
+/**
+ * Whether letting go of this key ends a shortcut that is held down. Any of its keys does: a Mac says nothing of a letter that is let go
+ * of while Command is down, and only of Command.
+ */
+export function endsShortcut(event: Pick<ShortcutKeyboardEvent, "key" | "code">, shortcut: string, mac: boolean): boolean {
+  const parsed = parseShortcut(shortcut), modifier = { Meta: "meta", Control: "ctrl", Alt: "alt", Shift: "shift" }[event.key];
+  return !!parsed && (modifier ? heldKeys(parsed, mac).split("+").includes(modifier) : keyOf(event.code) === parsed.key);
+}
+
 /** The key as it is printed, where that is shorter than its name. */
 const PRINTED: Record<string, string> = {
   Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Backquote: "`",

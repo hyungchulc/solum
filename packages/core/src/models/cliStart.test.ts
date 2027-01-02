@@ -132,7 +132,7 @@ describe("how a program is started by the choice of the user (#525)", () => {
     // Its own setup of solumd stays out, and it is told that it has tools.
     expect(runs().every(({ ours }) => !ours.length)).toBe(true);
     expect(runs()[0]!.system).toContain("The user lets you use your own tools");
-    expect(runs().some(({ system, input }) => (system + input).includes(NO_TOOLS_RULE))).toBe(false);
+    expect(runs().some(({ system, input }) => (system + input).includes(NO_TOOLS_RULE) || input.includes("No tool works in this run"))).toBe(false);
   });
 
   it("says in the answer and in both logs that it could act, and what was really sent", async () => {

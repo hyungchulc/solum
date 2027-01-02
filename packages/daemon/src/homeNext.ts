@@ -56,10 +56,10 @@ export class NextMessages {
 
   list(): NextRow[] { return this.db.sqlite.prepare("SELECT * FROM home_next ORDER BY number").all().map(toNext); }
   get(id: string): NextRow | undefined { const row = this.db.sqlite.prepare("SELECT * FROM home_next WHERE id = ?").get(id); return row && toNext(row); }
-  /** The one whose turn it is. While a service is out of reach, only one that needs none goes past those that wait for it. */
-  first(reachable = true): NextRow | undefined {
-    const open = this.list().filter(({ state }) => state !== "held");
-    return open[0]?.state === "offline" && !reachable ? open.find(({ waits }) => waits === "here") : open[0];
+  /** The first one that may go. What belongs to one that waits too goes along with it. */
+  first(may: (row: NextRow) => boolean): NextRow | undefined {
+    const open = this.list().filter(({ state }) => state !== "held"), ids = new Set(open.map(({ id }) => id));
+    return open.find((row) => !(row.addsTo && ids.has(row.addsTo)) && may(row));
   }
   offline(): NextRow[] { return this.list().filter(({ state }) => state === "offline"); }
   /** Those that belong to this one, and are answered together with it. */
@@ -115,6 +115,8 @@ export class NextMessages {
   hold(id: string, reason: string | SolumText): void { this.db.sqlite.prepare("UPDATE home_next SET state = 'held', reason = ? WHERE id = ?").run(JSON.stringify(reason), id); }
   /** Those that wait for their turn. One that waits for a connection has nothing to do with an answer that did not come. */
   holdAll(key: SolumText["key"]): void { this.db.sqlite.prepare("UPDATE home_next SET state = 'held', reason = ? WHERE state = 'waiting'").run(JSON.stringify({ key })); }
+  /** Those that belong to this one. */
+  holdFor(id: string, key: SolumText["key"]): void { this.db.sqlite.prepare("UPDATE home_next SET state = 'held', reason = ? WHERE state = 'waiting' AND adds_to = ?").run(JSON.stringify({ key }), id); }
   /** Also those that wait for a connection. The caller knows that they come after the one that got no answer. */
   holdOffline(key: SolumText["key"]): void { this.db.sqlite.prepare("UPDATE home_next SET state = 'held', reason = ? WHERE state = 'offline'").run(JSON.stringify({ key })); }
   /** The one before them has to wait for a connection, so they do too, or are held when they may not. What stays here goes on. */
@@ -131,10 +133,11 @@ export class NextMessages {
       if (reason) this.hold(row.id, reason);
     }
   }
-  /** A place in front of those that were sent after this number. */
-  placeAfter(number: number): number {
-    for (const { number: at } of this.list().filter((row) => row.number > number).reverse()) this.db.sqlite.prepare("UPDATE home_next SET number = ? WHERE number = ?").run(at + 1, at);
-    return number + 1;
+  /** A place behind this number for a message that is back, and behind others that are back and were sent before it. */
+  placeAfter(number: number, sentAt: string): number {
+    const behind = this.list().filter((row) => row.number > number), later = behind.find(({ createdAt }) => createdAt > sentAt), place = later?.number ?? (behind.at(-1)?.number ?? number) + 1;
+    for (const { number: at } of behind.filter((row) => row.number >= place).reverse()) this.db.sqlite.prepare("UPDATE home_next SET number = ? WHERE number = ?").run(at + 1, at);
+    return place;
   }
   last(): number { return this.list().at(-1)?.number ?? 0; }
   belongs(id: string, revision: number, to: string): void { this.db.sqlite.prepare("UPDATE home_next SET adds_to = ? WHERE id = ? AND revision = ?").run(to, id, revision); }
@@ -167,7 +170,7 @@ Reply with JSON only: {"adds_to": <number of the earlier message>} or {"adds_to"
  * Asks the model that the message is for whether it adds to one of these, and nothing else: no history, no records and no rules of the
  * user. It gets one short request for each message that is sent during an answer. Undefined when it adds to none, or did not say.
  */
-export async function addsToWhich(db: OneDb, next: NextRow, modelId: string, earlier: { id: string; message: string }[], signal: AbortSignal, check: () => void): Promise<string | undefined> {
+export async function addsToWhich(db: OneDb, next: Pick<NextRow, "message" | "onDevice">, modelId: string, earlier: { id: string; message: string }[], signal: AbortSignal, check: () => void): Promise<string | undefined> {
   // A yes to use a model once is for the message, and not for a question about it.
   if (!earlier.length || modelId === LOCAL_MODEL || hasLearnOnceLeft(db)) return undefined;
   const prompt = JSON.stringify({ earlier: earlier.map(({ message }, index) => ({ number: index + 1, message })), last: next.message });

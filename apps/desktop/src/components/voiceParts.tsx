@@ -23,7 +23,7 @@ const ALIVE_MS = 3000
 
 /** The settings that a microphone button reads, and nothing else of the workspace. */
 export type VoiceSettings = {
-  general: Pick<SolumSettings['general'], 'voiceLanguage' | 'voiceElsewhere' | 'voiceSendOnRelease'>
+  general: Pick<SolumSettings['general'], 'voiceLanguage' | 'voiceElsewhere' | 'voiceSendOnRelease'> & Partial<Pick<SolumSettings['general'], 'voiceShortcut'>>
   appearance: Pick<SolumSettings['appearance'], 'captionSpoken'>
   privacy: Pick<SolumSettings['privacy'], 'privateMode'>
 }
@@ -43,7 +43,8 @@ export const elsewhereOf = ({ settings: { privacy, general } }: VoiceHost, onDev
 
 /** How far the chat of Home is. */
 export interface ChatNow {
-  last?: ConversationTurn; count: number
+  /** The end of the conversation, and how long all of it is. */
+  turns: readonly ConversationTurn[]; count: number
   /** Something waits for the yes of the user. */
   asking: boolean
   /** A message is on its way, is being answered, or waits for the end of another answer. */

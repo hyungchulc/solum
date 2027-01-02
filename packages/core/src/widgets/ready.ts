@@ -5,7 +5,7 @@ import { checkedWidget } from "./description.js";
 export const READY_WIDGETS = ["due_this_week", "done_lately", "countdown", "tagged_notes"] as const;
 export type ReadyWidget = typeof READY_WIDGETS[number];
 
-/** `title` is in the language of the user. A countdown needs a date and the notes need a tag, and without them this throws. */
+/** `title` is in the language of the app. A countdown needs a date and the notes need a tag, and without them this throws. */
 export function readyWidget(which: ReadyWidget, { title, to, tag }: { title: string; to?: string; tag?: string }): WidgetSpec {
   const make = (size: WidgetSpec["size"], ...parts: object[]) => checkedWidget({ version: 1, title, size, parts });
   switch (which) {

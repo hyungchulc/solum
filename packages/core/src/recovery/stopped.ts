@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { HOME_TURN_TABLES, installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import type { OneDb } from "../db/oneDb.js";
 import { isOnce } from "../scheduler/cron.js";
 import type { SchedulerJob } from "../types.js";
@@ -74,13 +75,15 @@ export function noteImport(workspaceDir: string, what: ImportKind, now = new Dat
 }
 
 /** What the run before had begun and not ended. What was open before that run began was cut off by an earlier stop. */
-function findCutOff({ sqlite, workspaceDir }: OneDb, since: string): CutOff[] {
+function findCutOff(db: OneDb, since: string): CutOff[] {
+  const { sqlite, workspaceDir } = db;
   const there = (table: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
   const rows = (table: string, sql: string) => there(table) ? sqlite.prepare(sql).all(since) as Record<string, string>[] : [];
+  if (there("home_conversation")) installHomeConversationSchema(db);
   return [
     // A turn whose answer was kept right before the stop is only not cleared yet.
-    ...rows("home_conversation", `SELECT active_id AS id FROM home_conversation h WHERE active_id IS NOT NULL AND active_phase <> 'interrupted' AND active_started >= ?
-      AND (SELECT COUNT(*) FROM conversation_turns WHERE conversation_id = h.conversation_id) <= active_turn_count`).map(({ id }): CutOff => ({ kind: "home", id: id! })),
+    ...HOME_TURN_TABLES.flatMap((table) => rows(table, `SELECT active_id AS id FROM ${table} WHERE active_id IS NOT NULL AND active_phase <> 'interrupted' AND active_started >= ? AND active_answer IS NULL ORDER BY active_started`))
+      .map(({ id }): CutOff => ({ kind: "home", id: id! })),
     ...rows("chat_queue", "SELECT id FROM chat_queue WHERE state = 'sending' AND ? IS NOT NULL").map(({ id }): CutOff => ({ kind: "home", id: String(id) })),
     ...rows("task_api_starts", "SELECT s.run_id AS id, a.record_id AS record FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id WHERE s.state = 'running' AND s.started_at >= ? ORDER BY s.started_at")
       .map(({ id, record }): CutOff => ({ kind: "task", id: id!, recordId: record! })),
@@ -119,7 +122,7 @@ function named({ sqlite }: OneDb, work: CutOff): StoppedWork | undefined {
     case "home": {
       // Only while it is there. When the user has asked something else, Home no longer keeps the old question.
       const one = (sql: string) => { try { return sqlite.prepare(sql).get(work.id)?.text as string | undefined; } catch { return undefined; } };
-      const text = one("SELECT active_message AS text FROM home_conversation WHERE active_id = ?") ?? one("SELECT message AS text FROM chat_queue WHERE CAST(id AS TEXT) = ?");
+      const text = HOME_TURN_TABLES.map((table) => one(`SELECT active_message AS text FROM ${table} WHERE active_id = ?`)).find((text) => text !== undefined) ?? one("SELECT message AS text FROM chat_queue WHERE CAST(id AS TEXT) = ?");
       return { kind: "home", ...(text?.trim() && { title: short(text.trim()) }) };
     }
     case "import": return { kind: "import", what: work.id };

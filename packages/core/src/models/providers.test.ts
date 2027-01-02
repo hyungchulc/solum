@@ -172,7 +172,7 @@ describe("askModel", () => {
     expect(system).toBe("Be brief.");
     expect(args).toEqual(expect.arrayContaining(["--strict-mcp-config", "--no-session-persistence"]));
     expect(files).toEqual(["instructions.txt"]);
-    expect(existsSync(cwd)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(cwd)).toBe(false), 5000);
   });
 
   it("runs Codex read-only with its tools off", async () => {
@@ -289,7 +289,9 @@ describe("askModel", () => {
       text: "A codename.\n", usage: { inputTokens: 20, cachedInputTokens: 4, outputTokens: 6 },
     });
     const { args, input } = lastCall();
-    expect(JSON.parse(input)).toEqual({ event: "user", message: { content: `Be brief.\n\n${request.prompt}` } });
+    // It loads the user's own rules, and they can ask it to look something up first.
+    expect(JSON.parse(input)).toEqual({ event: "user", message: { content: expect.stringMatching(/^No tool works in this run: /) } });
+    expect(JSON.parse(input).message.content.endsWith(`\n\nBe brief.\n\n${request.prompt}`)).toBe(true);
     expect(args.join(" ")).not.toContain("Heron");
     expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]));
     expect(args[args.indexOf("--settings") + 1]).toContain("command(*)");
@@ -352,6 +354,25 @@ describe("askModel", () => {
     await stopped;
     expect(existsSync(lastCall().cwd)).toBe(false);
   }, 10_000);
+
+  // OpenCode has its own cases of this in openCode.test.ts.
+  it.each(["claude", "codex", "agy", "grok", "cursor-agent"])("stops %s with all that it has started as soon as its answer is not wanted any more", async (id) => {
+    const home = join(dir, "home"), pids = join(dir, "pids");
+    for (const [name, value] of [["HOME", home], ["GROK_HOME", join(home, ".grok")], ["GROK_AUTH_PATH", ""]] as const) vi.stubEnv(name, value);
+    const busy = `const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
+      fs.writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, helper.pid])); setInterval(() => {}, 1000);`;
+    if (id === "grok") installGrok(`if (process.argv[2] === "models") { console.log("You are logged in with user@example.com"); process.exit(0); } ${busy}`);
+    else if (id === "cursor-agent") installGrok(`if (process.argv[2] === "whoami") { console.log(JSON.stringify({ isAuthenticated: true })); process.exit(0); } ${busy}`, { help: grokHelpBuild, version: GROK_BUILD_VERSION, command: id });
+    else install(id, busy);
+    const controller = new AbortController(), asked = askModel(id, request, { signal: controller.signal }), stopped = expect(asked).rejects.toMatchObject({ kind: "stopped" });
+    const alive = () => (JSON.parse(readFileSync(pids, "utf8")) as number[]).filter((pid) => { try { return process.kill(pid, 0); } catch { return false; } });
+    await vi.waitFor(() => expect(alive()).toHaveLength(2), { timeout: 15_000, interval: 50 });
+    const began = Date.now();
+    controller.abort();
+    await stopped;
+    expect(Date.now() - began).toBeLessThan(3_000);
+    await vi.waitFor(() => expect(alive()).toEqual([]), { timeout: 3_000 });
+  }, 30_000);
 
   it("refuses models it cannot run", async () => {
     for (const id of ["constructor", "../claude", ""]) {
@@ -749,8 +770,9 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
     expect(run.files).toEqual(["picture.jpg"]);
     expect(run.picture).toMatchObject({ name: "picture.jpg", size: markedJpeg.length, dataBase64: markedImage.dataBase64 });
     if (process.platform !== "win32") expect(run.picture.mode).toBe(0o600); // Windows has no file modes.
-    // The folder of the run, and the picture in it, are gone after the run.
-    expect(existsSync(run.cwd)).toBe(false);
+    // The picture is gone with the answer, and the folder with the program.
+    expect(existsSync(join(run.cwd, "picture.jpg"))).toBe(false);
+    await vi.waitFor(() => expect(existsSync(run.cwd)).toBe(false), 5000);
     expect(checks).toEqual([{ seesPictures: true, onThisComputer: false }]);
   });
 
@@ -784,7 +806,8 @@ describe("a picture of a marked part to Claude Code and Codex (#954)", () => {
       expect.objectContaining({ name: "picture-2.jpg", size: wholeJpeg.length, dataBase64: wholeImage.dataBase64 }),
     ]);
     if (process.platform !== "win32") for (const picture of run.pictures) expect(picture.mode).toBe(0o600);
-    expect(existsSync(run.cwd)).toBe(false);
+    for (const name of run.files) expect(existsSync(join(run.cwd, name))).toBe(false);
+    await vi.waitFor(() => expect(existsSync(run.cwd)).toBe(false), 5000);
     // A third picture is refused before anything is sent.
     await expect(askModel("claude", { ...request, images: [markedImage, wholeImage, markedImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });
     await expect(askModel("codex", { ...request, images: [markedImage, wholeImage, wholeImage] }, { pictureCheck: () => {} })).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("The picture of the marked part cannot be used.") });

@@ -63,7 +63,7 @@ describe('what only a Mac has', () => {
     'desktop/components/AppleConnections.tsx': 'Connections shows it only where Apple apps are', 'desktop/components/AppleContacts.tsx': 'the same', 'desktop/components/AppleLocation.tsx': 'the same', 'desktop/components/AppleMail.tsx': 'the same', 'desktop/components/AppleNotes.tsx': 'the same',
     'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/calendar/macServer.ts': 'refuses with “only the Solum app on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three', 'core/models/appleModel.ts': 'only with the helper of the Mac app, and no such model is listed without it',
     'desktop/desktopFiles.ts': 'an error that is not shown, after a link that only a Mac follows', 'desktop/macSpeech.ts': 'only with the helper of the Mac app', 'desktop/components/voiceParts.tsx': 'only after a problem of that helper', 'desktop/components/MeetingSpeech.tsx': 'only where solumd has that helper',
-    'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/MeetingSettings.tsx': 'Settings shows it only there', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/Captions.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RecordingBar.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/VoiceSettings.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/ScreenRecording.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/ScreenFreeze.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
+    'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/ShortcutSettings.tsx': 'the same', 'desktop/components/MeetingSettings.tsx': 'Settings shows it only there', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/Captions.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RecordingBar.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/VoiceSettings.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/ScreenRecording.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/ScreenFreeze.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
   }
   it('is named only where it is known that this is a Mac', () => {
     const found: string[] = []
@@ -128,9 +128,9 @@ const native = (invoke = vi.fn(async (_command: string, args?: Record<string, un
   return invoke
 }
 const settle = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setTimeout(resolve, 8)) })
-const switches = ['native-timeline', 'native-quick-capture', 'native-captions', 'native-answer']
+const switches = ['globalShortcut', 'quickCaptureShortcut', 'captionsShortcut', 'answerShortcut'].map(setting => `settings-general-${setting}-anywhere`)
 /** The frozen screen is only in the Mac app (#954). */
-const macSwitches = [...switches, 'native-freeze']
+const macSwitches = [...switches, 'settings-general-freezeShortcut-anywhere']
 const there = (...found: string[]) => found.filter(id => document.getElementById(id))
 
 describe('Solum on a computer that is no Mac', () => {
@@ -166,9 +166,9 @@ describe('Solum on a computer that is no Mac', () => {
 
   it('looks as before on a Mac', async () => {
     computer = mac; native(); await open(); await settle()
-    fireEvent.click(document.querySelector('.settings-entry')!)
+    fireEvent.click(document.querySelector('.settings-entry')!); fireEvent.click(document.getElementById('settings-tab-shortcuts')!)
     expect(there(...macSwitches)).toEqual(macSwitches)
-    screen.getByText('Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.')
+    screen.getByText(/Command\+Shift\+C no longer works in Finder/)
     fireEvent.click(document.getElementById('settings-tab-advanced')!)
     expect(there('settings-advanced-shrinkCapturePicturesDays')).toHaveLength(1)
     fireEvent.click(document.getElementById('settings-tab-privacy')!); await act(async () => {})
@@ -219,19 +219,18 @@ describe('a key for every app', () => {
     await open(); await settle()
     for (const command of ['set_quick_capture_shortcut', 'set_timeline_shortcut', 'set_captions_shortcut', 'set_answer_shortcut', 'set_freeze_shortcut'])
       expect(invoke.mock.calls.filter(([name]) => name === command).map(([, args]) => args!.shortcut).filter(Boolean), command).toEqual([])
-    fireEvent.click(document.querySelector('.settings-entry')!)
+    fireEvent.click(document.querySelector('.settings-entry')!); fireEvent.click(document.getElementById('settings-tab-shortcuts')!)
     expect(there(...switches)).toEqual([])
     expect(screen.getByText(/^This system has no key that works in every app\./).textContent).toContain(`“${translate('en', 'Write a note or a task')}”`)
-    expect(onScreen()).not.toMatch(/from any app|works in every app, where|Brings Solum forward/)
+    expect(onScreen()).not.toMatch(/In every app|no longer copies/)
   })
   it('is there on Windows and with X11, with what it can take from other apps there', async () => {
     for (const here of [windows, x11]) {
       computer = here; native(); nativeCapturePreference.setEnabled(true); await open(); await settle()
-      fireEvent.click(document.querySelector('.settings-entry')!)
+      fireEvent.click(document.querySelector('.settings-entry')!); fireEvent.click(document.getElementById('settings-tab-shortcuts')!)
       expect(there(...switches)).toEqual(switches)
-      screen.getByText(/including Ctrl\+Shift\+C, which copies in most terminals/)
+      screen.getByText(/Ctrl\+Shift\+C no longer copies in most terminals/)
       expect(screen.queryByText(/^This system has no key/)).toBeNull()
-      screen.getByText('Opens Quick note from any app.')
       cleanup(); await settle()
     }
   })

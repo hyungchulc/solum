@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDefaultDashboardLayout, HOME_WIDGET_TEXTS, SentLog, setDashboardCardHidden, setDashboardCardSpan, UsageLog, withWidgetCards, type ToolStep, type WidgetSpec } from "@solum/core";
+import { createDefaultDashboardLayout, HOME_WIDGET_TEXTS, SentLog, setDashboardCardHidden, setDashboardCardSpan, updateSettings, UsageLog, withWidgetCards, type ToolStep, type WidgetSpec } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -142,6 +142,17 @@ describe("a widget from the chat", () => {
     expect([made.status, made.data]).toMatchObject([200, { id: proposal.id, wish: proposal.wish, widget: bills() }]);
     expect(await widgets()).toEqual([{ ...made.data, values: { ...made.data.values, at: expect.any(String) } }]);
     expect((await call("POST", "/api/widgets", { id: proposal.id, widget: proposal.widget })).status).toBe(409);
+  });
+
+  it("has its title in the language of the app, also when it was asked for in another one", async () => {
+    updateSettings(ctx.db, { general: { language: "en" } });
+    const asked = model(CONSIDER, plan(bills()));
+    await say("청구서를 위젯으로 보여 줘");
+    expect(JSON.parse(asked()[1]!)).toMatchObject({ message: "청구서를 위젯으로 보여 줘", language: "English" });
+    // One that Solum makes without a model, too.
+    expect(proposalIn((await say("모델별 사용량 카드 만들어 줘")).data)!.widget.title).toBe("Usage by model");
+    updateSettings(ctx.db, { general: { language: "ko" } });
+    expect(proposalIn((await say("Show this week’s usage by model on my dashboard")).data)!.widget.title).toBe("모델별 사용량");
   });
 
   it("hears what is wrong with its description, a few times at most", async () => {

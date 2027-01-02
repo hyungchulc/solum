@@ -5,6 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { homeConversation } from "../../../packages/daemon/src/homeConversation";
 import { HomeDesk, type Part } from "../../../packages/daemon/src/homeTurns.testProgram";
 import type { Fetch } from "../src/phone/requests";
 import { Handset } from "./world";
@@ -111,8 +112,19 @@ describe("the chat on the phone", () => {
     await sees(() => expect(state()).toMatchObject({ waits: "nobody", mine: [{ text: "To whom?" }] }));
   });
 
+  it("has an answer while something long goes on beside it, and can stop that alone", async () => {
+    await pair(); desk.play([SLOW]);
+    chat().open(); await sees(() => expect(state().known).toBe(true));
+    chat().ask("What is a heron?"); await sees(() => expect(state().now?.answer).toBe("Herons "));
+    chat().ask("And a stork?");
+    await sees(() => expect(state()).toMatchObject({ now: undefined, turns: [{ text: "And a stork?", answer: "Fine." }], beside: [{ text: "What is a heron?", answer: "Herons ", state: "running" }] }));
+    await chat().stop(state().beside[0]!.id);
+    await sees(() => expect(state()).toMatchObject({ beside: [], turns: [{ text: "And a stork?" }, { text: "What is a heron?", answer: "Herons ", state: "stopped" }] }));
+  });
+
   it("stops an answer, and takes back what waits on the computer", async () => {
     await pair(); desk.play([SLOW]);
+    homeConversation(desk.ctx!).store.most = 1;
     chat().open(); await sees(() => expect(state().known).toBe(true));
     chat().ask("What is a heron?"); await sees(() => expect(state().now?.answer).toBe("Herons "));
     chat().ask("Never mind"); await sees(() => expect(state().next).toMatchObject([{ text: "Never mind", state: "waiting" }]));

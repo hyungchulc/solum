@@ -32,7 +32,7 @@ function InstallProgress({ at }: { at: NonNullable<UpdateState['at']> }) {
 }
 const problemText = (problem: NonNullable<UpdateState['problem']>, t: (key: MessageKey) => string) => typeof problem === 'string' ? t(problem) : errorMessage(problem)
 
-/** In Settings → General. The three switches come from there, because every setting is saved in the same way. */
+/** In Settings → About Solum. The three switches come from there, because every setting is saved in the same way. */
 export function UpdateSettings({ looks, installs, channel, openBackups }: { looks: ReactNode; installs: ReactNode; channel: ReactNode; openBackups: () => void }) {
   const { t, locale } = useI18n(), api = useApi()
   const { view, place, at, needsBackupFolder, problem } = useUpdate()

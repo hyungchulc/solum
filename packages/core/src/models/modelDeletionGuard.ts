@@ -216,8 +216,16 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
     } catch { unread.add("project_profiles.overrides"); }
   }
 
-  // Shared Home draft and live turn. Its conversation row follows this selector, not the other way around.
-  let sharedHomeConversation: string | null = null;
+  // Shared Home draft and live turns. Its conversation row follows this selector, not the other way around.
+  let sharedHomeConversation: string | null = null, turns = 0;
+  const going = (row: Row) => {
+    // A stopped turn does not use the model and cannot resume.
+    if (row.active_phase === "interrupted") return;
+    if (row.active_phase !== "running" && row.active_phase !== "waiting" && row.active_phase !== "cancelling") unread.add("home_conversation.active_turn");
+    else if (row.active_model === null || row.active_model === undefined) return;
+    else if (typeof row.active_model !== "string") unread.add("home_conversation.active_model");
+    else if (matches(row.active_model, target)) turns++;
+  };
   if (tableExists(db.sqlite, "home_conversation")) {
     try {
       const row = db.sqlite.prepare(
@@ -229,19 +237,15 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
           if (typeof row.draft_model !== "string") unread.add("home_conversation.draft_model");
           else if (matches(row.draft_model, target)) add("home_conversation", "draft");
         }
-        if (row.active_id !== null && row.active_id !== undefined) {
-          if (row.active_phase === "interrupted") {
-            // A stopped turn does not use the model and cannot resume.
-          } else if (row.active_phase === "running" || row.active_phase === "waiting" || row.active_phase === "cancelling") {
-            if (row.active_model !== null && row.active_model !== undefined) {
-              if (typeof row.active_model !== "string") unread.add("home_conversation.active_model");
-              else if (matches(row.active_model, target)) add("home_conversation", "active_turn");
-            }
-          } else unread.add("home_conversation.active_turn");
-        }
+        if (row.active_id !== null && row.active_id !== undefined) going(row);
       }
     } catch { unread.add("home_conversation"); }
   }
+  if (tableExists(db.sqlite, "home_aside")) {
+    try { for (const row of db.sqlite.prepare("SELECT active_phase, active_model FROM home_aside").all() as Row[]) going(row); }
+    catch { unread.add("home_conversation"); }
+  }
+  add("home_conversation", "active_turn", turns);
 
   // What was sent during an answer and goes out by itself. A held one asks the user first.
   if (tableExists(db.sqlite, "home_next")) {

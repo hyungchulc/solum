@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Ke
 import { Mic } from 'lucide-react'
 import type { Bootstrap } from '../api'
 import { isImeEvent } from '../commandPalette'
+import { ariaShortcut, formatShortcut, matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
+import { isApplePlatform, letGo as endsPress, speakKeys } from '../shortcuts'
 import { useI18n } from '../i18n'
 import { whereNow, WHY_NOT } from '../macSpeech'
 import { microphone } from '../microphone'
@@ -11,11 +13,22 @@ import { createTalk } from '../talk'
 import { createVoice } from '../voice'
 import { insertSpoken } from '../voiceText'
 import { useApi } from '../workspace'
-import { newestOf, TalkButton, type SpokenMessage } from './TalkButton'
+import { spokenNow, TalkButton, type SpokenMessage } from './TalkButton'
 import { elsewhereOf, macOf, spokenLanguage, useAlive, VoiceHelp, type ChatNow, type VoiceHost } from './voiceParts'
 
 /** A press that is shorter goes on listening until the next one, for whoever cannot hold a button. */
 const TAP_MS = 350
+
+/** The key for speaking was pressed where no microphone button is in view, and the chat is being opened. */
+let waits: { at: number; held: boolean } | undefined
+/** The next button that comes into view begins to listen. Nobody waits for it longer than the chat takes to open. */
+export function speakSoon(shortcut: string) {
+  const mine = { at: Date.now(), held: true }
+  waits = mine
+  const up = (event: globalThis.KeyboardEvent) => { if (!endsPress(event, shortcut)) return; mine.held = false; window.removeEventListener('keyup', up) }
+  window.addEventListener('keyup', up)
+}
+const OPENS_MS = 2000
 
 export interface VoiceProps {
   data: Bootstrap; refresh: () => Promise<void>
@@ -81,6 +94,9 @@ export interface DictateButtonProps {
 /** The microphone button that puts what is said into the message field. It is not there where no speech can be recognized. */
 export const DictateButton = (props: DictateButtonProps) => props.host.speaksHere || voiceSpeech.supported() ? <Dictate {...props}/> : null
 
+/** With the pointer on the button, with the space bar there, or with the key that works everywhere in Solum. */
+type Press = 'pointer' | 'key' | 'shortcut'
+
 function Dictate(props: DictateButtonProps) {
   const { host, field, draft, visible, disabled, taken, control } = props
   const [own] = useState(() => props.voice ?? createVoice()), voice = own
@@ -90,7 +106,8 @@ function Dictate(props: DictateButtonProps) {
   const beside = useSyncExternalStore(microphone.watch, voiceSpeech.beside)
   const now = useRef(props); now.current = props
   const ownComposing = useRef(false), composing = props.composing ?? ownComposing
-  const held = useRef<{ by: 'pointer' | 'key'; at: number }>(undefined), pointed = useRef(false), clicks = useRef(false)
+  const held = useRef<{ by: Press; at: number }>(undefined), pointed = useRef(false), clicks = useRef(false)
+  const button = useRef<HTMLButtonElement>(null)
   const touched = useRef(false), caret = useRef<{ value: string; at: number; focus: boolean }>(undefined)
   /** The message when it was let go of. */
   const letGoWith = useRef('')
@@ -184,13 +201,13 @@ function Dictate(props: DictateButtonProps) {
   }
   const release = () => { if (voice.get().step === 'ending') return; letGoWith.current = draft; voice.release() }
   /** The first press begins, and the next one ends what a short press has begun. */
-  const press = (by?: 'pointer' | 'key') => {
-    pointed.current = by === 'pointer'
+  const press = (by?: Press) => {
+    pointed.current = by === 'pointer' || by === 'shortcut'
     if (voice.get().step !== 'off') { held.current = undefined; release(); return }
     if (by) held.current = { by, at: Date.now() }
     start()
   }
-  const letGo = (by: 'pointer' | 'key') => {
+  const letGo = (by: Press) => {
     const mine = held.current
     if (mine?.by !== by) return
     held.current = undefined
@@ -212,12 +229,36 @@ function Dictate(props: DictateButtonProps) {
   const keyUp = (event: KeyboardEvent) => { if (event.key === ' ') { event.preventDefault(); letGo('key') } }
   /** A pointer or the space bar has done it already. This is for Enter, and for the press of a screen reader. */
   const click = (detail: number) => { if (detail === 0 || !clicks.current) press(); clicks.current = false }
-  const lose = (by: 'pointer' | 'key') => { if (held.current?.by === by) { held.current = undefined; voice.end('away') } }
-  const how = t('Hold it and speak, or press it once to start and once more to stop. Escape cancels.')
+  const lose = (by: Press) => { if (held.current?.by === by) { held.current = undefined; voice.end('away') } }
+  const shortcut = speakKeys(host.settings.general), keys = useRef({ press, letGo }); keys.current = { press, letGo }
+  useEffect(() => {
+    if (!visible || !shortcut) return
+    const can = () => voice.get().step !== 'off' || !now.current.disabled && !now.current.taken
+    // A window in front of this one has the keys.
+    const inFront = () => { const top = [...document.querySelectorAll('dialog[open]')].at(-1); return !top || top.contains(button.current) }
+    const down = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || isImeEvent(event) || !matchesShortcut(event, shortcut, isApplePlatform()) || !inFront()) return
+      event.preventDefault()
+      if (!event.repeat && can()) keys.current.press('shortcut')
+    }
+    const up = (event: globalThis.KeyboardEvent) => { if (endsPress(event, shortcut)) keys.current.letGo('shortcut') }
+    document.addEventListener('keydown', down); document.addEventListener('keyup', up)
+    const asked = waits; waits = undefined
+    if (asked && Date.now() - asked.at < OPENS_MS && can()) keys.current.press(asked.held ? 'shortcut' : undefined)
+    return () => { document.removeEventListener('keydown', down); document.removeEventListener('keyup', up) }
+  }, [visible, shortcut, voice])
+  // The field lost the cursor for what was said, and gets it back also when nothing was.
+  const spokeByKey = useRef(false)
+  useEffect(() => {
+    if (step !== 'off') { spokeByKey.current ||= held.current?.by === 'shortcut'; return }
+    if (spokeByKey.current) field.current?.focus()
+    spokeByKey.current = false
+  }, [step, field])
+  const how = t('Hold it and speak, or press it once to start and once more to stop. Escape cancels.') + (shortcut ? ` (${formatShortcut(shortcut, isApplePlatform())})` : '')
   // The helper of the Mac app gets the sound of the one microphone, so it opens none.
   const warning = beside && !(on ? onMac : host.speaksHere && !host.incognito?.session) && t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')
   return <>
-    <button type="button" className="btn !px-2" style={{ touchAction: 'none' }} aria-label={t('Speak')} title={warning ? how + ' ' + warning : how} aria-pressed={listens} disabled={(disabled || !!taken) && !on}
+    <button ref={button} type="button" className="btn !px-2" style={{ touchAction: 'none' }} aria-label={t('Speak')} aria-keyshortcuts={shortcut && ariaShortcut(shortcut, isApplePlatform())} title={warning ? how + ' ' + warning : how} aria-pressed={listens} disabled={(disabled || !!taken) && !on}
       onPointerDown={down} onPointerUp={() => letGo('pointer')} onPointerCancel={() => lose('pointer')} onContextMenu={event => { if (held.current) event.preventDefault() }}
       onKeyDown={keyDown} onKeyUp={keyUp} onBlur={() => lose('key')} onClick={event => click(event.detail)}><Mic/></button>
     {/* In a row of its own below the buttons, so that none of them moves. */}
@@ -247,7 +288,7 @@ function SpeakButton(props: Props) {
   const { data, field, draft, visible, disabled, voice, taken, awaited, composing, keep, refresh, onDevice, setDraft, send } = props
   const now = useRef(props); now.current = props
   return <DictateButton host={data} refresh={refresh} field={field} draft={draft} setDraft={setDraft} send={send} visible={visible} disabled={disabled} onDevice={onDevice} taken={taken} voice={voice} composing={composing} keep={keep}
-    heard={words => { awaited.current = { words, key: newestOf(now.current.chat) } }}/>
+    heard={words => { awaited.current = spokenNow(words, now.current.chat) }}/>
 }
 
 

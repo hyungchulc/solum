@@ -24,7 +24,7 @@ const mono = Platform.OS === "ios" ? "Menlo" : "monospace";
 /** The one chat of Home. It looks for something new as long as it is on the screen. */
 export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) {
   const { t } = texts, state = useSyncExternalStore(chat.subscribe, () => chat.state), [text, setText] = useDraft("question", ""), page = useRef<ComponentRef<typeof ScrollView>>(null), end = useRef(true);
-  const may = computer.may.includes("chat"), { who, turns, now, next, mine, asks, trouble, waits, questions } = state;
+  const may = computer.may.includes("chat"), { who, turns, now, beside, next, mine, asks, trouble, waits, questions } = state;
   useEffect(() => {
     if (!may) return;
     chat.open();
@@ -35,7 +35,7 @@ export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) 
   if (!may) return <ScrollView contentContainerStyle={styles.page}><Box><Words look="head">{t("Chat")}</Words>
     {(computer.knows ?? []).includes("chat") ? <Missing right="chat" texts={texts} /> : <Words>{t("Solum on your computer is too old for this. Update it there.")}</Words>}</Box></ScrollView>;
 
-  const goes = now && ["running", "asks", "stopping"].includes(now.state), ask = () => { if (chat.ask(text)) { setText(""); Keyboard.dismiss(); end.current = true; } };
+  const goes = (one: Running) => ["running", "asks", "stopping"].includes(one.state), asksOf = (one: Running) => asks.filter(({ turn, question }) => turn === undefined && (question ?? now?.id) === one.id), ask = () => { if (chat.ask(text)) { setText(""); Keyboard.dismiss(); end.current = true; } };
   return <>
     <ScrollView ref={page} style={styles.all} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" scrollEventThrottle={100}
       onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => { end.current = contentOffset.y + layoutMeasurement.height > contentSize.height - 80; }}
@@ -43,9 +43,11 @@ export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) 
       {trouble && trouble !== "ended" && trouble !== "not_allowed" && trouble !== "who" && <Words look="warning" live>{t(WHY[trouble])}</Words>}
       {!state.known && !trouble && <ActivityIndicator accessibilityLabel={t("Loading…")} />}
       {state.more && <Row><Button label={t("Show earlier messages")} onPress={() => void chat.older()} /></Row>}
-      {state.known && !turns.length && !now && !mine.length && who && <Words look="small">{t("{name} answers here, through your computer. What you ask is also in Home there.", { name: who.may ?? who.name })}</Words>}
+      {state.known && !turns.length && !now && !beside.length && !mine.length && who && <Words look="small">{t("{name} answers here, through your computer. What you ask is also in Home there.", { name: who.may ?? who.name })}</Words>}
       {turns.map((turn) => <Said key={turn.number} turn={turn} texts={texts} asks={asks.filter((one) => one.turn === turn.number)} />)}
-      {now && <Said turn={now} texts={texts} asks={asks.filter((one) => one.turn === undefined)} />}
+      {beside.map((one) => <View key={one.id} style={styles.turn}><Said turn={one} texts={texts} asks={asksOf(one)} />
+        {goes(one) && <Row><Button label={t("Stop")} hint={one.text.slice(0, 80)} disabled={one.state === "stopping"} onPress={() => void chat.stop(one.id)} /></Row>}</View>)}
+      {now && <Said turn={now} texts={texts} asks={asksOf(now)} />}
       {state.busy && <Words look="small">{t("Something else is being answered on your computer.")}</Words>}
       {next.map((one) => <View key={one.id} style={styles.turn}><Mine text={one.text} />
         <Words look="small">{one.state === "held" ? one.reason ?? t("It did not go out by itself.") : t("Waits for the answer before it.")}</Words>
@@ -58,7 +60,7 @@ export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) 
       <Field testID="question" multiline value={text} onChangeText={setText} accessibilityLabel={t("Message Solum")} placeholder={t("Message Solum")} style={styles.field} maxLength={20_000} />
       <Row>
         <Button main label={t("Send message")} disabled={!text.trim()} onPress={ask} />
-        {goes && <Button label={t("Stop")} disabled={now.state === "stopping"} onPress={() => void chat.stop(now.id)} />}
+        {now && goes(now) && <Button label={t("Stop")} hint={now.text.slice(0, 80)} disabled={now.state === "stopping"} onPress={() => void chat.stop(now.id)} />}
       </Row>
     </Bar>
   </>;

@@ -82,6 +82,7 @@ describe("“Wait until there is a connection” on Home", () => {
   it("puts one that did not reach the service in front of what was sent while it was tried", async () => {
     await open();
     const { draft } = await desk.state(), { store } = homeConversation(desk.ctx!), before = store.next;
+    store.most = 1;
     const saved = store.saveDraft("First", false, [], draft.revision, { modelId: "claude" }), claimed = store.claim("First", false, [], saved.revision, "claude", "claude");
     const owner = homeConversation(desk.ctx!), waits = { consent: desk.ctx!.chatQueue.consent(), reach: { to: [], fallback: false, budget: 0, limits: [] } };
     const attempt = Object.assign(owner.begin(claimed.id, "first"), { after: 0, sent: { id: claimed.id, message: "First", onDevice: false, modelId: "claude", files: [], help: {}, chosen: "claude", authorized: false, waits, policy: "", revision: 0, createdAt: "" } });
@@ -205,9 +206,8 @@ describe("“Wait until there is a connection” on Home", () => {
       desk.play([OFFLINE]);
       await sends("For the service");
       const tried = desk.asked().length;
-      await sends("Only here", { onDevice: true, modelId: "ollama/small" });
-      await sends("Also here", { modelId: "ollama/small" });
-      await until(async () => (await desk.state()).turns.length === 2);
+      await sends("Only here", { onDevice: true, modelId: "ollama/small" }, 200);
+      await sends("Also here", { modelId: "ollama/small" }, 200);
       expect((await desk.state()).turns.map(({ message, modelUsed }) => [message, modelUsed])).toEqual([["Only here", "ollama/small"], ["Also here", "ollama/small"]]);
       expect(await waiting()).toEqual([["For the service", "offline"]]);
       // An answer from here is no sign of a connection.
@@ -244,7 +244,7 @@ describe("“Wait until there is a connection” on Home", () => {
     await open();
     desk.play([OFFLINE]);
     const reply = desk.ask("What is a heron?");
-    const attempt = await until(() => homeConversation(desk.ctx!).attempt);
+    const attempt = await until(() => [...homeConversation(desk.ctx!).attempts.values()][0]);
     attempt.again = true;
     expect((await (await reply).reply).data.error).toMatch(/It may have arrived/);
     expect(await waiting()).toBeUndefined();

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb, type CreateRecordInput } from "../db/oneDb.js";
 import type { WidgetPart, WidgetSpec } from "../types.js";
 import { UsageLog } from "../models/usage.js";
+import type { Language } from "../languages.js";
 import { localWidgetPlan } from "./local.js";
 import { widgetAdds } from "./adds.js";
 import { changedByHand, checkedWidget, linesOf, readWidget } from "./description.js";
@@ -38,6 +39,11 @@ describe("local card commands", () => {
   it("offers other data and distinguishes a missing source", () => {
     expect(localWidgetPlan("Show overdue tasks on my dashboard")).toMatchObject({ widget: { parts: [{ kind: "check_list", query: { when: { in: "overdue" } } }] } });
     expect(localWidgetPlan("날씨 카드 만들어 줘")).toEqual({ refused: "noData" });
+  });
+  it("has the title in the language of the app, whatever the message is written in", () => {
+    const title = (message: string, language: Language) => { const plan = localWidgetPlan(message, language); return plan && "widget" in plan && plan.widget.title; };
+    expect(["en", "ko", "de"].map((language) => title("이번 주 모델별 사용량 카드 만들어 줘", language as Language))).toEqual(["Usage by model", "모델별 사용량", "Nutzung nach Modell"]);
+    expect([title("Show overdue tasks on my dashboard", "ja"), title("이번 주 할 일 카드 만들어 줘", "en")]).toEqual(["期限切れのタスク", "Due this week"]);
   });
 });
 

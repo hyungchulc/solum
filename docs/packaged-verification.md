@@ -121,7 +121,7 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] Settings, One DB, Memory, Scheduler, Security and quick capture open with zero console/CSP errors and
   no horizontal overflow or clipped text.
 - [ ] The quick-capture shortcut opens the window over other apps; Enter saves to One DB.
-- [ ] With **Captions over other apps on this device** on, open captions show above another app, on every Space and
+- [ ] With **In every app** on beside **Live captions** in Settings → Shortcuts, open captions show above another app, on every Space and
   above a full-screen app, without taking its keys; see the list in [native-captions.md](native-captions.md).
 - [ ] After the shortcut of the Timeline the first picture comes without a black moment and fills the display below the menu bar,
   the picture goes through the layer at the bottom and is blurred towards the edge, the rail shows the icons of macOS, and

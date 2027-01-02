@@ -1,4 +1,10 @@
 import type { OneDb } from "./oneDb.js";
+import { addColumn } from "./addColumn.js";
+
+/** What holds turns of Home that are on their way: the newest one, and those that go on beside it. */
+export const HOME_TURN_TABLES=["home_conversation","home_aside"] as const;
+/** The columns that both have. */
+export const HOME_TURN_COLUMNS="active_id,active_message,active_private,active_files,active_model,active_effort,active_phase,active_started,active_call,active_owner,active_workspace,active_partial,active_end,active_restored,active_additions,active_private_mode,active_answer";
 
 const SCHEMA=`
 CREATE TABLE IF NOT EXISTS home_conversation (
@@ -13,13 +19,22 @@ CREATE TABLE IF NOT EXISTS home_conversation (
  revision INTEGER NOT NULL DEFAULT 0,
  active_id TEXT, active_message TEXT, active_private INTEGER, active_files TEXT, active_model TEXT, active_effort TEXT,
  active_phase TEXT, active_started TEXT, active_call TEXT,
+ -- Only an earlier Solum reads active_turn_count.
  active_owner INTEGER, active_workspace TEXT, active_clear_revision INTEGER, active_turn_count INTEGER,
+ -- The turn in the conversation that it has become. Written with that turn, so that a crash right after it cannot make it look unanswered.
+ active_answer INTEGER,
  -- What there was of its answer, written every few seconds, and what ended it: 'stopped' by the user or 'interrupted'. Restored: its words are in the draft again.
  active_partial TEXT, active_end TEXT, active_restored INTEGER,
  -- What the user added to it while it was running: [{id,message}].
  active_additions TEXT,
  -- Private mode, which only adds to the settings: for the conversation, the draft and the message that is being answered.
  private_mode INTEGER NOT NULL DEFAULT 0, draft_private_mode INTEGER NOT NULL DEFAULT 0, active_private_mode INTEGER
+);
+-- Turns that went on when something else was asked. The columns are those of the newest one above.
+CREATE TABLE IF NOT EXISTS home_aside (
+ active_id TEXT PRIMARY KEY, active_message TEXT NOT NULL, active_private INTEGER, active_files TEXT, active_model TEXT, active_effort TEXT,
+ active_phase TEXT NOT NULL, active_started TEXT NOT NULL, active_call TEXT, active_owner INTEGER, active_workspace TEXT,
+ active_partial TEXT, active_end TEXT, active_restored INTEGER, active_additions TEXT, active_private_mode INTEGER, active_answer INTEGER
 );
 INSERT OR IGNORE INTO home_conversation(singleton) VALUES(1);
 `;
@@ -34,5 +49,6 @@ export function installHomeConversationSchema(db:OneDb):void {
   if(!columns.some(x=>x.name==="active_restored"))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN active_restored INTEGER");
   for(const column of ["draft_model","draft_effort","active_effort","active_partial","active_end","active_additions"])
    if(!columns.some(x=>x.name===column))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN "+column+" TEXT");
+  addColumn(db,"home_conversation","active_answer","INTEGER");
  });
 }

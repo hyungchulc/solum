@@ -15,14 +15,14 @@ import type {VoiceHost} from './voiceParts'
 import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
 import {turnCount,useCanonicalHome} from '../useCanonicalHome'
-import {newestAsked,useDecision,useHomeSend,useLiveAnswer,useNextMessages,useWentOutByItself,isRunning} from '../useHomeTurn'
+import {homeTurns,newestAsked,useAnsweredBeside,useAskedHere,useDecision,useHomeSend,useLiveAnswer,useNextMessages,useWentOutByItself,isRunning} from '../useHomeTurn'
 import {useChatScroll} from '../useChatScroll'
 import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n,type MessageKey} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {beginTimelineClose, holdTimelineDraft, takeTimelineDraft, timelineGeneration} from '../timelinePresentation'
-import {AskedOn,HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
+import {AskedOn,BesideTurns,HomeTurn,KeptMessages,NextMessages,WhyNotSent} from './HomeTurn'
 import {useMyTools} from './ChatTools'
 import {helpOf,offersTools,searchesWeb} from '../homeHelp'
 import type {SourceDoor} from './ContextSources'
@@ -42,8 +42,14 @@ export interface TimelineDictation { host: VoiceHost; control?: RefObject<Dictat
 export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,visible=true,onClose,go,openRecord,openSource,moment,drawing=false,onDraw,takeMark,dictation,onAsking}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;visible?:boolean;onClose?:()=>void;go?:(hit:RecordSearchHit)=>void;openRecord?:(id:string)=>void;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>;dictation?:TimelineDictation;/** Told whether an answer is on its way, so the Timeline can glow while it waits. */onAsking?:(asking:boolean)=>void}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,refresh,retryLocal,useRemote}=canonical
-  const live=useLiveAnswer(canonical),next=useNextMessages(canonical),byItself=useWentOutByItself(snapshot)
-  const answer=useOverlayExchange(workspaceKey,snapshot)
+  const live=useLiveAnswer(canonical),allNext=useNextMessages(canonical)
+  // Quick Ask opens with nothing but its field, and then shows the answers to what was asked in it. All else belongs to Home.
+  const askedHere=useAskedHere(snapshot),isOurs=(item:Parameters<typeof askedHere.has>[0])=>!quickAsk||askedHere.has(item)
+  const active=snapshot?.active&&isOurs(snapshot.active)?snapshot.active:undefined,others=snapshot?.beside?.filter(isOurs),turns=homeTurns({active,beside:others})
+  const next={...allNext,items:allNext.items.filter(isOurs)},queue=snapshot?.queue.filter(isOurs)??[]
+  // The newest answer is no older than the question below it.
+  const wentByItself=useWentOutByItself(snapshot),cameBeside=useAnsweredBeside(snapshot),isNew=wentByItself||cameBeside
+  const newest=useOverlayExchange(workspaceKey,snapshot,!quickAsk),answer=newest&&isOurs(newest)?newest:undefined
   const [dismissed,setDismissed]=useState<string>()
   const exchangeId=answer&&JSON.stringify([snapshot?.conversation?.id,turnCount(snapshot),answer.createdAt])
   const currentExchange=dismissed===exchangeId?undefined:answer
@@ -97,11 +103,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     // Before the request, because the window can be gone when it is answered.
     before:()=>{
       const now=latest.current.snapshot
-      noteOverlayAsk(workspaceKey,now?.conversation?.id??null,turnCount(now),(isRunning(now?.active)?1:0)+(now?.next?.length??0))
+      if(!quickAsk)noteOverlayAsk(workspaceKey,now?.conversation?.id??null,turnCount(now),homeTurns(now).filter(isRunning).length+(now?.next?.length??0))
     }})
   const [pending,setPending]=useState(false)
   /** An answer is on its way: the conversation was just handed a question, or a turn is running. */
-  const asking=isRunning(snapshot?.active)||sending
+  const asking=isRunning(active)||sending
   const askingReport=useRef(onAsking);askingReport.current=onAsking
   useEffect(()=>{askingReport.current?.(asking)},[asking])
   useEffect(()=>()=>{askingReport.current?.(false)},[])
@@ -163,7 +169,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // With a part that was marked, it is two, and they take the place of what was taken of this moment before.
   const [taken,setTaken]=useState<Record<string,string[]>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
   /** The marked part the answer beside the picture belongs to (issue 954), and the question that was asked about it. */
-  const [beside,setBeside]=useState<{mark:Mark;momentId:string;files:string[];asked?:{base:number;activeAt?:string;seq:number;private:boolean;question:string}}>(),[besideClosed,setBesideClosed]=useState(false)
+  const [beside,setBeside]=useState<{mark:Mark;momentId:string;files:string[];asked?:{base:number;before:string[];seq:number;private:boolean;question:string}}>(),[besideClosed,setBesideClosed]=useState(false)
   const askSeq=useRef(0)
   useEffect(()=>{setBeside(undefined);setBesideClosed(false)},[moment?.id])
   const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]?.[0]??'')
@@ -188,8 +194,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     if(launching.current||pending||sending||canonical.composing.current)return
     // Remember that this question is about the marked part when its files are still attached (issue 954).
     const ids=draft.attachmentIds
-    setBeside(now=>now&&{...now,asked:now.files.length>0&&now.files.every(file=>ids.includes(file))?{base:turnCount(snapshot),activeAt:snapshot?.active?.id,seq:++askSeq.current,private:!!draft.privateMode||!!snapshot?.privateMode,question:draft.value.trim()}:undefined})
+    setBeside(now=>now&&{...now,asked:now.files.length>0&&now.files.every(file=>ids.includes(file))?{base:turnCount(snapshot),before:turns.map(turn=>turn.id),seq:++askSeq.current,private:!!draft.privateMode||!!snapshot?.privateMode,question:draft.value.trim()}:undefined})
     if(!why){search.dismiss();setOptions(false)}
+    askedHere.add(draft.value)
     void send()
   }
   const take=async(mark?:Mark)=>{
@@ -226,19 +233,19 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const fileOf=(id:string)=>[...draft.attachments,...added].find(item=>item.id===id),fileNames=(id:string)=>fileOf(id)?.name??t('Attachment')
   // The two files of a mark have the same name but for the ending.
   const names=new Set(draft.attachmentIds.map(id=>fileOf(id)?.name)),withPart=draft.attachmentIds.some(id=>{const file=fileOf(id);return file?.kind==='image'&&names.has(file.name.replace(/jpg$/,'txt'))})
-  const waiting=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
-  const {deciding,decide}=useDecision(canonical,setFailure)
+  const waiting=active?.phase==='waiting'?active.waiting:undefined
+  const decision=useDecision(canonical,setFailure),stop=({id}:{id:string})=>action(()=>api.cancelHome(id))
   // The answer that has just come is read from its start, so only one that is written here is followed.
   const asked=useRef<string|undefined>(undefined);asked.current=snapshot&&newestAsked(snapshot)||asked.current
-  const scroll=useChatScroll(true,asked.current,live.partial?snapshot?.active?.id+' '+live.partial.length:'')
+  const scroll=useChatScroll(true,asked.current,live.partial?active?.id+' '+live.partial.length:'',undefined,turnCount(snapshot))
   const exchange=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
-      {(!snapshot?.active||byItself)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
-        {!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></ContextMenuArea>}
+      {(!active||isNew)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
+        {!quickAsk&&!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></ContextMenuArea>}
         <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}} menu={messageMenu}/>
       </div>}
-      {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
-      {snapshot?.active&&<div className="timeline-conversation-turn"><HomeTurn active={snapshot.active} live={live} several={!!next.items.length} identity={identity} nameOf={friendly} model={snapshot.active.modelId?friendly(snapshot.active.modelId):snapshot.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')}
-        deciding={deciding} decide={decision=>void decide(decision)} stopping={pending} cancel={()=>void action(()=>api.cancelHome(snapshot.active!.id))} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand} messageMenu={messageMenu}/></div>}
+      {queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
+      {active&&<div className="timeline-conversation-turn"><HomeTurn active={active} answerOnly={quickAsk} live={live} several={!!next.items.length||turns.length>1} identity={identity} nameOf={friendly} model={active.modelId?friendly(active.modelId):snapshot?.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')}
+        deciding={decision.deciding(active)} decide={chosen=>void decision.decide(active,chosen)} stopping={pending} cancel={()=>void stop(active)} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand} messageMenu={messageMenu}/></div>}
       <NextMessages next={next} nameOf={friendly}/>
     </div>
   const details=options||search.editing
@@ -311,19 +318,19 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const markAsked=beside&&moment&&beside.momentId===moment.id&&!besideClosed&&!drawing?beside.asked:undefined
   // Only the answer to this question belongs beside the mark; a turn that was already running or that another window asked does not.
   const answersMark=(message:string)=>!!markAsked&&message.trim()===markAsked.question
-  const activeForMark=markAsked&&snapshot?.active&&snapshot.active.id!==markAsked.activeAt&&answersMark(snapshot.active.message)?snapshot.active:undefined
-  const finished=markAsked&&turnCount(snapshot)>markAsked.base?(currentExchange??snapshot?.turns.at(-1)):undefined
-  const finishedForMark=finished&&answersMark(finished.message)?finished:undefined
+  const activeForMark=markAsked&&turns.findLast(turn=>!markAsked.before.includes(turn.id)&&answersMark(turn.message))
+  const finishedForMark=markAsked&&snapshot?.turns.slice(Math.max(0,markAsked.base-(snapshot.earlier?.count??0))).findLast(turn=>answersMark(turn.message))
   const pictureHost=markAsked&&(activeForMark||finishedForMark)&&typeof document!=='undefined'?document.querySelector('.timeline-picture'):null
-  const activePartial=activeForMark?(live.partial??activeForMark.partial??''):''
+  const activePartial=(activeForMark===active?live.partial:undefined)??activeForMark?.partial??''
   const activeStatus=activeForMark?(activeForMark.phase==='waiting'?t('Waiting for your approval'):activeForMark.phase==='cancelling'?t('Stopping…'):activeForMark.phase==='interrupted'?t('Interrupted'):activePartial?t('Answering…'):t('Thinking…')):undefined
   const privateMark=!!markAsked&&(markAsked.private||!!snapshot?.privateMode||!!activeForMark?.privateMode||!!finishedForMark?.privateMode)
   const besideCard=!pictureHost||!beside||!markAsked?null
     :activeForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={activeForMark.message} text={activePartial} running={activeForMark.phase!=='interrupted'} incomplete={activeForMark.phase==='interrupted'} status={activeStatus} modelName={activeForMark.modelId?friendly(activeForMark.modelId):undefined} identity={identity} nextDisabled allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
     :finishedForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={finishedForMark.message} text={answerText(finishedForMark,t,locale)} incomplete={!!finishedForMark.unfinished} modelName={finishedForMark.modelUsed?friendly(finishedForMark.modelUsed):undefined} identity={identity} nextDisabled={!ready||pending||sending||conflict} allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
     :null
-  return <section className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(snapshot?.active||currentExchange||snapshot?.queue.length||next.items.length)||undefined} aria-label={t('Home')}>
+  return <section className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(turns.length||currentExchange||queue.length||next.items.length)||undefined} aria-label={t('Home')}>
     {compose}
+    <BesideTurns turns={others} decision={decision} stop={stop} stopping={pending} next={next} identity={identity} nameOf={friendly} model={friendly('auto')} onReviewHome={expand}/>
     {search.results}
     {exchange}
     {besideCard&&pictureHost&&createPortal(besideCard,pictureHost)}

@@ -68,7 +68,8 @@ describe("an answer while it is written", () => {
     expect((await reply).status).not.toBe(200);
     const stopped = await desk.state();
     expect(stopped.active).toMatchObject({ id, phase: "interrupted", partial: "Herons are " });
-    expect(stopped.draft.value).toBe("Tell me about herons");
+    // It stands there with what there is of its answer, so its words are not in the way of the next ones.
+    expect(stopped.draft.value).toBe("");
     desk.go();
     await (await desk.ask("And storks?")).reply;
     const after = await desk.state();

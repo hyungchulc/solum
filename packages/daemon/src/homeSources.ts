@@ -133,11 +133,13 @@ export class HomeSources {
   readonly kept: string[] = [];
   readonly steps: ToolStep[] = [];
   private readonly recordTexts: string[] = [];
+  /** How much of each record was taken, to take the same again. */
+  private readonly sizes: Parameters<typeof recordReceipt>[2][] = [];
 
   /** `local` is for a question that has to stay on this computer. `allow` says what may go to where the answer is read. */
   constructor(private readonly db: OneDb, private readonly hub: MemoryHub, private readonly assert: () => void, private readonly stopped: () => Error, private readonly local = false, private readonly allow?: SourceFilter, readonly connected?: HomeConnected) {}
 
-  readonly current = () => this.records.every((source) => source.current()) && this.memories.every((source) => source.current()) && (this.connected?.current() ?? true);
+  readonly current = () => this.records.every((source) => source.usable()) && this.memories.every((source) => source.current()) && (this.connected?.current() ?? true);
 
   /** Why the memory in use is not searched here, when it is a plugin. The yes is for one plugin and is read again each time. */
   get refused(): "not_allowed" | "stays_here" | undefined {
@@ -146,8 +148,8 @@ export class HomeSources {
   }
 
   /**
-   * Looks at everything once more, right before it is sent. Only what was used counts: a page that has changed is read again, once in a
-   * turn, and one that is gone is left out. Whether anything reads differently now comes back. `answered` is for an answer that is there
+   * Looks at everything once more, right before it is sent. Only what was used counts: a record that has changed, also by another turn
+   * that runs beside this one, and a page that has are read again, the page once in a turn, and a page that is gone is left out. Whether anything reads differently now comes back. `answered` is for an answer that is there
    * already, so that a memory which has stopped responding takes nothing out of it.
    */
   async revalidate(answered = false): Promise<boolean> {
@@ -155,6 +157,7 @@ export class HomeSources {
     // A line that has only moved says the same as before.
     const said = ({ hits, reading }: HeldMemory) => JSON.stringify([hits[0]!.excerpt, hits[0]!.also?.map(({ excerpt }) => excerpt), reading?.text]);
     let changed = false;
+    for (const [index, receipt] of this.records.entries()) changed = !receipt.current() && this.takeAgain(index) || changed;
     for (const held of [...this.memories]) {
       const before = said(held);
       try {
@@ -304,20 +307,40 @@ export class HomeSources {
   }
 
   private take(hit: Parameters<typeof recordReceipt>[1], size?: Parameters<typeof recordReceipt>[2]): boolean {
+    const said = this.said(hit, size, this.records.length + 1);
+    if (!said) return true; // It changed since it was found. The others still count.
+    if (!this.fits(said.snippet.length)) return false;
+    this.recordTexts.push(said.snippet);
+    this.records.push(said.receipt);
+    this.sizes.push(size);
+    this.write();
+    return true;
+  }
+
+  /** The same lines of it as it is now, under the same label. */
+  private takeAgain(index: number): boolean {
+    const { source: { recordId, type, line, cited } } = this.records[index]!, row = this.db.getRecord(recordId);
+    const said = row && this.said({
+      recordId, type, title: row.title, at: row.startAt || row.dueAt || row.createdAt, excerpt: "", inText: line !== undefined,
+      // Its text can be shorter now.
+      ...(line !== undefined && { line: Math.min(line, row.body.split(/\r?\n/).length) }),
+    }, this.sizes[index], index + 1);
+    if (!said) throw this.stopped();
+    this.records[index] = { ...said.receipt, source: { ...said.receipt.source, cited } };
+    this.recordTexts[index] = said.snippet;
+    return true;
+  }
+
+  private said(hit: Parameters<typeof recordReceipt>[1], size: Parameters<typeof recordReceipt>[2], number: number) {
     const receipt = recordReceipt(this.db, hit, size);
     const row = receipt ? this.db.getRecord(receipt.source.recordId) : undefined;
     // The place is in the facts that go with the record, so the filter checks it too: the title, the text and the place.
-    if (!receipt || this.allow && !this.allow(receipt.source.title, [receipt.text, row ? recordPlaceText(row) : ""].join("\n"))) return true; // It changed since it was found. The others still count.
+    if (!receipt || this.allow && !this.allow(receipt.source.title, [receipt.text, row ? recordPlaceText(row) : ""].join("\n"))) return undefined;
     const { source, text, startLine, endLine, totalLines, lastRead } = receipt, app = row?.properties.appName, zone = computerZone();
     const about = [source.type, row ? recordFacts(row, { timeZone: zone }) : localTimeText(source.at, zone), ...(typeof app === "string" ? [`app: ${app}`] : []), ...(source.updatedAt !== source.at && source.type !== "capture" ? [`last changed ${localTimeText(source.updatedAt, zone)}`] : []),
       ...(source.ms !== undefined ? [`matched at ${clockOf(source.ms)} of the recording`] : []), `lines ${startLine}-${endLine} of ${totalLines}`,
       ...(lastRead ? [`its calendar or task list was last read ${lastRead} and cannot be read since, so it can have changed: say so when you use it`] : [])];
-    const snippet = `[R${this.records.length + 1}] ${source.title} (${about.join(", ")})\n${text}`;
-    if (!this.fits(snippet.length)) return false;
-    this.recordTexts.push(snippet);
-    this.records.push(receipt);
-    this.write();
-    return true;
+    return { receipt, snippet: `[R${number}] ${source.title} (${about.join(", ")})\n${text}` };
   }
 
   private readRecord({ tool, source, line }: Extract<SourceCall, { tool: "read_record" }>) {

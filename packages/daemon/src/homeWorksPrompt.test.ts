@@ -1,7 +1,7 @@
 import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
-import { worksInDb } from "./homeWorks.js";
+import { RUNNING_RULES, worksInDb } from "./homeWorks.js";
 import { HomeDesk, until } from "./homeTurns.testProgram.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -12,30 +12,34 @@ afterEach(async () => { await desk.close(); vi.unstubAllEnvs(); });
 const idle = () => until(async () => { const state = await desk.state(); return !state.active && !state.next && state; });
 
 describe("the work list in the Home prompt", () => {
-  it("tells the running turn what Home is doing, and the next turn what just ended", async () => {
+  it("tells a turn what runs beside it and what just ended, and nothing of itself", async () => {
     desk.play([{ when: "List my open tasks", say: ["You have ", "three."], holdAt: 1 }]);
     await desk.open();
     const first = await desk.ask("List my open tasks");
-    await until(async () => (await desk.state()).active?.partial === "You have ");
-    // Another message waits while the answer is still being written.
-    expect((await (await desk.ask("What is a heron?")).reply).status).toBe(202);
+    const id = (await until(async () => { const { active } = await desk.state(); return active?.partial === "You have " && active; })).id;
+    expect((await (await desk.ask("What is a heron?")).reply).status).toBe(200);
     expect(worksInDb(desk.ctx!.db, { modelId: "claude" }).map(({ title, state }) => [title, state])).toEqual([
       ["List my open tasks", "running"],
-      ["What is a heron?", "waiting"],
+      ["What is a heron?", "done"],
     ]);
+    expect(worksInDb(desk.ctx!.db, { modelId: "claude", except: id }).map(({ title }) => title)).toEqual(["What is a heron?"]);
 
     desk.go();
     expect((await first.reply).status).toBe(200);
     await idle();
-    const [running, after] = desk.runs();
-    expect(running!.system).toMatch(/Home work at \S+: 1 running, 0 waiting, 0 just ended\./);
-    expect(running!.system).toContain('- running for ');
-    expect(running!.system).toContain('"List my open tasks"');
+    await (await desk.ask("And a stork?")).reply;
+    const [alone, beside, after] = desk.runs();
+    expect(alone!.system).toContain("Nothing is running, waiting or just ended on Home.");
+    expect(alone!.system).not.toContain(RUNNING_RULES);
 
-    // The message that waited answers next: the turn before it has just ended, and it is the one running now.
-    expect(after!.system).toMatch(/Home work at \S+: 1 running, 0 waiting, 1 just ended\./);
-    expect(after!.system).toMatch(/- running for [^:]+: "What is a heron\?"/);
-    expect(after!.system).toMatch(/- done [^:]+ ago: "List my open tasks"/);
+    expect(beside!.system).toMatch(/Home work at \S+: 1 running, 0 waiting, 0 just ended\./);
+    expect(beside!.system).toMatch(/- \[1\] running for [^:]+, writing its answer: "List my open tasks"/);
+    expect(beside!.system).not.toContain('"What is a heron?"');
+    expect(beside!.system).toContain(RUNNING_RULES);
+
+    expect(after!.system).toMatch(/Home work at \S+: 0 running, 0 waiting, 2 just ended\./);
+    expect(after!.system).toMatch(/- done [^:]+ ago: "List my open tasks"\n- done [^:]+ ago: "What is a heron\?"/);
+    expect(after!.system).not.toContain(RUNNING_RULES);
     expect(after!.system).toContain("On the user's computer: ");
   });
 
@@ -48,8 +52,7 @@ describe("the work list in the Home prompt", () => {
     const away = await desk.ask("Which sushi place?");
     expect((await away.reply).status).toBe(200);
     const [run] = desk.runs();
-    expect(run!.system).toContain('- running for ');
-    expect(run!.system).toContain('"Which sushi place?"');
+    expect(run!.system).toContain("Nothing is running, waiting or just ended on Home.");
     expect(run!.system).not.toContain("PRIVATE-PLAN");
   });
 

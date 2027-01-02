@@ -1,11 +1,11 @@
 # Captions over other apps (part of #14 and #15)
 
 The live captions and the answers of the meeting assistant are a part of the main window. Two switches of this device in
-**Settings → General → Shortcuts**, both off by default, bring them to other apps:
+**Settings → Shortcuts**, both called **In every app** and off by default, bring them to other apps:
 
-- **Captions over other apps on this device**: while the captions are open and Solum is not in front, they show in one small
+- Beside **Live captions**: while the captions are open and Solum is not in front, they show in one small
   window above the other apps, and the captions shortcut works in every app.
-- **Global answer shortcut on this device**: the answer shortcut works in every app too. It needs the first switch, because
+- Beside **Answer to what was said last**: that shortcut works in every app too. It needs the first switch, because
   that window shows the answer.
 
 The keys are those of the settings, so a shortcut that another action of Solum has is refused there. When the system or
