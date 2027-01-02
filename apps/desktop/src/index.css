@@ -834,6 +834,13 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .usage-cli { display: inline-block; margin-block-start: 8px; color: var(--label-tertiary); font: var(--type-caption); }
 .routing-feed { list-style: none; padding: 0; margin: 12px 0 0; }
 .routing-feed > li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
+.routing-feed > li:last-child { padding-block-end: 0; }
+/* Without a heading above it, the list begins where the card does. */
+.usage-panel > :is(.routing-feed, .usage-note):first-child { margin-block-start: 0; }
+.routing-feed:first-child > li:first-child { padding-block-start: 0; border: 0; }
+.routing-feed + .btn { margin-block-start: 16px; }
+.sent-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sent-filters .field { width: auto; max-width: 100%; }
 .sent-parts { margin-block-start: 8px; padding-inline-start: 18px; list-style: disc; color: var(--label-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .routing-feed-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .routing-feed time { margin-inline-start: auto; font: var(--type-caption); color: var(--label-tertiary); }
@@ -1466,21 +1473,24 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .sidebar-footer .compact-quota-reset { display:none; }
 .usage-connections { padding:0; margin:8px 0 0; list-style:none; font-variant-numeric:tabular-nums; }
 .usage-connections > li { border-block-end:1px solid var(--separator); min-inline-size:0; }
+.usage-connections > li:last-child { border:0; }
 /* Measured from the page, so that what is inside an open row stands under the columns of its header. */
-.usage-connections summary, .usage-flat-row { display:grid; grid-template-columns:16px minmax(9rem,21cqi) minmax(0,1fr); align-items:center; gap:12px; padding:14px 6px; }
+.usage-connections summary, .usage-flat-row { display:grid; grid-template-columns:16px minmax(9rem,21cqi) minmax(0,1fr); align-items:baseline; gap:6px 12px; padding:14px 6px; }
 .usage-connections summary { cursor:pointer; list-style:none; border-radius:6px; }
 .usage-connections summary::-webkit-details-marker { display:none; }
 .usage-connections summary:is(:hover,:focus-visible) { background:var(--fill-subtle); }
-.usage-connections summary > svg { inline-size:14px; block-size:14px; color:var(--label-secondary); }
+.usage-connections summary > svg { align-self:start; inline-size:14px; font:var(--type-headline); block-size:1lh; color:var(--label-secondary); }
 .usage-connections details[open] > summary > svg { transform:rotate(90deg); }
 .usage-connections summary > strong, .usage-flat-row > strong { font:var(--type-headline); }
-.quota-snapshot, .quota-stats { min-inline-size:0; font:var(--type-callout); color:var(--label-secondary); }
-.quota-snapshot { display:grid; gap:6px; }
-.quota-stats, .quota-stat { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 16px; }
-.quota-stat { column-gap:5px; min-inline-size:0; }
+.usage-connections summary > :is(strong, .quota-family) { grid-column:2; min-inline-size:0; }
+.usage-connections summary > .quota-stats { grid-column:3; }
+.quota-stats, .quota-family { font:var(--type-callout); color:var(--label-secondary); }
+.quota-stats { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 16px; min-inline-size:0; }
+.quota-stat { min-inline-size:0; }
 .quota-stat b { color:var(--label-primary); font-weight:550; }
 .quota-stat small { font:var(--type-caption); }
-.quota-family { flex:0 1 11rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.quota-stat[data-room]::after { content:attr(data-room); display:block; block-size:0; overflow:hidden; visibility:hidden; white-space:pre; font-weight:550; }
+.quota-family { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* The same room above the first line in every row: limits, a sentence or the models of a key. */
 .usage-breakdown { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:8px 6px 16px 34px; }
 .usage-breakdown:empty { display:none; }
@@ -1492,12 +1502,10 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .subscription-quota-card p { color:var(--label-secondary); font:var(--type-caption); line-height:1.5; overflow-wrap:anywhere; }
 .subscription-quota-group > p { margin-block-start:2px; }
 .api-model-row { display:grid; grid-template-columns:minmax(9rem,21cqi) minmax(0,1fr); gap:12px; font:var(--type-callout); }
-@container usage (max-width: 740px) {
-  .quota-family { flex-basis:100%; }
-}
 @container usage (max-width: 545px) {
-  .usage-connections summary, .usage-flat-row { grid-template-columns:14px minmax(0,1fr); gap:6px 8px; padding-inline:0; }
-  .usage-connections summary > .quota-snapshot, .usage-connections summary > .quota-stats, .usage-flat-row > .quota-stats { grid-column:2; }
+  .usage-connections summary, .usage-flat-row { grid-template-columns:14px minmax(0,1fr); gap:4px 8px; padding-inline:0; }
+  .usage-connections summary > .quota-stats, .usage-flat-row > .quota-stats { grid-column:2; }
+  .usage-connections summary > .quota-family { margin-block-start:4px; }
   .usage-breakdown { padding-inline:22px 0; }
   .api-model-row { grid-template-columns:minmax(0,1fr); gap:4px; }
   [aria-labelledby="provider-limits"] button { height:auto; min-height:28px; max-inline-size:100%; white-space:normal; }

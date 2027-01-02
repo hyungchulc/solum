@@ -10,7 +10,8 @@ const see = (data: object, of: ViewTable) => {
   return { ...changed, ...(lost.length && { lost: lost.map(({ what, name }) => `${what} ${name}`) }), more };
 };
 const filtered = (filter: object, of: ViewTable) => {
-  const { more: _, ...seen } = see({ filter }, of);
+  const { more: _, mode, ...seen }: Record<string, unknown> = see({ filter }, of);
+  expect(mode).toBe("Table");
   return seen;
 };
 const WORK = table(column("Status", "status", ["Done", "Waiting"]), column("Priority", "select", ["P1", "P2"]), column("Tags", "multi_select"), column("Due", "date"), column("Date", "date"), column("Labels", "multi_select"), column("Cost", "number"), column("Site", "url"));
