@@ -1604,34 +1604,51 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-memory-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-end: 14px; }
 .first-memory-choice > div:first-child { flex: 1 1 220px; min-inline-size: 0; }
 .first-memory-choice .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.first-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
-/* Cards fill the columns from above: each card's height spans that many one-pixel rows. */
-.first-grid[data-masonry] { grid-auto-rows: 1px; row-gap: 0; grid-auto-flow: dense; }
-.first-card { min-inline-size: 0; align-self: start; position: relative; container: first-card / inline-size; }
-.first-card > h3 { display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; min-block-size: 24px; }
-.first-card[data-card-id] > h3 { -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
-.first-card[data-card-id] > h3:active { cursor: grabbing; }
-.first-card > h3 svg { inline-size: 15px; block-size: 15px; }
-.first-card > h3 > span.first-card-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
-.first-card > h3 .first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
-.first-card > h3 .first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
-.first-grid:has(> [data-dragging]) { -webkit-user-select: none; user-select: none; cursor: grabbing; }
-.first-card[data-dragging] { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 5; box-shadow: 0 12px 32px var(--shadow-color); }
-.first-card-menu { position: absolute; z-index: 9; inset-block-start: 40px; inset-inline-end: 10px; display: flex; flex-direction: column; min-inline-size: 170px; padding: 6px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 10px; box-shadow: 0 12px 32px var(--shadow-color); }
-.first-card-menu button[role="menuitem"] { display: block; inline-size: 100%; padding: 6px 10px; border-radius: var(--radius-control); text-align: start; font: var(--type-callout); }
-.first-card-menu button[role="menuitem"]:enabled:hover, .first-card-menu button[role="menuitem"]:focus-visible { background: var(--fill-subtle); }
-.first-card-menu button[role="menuitem"]:disabled { color: var(--label-tertiary); }
-.first-card-menu button[role="menuitem"] + button[role="menuitem"] { margin-block-start: 1px; }
-.first-card-resize { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 20px; block-size: 20px; opacity: .45; cursor: nwse-resize; touch-action: none; }
-.first-card-resize:hover, .first-card-resize:focus-visible { opacity: 1; }
-.first-card-resize > span { position: absolute; inset-block-end: 4px; inset-inline-end: 4px; inline-size: 8px; block-size: 8px; border-inline-end: 2px solid var(--label-secondary); border-block-end: 2px solid var(--label-secondary); border-end-end-radius: 2px; }
-:root[dir="rtl"] .first-card-resize > span { transform: scaleX(-1); }
+/* Each card stands where cardBoard.ts puts it. Its place is a transform, so that it moves without a new layout of the page. */
+.first-grid { position: relative; }
+.first-card { position: absolute; inset-block-start: 0; inset-inline-start: 0; z-index: 0; min-inline-size: 0; padding: 0; container: first-card / inline-size; }
+.first-card[data-sized] { container-type: size; }
+/* One that was held stays over the others until it has arrived. */
+.first-grid[data-glide] > .first-card[data-placed] { transition: transform 160ms ease-out, z-index 0s 160ms; }
+.first-grid > .first-card[data-placed][data-dragging] { z-index: 5; box-shadow: 0 12px 32px var(--shadow-color); transition: none; will-change: transform; }
+.first-card-in { padding: 20px; }
+.first-card[data-sized] > .first-card-in { display: flex; flex-direction: column; block-size: 100%; }
+.first-card[data-sized] .first-card-body { flex: 1; min-block-size: 0; overflow: hidden; }
+.first-card[data-sized] .first-card-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+@container first-card (max-height: 150px) {
+  .first-card-in { padding: 9px 14px; }
+  .first-card-in > h3 { margin-block-end: 6px; }
+}
+.first-card-in > h3 { flex: none; display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; min-block-size: 24px; -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
+.first-card-in > h3 svg { inline-size: 15px; block-size: 15px; }
+.first-card-in > h3 > .first-card-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.first-card-in > h3 .first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
+.first-card-in > h3 .first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
+.first-grid[data-held] { -webkit-user-select: none; user-select: none; }
+.first-grid[data-held="move"], .first-grid[data-held="move"] * { cursor: grabbing; }
+/* The edges and the corner of a card change its size. They lie over the gap between the cards, so they take no room in one. */
+.first-card-edge { position: absolute; z-index: 1; }
+.first-card-edge[data-edge="end"] { inset-block: 0; inset-inline-end: -10px; inline-size: 14px; }
+.first-card-edge[data-edge="bottom"] { inset-inline: 0; inset-block-end: -10px; block-size: 14px; }
+.first-card-edge[data-edge="end"], .first-grid[data-held="end"], .first-grid[data-held="end"] * { cursor: ew-resize; }
+.first-card-edge[data-edge="bottom"], .first-grid[data-held="bottom"], .first-grid[data-held="bottom"] * { cursor: ns-resize; }
+.first-card-resize, .first-grid[data-held="corner"], .first-grid[data-held="corner"] * { cursor: nwse-resize; }
+.first-card-resize { position: absolute; z-index: 2; inset-block-end: -4px; inset-inline-end: -4px; inline-size: 20px; block-size: 20px; border-radius: 6px; opacity: 0; transition: opacity 120ms; touch-action: none; }
+.first-card:hover > .first-card-resize, .first-card-resize:focus-visible { opacity: 1; }
+.first-grid[data-held] > .first-card > .first-card-resize { opacity: 0; }
+@media (hover: none) { .first-card > .first-card-resize { opacity: .6; } }
+.first-card-resize > span { position: absolute; inset-block-end: 7px; inset-inline-end: 7px; inline-size: 9px; block-size: 9px; border-inline-end: 2px solid var(--label-secondary); border-block-end: 2px solid var(--label-secondary); border-end-end-radius: 5px; }
+:root[dir="rtl"] .first-card-resize, :root[dir="rtl"] .first-grid[data-held="corner"], :root[dir="rtl"] .first-grid[data-held="corner"] * { cursor: nesw-resize; }
+/* Where the card that is held will be, and what it lines up with. */
+.first-landing, .first-line { position: absolute; pointer-events: none; }
+.first-landing { border: 1.5px dashed var(--label-tertiary); border-radius: var(--radius-card); background: var(--fill-subtle); }
+.first-line { z-index: 7; background: var(--accent); }
 .first-card h4 { font: var(--type-callout); margin-block: 10px 4px; }
 .first-card .live-activity { margin: 0; }
 .first-card .live-activity :is(h3, h4) { color: inherit; text-transform: none; letter-spacing: normal; }
 .first-card .live-activity .empty-state h3 { font: var(--type-headline); }
 .first-card .live-activity > h3 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
-.first-card[data-running] > h3::after { content: ""; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--accent); animation: first-alive 1.6s ease-in-out infinite; }
+.first-card[data-running] > .first-card-in > h3::after { content: ""; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--accent); animation: first-alive 1.6s ease-in-out infinite; }
 .first-card[data-kind="usage"] .compact-usage { border: 0; background: transparent; padding: 0; margin: 0; }
 .first-card[data-kind="usage"] .compact-usage:hover { background: transparent; }
 .first-card[data-kind="usage"] .compact-usage-heading { display: none; }
@@ -1700,7 +1717,6 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .chat-beside-heading strong { flex: 1; min-inline-size: 0; }
 .first-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
 .first-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 10px; }
-.first-confirm { margin-block-start: 12px; display: grid; gap: 10px; }
 .first-add-panel { margin-block-start: 14px; display: grid; gap: 10px; }
 .first-add-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .first-add-heading h3 { font: var(--type-headline); }
@@ -1708,7 +1724,6 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-add-list li { display: flex; align-items: center; gap: 8px; min-block-size: 32px; }
 .first-add-list li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 @keyframes first-alive { 50% { opacity: .25; } }
-@media (max-width: 1100px) { .first-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .first-grid > .first-card { grid-column: span 2 !important; } }
 /* The menus of the app on a right click (#950). The menu of the system stays only in text. */
 .context-menu { position: fixed; z-index: 2147483647; min-inline-size: 176px; max-inline-size: 320px; padding: 4px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); border-radius: var(--radius-control); box-shadow: 0 8px 24px var(--shadow-color), 0 1px 3px var(--shadow-color); font: var(--type-callout); }
 .context-menu:focus { outline: none; }
