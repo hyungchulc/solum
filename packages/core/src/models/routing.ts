@@ -2,7 +2,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { chatModel, DEFAULT_RESERVE, defaultModelOf, getSettings, isChoosing, KNOWN_TIERS } from "../settings/settings.js";
 import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCategory, Tier } from "../types.js";
-import { namedChoice, namedModelRows, ledgerOf, providerOfChoice, providerCatalog, type NamedChoice } from "./namedChoices.js";
+import { knownAgyCatalog, namedChoice, namedModelRows, ledgerOf, providerOfChoice, type NamedChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { accountLabel, atAccount, withAccounts } from "./aiAccounts.js";
 import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
@@ -78,7 +78,7 @@ export function classifyTask(message: string): ModelTask {
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
 
 /** What is on this computer, with each account of a program that was added, and the models of the companies for which the user has added a key. */
-const modelsNow = async (db: OneDb) => [...withAccounts(await detectAvailableModels({ checkGrok: getSettings(db).general.onboardingCompleted })), ...new ApiKeys(db).models()];
+const modelsNow = async (db: OneDb) => [...withAccounts(await detectAvailableModels({ checkGrok: getSettings(db).general.onboardingCompleted && "once" })), ...new ApiKeys(db).models()];
 /** The names of a list with the account that each one means now. Two names can mean the same one, and that is asked once. */
 const throughAccounts = (ids: string[]) => [...new Set(ids.map(atAccount))];
 /** The other way round, for what is noted by account: "claude" there is the login of this computer. */
@@ -116,7 +116,7 @@ type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & {
   work: boolean;
   /** It is incognito. */
   secret?: boolean;
-  agy?: { catalog: NamedChoice[]; effort?: Effort };
+  agy?: { catalog: readonly NamedChoice[]; effort?: Effort };
 };
 
 /** The names of the models of a program, by the user or else by its maker. None for one that Solum cannot tell which one to use. */
@@ -150,7 +150,7 @@ async function prepareGroups(db: OneDb, asked: Asked, need: Need | undefined, mo
   if (![...chosen, ...order].includes("agy") || !getSettings(db).general.onboardingCompleted || !hasRecentGroups(db, now)) return;
   if (isIncognito(db) || privateMode(db).localOnly) return;
   const wish = picked ?? (effort === "auto" ? need?.effort : effort);
-  asked.agy = { catalog: await providerCatalog("agy", true), effort: wish && nearestEffort(wish, effortsOf("agy")) };
+  asked.agy = { catalog: await knownAgyCatalog(), effort: wish && nearestEffort(wish, effortsOf("agy")) };
 }
 
 function quotaState(db: OneDb, ids: string[], now: Date, asked?: Asked): QuotaState & { agyModel?: string } {
