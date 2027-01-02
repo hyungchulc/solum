@@ -2411,9 +2411,10 @@ function homeDrop(call:RouteCall) {
 }
 function homeCancel(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
-  const owner=canonicalOwner(call),attempt=owner.attempts.get(reqString(call.body,"id"));
-  if(!attempt)throw new HttpError(409,"The shared turn is no longer active.");
-  stopTurn(call.ctx,attempt);
+  const owner=canonicalOwner(call),id=reqString(call.body,"id"),attempt=owner.attempts.get(id);
+  if(attempt)stopTurn(call.ctx,attempt);
+  // One that has no answer any more stands there only until the user puts it away.
+  else if(!owner.store.putAway(id))throw new HttpError(409,"The shared turn is no longer active.");
   return {active:owner.state().active};
 }
 /** What there is of a running answer, as soon as it is more than `after`. It neither opens the conversation nor writes anything. */

@@ -127,7 +127,8 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   connected.forEach(({label})=>add(label))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const tools=answer.tools?.filter(step=>!step.taskProposal&&!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
+  const stopped=answer.tools?.filter(step=>step.server==='Solum'&&step.tool==='stop_work'&&step.outcome==='answered')??[]
+  const tools=answer.tools?.filter(step=>!stopped.includes(step)&&!step.taskProposal&&!step.savedNote&&!step.change&&!step.taskAnswer&&!step.jobProposal&&!step.widgetProposal&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article ref={contextMenu.ref} onContextMenu={contextMenu.onContextMenu} className="message-assistant chat-answer">
@@ -138,6 +139,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
+    {stopped.map((step,index)=><p key={index} className="muted">{t('Stopped: {request}',{request:String(step.input.title)})}</p>)}
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}

@@ -64,7 +64,7 @@ describe("answers that are made side by side", () => {
     const trip = await slow(TRIP);
     await slow(TENTS);
     expect((await ask("What is a heron?")).status).toBe(202);
-    expect((await desk.state()).next).toMatchObject([{ message: "What is a heron?", state: "waiting" }]);
+    expect((await desk.state()).next).toMatchObject([{ message: "What is a heron?", state: "waiting", waitsFor: "room" }]);
     desk.go(TRIP.when);
     await trip.reply;
     await until(async () => (await turns()).length === 2);
@@ -92,7 +92,7 @@ describe("answers that are made side by side", () => {
     owner().attempts.get(trip.id)!.live.acts();
     const { status, data } = await ask("Also a hotel");
     expect(status).toBe(202);
-    expect((await desk.state()).next).toMatchObject([{ id: data.next.id, message: "Also a hotel", state: "waiting" }]);
+    expect((await desk.state()).next).toMatchObject([{ id: data.next.id, message: "Also a hotel", state: "waiting", waitsFor: "answer" }]);
     expect(await ask("What is 2 + 2?")).toMatchObject({ status: 200 });
     desk.go();
     await trip.reply;
@@ -154,6 +154,38 @@ describe("answers that are made side by side", () => {
     await ask("What is 2 + 2?");
     expect(await turns()).toEqual([["Plan a trip", "", "interrupted"], ["What is 2 + 2?", "Fine."]]);
     expect((await running()).map(({ id }) => id)).toEqual([tents.id]);
+  });
+
+  it("puts one that failed into the conversation when the user puts it away, and keeps its files for asking again until then", async () => {
+    await open();
+    const { id: file } = desk.ctx!.db.addAttachment({ name: "list.txt", mimeType: "text/plain", bytes: Buffer.from("Ten names") });
+    desk.play([{ ...TRIP, error: "Overloaded" }, TENTS]);
+    const { reply } = await desk.ask("Plan a trip", { attachmentIds: [file] });
+    await until(() => times("Plan a trip"));
+    const tents = await slow(TENTS), [trip] = await running();
+    expect(trip).toMatchObject({ message: "Plan a trip", phase: "running" });
+    expect(trip!.files).toBeUndefined();
+    desk.go(TRIP.when);
+    await reply;
+    expect((await running())[0]).toMatchObject({ id: trip!.id, message: "Plan a trip", phase: "interrupted", files: [file] });
+    expect((await desk.send("POST", "/api/home/cancel", { id: trip!.id })).status).toBe(200);
+    expect((await desk.state()).turns).toMatchObject([{ message: "Plan a trip", reply: "", unfinished: "interrupted", files: [{ id: file, name: "list.txt" }] }]);
+    expect((await running()).map(({ id, phase }) => [id, phase])).toEqual([[tents.id, "running"]]);
+    // It is there once, also when two windows put it away.
+    expect((await desk.send("POST", "/api/home/cancel", { id: trip!.id })).status).toBe(409);
+    expect(await turns()).toHaveLength(1);
+  });
+
+  it("answers one at a time on this computer, and says so", async () => {
+    await open();
+    desk.play([TRIP]);
+    await slow(TRIP);
+    const store = owner().store, here = { onDevice: false, chosen: "ollama/small" };
+    expect([store.full(here), store.full({ onDevice: true, chosen: "auto" })]).toEqual([undefined, undefined]);
+    desk.ctx!.db.sqlite.prepare("UPDATE home_conversation SET active_model = ?").run(here.chosen);
+    expect([store.full(here), store.full({ onDevice: true, chosen: "auto" }), store.full({ onDevice: false, chosen: "claude" })]).toEqual(["here", "here", undefined]);
+    // The search of Solum itself needs no model.
+    expect(store.full({ onDevice: true, chosen: "solum-local" })).toBeUndefined();
   });
 
   it("takes the place of one that failed when the same is asked again", async () => {

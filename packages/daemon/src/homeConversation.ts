@@ -74,11 +74,12 @@ export class HomeConversationStore {
   this.db.sqlite.prepare("DELETE FROM home_aside WHERE active_id=?").run(id);
   this.db.sqlite.prepare("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1 AND active_id=?").run(id);
  }
- /** Whether one more can be answered now. */
- room(next:Who):boolean{
-  const going=this.going();
-  return going.length<this.most&&!(needsThisComputer(next)&&going.some(row=>needsThisComputer({onDevice:row.active_private===1,chosen:String(row.active_model)})));
+ /** Why one more cannot be answered now. Undefined: it can. */
+ full(next:Who,going=this.going()):"room"|"here"|undefined{
+  if(needsThisComputer(next)&&going.some(row=>needsThisComputer({onDevice:row.active_private===1,chosen:String(row.active_model)})))return "here";
+  return going.length<this.most?undefined:"room";
  }
+ room(next:Who):boolean{return !this.full(next);}
  private rawDraft(row=this.row()):Omit<HomeDraft,"attachments">{
   return {value:String(row.draft),onDevice:row.draft_private===1,attachmentIds:list(row.draft_files),revision:Number(row.revision),...(typeof row.draft_model==="string"&&{modelId:row.draft_model}),...(typeof row.draft_effort==="string"&&{effort:row.draft_effort as Effort}),...(row.draft_private_mode===1&&{privateMode:true as const})};
  }
@@ -111,11 +112,12 @@ export class HomeConversationStore {
    const id=String(row.active_id),{waiting,tools,live}=attempt(id)??{},interrupted=row.active_phase==="interrupted";
    return {id,message:String(row.active_message),onDevice:row.active_private===1,
     phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),...device(id),...(additionsOf(row).length&&{additions:additionsOf(row).map(item=>({...item,...device(item.id)}))}),
-    ...(live?live.state():interrupted&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(interrupted&&row.active_end==="stopped"&&{end:"stopped" as const})};
+    ...(live?live.state():interrupted&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(interrupted&&row.active_end==="stopped"&&{end:"stopped" as const}),...(interrupted&&this.filesOf(row))};
   };
   const active=typeof row.active_id==="string"?shown(row):undefined,beside=this.asides().map(shown);
   const covered=getSettings(this.db).privacy.privateMode?"settings" as const:this.private(row)?"conversation" as const:undefined;
-  const next=this.next.list().map(item=>({...shownNext(item),...device(item.id)}));
+  const going=this.going(),waitsFor=(item:NextRow)=>going.some(turn=>turn.active_id===item.addsTo)?"answer" as const:this.full(item,going);
+  const next=this.next.list().map(item=>{const why=item.state==="waiting"?waitsFor(item):undefined;return {...shownNext(item),...(why&&{waitsFor:why}),...device(item.id)};});
   const end=conversation&&part?this.conversations.end(conversation.id,part):undefined;
   return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id,end?.turns??this.conversations.turns(conversation.id),from.turns):[],...(end?.earlier.count&&{earlier:{count:end.earlier.count,...(end.earlier.here&&{here:true as const})}}),queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(beside.length&&{beside}),...(next.length&&{next})};
  }
@@ -281,6 +283,20 @@ export class HomeConversationStore {
   const kept=this.conversations.addInTransaction(conversationId,{message:saidIn(row),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
    files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted",...(row.active_private_mode===1&&{privateMode:true as const})});
   if(kept)this.questions.became(idsOf(row),this.conversations.lastTurn(conversationId));
+ }
+ /** What is left of the files of a message. */
+ private filesOf(row:Row):{files:string[]}|undefined {
+  const ids=list(row.active_files),known=new Set((ids.length?this.db.listAttachments():[]).map(({id})=>id)),files=ids.filter(id=>known.has(id));
+  return files.length?{files}:undefined;
+ }
+ /** Puts a turn that has no answer into the conversation now, and not only once something else is asked. */
+ putAway(id:string):boolean {
+  return this.db.transaction(()=>{
+   const row=this.turn(id),conversationId=this.row().conversation_id;
+   if(isIncognito(this.db)||!row||activeBusy(row)||typeof conversationId!=="string")return false;
+   this.settleLeft(row,conversationId);
+   return true;
+  });
  }
  private interrupt(row:Row,{partial,end}:Left):void {
   const id=String(row.active_id),front=this.row();

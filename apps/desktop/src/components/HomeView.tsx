@@ -23,7 +23,7 @@ import { OlderChatsWindow } from './OlderChats'
 import {ChatAnswer,isNoAi} from './ChatAnswer'
 import {AnswerRating} from './AnswerRating'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
-import { AskedOn, HomeTurn, KeptMessages, NextMessages, WhyNotSent } from './HomeTurn'
+import { AskedOn, BesideTurns, HomeTurn, KeptMessages, NextMessages, WhyNotSent } from './HomeTurn'
 import { useMyTools } from './ChatTools'
 import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
@@ -32,7 +32,7 @@ import type {SourceDoor} from './ContextSources'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 import { triedModel } from '../triedModel'
 import { turnCount, useCanonicalHome, type HomeSnapshot } from '../useCanonicalHome'
-import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, type Why } from '../useHomeTurn'
+import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, homeTurns, type Why } from '../useHomeTurn'
 import { useChatScroll } from '../useChatScroll'
 import { useForChat } from '../widgets'
 import { PrivateModeButton, PrivateModeNote, privateNow } from './PrivateModeChoice'
@@ -79,7 +79,9 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   }})
   const conversation=canonical.snapshot?.conversation
   const queue=canonical.snapshot?.queue??[]
-  const active=canonical.snapshot?.active
+  const active=canonical.snapshot?.active,turns=homeTurns(canonical.snapshot)
+  /** A call that waits for a yes hears nothing said, so speech stays in the field and is never sent by itself. */
+  const asks=turns.some(turn=>turn.waiting)
   const live=useLiveAnswer(canonical,visible),next=useNextMessages(canonical)
   const [resetPreview,setResetPreview]=useState<Awaited<ReturnType<typeof api.previewHomeReset>>>()
   const [resetBusy,setResetBusy]=useState(false)
@@ -143,14 +145,14 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     canonical.editDraft({modelId:wantedModel,effort:undefined})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[wantedModel,canonical.ready])
-  const {deciding,decide}=useDecision(canonical,setError,()=>mine.look()),cancelInFlight=useRef(false)
+  const decision=useDecision(canonical,setError,()=>mine.look()),cancelInFlight=useRef(new Set<string>())
   useEffect(()=>{
     if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})
   },[canonical.ready,canonical.draft.onDevice,onDevice,draftKey,draft,files.length,uploads.pending,preparing])
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
-  const scroll=useChatScroll(visible,canonical.snapshot&&newestAsked(canonical.snapshot),[conversation?.updatedAt,active?.phase,queue.length,live.partial?.length,active?.additions?.length,...next.items.map(item=>item.state)].join(' '),canonical.snapshot?.turns[0]?.id)
+  const scroll=useChatScroll(visible,canonical.snapshot&&newestAsked(canonical.snapshot),[conversation?.updatedAt,active?.phase,queue.length,live.partial?.length,active?.additions?.length,...next.items.map(item=>item.state)].join(' '),canonical.snapshot?.turns[0]?.id,turnCount(canonical.snapshot))
   const [fetching,setFetching]=useState(false)
   const showEarlier=async()=>{scroll.beforeEarlier();setFetching(true);try{await canonical.earlier()}finally{setFetching(false)}}
 
@@ -168,12 +170,12 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     catch(failure){setResetPreview(undefined);setError(errorMessage(failure));await canonical.refresh()}
     finally{setResetBusy(false)}
   }
-  async function cancel() {
-    if(!active||cancelInFlight.current)return
-    cancelInFlight.current=true;setError('')
-    try{await api.cancelHome(active.id);await canonical.refresh()}
+  async function cancel({id}:{id:string}) {
+    if(cancelInFlight.current.has(id))return
+    cancelInFlight.current.add(id);setError('')
+    try{await api.cancelHome(id);await canonical.refresh()}
     catch(failure){setError(errorMessage(failure))}
-    finally{cancelInFlight.current=false}
+    finally{cancelInFlight.current.delete(id)}
   }
   /** Only puts the last question back into the box. The user looks at it, can choose another model, and sends it. */
   const asked=canonical.snapshot?.turns.at(-1)
@@ -182,7 +184,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     composer.current?.focus()
   }:undefined
   const legacyHistory=canonical.snapshot?.legacyHistory===true
-  const empty=!messages.length&&!queue.length&&!active&&!next.items.length&&!legacyHistory
+  const empty=!messages.length&&!queue.length&&!turns.length&&!next.items.length&&!legacyHistory
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
   const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
@@ -243,7 +245,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
               <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<>{legacyHistory&&<button type="button" className="btn" onClick={()=>setOlder(true)}>{t('Show older chats')}</button>} <button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button></>}
             {older&&<OlderChatsWindow data={data} incognito={false} close={()=>setOlder(false)}/>}
           </section>}
-          {active&&<HomeTurn active={active} live={live} several={!!next.items.length} identity={identity} nameOf={nameOf} model={nameOf(active.modelId??'auto')} deciding={deciding} decide={decision=>void decide(decision)} cancel={()=>void cancel()} stop={t('Cancel')}
+          {active&&<HomeTurn active={active} live={live} several={!!next.items.length||turns.length>1} identity={identity} nameOf={nameOf} model={nameOf(active.modelId??'auto')} deciding={decision.deciding(active)} decide={chosen=>void decision.decide(active,chosen)} cancel={()=>void cancel(active)} stop={t('Cancel')}
             steps={active.tools?.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} messageMenu={messageMenu}/>}
           <NextMessages next={next} nameOf={nameOf}/>
         </div>
@@ -251,6 +253,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       <div className={'compose-area '+(empty?'welcome':'')}>
         {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
         {canonical.conflict&&<div className="refresh-notice" role="status"><span>{t('The draft changed in another window. Choose which version to keep.')}</span><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.retryLocal()}>{t('Keep this draft')}</button><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.useRemote()}>{t('Use shared draft')}</button></div>}
+        <BesideTurns turns={canonical.snapshot?.beside} decision={decision} stop={cancel} next={next} identity={identity} nameOf={nameOf} model={nameOf('auto')} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>
         <KeptMessages next={next}/>
         <form className="composer" {...(preparing?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
@@ -279,9 +282,8 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             </ComposerModels>
             <HomeTaskAccess key={draftKey} enabled={!!taskAccess} disabled={!canonical.ready||preparing||canonical.conflict} change={grant=>setConsent(grant&&{workspace:draftKey,grant})}/>
             <PrivateModeButton canonical={canonical} disabled={!canonical.ready||preparing||canonical.conflict}/>
-            {/* A call that waits for a yes hears nothing said, so speech stays in the field and is never sent by itself. */}
-            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||active?.waiting?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice||!!privateNow(canonical)}
-              chat={{last:asked,count:turnCount(canonical.snapshot),asking:!!active?.waiting,running:preparing||isRunning(active)||next.items.some(item=>item.state!=='held')}}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||asks?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice||!!privateNow(canonical)}
+              chat={{turns:canonical.snapshot?.turns??[],count:turnCount(canonical.snapshot),asking:asks,running:preparing||isRunning(active)||next.items.some(item=>item.state!=='held')}}/>
             <button className="send" disabled={!!why||preparing||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
@@ -428,7 +430,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
-            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice} chat={{last:turns.at(-1),count:turns.length,asking:false,running:busy}}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice} chat={{turns,count:turns.length,asking:false,running:busy}}/>
             <button className="send" disabled={locked||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>

@@ -20,10 +20,16 @@ export interface SpokenMessage {
   words: string
   /** What was the newest answer then. */
   key: string
+  /** How long the conversation was. */
+  before: number
   /** Of a conversation, which goes on with the answer, and whether the sending of it is over. */
   talks?: boolean; sent?: boolean
 }
-export const newestOf = ({ count, last }: VoiceProps['chat']) => `${count}/${last?.id ?? last?.createdAt ?? ''}`
+const newestOf = ({ count, turns }: VoiceProps['chat']) => `${count}/${turns.at(-1)?.id ?? turns.at(-1)?.createdAt ?? ''}`
+export const spokenNow = (words: string, chat: VoiceProps['chat']): SpokenMessage => ({ words, key: newestOf(chat), before: chat.count })
+/** The answer to it. Another one, to what was asked before, can have come in after it. */
+const answerTo = ({ words, key, before }: SpokenMessage, chat: VoiceProps['chat']) => newestOf(chat) === key ? undefined
+  : chat.turns.slice(-Math.max(1, chat.count - before)).find(turn => turn.message.includes(words))
 
 interface Props extends VoiceProps {
   talk: ReturnType<typeof createTalk>
@@ -61,9 +67,9 @@ export function TalkButton(props: Props) {
   useEffect(() => { if (step === 'listening') began.current = now.current.draft }, [step])
   useEffect(() => { if (chat.asking) talk.end('approval') }, [chat.asking, talk])
   useEffect(() => {
-    const mine = awaited.current, turn = chat.last
+    const mine = awaited.current, turn = mine && answerTo(mine, chat)
     if (!mine) return
-    if (turn && newestOf(chat) !== mine.key && turn.message.includes(mine.words)) {
+    if (turn) {
       awaited.current = undefined
       const read = toRead(turn)
       if (mine.talks && talk.get().step === 'thinking') {
@@ -98,7 +104,7 @@ export function TalkButton(props: Props) {
     const { draft, send, disabled, chat } = now.current
     // A typed message can wait for the end of another answer. Here one follows the other, so that each answer is the one to what was said.
     if (!send || disabled || chat.running || composing.current || draft !== began.current) { talk.end('unsent', words); return }
-    const mine: SpokenMessage = awaited.current = { words, key: newestOf(chat), talks: true }
+    const mine: SpokenMessage = awaited.current = { ...spokenNow(words, chat), talks: true }
     // With what was written before, as when the button is let go of.
     void Promise.resolve(send(insertSpoken(draft, draft.length, words).value)).catch(() => {}).then(() => { mine.sent = true; look() })
   }

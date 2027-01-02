@@ -57,8 +57,8 @@ describe("a message that is sent during an answer", () => {
     const { reply } = await slow(), id = await next("What is a heron?"), later = await next("And a stork?", { effort: "high" });
     const { next: waiting, draft, active } = await desk.state();
     expect(waiting).toEqual([
-      { id, message: "What is a heron?", onDevice: false, modelId: "claude", files: [], createdAt: expect.any(String), revision: 1, state: "waiting" },
-      { id: later, message: "And a stork?", onDevice: false, modelId: "claude", effort: "high", files: [], createdAt: expect.any(String), revision: 1, state: "waiting" },
+      { id, message: "What is a heron?", onDevice: false, modelId: "claude", files: [], createdAt: expect.any(String), revision: 1, state: "waiting", waitsFor: "room" },
+      { id: later, message: "And a stork?", onDevice: false, modelId: "claude", effort: "high", files: [], createdAt: expect.any(String), revision: 1, state: "waiting", waitsFor: "room" },
     ]);
     expect(draft.value).toBe("");
     expect(active?.message).toBe("List my open tasks");

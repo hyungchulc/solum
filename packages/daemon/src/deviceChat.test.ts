@@ -354,7 +354,7 @@ describe("what Solum asks", () => {
   it("shows the question of a tool as the computer does, and allows it once", async () => {
     const phone = await pair(), used = await tool(), { id } = (await phone.ask("Water the fern")).data;
     const ask = await asked(phone, "tool");
-    expect(ask).toEqual({ id: expect.any(String), kind: "tool", title: "Garden: water" });
+    expect(ask).toEqual({ id: expect.any(String), kind: "tool", title: "Garden: water", question: id });
     expect((await phone.one(id)).state).toBe("asks");
     const { waiting } = (await desk.state()).active!, whole = (await phone.send("GET", `/v1/chat/asks/${ask.id}`)).data;
     expect(whole).toEqual({ ...ask, who: { id: "claude", name: "Claude" }, server: "Garden", tool: "water", description: "Waters a plant.", readOnly: false, input: { plant: "fern" }, shown: expect.any(String) });
