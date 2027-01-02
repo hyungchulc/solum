@@ -70,11 +70,20 @@ describe("pictures to a model that positively sees pictures", () => {
     });
   });
 
-  it("refuses pictures for a model that is not Ollama, before anything is started", async () => {
-    for (const modelId of ["claude", "codex", "opencode", "openai-api/gpt-5"]) {
+  it("refuses pictures for a program that has no picture input, before anything is started", async () => {
+    for (const modelId of ["opencode", "openai-api/gpt-5", "grok", "agy"]) {
       const failure = await refusal(modelId, [picture]);
       expect(failure, modelId).toBeInstanceOf(Error);
       expect(failure.message, modelId).toContain("The picture of the marked part cannot be used.");
+      expect(failure.unsent, modelId).toBe(true);
+    }
+  });
+
+  it("gives Claude Code and Codex no picture without their program and its help, and never without a check that it may go", async () => {
+    // No program on PATH: nothing is started, and the picture is not used.
+    for (const modelId of ["claude", "codex"]) {
+      const failure = await refusal(modelId, [picture]);
+      expect(failure, modelId).toBeInstanceOf(Error);
       expect(failure.unsent, modelId).toBe(true);
     }
   });
