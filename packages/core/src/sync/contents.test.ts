@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
+import { setPartOf } from "../db/recordLinks.js";
 import { EXPORTED, LEFT_TABLES, SETTINGS_TABLE } from "../transfer/exportTables.js";
 import { NOT_SYNCED, SYNCED, SyncContents } from "./contents.js";
 
@@ -17,6 +19,31 @@ it("has a decision about every table, and about every column of what is synced",
       const columns = db.sqlite.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({ name }) => name as string);
       expect([table, columns.sort()]).toEqual([table, `${sent} ${not ?? ""}`.trim().split(" ").sort()]);
     }
+  } finally {
+    db.close();
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+it("notes every record for sync by its own table, and leaves a moment out even when a record links to it or it waits in the trash", () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "solum-sync-test-")), db = new OneDb({ workspaceDir });
+  try {
+    const contents = new SyncContents(db);
+    const note = db.createRecord({ id: "note", type: "note", title: "From a moment", provenance: "user_direct" });
+    const moment = db.moments.create({ id: "m1", title: "Window", body: "on screen", at: "2030-01-01T09:00:00.000Z", provenance: "ocr" });
+    setPartOf(db, note.id, moment.id, true);
+    contents.noteAll();
+    // Every row of `records` is noted: a capture is a moment, in its own table (#957).
+    expect(db.sqlite.prepare("SELECT id FROM sync_changed WHERE kind = 'record' ORDER BY id").all().map(({ id }) => id)).toEqual(["note"]);
+    expect(contents.ids("record")).toEqual(["note"]);
+    expect(contents.read("record", note.id)).toMatchObject({ row: { title: "From a moment" }, partOf: [] });
+    expect(contents.read("record", moment.id)).toBeNull();
+    // A moment put into the trash keeps the shape of the capture record it was, and still stays on this computer.
+    new RecordTrash(db).put(moment.id, "desktop_ui");
+    expect(contents.read("record", moment.id)).toBeUndefined();
+    contents.watch(true);
+    db.createRecord({ id: "watched", type: "task", title: "Watched", provenance: "user_direct" });
+    expect(db.sqlite.prepare("SELECT id FROM sync_changed WHERE kind = 'record' AND id = 'watched'").all().map(({ id }) => id)).toEqual(["watched"]);
   } finally {
     db.close();
     rmSync(workspaceDir, { recursive: true, force: true });

@@ -2,6 +2,14 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "Nothing new": "Inget nytt",
+  "When it tells you": "När det hör av sig",
+  "Only when there is something new. A run that finds nothing new stays silent.": "Bara när något är nytt. En körning som inte hittar något nytt förblir tyst.",
+  "Every time it runs, whether or not anything has changed.": "Varje gång det körs, oavsett om något har ändrats.",
+  "Only tell me when something changes": "Säg bara till när något ändras",
+  "Without this, the job tells you every time it runs, also when little has changed.": "Utan detta hör jobbet av sig varje gång det körs, även när lite har ändrats.",
+  "Looked once since yesterday, nothing new.": "Tittade en gång sedan igår, inget nytt.",
+  "Looked {count} times since yesterday, nothing new.": "Tittade {count} gånger sedan igår, inget nytt.",
   "Memory graph": "Minnesgraf",
   "Showing {count} of {total} pages": "{count} av {total} sidor",
   "Reset zoom": "Återställ zoom",

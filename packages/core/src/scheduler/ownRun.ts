@@ -22,6 +22,8 @@ import type { OwnJob, OwnJobChat, OwnJobs } from "./ownJobs.js";
 import { askAlone, switched, type StepCall, type StepResult } from "./steps.js";
 
 type RunText = typeof RUN_TEXTS[number];
+/** What the history of a silent run says first: it found nothing new. Stored in English, shown in the language of the app. */
+const NOTHING_NEW: RunText = "Nothing new";
 
 const DAY = 86_400_000, AHEAD_DAYS = 7;
 /** An event that began before this many days and still goes on is not looked for. */
@@ -287,7 +289,7 @@ export async function runOwnJob(call: StepCall, job: OwnJob, when: When, by: Own
     const note = !silent && job.result.note && db.createRecord({ type: "note", title: `${job.name} · ${format.format(now)}`, body: reply, provenance: "tool_output", properties: { job: job.name } });
     const ended = byItself ? own.answered(job, over) : undefined;
     lines.push(ended === "when" ? "That was the last run: the model says that what you wait for is true." : !!ended && "That was the last run, as you have set it.");
-    const written: string[] = [...(silent ? ["Nothing new"] : []), ...(lines.filter(Boolean) as string[])];
+    const written: string[] = [...(silent ? [NOTHING_NEW] : []), ...(lines.filter(Boolean) as string[])];
     const result: StepResult = {
       summary: written.join("\n"), log: reply,
       metrics: { answerCharacters: reply.length, recordsRead: found.records.length, pagesRead: found.pages.length, jobVersion: job.version, ...(job.watch && found.records.length && { readRecords: JSON.stringify(found.records) }), ...(job.watch && found.pages.length && { readPages: JSON.stringify(found.pages) }), ...(happened.length && { happened: happened.length }), ...(found.keptBack && { keptBack: found.keptBack }), ...(silent && { nothingNew: 1 }), ...(note && { noteId: note.id }) },

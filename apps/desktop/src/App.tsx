@@ -765,6 +765,8 @@ export default function App() {
   const searchAll = (query = '') => { if (page && page!=='Search') setBeforeSearch(page); setSearchWords({query}); showView('Search',!!query) }
   /** In this window, as for a source of an answer. */
   const showMoment = (moment: Moment) => { setCommandError('');timelineNow.current = true;setTimeline(true);setTimelineStart(moment) }
+  /** A moment that a record is linked to, or an old link to a capture (issue 957): the Timeline opens at its place, not a form of One DB. */
+  const openMomentRecord = (record: Bootstrap['records'][number]) => showMoment(momentOf({ recordId: record.id, type: 'capture', title: record.title, at: record.startAt ?? record.createdAt, excerpt: '', inText: false, score: 0 }))
   toggleMeeting.current = () => {
     const {step} = recorder.get()
     if (step==='recording' || step==='paused') recorder.stop()
@@ -794,10 +796,7 @@ export default function App() {
       const record = data.records.find(item=>item.id===id) ?? (await here.recordsOf([id])).records[0]
       if (!record) throw new Error(t('This record is no longer there.'))
       // A capture of the screen is a moment (issue 957): a link to it opens the Timeline at its place, not a form of One DB.
-      if (record.type === 'capture') {
-        showMoment(momentOf({ recordId: record.id, type: 'capture', title: record.title, at: record.startAt ?? record.createdAt, excerpt: '', inText: false, score: 0 }))
-        return
-      }
+      if (record.type === 'capture') { openMomentRecord(record); return }
       setOneDbIntent({kind:'record',record}); showView('One DB')
     },
     openMoment: hit => showMoment(momentOf(hit)),
@@ -980,9 +979,9 @@ export default function App() {
           <Pages page={page}>
           <SearchView {...props} visible={page==='Search'} words={searchWords} back={()=>showView(beforeSearch,true)} openCapture={hit=>showMoment(momentOf(hit))} openMemory={(hit,instance)=>{ showView('Memory',true);setMemoryPage({path:hit.path,instance,line:hit.line,found:true}) }}/>
           <RulesView {...props} visible={page==='Rules'}/>
-          {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer}/>}
+          {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer} openMoment={openMomentRecord}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
-          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={name=>recordMeeting(name)} place={meetingPlace}/>
+          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={name=>recordMeeting(name)} place={meetingPlace} openMoment={openMomentRecord}/>
           {page==='Scheduler' ? <SchedulerView {...props} opened={shownRun} closeOpened={()=>setShownRun(undefined)}/> : View && <View {...props}/>}
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
             <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>

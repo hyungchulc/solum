@@ -90,6 +90,25 @@ describe('translation catalogs', () => {
       }
     }
   })
+  it('names a watch and its silent runs in all ten languages', async () => {
+    const keys = [
+      'Nothing new',
+      'When it tells you',
+      'Only when there is something new. A run that finds nothing new stays silent.',
+      'Every time it runs, whether or not anything has changed.',
+      'Only tell me when something changes',
+      'Without this, the job tells you every time it runs, also when little has changed.',
+      'Looked once since yesterday, nothing new.',
+      'Looked {count} times since yesterday, nothing new.',
+    ] as const
+    for (const locale of SUPPORTED_LOCALES) {
+      const messages = LOCALES[locale].messages ?? await LOCALES[locale].load!()
+      for (const key of keys) {
+        expect(messages[key], `${locale}: ${key}`).toBeTruthy()
+        expect(placeholders(messages[key]!), `${locale}: ${key}`).toEqual(placeholders(key))
+      }
+    }
+  })
 })
 
 describe('locale resolution', () => {

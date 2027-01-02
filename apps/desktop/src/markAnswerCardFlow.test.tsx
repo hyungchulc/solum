@@ -17,6 +17,13 @@ const shapes = [{ kind: 'line', from: { x: 0.1, y: 0.2 }, to: { x: 0.5, y: 0.2 }
 const drawn = (text: string) => text + '\n\n```solum-drawing\n' + JSON.stringify({ place: 'card', shapes }) + '\n```'
 const COPY = 'The lamp shines through the panel.\n\nLine from 10%, 20% to 50%, 20%\nLabel “lens” at 20%, 30%'
 const REPLY = drawn('The lamp shines through the panel.')
+const PICTURE_SHAPES = [
+  { kind: 'line', from: { x: 0.1, y: 0.2 }, to: { x: 0.5, y: 0.2 } },
+  { kind: 'circle', x: 0.5, y: 0.5, r: 0.2 },
+  { kind: 'label', x: 0.2, y: 0.3, text: 'lens' },
+]
+const pictureDrawn = (text: string) => text + '\n\n```solum-drawing\n' + JSON.stringify({ place: 'picture', shapes: PICTURE_SHAPES }) + '\n```'
+const PICTURE_COPY = 'The lamp shines through the panel.\n\nLine from 10%, 20% to 50%, 20%\nCircle at 50%, 50% with radius 20%\nLabel “lens” at 20%, 30%'
 
 const writeText = vi.fn(async (_: string) => {})
 let home: ReturnType<typeof mockHome>
@@ -202,5 +209,86 @@ describe('the answer card beside a marked part in Timeline', () => {
     await waitFor(() => expect(shown.querySelector('figure.answer-drawing')).toBeTruthy())
     expect(shown.getAttribute('aria-busy')).toBeNull()
     expect(within(shown).getByRole<HTMLButtonElement>('button', { name: 'Save as note' }).disabled).toBe(false)
+  })
+
+  it('lays a picture-placed drawing over the shown picture in the picture’s coordinates, reads its parts aloud, and removes it when the card closes or another capture is shown', async () => {
+    reply = pictureDrawn('The lamp shines through the panel.')
+    render(<NativeTimelineWindow />)
+    await drawAndUse()
+    fireEvent.click(button('Ask'))
+    const shown = await screen.findByRole('region', { name: 'Answer beside the mark' })
+    await waitFor(() => expect(shown.textContent).toContain('The lamp shines through the panel.'))
+    const picture = document.querySelector('.timeline-picture')!
+    const overlay = document.querySelector('.answer-on-picture') as HTMLElement
+    await waitFor(() => expect(overlay).toBeTruthy())
+    // The drawing fills the picture's own box beside the card, the box that is zoomed and moved with the picture.
+    expect(overlay.parentElement).toBe(picture)
+    expect(shown.parentElement).toBe(picture)
+    expect(overlay.style.position).toBe('absolute')
+    expect([overlay.style.top, overlay.style.right, overlay.style.bottom, overlay.style.left]).toEqual(['0px', '0px', '0px', '0px'])
+    expect(overlay.style.pointerEvents).toBe('none')
+    expect(Number(overlay.style.zIndex)).toBeLessThan(Number((shown as HTMLElement).style.zIndex))
+    // The picture box in this test is 1000×500: x follows its width and y its height, the same box as the mark.
+    const svg = overlay.querySelector('svg')!
+    expect(svg.getAttribute('viewBox')).toBe('0 0 1000 500')
+    const line = svg.querySelector('line')!
+    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['100', '100', '500', '100'])
+    // It stands on the whole picture, not on the marked crop sent to the model: x 0.1 is left of the mark (x 0.2)
+    // and is still drawn there, at 100 of the picture's 1000 pixels.
+    const marked = vi.mocked(api.homeMoment).mock.calls[0]![1]!.region
+    expect(marked.x).toBeCloseTo(0.2, 5)
+    expect(Number(line.getAttribute('x1'))).toBeLessThan(marked.x * 1000)
+    const ring = svg.querySelector('circle')!
+    expect([ring.getAttribute('cx'), ring.getAttribute('cy'), ring.getAttribute('r')]).toEqual(['500', '250', '100'])
+    expect(svg.querySelector('text')!.textContent).toBe('lens')
+    // The card body leaves the drawing out and still reads it aloud as an ordered list of its parts.
+    expect(shown.querySelector('figure.answer-drawing')).toBeNull()
+    expect(within(shown).getByRole('list', { name: 'Parts of the drawing' })).toBeTruthy()
+    expect(shown.textContent).not.toContain('solum-drawing')
+    expect(screen.getByRole('log').textContent).toContain('The lamp shines through the panel.')
+    fireEvent.click(within(shown).getByRole('button', { name: 'Copy answer' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(PICTURE_COPY)
+
+    // Making the picture larger keeps the drawing in the very box of the picture and the mark.
+    const zoom = screen.getByRole<HTMLButtonElement>('button', { name: 'Zoom in' })
+    expect(zoom.disabled).toBe(false)
+    fireEvent.click(zoom)
+    expect(document.querySelector<HTMLElement>('.timeline-preview')!.style.getPropertyValue('--view-zoom')).toBe('1.25')
+    expect(overlay.parentElement).toBe(picture)
+    expect(svg.getAttribute('viewBox')).toBe('0 0 1000 500')
+
+    // Closing the card takes the drawing on the picture with it, and leaves the conversation.
+    fireEvent.click(within(shown).getByRole('button', { name: 'Close the answer' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Answer beside the mark' })).toBeNull())
+    expect(document.querySelector('.answer-on-picture')).toBeNull()
+    expect(screen.getByRole('log').textContent).toContain('The lamp shines through the panel.')
+
+    // Ask again on the same mark; going to another capture takes that card's drawing too.
+    reply = pictureDrawn('The lens bends the light.')
+    fireEvent.click(await screen.findByRole('button', { name: 'Draw to ask' }))
+    circle(); fireEvent.click(button('Use this part'))
+    await waitFor(() => expect(button('Ask').disabled).toBe(false))
+    fireEvent.click(button('Ask'))
+    await screen.findByRole('region', { name: 'Answer beside the mark' })
+    await waitFor(() => expect(document.querySelector('.answer-on-picture')).toBeTruthy())
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowLeft' })
+    await screen.findByText('Other page')
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Answer beside the mark' })).toBeNull())
+    expect(document.querySelector('.answer-on-picture')).toBeNull()
+  })
+
+  it('keeps a picture-placed drawing on the picture when private mode hides saving as a note, and drops it on close', async () => {
+    reply = pictureDrawn('The lamp shines through the panel.')
+    home.replace({ ...home.read(), draft: { ...home.read().draft, privateMode: true } })
+    render(<NativeTimelineWindow />)
+    await drawAndUse()
+    fireEvent.click(button('Ask'))
+    const shown = await screen.findByRole('region', { name: 'Answer beside the mark' })
+    await waitFor(() => expect(document.querySelector('.answer-on-picture')).toBeTruthy())
+    expect(within(shown).queryByRole('button', { name: 'Save as note' })).toBeNull()
+    expect(within(shown).getByRole('list', { name: 'Parts of the drawing' })).toBeTruthy()
+    fireEvent.keyDown(within(shown).getByRole('button', { name: 'Enlarge' }), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Answer beside the mark' })).toBeNull())
+    expect(document.querySelector('.answer-on-picture')).toBeNull()
   })
 })

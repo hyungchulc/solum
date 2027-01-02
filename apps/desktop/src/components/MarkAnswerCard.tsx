@@ -7,7 +7,7 @@ import { useI18n } from '../i18n'
 import { isImeEvent } from '../commandPalette'
 import { closeMarkdown } from '../markdown/partial'
 import { CopyButton, Markdown } from './Markdown'
-import { AnswerDrawing, answerDrawingParts } from './AnswerDrawing'
+import { AnswerDrawing, AnswerDrawingParts, PictureAnswerDrawing, answerDrawingParts } from './AnswerDrawing'
 import { AssistantAvatar, type Identity } from './AssistantIdentity'
 import { errorMessage } from './ui'
 
@@ -28,6 +28,12 @@ import { errorMessage } from './ui'
  * `mark` is the marked box from 0 to 1 of the picture; the card is rendered inside the picture's own box
  * (through a portal from the conversation), so its position follows the mark when the picture is zoomed or
  * moved. Styling is inline with the app's semantic tokens only.
+ *
+ * A drawing whose `place` is `"picture"` is laid over the picture itself instead of in the card body: the
+ * shapes go in `PictureAnswerDrawing` in the picture's 0–1 coordinates (inside the same picture box as the
+ * mark), so they stay on the marked spot when the picture is resized, zoomed or moved, and leave with the
+ * card when it is closed or another capture is shown. The card keeps their parts in words for VoiceOver
+ * (and for copying and saving as a note). A drawing with any other place stays in the card body as a figure.
  */
 
 /** Where the card goes: next to the mark on the side of the picture that has more room. */
@@ -78,6 +84,8 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
   // Sentences first, the drawing after them. An unfinished block never shows as raw JSON.
   const drawn = parseDrawnAnswer(text)
   const shown = drawn.hasDrawingBlock ? drawn.sentences : text
+  const pictureDrawing = drawn.drawing?.place === 'picture' ? drawn.drawing : undefined
+  const cardDrawing = drawn.drawing && drawn.drawing.place !== 'picture' ? drawn.drawing : undefined
   const parts = drawn.drawing ? answerDrawingParts(drawn.drawing, t) : []
   const copyText = drawn.hasDrawingBlock ? [drawn.sentences, ...(parts.length ? [parts.join('\n')] : [])].filter(Boolean).join('\n\n') : text
   const noteTitle = (question.trim() || t('Answer about a marked part')).slice(0, 80)
@@ -140,7 +148,9 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
   }
   const who = identity?.assistantName || modelName
 
-  return <aside className="mark-answer" role="region" aria-label={t('Answer beside the mark')} data-mark-answer="" data-expanded={expanded || undefined} data-side={side}
+  return <>
+    {pictureDrawing && <PictureAnswerDrawing drawing={pictureDrawing}/>}
+    <aside className="mark-answer" role="region" aria-label={t('Answer beside the mark')} data-mark-answer="" data-drawing-place={drawn.drawing?.place} data-expanded={expanded || undefined} data-side={side}
     aria-busy={running || undefined} style={style} onKeyDown={cardKey}>
     <div className="mark-answer-head" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
       <button ref={handle} type="button" className="icon mark-answer-move" aria-label={t('Move the answer')} title={t('Move the answer')}
@@ -161,7 +171,8 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
     {shown && <div className="mark-answer-text" style={{ fontSize: 'calc(13px * var(--text-scale))' }} aria-live={running ? 'off' : 'polite'}>
       <Markdown text={running ? closeMarkdown(shown) : shown}/>
     </div>}
-    {drawn.drawing && <AnswerDrawing drawing={drawn.drawing}/>}
+    {cardDrawing && <AnswerDrawing drawing={cardDrawing}/>}
+    {pictureDrawing && <AnswerDrawingParts drawing={pictureDrawing}/>}
     {running && <p className="muted" role="status" aria-live="off" style={{ margin: 0 }}>{status ?? t('Answering…')}</p>}
     {incomplete && <p className="muted" style={{ margin: 0 }}>{t('This answer is not complete.')}</p>}
     <div className="mark-answer-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
@@ -172,6 +183,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
     </div>
     {saved && <p role="status" className="muted" style={{ margin: 0 }}>{t('Saved as a note.')}</p>}
     {saveError && <p role="alert" style={{ margin: 0 }}>{saveError}</p>}
-  </aside>
+    </aside>
+  </>
 }
 

@@ -175,6 +175,11 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
       {hit.excerpt && <p className="mt-2 break-words">{hit.excerpt}</p>}
     </li>
   })}</ol>
+  /** A moment a record is linked to opens at its place in the Timeline, not in a form of One DB (issue 957). */
+  const openEditing=(next:OneDbRecord)=>{
+    if(next.type!=='capture'){ setEditing(next); return }
+    if(openCapture){ setEditing(undefined); openCapture({recordId:next.id,type:'capture',title:next.title,at:next.startAt??next.createdAt,excerpt:'',inText:false,score:0}) }
+  }
   /** A moment opens at its place in the Timeline; there is no record of it in One DB (issue 957). */
   const momentList = (hits:RecordSearchHit[]) => <ol className="search-hits">{hits.map(hit=>{
     const record = data.records.find(item=>item.id===hit.recordId) ?? others.find(item=>item.id===hit.recordId)
@@ -265,6 +270,6 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
         </li>})}</ul> : <p className="muted">{t('Mark a record with the star to find it here. Bookmarked captures are never deleted on their own.')}</p>}
       </section>
     </div>}
-    {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={openEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
   </div>
 }

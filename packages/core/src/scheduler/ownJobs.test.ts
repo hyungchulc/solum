@@ -12,6 +12,7 @@ import { Notices } from "../notices.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { updateSettings } from "../settings/settings.js";
 import { SchedulerEngine } from "./scheduler.js";
+import { readOwnJob } from "./ownJobs.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, bin: string, db: OneDb, engine: SchedulerEngine, hub: MemoryHub;
@@ -79,6 +80,18 @@ describe("the yes", () => {
     at("2026-12-31T01:00:00Z");
     expect(engine.createOwnJob(wish(), "from another window", "proposal-1").id).toBe(first.id);
     expect(engine.ownJobs()).toHaveLength(1);
+  });
+
+  it("keeps a watch that the message asked for, and no watch on a job that puts down a Task", () => {
+    const shown = engine.previewOwnJob(wish({ watch: true }));
+    expect(shown.job.watch).toBe(true);
+    const job = engine.createOwnJob(wish({ watch: true }), shown.yes);
+    expect(engine.ownJobs()).toEqual([{ ...wish({ watch: true }), id: job.id, version: 1 }]);
+    // A job from before, or one that says no, tells every time.
+    expect(readOwnJob(wish(), () => "").watch).toBeUndefined();
+    expect(readOwnJob(wish({ watch: false }), () => "").watch).toBeUndefined();
+    expect(readOwnJob(wish({ result: { note: false, notice: false, task: true }, reads: { records: false, memory: false }, watch: true }), () => "").watch).toBeUndefined();
+    expect(() => engine.previewOwnJob(wish({ watch: "yes" }))).toThrow(/watch must be true or false/);
   });
 
   it("refuses what cannot be a job", () => {

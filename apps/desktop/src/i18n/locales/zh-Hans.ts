@@ -2,6 +2,14 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Nothing new": "没有新内容",
+  "When it tells you": "通知时机",
+  "Only when there is something new. A run that finds nothing new stays silent.": "只有在有新内容时才通知。没有新内容的运行会保持静默。",
+  "Every time it runs, whether or not anything has changed.": "每次运行都会通知，无论是否有变化。",
+  "Only tell me when something changes": "只在有变化时通知我",
+  "Without this, the job tells you every time it runs, also when little has changed.": "不勾选时，该任务每次运行都会通知你，即使几乎没有变化。",
+  "Looked once since yesterday, nothing new.": "昨天以来查看了 1 次，没有新内容。",
+  "Looked {count} times since yesterday, nothing new.": "昨天以来查看了 {count} 次，没有新内容。",
   "Memory graph": "记忆图谱",
   "Showing {count} of {total} pages": "显示 {count} 页，共 {total} 页",
   "Reset zoom": "重置缩放",

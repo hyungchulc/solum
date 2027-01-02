@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { History, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import type { Bootstrap, OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings, SchedulerJob, SchedulerRunRecord, ToolStep } from '../api'
-import { intlLocale, useI18n, type SupportedLocale } from '../i18n'
+import { formatNumber, intlLocale, useI18n, type SupportedLocale } from '../i18n'
 import { lastFailure, lateText, summaryText } from '../runText'
 import { describeSchedule, readSchedule, writeSchedule, type Every } from '../schedule'
 import { useApi } from '../workspace'
@@ -62,6 +62,7 @@ function Facts({ job, zoneName, zoneSource, nextRuns, active = true, models, cha
       <div><dt>{t('The answer goes to')}</dt>{result.note && <dd>{t('A new note in One DB')}</dd>}{result.notice && <dd>{t('A notice at the bell')}</dd>}
         {result.chat && <dd>{chat ? `${chat.messenger} · ${chat.name} · ${t('Read there by: {people}', { people: chat.people.join(', ') })}` : t('A chat that is not connected any more. Choose another one.')}</dd>}
         {result.task && <dd>{t('No answer: each time, a Task with this prompt that waits for your approval')}</dd>}</div>
+      {!result.task && <div><dt>{t('When it tells you')}</dt><dd>{job.watch ? t('Only when there is something new. A run that finds nothing new stays silent.') : t('Every time it runs, whether or not anything has changed.')}</dd></div>}
     </dl>
     {!active && <p className="warning rounded-lg p-3">{t('Solum starts no job by itself right now, because the schedule is paused or Solum is incognito or in safe mode. The times count once that is over.')}</p>}
   </>
@@ -108,6 +109,7 @@ const OwnJobForm = dialogPart(function OwnJobForm({ first, of, proposalId, model
   const job: OwnJobSettings = { ...rest, schedule: writeSchedule(choice), ...(choice.every === 'event' && { event: draft.event ?? { about: '', everyMinutes: PAUSES[0] } }), ...(stop && Object.values(stop).some(Boolean) && { stop }) }
   const { preview, error: problem, again } = usePreview(job.name.trim() && job.prompt.trim() && job.modelId ? job : undefined)
   const change = (patch: Partial<OwnJobSettings>) => { setDraft({ ...draft, ...patch }); setLeaving(false) }
+  const setWatch = (watch: boolean) => { const { watch: _watch, ...withoutWatch } = draft; setDraft(watch ? { ...draft, watch: true } : withoutWatch); setLeaving(false) }
   const end = (patch: NonNullable<OwnJobSettings['stop']>) => change({ stop: { ...draft.stop, ...patch } })
   const goesTo = (patch: Partial<OwnJobSettings['result']>) => change({ result: { ...draft.result, ...patch } })
   const leave = () => { if (JSON.stringify(job) === JSON.stringify(first) || leaving) close(); else setLeaving(true) }
@@ -134,8 +136,10 @@ const OwnJobForm = dialogPart(function OwnJobForm({ first, of, proposalId, model
         {models.filter(({ id }) => id !== LOCAL).map(({ id, available }) => <option key={id} value={id} disabled={!available && id !== draft.modelId}>{modelLabel(id, models, t)}{available ? '' : ' · ' + t('Unavailable')}</option>)}
       </select></label>
       {(places?.tasks || task) && <label className="flex items-center gap-2"><input type="checkbox" checked={task} onChange={event => change(event.target.checked
-        ? { onDevice: false, reads: { records: false, memory: false }, result: { note: false, notice: false, task: true }, ...(draft.stop && { stop: { ...draft.stop, when: undefined } }) } : { reads: first.reads, result: { note: true, notice: true } })}/>{t('Put down a Task that waits for my approval, instead of an answer')}</label>}
+        ? { onDevice: false, reads: { records: false, memory: false }, result: { note: false, notice: false, task: true }, watch: undefined, ...(draft.stop && { stop: { ...draft.stop, when: undefined } }) } : { reads: first.reads, result: { note: true, notice: true } })}/>{t('Put down a Task that waits for my approval, instead of an answer')}</label>}
       {!task && <><OnDeviceSwitch checked={draft.onDevice} disabled={!!busy} onChange={onDevice => change({ onDevice })}/>
+      <div className="space-y-1"><label className="flex items-center gap-2"><input type="checkbox" checked={!!draft.watch} disabled={!!busy} onChange={event => setWatch(event.target.checked)}/>{t('Only tell me when something changes')}</label>
+        <p className="muted">{t('Without this, the job tells you every time it runs, also when little has changed.')}</p></div>
       <fieldset className="space-y-1"><legend>{t('Reads')}</legend>
         <label className="flex items-center gap-2"><input type="checkbox" checked={draft.reads.records} onChange={event => change({ reads: { ...draft.reads, records: event.target.checked } })}/>{t('One DB')}</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={draft.reads.memory} onChange={event => change({ reads: { ...draft.reads, memory: event.target.checked } })}/>{t('Memory')}</label></fieldset>
@@ -180,14 +184,14 @@ const JobHistory = dialogPart(function JobHistory({ job, models, close }: { job:
 /** The user's own jobs in the Scheduler. */
 export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refresh }: { jobs: SchedulerJob[]; models: Bootstrap['models']; timeZone: string; nextRuns: Bootstrap['nextRuns']; defaultModel: string; refresh: () => Promise<void> }) {
   const api = useApi(), { t, locale } = useI18n(), { run, busy, error } = useAction(refresh)
-  const [own, setOwn] = useState<OwnJob[]>([]), [failure, setFailure] = useState(''), [form, setForm] = useState<{ first: OwnJobSettings; of?: OwnJob }>(), [history, setHistory] = useState<OwnJob>(), [deleting, setDeleting] = useState<string>()
+  const [own, setOwn] = useState<OwnJob[]>([]), [failure, setFailure] = useState(''), [form, setForm] = useState<{ first: OwnJobSettings; of?: OwnJob }>(), [history, setHistory] = useState<OwnJob>(), [deleting, setDeleting] = useState<string>(), [looked, setLooked] = useState(0)
   // What the list of jobs says of them changes with every run and every change.
   const known = JSON.stringify(jobs), asked = useRef(0)
   useEffect(() => {
     const mine = ++asked.current
     if (jobs.length) api.ownJobs().then(found => { if (asked.current === mine) { setOwn(found); setFailure('') } }, problem => { if (asked.current === mine) setFailure(errorMessage(problem)) })
     return () => { asked.current++ }
-  }, [api, known])
+  }, [api, known, looked])
   const chats = usePlaces(own.some(({ result }) => result.chat))?.chats
   return <section className="space-y-3" aria-label={t('Your own jobs')}>
     <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('Your own jobs')} <span className="chip">{jobs.length}</span></h2>
@@ -202,6 +206,7 @@ export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refres
         {one && <Facts job={one} zoneName={one.timeZone || timeZone} nextRuns={nextRuns[job.id] ? [nextRuns[job.id]] : []} models={models} chat={chats?.find(({ id }) => id === one.result.chat)} answers={one.answers}/>}
         {one?.ended && !job.enabled && <p role="status">{t(ENDED[one.ended])}</p>}
         <p className="muted">{job.lastRunAt ? t('Last run: {date}', { date: stamp(job.lastRunAt, locale) }) : t('No runs yet')}</p>
+        {!!one?.silentRuns && <p className="muted">{one.silentRuns === 1 ? t('Looked once since yesterday, nothing new.') : t('Looked {count} times since yesterday, nothing new.', { count: formatNumber(locale, one.silentRuns) })}</p>}
         {job.lastStatus === 'error' && <p role="alert">{t('Last run failed.')} {lastFailure(job, locale)}</p>}
         {one && deleting === job.id && <div role="group" aria-label={t('Delete {name}', { name: job.name })} className="space-y-2"><p>{t('The job goes, and so does its history with every answer. The notes that it has made stay.')}</p>
           <div className="actions"><button type="button" className="btn" onClick={() => setDeleting(undefined)}>{t('Cancel')}</button><button type="button" className="btn danger" disabled={!!busy} onClick={() => { setDeleting(undefined); void run('delete', () => api.deleteOwnJob(one)) }}>{t('Delete')}</button></div></div>}
@@ -215,11 +220,11 @@ export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refres
       </article>
     })}
     {!!jobs.length && <p className="muted">{t('It runs only while this computer is awake and Solum runs. Of the times that it missed, only the latest runs, once Solum is there again.')} {t('It has no web and no tools: it writes its answer, and changes nothing else.')}</p>}
-    {form && <OwnJobForm {...form} models={models} timeZone={timeZone} saved={refresh} close={() => setForm(undefined)}/>}
+    {form && <OwnJobForm {...form} models={models} timeZone={timeZone} saved={async () => { await refresh(); setLooked(count => count + 1) }} close={() => setForm(undefined)}/>}
     {history && <JobHistory job={history} models={models} close={() => setHistory(undefined)}/>}
   </section>
 }
-const settingsOf = ({ id: _, version: __, proposalId: ___, answers: ____, ended: _____, ...settings }: OwnJob): OwnJobSettings => settings
+const settingsOf = ({ id: _, version: __, proposalId: ___, answers: ____, ended: _____, silentRuns: ______, ...settings }: OwnJob): OwnJobSettings => settings
 
 /** A job that a message has asked for. It is saved by the yes here, and only as it stands here. */
 function JobProposal({ proposal: { id, job: proposed, pickChat }, models, visible }: { proposal: NonNullable<ToolStep['jobProposal']>; models: Bootstrap['models']; visible: boolean }) {

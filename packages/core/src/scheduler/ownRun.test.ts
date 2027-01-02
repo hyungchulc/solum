@@ -86,6 +86,28 @@ describe("nothing new", () => {
     expect(prompt).not.toContain("NEW: yes");
   });
 
+  it("counts a watch's silent runs since yesterday, and only while every run since then found nothing new", async () => {
+    const id = make();
+    expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
+    answers("Still the same.\nNEW: no");
+    await day("2026-12-31");
+    expect(engine.ownJobs()[0]).toMatchObject({ id, silentRuns: 1 });
+    await day("2027-01-01");
+    expect(engine.ownJobs()[0]).toMatchObject({ id, silentRuns: 2 });
+    // A run that told something leaves the count out; the next silent run starts it again inside the new day.
+    answers("It changed.\nNEW: yes");
+    await day("2027-01-02");
+    expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
+    answers("Still the same.\nNEW: no");
+    await day("2027-01-03");
+    expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
+    await day("2027-01-04");
+    expect(engine.ownJobs()[0]).toMatchObject({ id, silentRuns: 2 });
+    // A job that is not a watch does not count, even when a run said it had nothing new.
+    const report = make({ watch: false, schedule: "0 9 * * *" });
+    expect(engine.ownJobs().find((job) => job.id === report)).not.toHaveProperty("silentRuns");
+  });
+
   it("tells a change after a silent run, and not the silent run itself", async () => {
     const id = make();
     answers("Dentist is at 09:00.\nNEW: yes");

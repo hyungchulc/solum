@@ -24,7 +24,7 @@ const speechGaps=new Set(Object.values(MISSING_PARTS))
 const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024))
 
 /** Meetings are records in One DB. This page plays their recording beside their transcript. It stays mounted, so a summary is still there after a look at another page. */
-export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start, place }: ViewProps & { visible: boolean; defaultModel: string; /** A second of a meeting to go to. */ place?: { id: string; ms: number }; opened?: string; open: (id: string) => void; start: (title: string) => void }) {
+export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start, place, openMoment }: ViewProps & { visible: boolean; defaultModel: string; /** A second of a meeting to go to. */ place?: { id: string; ms: number }; opened?: string; open: (id: string) => void; start: (title: string) => void; /** Opens the Timeline at a moment that a record is linked to (issue 957). */ openMoment?: (moment: OneDbRecord) => void }) {
   const { t, locale } = useI18n(), here = useComputer()
   const api = useApi()
   const { step, record: recorded } = useRecorder()
@@ -32,6 +32,11 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
   const summaries = useSummaries()
   const [title, setTitle] = useState('')
   const [editing, setEditing] = useState<OneDbRecord>()
+  /** A moment a record is linked to opens in the Timeline, not as a form of One DB (issue 957). */
+  const openEditing = (next: OneDbRecord) => {
+    if (next.type !== 'capture') { setEditing(next); return }
+    if (openMoment) { setEditing(undefined); openMoment(next) }
+  }
   const [renaming, setRenaming] = useState<OneDbRecord>()
   /** The menu of a meeting on a right click: Open, Copy link, Rename, Move to trash. */
   const meetingMenu = (meeting: OneDbRecord) => () => [
@@ -75,7 +80,7 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
             <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></ContextMenuArea>)}</ul>
         {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} refresh={refresh} edit={() => setEditing(chosen)} place={place?.id === chosen.id ? place : undefined}/>}
       </div>}
-    {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
+    {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={openEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
     {renaming && <RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={() => setRenaming(undefined)} save={name => void renameMeeting(name)}/>}
   </div>
 }

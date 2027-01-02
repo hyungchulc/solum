@@ -137,6 +137,22 @@ it("proposes the job that the user asks for, saves it only with a yes to exactly
   expect(await runs(id)).toHaveLength(2);
 });
 
+it("proposes a watch when the message asks to hear only when something changes, and a report otherwise", async () => {
+  put("plan", { tool: "plan_job", title: "치과 알림", prompt: "치과 일정이 바뀌면 알려 준다.", cron: "0 9 * * *", reads: ["records"], result: ["note", "notice"], watch: true });
+  const watch = proposed(await say("치과 일정이 바뀔 때만 알려줘"));
+  expect(watch.job).toMatchObject({ watch: true, schedule: "0 9 * * *", result: { note: true, notice: true } });
+  const { data: { preview } } = await call("POST", "/api/scheduler/own/preview", { job: watch.job });
+  expect(preview.job.watch).toBe(true);
+  const { data: { job: saved } } = await call("POST", "/api/scheduler/own", { job: watch.job, yes: preview.yes, proposalId: watch.id });
+  expect((await call("GET", "/api/scheduler/own")).data.jobs).toMatchObject([{ id: saved.id, watch: true }]);
+  // A report tells every time: watch is false or left out, and the job has no watch.
+  put("plan", { tool: "plan_job", title: "아침 일정", prompt: "오늘 일정을 정리한다.", cron: "0 8 * * *", reads: ["records"], result: ["note", "notice"], watch: false });
+  expect(proposed(await say("매일 아침 8시에 오늘 일정 정리해줘"))!.job).not.toHaveProperty("watch");
+  // A watch must be true or false.
+  put("plan", { tool: "plan_job", title: "x", prompt: "x", cron: "0 8 * * *", reads: [], result: ["note"], watch: "yes" });
+  expect(proposed(await say("Every morning, tell me something"))).toBeUndefined();
+});
+
 it("proposes a job that waits for something and ends by itself, runs it once for that, also over a restart, and leaves the chat to the user", async () => {
   put("plan", { tool: "plan_job", title: "회의 정리", prompt: "회의에서 할 일을 정리한다.", event: "event-ended", about: "주간", everyMinutes: 30, reads: [], result: ["note", "chat"], until: "2027-01-31", runs: 5, stopWhen: "프로젝트가 끝나면" });
   const proposal = proposed(await say("주간 회의가 끝날 때마다 할 일을 정리해서 텔레그램으로 보내줘. 프로젝트가 끝나면 그만."));

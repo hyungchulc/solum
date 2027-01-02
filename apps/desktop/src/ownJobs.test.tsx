@@ -240,6 +240,58 @@ it('makes a job that waits for an event, ends by itself and writes to a chat, an
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 }), 40_000)
 
+it('shows a proposed watch in words before the yes, and lets the user change it first', async () => {
+  const view = chat(wish({ watch: true }))
+  const card = screen.getByRole('region', { name: 'Proposed job' })
+  await waitFor(() => expect(card.querySelectorAll('time')).toHaveLength(3))
+  expect(within(card).getByText('Only when there is something new. A run that finds nothing new stays silent.')).toBeTruthy()
+  press('Change it first', card)
+  const form = screen.getByRole('dialog')
+  const box = within(form).getByLabelText('Only tell me when something changes') as HTMLInputElement
+  expect(box.checked).toBe(true)
+  fireEvent.click(box)
+  await waitFor(() => expect(within(screen.getByRole('group', { name: 'What is saved' })).getByText('Every time it runs, whether or not anything has changed.')).toBeTruthy())
+  const save = within(form).getByRole('button', { name: 'Save this job' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
+  await waitFor(async () => expect(await api.ownJobs()).toMatchObject([{ proposalId: 'one' }]))
+  expect((await api.ownJobs())[0]).not.toHaveProperty('watch')
+  view.unmount()
+}, 20_000)
+
+it('says in words whether a job is a watch, and lets the user change it', async () => {
+  const job = wish({ watch: true })
+  await api.saveOwnJob(await api.previewOwnJob(job))
+  data = await api.bootstrap()
+  show()
+  const card = await screen.findByRole('article', { name: job.name })
+  await within(card).findByText('Only when there is something new. A run that finds nothing new stays silent.')
+  press('Edit', card)
+  const form = screen.getByRole('dialog')
+  const box = within(form).getByLabelText('Only tell me when something changes') as HTMLInputElement
+  expect(box.checked).toBe(true)
+  fireEvent.click(box)
+  await waitFor(() => expect(within(screen.getByRole('group', { name: 'What is saved' })).getByText('Every time it runs, whether or not anything has changed.')).toBeTruthy())
+  const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
+  await waitFor(async () => expect((await api.ownJobs())[0]).not.toHaveProperty('watch'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await within(card).findByText('Every time it runs, whether or not anything has changed.')
+}, 30_000)
+
+it('tells a watch that has looked many times since yesterday with nothing new', async () => {
+  await api.saveOwnJob(await api.previewOwnJob(wish({ watch: true })))
+  await api.saveOwnJob(await api.previewOwnJob(wish({ name: 'Hourly', prompt: 'Watch it every hour.', schedule: '0 * * * *', watch: true })))
+  data = await api.bootstrap()
+  const [daily, hourly] = await api.ownJobs()
+  vi.spyOn(api, 'ownJobs').mockResolvedValue([{ ...daily!, silentRuns: 24 }, { ...hourly!, silentRuns: 1 }])
+  show()
+  const day = await screen.findByRole('article', { name: 'Plan of the day' })
+  expect(await within(day).findByText('Looked 24 times since yesterday, nothing new.')).toBeTruthy()
+  expect(await within(screen.getByRole('article', { name: 'Hourly' })).findByText('Looked once since yesterday, nothing new.')).toBeTruthy()
+}, 30_000)
+
 it('says why a job has ended, and switches it on only when that makes sense', async () => {
   await api.saveOwnJob(await api.previewOwnJob(wish({ stop: { runs: 1 } })))
   data = await api.bootstrap()
