@@ -22,14 +22,17 @@ export function AskedOn({device}:{device?:string}) {
 }
 
 /** The message that is answered now, with all that is known of its answer. The same in Home, Timeline and Quick Ask. */
-export function HomeTurn({active,live,several,identity,nameOf,model,steps=active.tools,deciding,decide,stopping=false,cancel,stop,visible,onOpenRecord,onOpenModelSettings,onReviewHome,messageMenu}:{
+export function HomeTurn({active,live,several,identity,nameOf,model,steps=active.tools,deciding,decide,stopping=false,cancel,stop,visible,another,onOpenRecord,onOpenModelSettings,onReviewHome,messageMenu}:{
   active:HomeActive;live:{partial?:string;doing?:HomeLive['doing']}
   /** Others wait, so that the button says which message it stops. */
   several:boolean
   identity?:Identity;nameOf:(id:string)=>string
   /** Who asks to use a tool. */
   model:string;steps?:HomeActive['tools'];deciding:boolean;decide:(decision:Decision)=>void;stopping?:boolean;cancel:()=>void;stop:string
-  visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onOpenModelSettings?:()=>void;onReviewHome?:()=>void|Promise<void>
+  visible?:boolean
+  /** Who can answer instead, when the program that was asked is at its limit. */
+  another?:{name:string;ask:()=>void}
+  onOpenRecord?:(id:string)=>void|Promise<unknown>;onOpenModelSettings?:()=>void;onReviewHome?:()=>void|Promise<void>
   /** The right-click menu of the message that is answered. */
   messageMenu?:(text:string)=>readonly ContextMenuItem[]
 }) {
@@ -49,7 +52,8 @@ export function HomeTurn({active,live,several,identity,nameOf,model,steps=active
     {phase==='waiting'&&call&&<AllowCall call={call} model={call.position?.model?nameOf(call.position.model):call.picture?nameOf(call.picture.model):model} busy={deciding} decide={decide}/>}
     <div className="muted flex flex-wrap gap-2 items-center">{running&&<LoaderCircle className="animate-spin" aria-hidden="true"/>}
       <span role="status">{now}{phase==='interrupted'&&partial&&<> · {t('This answer is not complete.')}</>}{problem&&<> · {problem}</>}</span>
-      {problem&&(onOpenModelSettings?<button type="button" className="btn" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>
+      {problem&&(another?<button type="button" className="btn" onClick={event=>{toField(event.currentTarget);another.ask()}}>{t('Ask {model} instead',{model:another.name})}</button>
+        :onOpenModelSettings?<button type="button" className="btn" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>
         :onReviewHome&&<button type="button" className="btn" onClick={()=>void onReviewHome()}>{t('Open Home')}</button>)}
       {phase!=='interrupted'&&<button type="button" className="btn" disabled={stopping||phase==='cancelling'} onClick={cancel}>{stop}{several&&<>: <span dir="auto">{short(active.message)}</span></>}</button>}</div>
   </>

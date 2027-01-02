@@ -4050,6 +4050,7 @@ export const zhHans: LoadedTexts = {
   "resets {time}": "{time} 重置",
   "reset time not known": "重置时间未知",
   "{model} answered instead": "改由 {model} 回答",
+  "Ask {model} instead": "改问 {model}",
   "just now": "刚刚",
   "{model}: {limit} reached": "{model}：已达到{limit}",
   "{model}: {limit} almost used up": "{model}：{limit}即将用完",

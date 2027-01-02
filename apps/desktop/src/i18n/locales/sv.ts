@@ -4034,6 +4034,7 @@ export const sv: LoadedTexts = {
   "resets {time}": "börjar om {time}",
   "reset time not known": "okänt när den börjar om",
   "{model} answered instead": "{model} svarade i stället",
+  "Ask {model} instead": "Fråga {model} i stället",
   "just now": "just nu",
   "{model}: {limit} reached": "{model}: {limit} nådd",
   "{model}: {limit} almost used up": "{model}: {limit} nästan förbrukad",

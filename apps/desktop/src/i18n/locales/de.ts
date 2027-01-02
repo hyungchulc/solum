@@ -4049,6 +4049,7 @@ export const de: LoadedTexts = {
   "resets {time}": "Zurücksetzung {time}",
   "reset time not known": "Zeitpunkt der Zurücksetzung nicht bekannt",
   "{model} answered instead": "{model} hat stattdessen geantwortet",
+  "Ask {model} instead": "Stattdessen {model} fragen",
   "just now": "gerade eben",
   "{model}: {limit} reached": "{model}: {limit} erreicht",
   "{model}: {limit} almost used up": "{model}: {limit} fast verbraucht",

@@ -4050,6 +4050,7 @@ export const zhHant: LoadedTexts = {
   "resets {time}": "{time} 重設",
   "reset time not known": "重設時間不明",
   "{model} answered instead": "已改由 {model} 回答",
+  "Ask {model} instead": "改問 {model}",
   "just now": "剛剛",
   "{model}: {limit} reached": "{model}：已達{limit}",
   "{model}: {limit} almost used up": "{model}：{limit}即將用完",

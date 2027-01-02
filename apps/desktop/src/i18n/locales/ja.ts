@@ -4276,6 +4276,7 @@ export const ja = {
   "resets {time}": "{time}にリセット",
   "reset time not known": "リセット時刻は不明",
   "{model} answered instead": "代わりに{model}が回答",
+  "Ask {model} instead": "代わりに{model}に聞く",
   "just now": "たった今",
   "{model}: {limit} reached": "{model}: {limit}に到達",
   "{model}: {limit} almost used up": "{model}: {limit}に近づいています",

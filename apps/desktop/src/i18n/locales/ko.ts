@@ -4277,6 +4277,7 @@ export const ko = {
   "resets {time}": "{time} 초기화",
   "reset time not known": "초기화 시각 알 수 없음",
   "{model} answered instead": "{model}이(가) 대신 답함",
+  "Ask {model} instead": "{model}에게 대신 묻기",
   "just now": "방금",
   "{model}: {limit} reached": "{model}: {limit} 도달",
   "{model}: {limit} almost used up": "{model}: {limit}를 거의 다 썼습니다",

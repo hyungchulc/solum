@@ -1,6 +1,11 @@
+import { withoutAccount } from '../../../packages/core/src/models/accountIds'
+import { byQuota } from '../../../packages/core/src/models/choice'
 import type { HitLimit } from '../../../packages/core/src/models/limits'
-import { LIMIT_NAMES } from '../../../packages/core/src/models/limits'
+import { countsFor, LIMIT_NAMES } from '../../../packages/core/src/models/limits'
 import type { Routing } from '../../../packages/core/src/models/routing'
+import { DEFAULT_RESERVE } from '../../../packages/core/src/settings/settings'
+import type { Bootstrap } from './api'
+import { isLanguageModel } from './modelChoice'
 import { formatMoment, formatNumber, translate, type SupportedLocale } from './i18n'
 
 export const windowName = (locale: SupportedLocale, window: keyof typeof LIMIT_NAMES) => translate(locale, '{window} limit', { window: translate(locale, LIMIT_NAMES[window]) })
@@ -22,6 +27,15 @@ export function insteadText(locale: SupportedLocale, routing: Routing | undefine
   // A limit can be for one model of a program alone.
   const own = routing!.skipped.some(({ model, limit }) => limit && model === answered)
   return [...limited, translate(locale, own ? 'another model of {model} answered' : '{model} answered instead', { model: name(answered) })].join(' · ')
+}
+
+/** Who can answer in place of a program that is at its limit: the one that Quota would take, and a model on this computer when there is no other. */
+export function anotherThan(asked: string, { models, limits = [], settings }: Pick<Bootstrap, 'models' | 'limits' | 'settings'>, now = new Date()): Bootstrap['models'][number] | undefined {
+  const programOf = (id: string) => withoutAccount(id).split('/')[0]
+  const others = models.filter(model => model.available && model.signedIn !== false && !model.learns && !model.account && isLanguageModel(model) && programOf(model.id) !== programOf(asked))
+  const programs = others.filter(({ id, kind }) => kind === 'cli' && !limits.some(({ model, reached, window }) => model === id && reached && countsFor(window)))
+  const [best] = byQuota(programs, { limits, reserve: id => settings.models.reserves[id] ?? DEFAULT_RESERVE, turns: false, busy: new Map(), now }).filter(({ room }) => room.state !== 'used')
+  return best ?? others.find(({ kind }) => kind === 'local')
 }
 
 export const requestsText = (locale: SupportedLocale, calls: number, failures: number) =>

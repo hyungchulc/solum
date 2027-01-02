@@ -4049,6 +4049,7 @@ export const ptBR: LoadedTexts = {
   "resets {time}": "recomeça em {time}",
   "reset time not known": "horário do recomeço desconhecido",
   "{model} answered instead": "{model} respondeu no lugar",
+  "Ask {model} instead": "Perguntar a {model} no lugar",
   "just now": "agora mesmo",
   "{model}: {limit} reached": "{model}: {limit} atingido",
   "{model}: {limit} almost used up": "{model}: {limit} quase no fim",

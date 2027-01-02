@@ -4276,6 +4276,7 @@ export const en = {
   "resets {time}": "resets {time}",
   "reset time not known": "reset time not known",
   "{model} answered instead": "{model} answered instead",
+  "Ask {model} instead": "Ask {model} instead",
   "just now": "just now",
   "{model}: {limit} reached": "{model}: {limit} reached",
   "{model}: {limit} almost used up": "{model}: {limit} almost used up",
