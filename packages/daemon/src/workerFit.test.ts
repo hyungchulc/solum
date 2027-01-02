@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LimitLog, OneDb, updateSettings, type Effort, type TaskPlannerScope } from "@solum/core";
-import { plannedTask, workerOffer } from "./workerFit.js";
+import { LimitLog, OneDb, updateSettings, UsageLog, type Effort, type TaskPlannerScope, type TaskRecipient } from "@solum/core";
+import { bestWorkers, plannedTask } from "./workerFit.js";
 
 let db: OneDb, dir: string;
 beforeEach(() => {
@@ -15,102 +15,140 @@ afterEach(() => {
   db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
-const budget = { maxTokens: 100, maxCostMicros: 1000 };
-const route = (model: string, efforts: Effort[] = ["low", "medium", "high"]) => ({
-  id: "choice-" + model, destination: { model, place: { at: "provider" as const, name: model.startsWith("claude") ? "Claude" : "Codex" } },
-  budget, maxWorkers: 2, efforts,
+const route = (model: string, efforts: Effort[] = ["low", "medium", "high"]): TaskRecipient => ({
+  id: model, name: model, destination: { model, place: model.startsWith("ollama/") ? { at: "here" } : { at: "provider", name: model.split(/[@/]/)[0]! } }, efforts,
 });
-const claude = ["claude/opus", "claude/sonnet", "claude/haiku"].map(id => route(id));
-const codex = ["codex/gpt-6.3-astra", "codex/gpt-6-sol", "codex/gpt-6-mini"].map(id => route(id));
-const scope = (recipients: TaskPlannerScope["recipients"], directMessage = "이 자료로 각각 작업해 줘."): TaskPlannerScope => ({
+const routes = (...models: string[]) => models.map((model) => route(model));
+const claude = routes("claude", "claude/opus", "claude/sonnet", "claude/haiku"), codex = routes("codex", "codex/gpt-6.3-astra", "codex/gpt-6-sol", "codex/gpt-6-mini");
+const scope = (recipients: TaskRecipient[]): TaskPlannerScope => ({
   source: "direct_user_turn", allowCreate: true, localOnly: false, workspace: "test", conversationId: "chat", turnId: "turn",
-  directMessage, main: { destination: route("claude").destination, budget }, recipients, maxWorkers: 3, maxConcurrent: 2,
-  budget: { maxTokens: 400, maxCostMicros: 4000 },
+  directMessage: "이 자료로 각각 작업해 줘.", main: { destination: route("claude").destination }, recipients, maxWorkers: 4,
 });
-const worker = (model: string, work?: string, id = "left") => ({
-  id, recipient: route(model).id, role: "부분 작업", instruction: "제공한 글에서 해당 항목을 찾아 줘.", ...(work && { work }),
-  budget, deadlineMs: 10_000, dependsOn: [],
-});
-const plan = (s: TaskPlannerScope, ...workers: object[]) =>
-  plannedTask(db, { tool: "plan_task", title: "작업", maxConcurrent: 2, workers }, s, () => true).plan;
-const selected = (s: TaskPlannerScope, model: string, work?: string) => plan(s, worker(model, work)).workers[0]!;
+type Part = { work?: string; web?: boolean; recipient?: string; role?: string; instruction?: string };
+const plan = (recipients: TaskRecipient[], parts: Part[], programs?: string[]) => plannedTask(db, {
+  tool: "plan_task", title: "작업", workers: parts.map((part, i) => ({ id: `part-${i}`, role: "부분 작업", instruction: "제공한 글에서 해당 항목을 찾아 줘.", dependsOn: [], web: false, ...part })),
+}, scope(recipients), () => true, programs).plan.workers;
+const models = (...args: Parameters<typeof plan>) => plan(...args).map(({ destination }) => destination.model);
+/** What a program has said of its week. */
+const used = (model: string, usedPct: number, window: "seven_day" | "seven_day_opus" = "seven_day") => {
+  const now = new Date();
+  new LimitLog(db).save(model, [{ window, usedPct, reached: usedPct >= 100, resetsAt: new Date(now.getTime() + 3 * 86_400_000).toISOString() }], { now, answered: false });
+};
 
-it("sizes each part independently and preserves original roles, inputs, caps and instructions", () => {
-  const source = scope([...claude, ...codex]);
-  const simple = { ...worker("codex/gpt-6.3-astra", "quick_lookup"), instruction: "입력한 표 안에서 항목 수를 세어 줘. ".repeat(30) };
-  const other = worker("claude/opus", "analysis", "right");
-  const task = plan(source, simple, other);
-  expect(task.workers).toMatchObject([
-    { destination: { model: "codex/gpt-6-mini" }, thinking: "low", role: simple.role, instruction: simple.instruction, budget },
-    { destination: { model: "claude/sonnet" }, thinking: "medium", role: other.role, instruction: other.instruction, budget },
+it("sizes each part by its work and keeps its role and instruction", () => {
+  const simple = { work: "quick_lookup", role: "추출", instruction: "입력한 표 안에서 항목 수를 세어 줘. ".repeat(30) };
+  const parts = plan([...claude, ...codex], [simple, { work: "analysis" }, { work: "complex" }]);
+  expect(parts).toMatchObject([
+    { destination: { model: "claude/haiku" }, thinking: "low", role: simple.role, instruction: simple.instruction },
+    { destination: { model: "codex/gpt-6-sol" }, thinking: "medium" }, { destination: { model: "claude/opus" }, thinking: "high" },
   ]);
-  expect(task.workers.every(row => row.inputs.length === 1 && row.inputs[0]?.kind === "direct_request" && !row.fallback.length)).toBe(true);
-  expect(task.budget).toEqual({ maxTokens: 300, maxCostMicros: 3000 });
-  expect(selected(source, "claude/haiku", "complex")).toMatchObject({ destination: { model: "claude/opus" }, thinking: "high" });
-  expect(selected(source, "codex/gpt-6.3-astra").destination.model).toBe("codex/gpt-6-mini");
+  expect(parts.every(({ inputs }) => inputs.length === 1 && inputs[0]?.kind === "direct_request")).toBe(true);
 });
 
-it("keeps explicit choices, honors assigned tiers and role limits and uses only supported effort levels", () => {
-  const special = route("codex/custom", ["low", "medium"]);
-  const recipients = [...codex, special, ...claude];
+it("has the next best ones of other programs take over, and nobody for one that the user has named or where no other model may take over", () => {
+  used("claude", 20); used("codex", 70);
+  const all = [...claude, ...codex, ...routes("grok", "cursor-agent")], others = (...args: Parameters<typeof plan>) => plan(...args).map(({ fallback }) => fallback.map(({ model }) => model));
+  expect(models(all, [{ work: "analysis" }])).toEqual(["claude/sonnet"]);
+  expect(others(all, [{ work: "analysis" }, { work: "analysis", recipient: "claude" }])).toEqual([["grok", "cursor-agent"], []]);
+  // For what has to be looked up first the others with a search, and then better one without than none.
+  expect(others(all, [{ work: "analysis", web: true }])).toEqual([["codex/gpt-6-sol", "grok"]]);
+  expect(others(all, [{ work: "analysis" }], ["claude", "codex"])).toEqual([["codex/gpt-6-sol"]]);
+  expect(bestWorkers(db, all, { title: "비교", text: "" }).others.map(({ model }) => model)).toEqual(["codex/gpt-6-sol", "grok"]);
+  updateSettings(db, { models: { autoFallbackOnRateLimit: false } });
+  expect(others(all, [{ work: "analysis" }])).toEqual([[]]);
+});
+
+it("gives the work to the one with the most left of its plan, and to another only when a part would have to wait for a place", () => {
+  used("claude", 20); used("codex", 70);
+  const all = [...claude, ...codex, ...routes("agy", "grok")], analysis = { work: "analysis" };
+  expect(models(all, [analysis, analysis])).toEqual(["claude/sonnet", "claude/sonnet"]);
+  // Nobody knows what the others have left, so they count as used evenly.
+  expect(models(all, [analysis, analysis, analysis, analysis])).toEqual(["claude/sonnet", "claude/sonnet", "agy", "grok"]);
+  used("claude", 60);
+  expect(models(all, [analysis])).toEqual(["agy"]);
+});
+
+it("takes nothing of what the user keeps of a plan while another has something left, whatever the strength, and what is used up last", () => {
+  used("codex", 93);
+  const sonnet = routes("claude/sonnet");
+  expect(models([...codex, ...sonnet], [{ work: "complex" }, { work: "complex" }, { work: "complex" }])).toEqual(["claude/sonnet", "claude/sonnet", "claude/sonnet"]);
+  used("claude", 100);
+  expect(models([...claude, ...codex], [{ work: "complex" }])).toEqual(["codex/gpt-6.3-astra"]);
+});
+
+it("counts a limit that the user has set like a plan that is used up", () => {
+  used("claude", 20); used("codex", 95);
+  updateSettings(db, { models: { tokenLimits: { claude: 1 } } });
+  new UsageLog(db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
+  expect(models([...claude, ...codex], [{ work: "analysis" }])).toEqual(["codex/gpt-6-sol"]);
+});
+
+it("keeps free models and those on this computer for light work, and for the rest when no plan has anything left", () => {
+  const all = [...codex, ...routes("opencode/deepseek-v4.1-flash-free", "ollama/small")];
+  expect(models(all, [{ work: "quick_lookup" }, { work: "analysis" }])).toEqual(["codex/gpt-6-mini", "codex/gpt-6-sol"]);
+  used("codex", 95);
+  expect(plan(all, [{ work: "quick_lookup" }, { work: "analysis" }])).toMatchObject([{ destination: { model: "opencode/deepseek-v4.1-flash-free" }, thinking: "unsupported" }, { destination: { model: "codex/gpt-6-sol" } }]);
+  used("codex", 100);
+  expect(plan([...codex, route("ollama/small")], [{ work: "analysis" }])).toMatchObject([{ destination: { model: "ollama/small", place: { at: "here" } }, deadlineMs: 2_700_000 }]);
+});
+
+it("gives a part that has to be looked up to a program with a search", () => {
+  used("codex", 60); used("claude", 70);
+  const all = [...claude, ...codex, route("grok")];
+  expect(models(all, [{ work: "analysis", web: true }, { work: "analysis", web: false }])).toEqual(["codex/gpt-6-sol", "grok"]);
+  expect(models([route("grok")], [{ work: "analysis", web: true }])).toEqual(["grok"]);
+  updateSettings(db, { privacy: { homeWebSearch: false } });
+  expect(models(all, [{ work: "analysis", web: true }])).toEqual(["grok"]);
+  updateSettings(db, { privacy: { homeWebSearch: true } });
+  used("codex", 95);
+  expect(models(all, [{ work: "analysis", web: true }])).toEqual(["claude/sonnet"]);
+  used("claude", 100); used("codex", 100);
+  expect(models(all, [{ work: "analysis", web: true }])).toEqual(["grok"]);
+});
+
+it("keeps to whom the user has named: a model as it is, and of a program the one that fits", () => {
+  used("codex", 96);
+  const all = [...claude, ...codex, ...routes("claude/fable", "codex/fixture", "agy")];
+  expect(models(all, [{ recipient: "codex", work: "analysis" }, { recipient: "codex", work: "quick_lookup" }, { recipient: "claude/fable", work: "quick_lookup" }, { recipient: "codex/fixture" }]))
+    .toEqual(["codex/gpt-6-sol", "codex/gpt-6-mini", "claude/fable", "codex/fixture"]);
+  expect(models(all, [{ recipient: "agy", web: true }])).toEqual(["agy"]);
+  expect(() => plan(all, [{ recipient: "grok" }])).toThrow("recipient");
+});
+
+it("honors the tiers, the strengths and the model that the user has set for a kind of work, and only levels that a model has", () => {
+  const all = [...claude, ...codex, route("codex/custom", ["low", "medium"])];
   updateSettings(db, { models: {
-    tierModels: { codex: { light: "custom" } },
-    roles: { quick_lookup: { effort: "xhigh" }, analysis: { max: "standard" } },
-    taskOverrides: { writing: "claude/opus" },
+    providerPriority: ["codex", "claude"], tierModels: { codex: { light: "custom" } },
+    roles: { quick_lookup: { effort: "xhigh" }, analysis: { max: "standard" } }, taskOverrides: { writing: "claude/opus" },
   } });
-  expect(selected(scope(recipients), "codex/gpt-6.3-astra", "quick_lookup")).toMatchObject({ destination: { model: special.destination.model }, thinking: "medium" });
-  expect(selected(scope(recipients), "claude/opus", "complex").destination.model).toBe("claude/sonnet");
-  expect(selected(scope(recipients), "claude/sonnet", "writing").destination.model).toBe("claude/opus");
-  expect(selected(scope(recipients, "Opus로 요약해 줘."), "claude/opus", "summary").destination.model).toBe("claude/opus");
-  expect(selected(scope(recipients, "Use GPT 6.3 Astra for extraction."), "codex/gpt-6.3-astra", "quick_lookup").destination.model).toBe("codex/gpt-6.3-astra");
-  expect(selected(scope(recipients, "Use Astral as the title."), "codex/gpt-6.3-astra", "quick_lookup").destination.model).toBe(special.destination.model);
+  used("claude", 50);
+  expect(plan(all, [{ work: "quick_lookup" }])).toMatchObject([{ destination: { model: "codex/custom" }, thinking: "medium" }]);
+  expect(models(all, [{ work: "complex" }, { work: "writing" }])).toEqual(["codex/gpt-6-sol", "claude/opus"]);
+  // With nobody of that strength here, the part is still done.
+  updateSettings(db, { models: { roles: { analysis: { max: "light" } } } });
+  expect(models(routes("codex"), [{ work: "analysis" }])).toEqual(["codex"]);
 });
 
-it("uses reported headroom for a model window without sending it to another login and honors Quota strength", () => {
-  const now = new Date(), resetsAt = new Date(now.getTime() + 3 * 86_400_000).toISOString();
-  new LimitLog(db).save("claude", [{ window: "seven_day_opus", usedPct: 96, resetsAt }], { now, answered: false });
-  const source = scope(claude);
-  expect(selected(source, "claude/opus", "complex").destination.model).toBe("claude/sonnet");
-  expect(selected(scope(claude, "Use Opus only"), "claude/opus", "complex").destination.model).toBe("claude/opus");
-  const own = route("claude@12345678/sonnet");
-  expect(selected(scope([...claude, own]), own.destination.model, "quick_lookup").destination.model).toBe(own.destination.model);
-  // How a message in the chat finds its program has nothing to do with the strength that the work of a worker needs.
-  for (const routingMode of ["quota", "manual"] as const) {
-    updateSettings(db, { models: { routingMode } });
-    expect(selected(source, "claude/sonnet", "quick_lookup")).toMatchObject({ destination: { model: "claude/haiku" }, thinking: "low" });
-  }
+it("looks at the limit of a single model too, and never takes the most expensive one or an unknown name by itself", () => {
+  used("claude", 20); used("claude", 97, "seven_day_opus");
+  expect(models([...claude, route("claude/fable")], [{ work: "complex" }])).toEqual(["claude/sonnet"]);
+  // Another account has a plan of its own.
+  expect(models([...claude, route("claude@12345678/opus")], [{ work: "complex" }])).toEqual(["claude@12345678/opus"]);
+  expect(plan(routes("codex"), [{ work: "quick_lookup" }])).toMatchObject([{ destination: { model: "codex" }, thinking: "default" }]);
+  expect(models(routes("codex", "codex/unknown-mini", "codex/gpt-6.3-astra"), [{ work: "quick_lookup" }])).toEqual(["codex"]);
 });
 
-it("orders the offer by what is left without passing usage to the planner or modifying scope", () => {
-  const now = new Date(), resetsAt = new Date(now.getTime() + 3 * 86_400_000).toISOString();
-  updateSettings(db, { models: { providerPriority: ["claude", "codex"] } });
-  new LimitLog(db).save("claude", [{ window: "seven_day", usedPct: 100, reached: true, resetsAt }], { now, answered: false });
-  const source = scope([...claude, ...codex]);
-  const offer = workerOffer(db, source, () => true);
-  expect(offer.recipients[0]?.destination.model).toBe("codex/gpt-6.3-astra");
-  expect(source.recipients[0]?.destination.model).toBe("claude/opus");
-  expect(JSON.stringify(offer)).not.toMatch(/usedPct|resetsAt|seven_day/);
+it("lets only the programs of the project work, where it says so", () => {
+  used("claude", 20); used("codex", 96);
+  expect(models([...claude, ...codex], [{ work: "analysis" }], ["codex", "grok"])).toEqual(["codex/gpt-6-sol"]);
+  // Then the Task says before its start that nobody may.
+  expect(models([...claude, ...codex], [{ work: "analysis" }], ["grok"])).toEqual(["claude/sonnet"]);
 });
 
-it("does not upgrade unknowns to known capabilities or silently add unapproved alternatives", () => {
-  expect(selected(scope([route("codex")]), "codex", "quick_lookup")).toMatchObject({ destination: { model: "codex" }, thinking: "default" });
-  expect(selected(scope([route("codex/unclassified", [])]), "codex/unclassified", "analysis").thinking).toBe("unsupported");
-  const opaque = scope([route("codex"), route("codex/unknown-mini"), route("codex/gpt-6.3-astra")]);
-  expect(selected(opaque, "codex/gpt-6.3-astra", "quick_lookup").destination.model).toBe("codex/gpt-6.3-astra");
-  const limited = scope([route("codex/gpt-6-sol", ["low"]), route("codex/gpt-5", ["medium"]), route("codex/gpt-6.3-astra")]);
-  expect(selected(limited, "codex/gpt-6.3-astra", "analysis").destination.model).toBe("codex/gpt-5");
-  expect(selected(scope([route("claude/fable"), ...claude]), "claude/fable", "complex").destination.model).toBe("claude/opus");
-});
-
-it("validates the original and final plan, including individual budget, capacity and cross-alias limits", () => {
-  const restricted = scope([{ ...route("claude/haiku"), maxWorkers: 1 }, route("claude/sonnet"), route("claude/opus")]);
-  const a = worker("claude/opus", "quick_lookup"), b = worker("claude/haiku", "quick_lookup", "right");
-  expect(plan(restricted, a, b).workers.map(item => item.destination.model)).toEqual(["claude/sonnet", "claude/haiku"]);
-  expect(() => plan(restricted, a, b, worker("claude/sonnet", "analysis", "third"))).toThrow("provider");
-  expect(() => plan(restricted, { ...a, thinking: "max" })).toThrow("fields");
-  expect(() => plan(restricted, { ...a, work: "max" })).toThrow("category");
-  expect(() => plan(restricted, { ...a, recipient: "unknown" })).toThrow("recipient");
-  expect(() => plan(restricted, { ...a, budget: { ...budget, maxTokens: 101 } })).toThrow("budget");
-  const small = scope([{ ...route("claude/haiku"), budget: { ...budget, maxTokens: 99 } }, route("claude/sonnet"), route("claude/opus")]);
-  expect(plan(small, a).workers[0]?.destination.model).toBe("claude/sonnet");
+it("puts first who does a task of the user best, and keeps everybody else in the list", () => {
+  used("claude", 70); used("codex", 97);
+  const all = [...claude, ...codex, ...routes("claude/fable", "grok", "ollama/small")], best = bestWorkers(db, all, { title: "자전거 두 대 비교", text: "어느 쪽이 더 가벼운지 비교하고 이유를 정리해 줘." });
+  expect(best.recipients.map(({ id }) => id).slice(0, 2)).toEqual(["claude/sonnet", "claude"]);
+  expect(best.recipients).toHaveLength(all.length);
+  expect(best.thinking(best.recipients[0]!)).toBe("medium");
 });

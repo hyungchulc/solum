@@ -5,7 +5,7 @@ import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCatego
 import { knownAgyCatalog, namedChoice, namedModelRows, ledgerOf, providerOfChoice, type NamedChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { accounts, atAccount, modelLabel, withAccounts } from "./aiAccounts.js";
-import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
+import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, roomOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
@@ -94,8 +94,8 @@ export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [
 }))];
 
 /** Of the models in Ollama that run on this computer and the one of a Mac, the ones that the user has named first. Not Solum Local, which only quotes notes. */
-export async function modelsHere(db: OneDb): Promise<string[]> {
-  const models = await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = getSettings(db);
+export async function modelsHere(db: OneDb, found?: ModelProviderInfo[]): Promise<string[]> {
+  const models = found ?? await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = getSettings(db);
   const here = models.filter(({ kind, available, model }) => kind === "local" && available && !(model && [embeddingModel, `${embeddingModel}:latest`].includes(model))).map(({ id }) => id);
   return [...new Set([...resolveModels([taskOverrides.local_private, ...providerPriority], models).filter((id) => here.includes(id)), ...here])];
 }
@@ -355,6 +355,14 @@ export function programRooms(db: OneDb, connected: readonly string[], now = new 
   return [...taken, ...others.map((row) => ({ ...row, off: true as const }))];
 }
 
+/** Why a model can begin no work in the background now: the user's own limit, or the end of what their plan has. Undefined while it can. */
+export function whyFull(db: OneDb, of: string, here: boolean, now = new Date()): SolumText | undefined {
+  const own = overLimit(db, of, here, now);
+  if (own || here) return own;
+  const room = roomOf(ledgerOf(of), { limits: new LimitLog(db).list(now), reserve: () => 0, now }, namedChoice(of)?.model);
+  return room.state === "used" ? limitText(room) : undefined;
+}
+
 /** Thrown when something changed between the choice and the call, so nothing was sent. */
 class PassedOver extends Error {
   constructor(readonly refused: Refusal) { super(inEnglish(refused.reason)); }
@@ -518,7 +526,7 @@ export async function runRouted(
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
         went += rules + prompt;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: !!request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {

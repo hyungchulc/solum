@@ -31,23 +31,24 @@ come first. What leaves your computer lists the titles.
 - The project, its link to the Task, and the message with its answer are written together or not at all.
 
 None is made, and no title is sent, for a message that stays on this computer, with Home kept on this computer, in incognito,
-in safe mode, or with **Settings → Models → Automatically propose Tasks** off. Claude or Codex must be installed and in the
-list of providers, because the same offer is used for Tasks.
+in safe mode, or with **Settings → Models → Tasks from Home** off. Somebody who can work on a Task must be there, a connected
+program or a model on this computer, because the same offer is used for Tasks.
 
-A project is a place and nothing more. It starts no worker, approves nothing and changes no permission. A Task in it still needs
-the yes to its exact payloads ([task-admission.md](task-admission.md)).
+A project is a place and nothing more. It starts no worker, allows nothing and changes no permission. What it does not let work on its
+Tasks holds from the start, so a Task whose project has no place yet waits for the user ([task-admission.md](task-admission.md)).
 
 ## What a project may use
 
 In the record of the project, **What this project may use** takes away from what the settings allow. It can never add.
 
 - **Private mode** for its Tasks and messages, see [security.md](security.md#private-mode).
-- **Programs that may work on its Tasks**, Claude or Codex. The model that plans a Task is told which ones, and Solum checks it again: when the
-  Task is looked at, when it starts, and right before each worker and the last step are asked. A Task with another program cannot
-  start and says why. The model that puts the results together counts too. For a Task in more than one project, all of them have to agree.
+- **Programs that may work on its Tasks**: Claude, Codex, Antigravity CLI, Grok CLI, Grok Build, OpenCode, and Ollama for the models on this
+  computer. Solum gives the parts of a Task only to these, and checks it again when the Task starts and right before each worker is asked. A Task
+  with another program, because nobody else was there or the rule came later, cannot start and says which one it is. The results are put together
+  by the model of the chat, or by a worker when that one may not. For a Task in more than one project, all of them have to agree.
 
-There is no choice of tools or sources, because a worker has none: it gets the message and its instructions, and no tools, records,
-memory or files. The review of a Task shows what the project has set, before the yes. It does not touch what Home itself does with a message.
+There is no choice of tools or sources: a worker gets the message and its instructions, and no records, memory or files. It can look
+things up on the web while the settings let Home do that. The card of a Task says under **Details** what the project has set. It does not touch what Home itself does with a message.
 
 It is kept as the [profile](profiles.md) with the id of the project, on this device: a sync does not take it along. It goes with the project
 when that is deleted for good. `PUT /api/projects/:id/rules` with `privateMode` and `programs` (left out: every one of the settings) sets all of it at once. With `seen`,

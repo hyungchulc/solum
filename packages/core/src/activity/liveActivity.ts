@@ -1,8 +1,8 @@
 /** Live work that the Dashboard and the shell show while agents, jobs and chats are under way. */
 
-export type LiveStatus = "running" | "waiting" | "done" | "failed" | "held" | "cancelled" | "uncertain";
+export type LiveStatus = "running" | "waiting" | "done" | "failed" | "held" | "cancelled" | "interrupted" | "silent";
 
-export type LiveKind = "chat" | "queue" | "tool" | "job" | "inbox" | "import" | "recording" | "channel" | "task" | "task_worker";
+export type LiveKind = "chat" | "queue" | "tool" | "job" | "inbox" | "import" | "recording" | "channel" | "task";
 
 /** Why something waits, as it is known at this moment. */
 export type LiveWait =
@@ -22,6 +22,8 @@ export interface LiveWork {
   /** The model, the agent or Solum itself. */
   agent: string;
   model?: string;
+  /** So many have a part of this Task, when it is more than one. */
+  workers?: number;
   task: string;
   /** Of an incognito chat. Then `task` is empty. */
   incognito?: true;
@@ -32,19 +34,14 @@ export interface LiveWork {
   projectId?: string;
   projectTitle?: string;
   projectMatch?: "link" | "name";
-  /** Durable Task projection identity and actual phase. No worker instructions, inputs or output text. */
+  /** Of a Task, which has one row for all of its workers. Instructions, inputs and results are never in it. */
   taskRunId?: string;
   taskRecordId?: string;
-  /** A worker crossed the dispatch boundary, not proof a provider accepted it. */
-  actuallyStarted?: boolean;
   /** Exact local detail identifiers, not execution authority. */
   inboxTaskId?: string;
   jobId?: string;
   jobRunId?: string;
   stoppable?: boolean;
-  workerId?: string;
-  taskPhase?: "awaiting_approval" | "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "uncertain";
-  overBudget?: boolean;
   startedAt: string;
   finishedAt?: string;
 }
@@ -63,11 +60,9 @@ export interface LiveGroup {
 export interface LiveActivity {
   running: number;
   waiting: number;
-  /** Held or uncertain Task work needing review; never counted as active running. */
-  attention?: number;
   items: LiveWork[];
   groups: LiveGroup[];
-  /** Only projects with a positively linked running background worker. */
+  /** Only projects with positively linked background work that runs. */
   projects: LiveProject[];
   recent: LiveWork[];
   /** Solum keeps this Mac from falling asleep by itself now. */
@@ -91,7 +86,7 @@ export function projectOf(task: string, projects: readonly LiveProject[]): LiveP
 }
 
 export function withProject(item: LiveWork, projects: readonly LiveProject[]): LiveWork {
-  if (item.projectId || item.taskRunId) return item;
+  if (item.projectId) return item;
   const project = projectOf(item.task, projects);
   return project ? { ...item, projectId: project.id, projectTitle: project.title, projectMatch: "name" } : item;
 }
@@ -114,13 +109,12 @@ export function assembleLiveActivity(live: readonly LiveWork[], recent: readonly
   // Foreground conversations, their tool calls and queued messages belong to Home, not delegated work.
   // An incognito chat is shown as "Incognito" with its model while it is answered; its words are not there.
   const items = live.filter(item=>item.incognito===true||!["chat","tool","queue"].includes(item.kind)).map((item) => withProject(item, projects));
-  const background=(item:LiveWork)=>item.kind==="task_worker"||item.kind==="job"||item.kind==="inbox";
-  const done = recent.filter(item=>background(item)&&(item.kind!=="task_worker"||item.actuallyStarted===true)).map((item) => withProject(item, projects)).sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12);
+  const background=(item:LiveWork)=>item.kind==="task"||item.kind==="job"||item.kind==="inbox";
+  const done = recent.filter(background).map((item) => withProject(item, projects)).sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12);
   const runningProjects=new Set(items.filter(item=>background(item)&&item.status==="running"&&item.projectMatch==="link").map(item=>item.projectId));
   return {
     running: items.filter((item) => item.status === "running").length,
     waiting: items.filter((item) => item.status === "waiting").length,
-    ...(items.some(item=>item.status==="uncertain"||item.status==="held")&&{attention:items.filter(item=>item.status==="uncertain"||item.status==="held").length}),
     items,
     groups: groupLiveWork(items, projects),
     projects: projects.filter(project=>runningProjects.has(project.id)),

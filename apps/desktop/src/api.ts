@@ -9,22 +9,10 @@ import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuth
 export type { DeletedPage, PageVersion, VersionAuthor }
 import type { KeptProject, ProjectView } from '../../../packages/core/src/db/projects'
 import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
-/** A run is what became of a Task of the project. `uncertain` also stands for one that nobody drives any more. */
+/** A run is what became of a Task of the project. `interrupted` also stands for one that nobody drives any more. */
 export type { ProjectRules }
-export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'held'|'running'|'finished'|'uncertain'|'cancelled'; at:string }[]; rules:ProjectRules }
+export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'running'|'finished'|'interrupted'|'cancelled'; at:string }[]; rules:ProjectRules }
 export type { HomeConversationState, HomeDraft, HomeActive, HomeNext, HomeLive } from '../../../packages/core/src/db/homeConversationState'
-/** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
-export interface TaskReconciliationPreview {
-  runId:string;recordId?:string;admissionState?:string;startedAt?:string;finishedAt?:string;
-  eligible:boolean;reason:'ready'|'acknowledged'|'running'|'owner_unverified'|'worker_still_claimed'|'evidence_unavailable';
-  /** When the last worker that may still be at work has run out of time. */
-  waitUntil?:number;
-  /** Solum stopped while it ran. */
-  cutOff?:true;
-  digest?:string;acknowledgedAt?:string;reservedCostMicros?:number;reservedTokens:{model:string;tokens:number}[];
-  workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
-}
-export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[];otherWorkspace:number;truncated:boolean}
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { FirstDayDefaultsNotice } from '../../../packages/core/src/settings/settings'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
@@ -56,8 +44,8 @@ import type { WidgetValues } from '../../../packages/core/src/widgets/values'
 import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
 import type { MadeWidget } from '../../../packages/core/src/widgets/store'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
-import type { RecordWork, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
-export type { RecordWork, StartPlan }
+import type { RecordWork, StartModel, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
+export type { RecordWork, StartModel, StartPlan }
 import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { RepeatScope, TaskRepeat } from '../../../packages/core/src/calendar/repeat'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
@@ -156,7 +144,8 @@ import type { AgentHistorySource } from '../../../packages/core/src/agentHistory
 import type { HistoryAsk, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
 export type { AgentHistorySource, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack }
 /** The last step of a Task: what would be asked for before the start, and what became of it. */
-export interface TaskAnswerView {payload?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerPayload;state?:'due'|'sending'|'model'|'plain'|'none';why?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerWhy;tokens?:number;costMicros?:number;overBudget?:true}
+/** How far the answer to a Task is that goes into its chat. */
+export interface TaskAnswerView {state:'due'|'sending'|'model'|'plain'|'none';why?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerWhy}
 import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
 import type { PluginLook } from '../../../packages/core/src/memory/plugin'
 import type { MemoryCopyPreview } from '../../../packages/core/src/types'
@@ -941,24 +930,24 @@ export const api = {
   homeConversation: (part?:ChatPart,signal?:AbortSignal) => request<HomeConversationState>('home/conversation'+(part?'?'+new URLSearchParams(Object.entries(part).flatMap(([name,value]):[string,string][]=>value===undefined?[]:[[name,String(value)]])):''),'GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   setHomePrivateMode: (on:boolean) => request<{privateMode:boolean}>('home/private-mode','PUT',{on},undefined,ASKED),
-  previewTaskAccess: (signal?:AbortSignal) => request<{available:false}|{available:true;scopeDigest:string;maxWorkers:number;budget:{maxTokens:number;maxCostMicros:number};recipients:{model:string;place:{at:'provider';name:string}}[]}>('task-runs/access','GET',undefined,signal,ASKED),
-  askHome: (body:{message:string;taskAccess?:{scopeDigest:string;acceptsSoftBudget:true};modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;/** Asked from the small Quick Ask window: its answer gets no personal touch (#952). */quick?:boolean;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
+  previewTaskAccess: (signal?:AbortSignal) => request<{available:false}|{available:true;scopeDigest:string;maxWorkers:number;/** The programs and accounts that a Task can go to, by name. */recipients:string[]}>('task-runs/access','GET',undefined,signal,ASKED),
+  askHome: (body:{message:string;taskAccess?:{scopeDigest:string};modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;privateMode?:boolean;web?:string;tools?:string;toolsGrant?:string;/** The widget that the message changes. */widget?:string;localSearchSessionId?:string;/** Asked from the small Quick Ask window: its answer gets no personal touch (#952). */quick?:boolean;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
   /** All three are refused with 409 once the message has gone out. */
   changeHomeNext: (next:string,message:string,expectedRevision:number) => request<unknown>('home/next/'+id(next),'PUT',{message,expectedRevision},undefined,ASKED),
   takeBackHomeNext: (next:string) => request<unknown>('home/next/'+id(next),'DELETE',undefined,undefined,ASKED),
   sendHomeNext: (next:string) => request<unknown>('home/next/'+id(next)+'/send','POST',{},undefined,ASKED),
   /** Waits until there is more than `after`, for 20 seconds at most. */
   homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
-  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'same_task_running'|'policy_changed'|'project_limits';/** What the message and the projects of the Task say. */limits?:ProjectRules&{projects:string[]};workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:'not_started'|'running'|'finished';/** Solum stopped while it ran. */interrupted?:true;/** A part of it did not come back, and the user can have that run again. */again?:true;/** While it runs. */startedAt?:string;answer?:TaskAnswerView;/** Why it cannot start now. */startBlocker?:SolumText;/** What the message and the projects of the Task say. */limits:ProjectRules&{projects:string[]};workerSummary:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
   recordWork: async (key:string,signal?:AbortSignal) => (await request<{work:RecordWork}>('task-runs/for/'+id(key),'GET',undefined,signal,ASKED)).work,
-  /** Starts nothing: a plan waits for its own yes. */
-  planRecordStart: async (key:string,model?:string) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','POST',{...(model&&{model})},undefined,ASKED)).plan,
-  /** Ends a plan that nobody has said yes to. One that has started goes on. */
-  dropRecordPlan: async (key:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/plan','DELETE',undefined,undefined,ASKED)).work,
-  giveRecordToAgent: async (key:string,agent:string,digest:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/agent','POST',{agent,digest},undefined,ASKED)).work,
-  taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
-  reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
-  startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
+  /** Who could do it. Looking starts nothing. */
+  recordPlan: async (key:string,signal?:AbortSignal) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','GET',undefined,signal,ASKED)).plan,
+  /** Without a choice it goes to the first one of the plan. */
+  startRecord: async (key:string,to:{model?:string;agent?:string}={}) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/start','POST',to,undefined,ASKED)).work,
+  /** One that waits: put down by a job, or what stood in its way is over. */
+  startTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{},undefined,ASKED),
+  /** Only what has not come back. Who has returned a result is not asked again. */
+  runTaskAgain: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/again','POST',{},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   /** `where` belongs to a question about where the user is, or about a picture of the screen going to a model elsewhere (#520). */
   decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}|{pictureChoice:PictureConsentAnswer}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),

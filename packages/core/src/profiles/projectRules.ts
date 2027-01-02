@@ -1,9 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
-import { withoutAccount } from "../models/accountIds.js";
-import { providerOfChoice } from "../models/namedChoices.js";
 import type { Destination } from "../models/providers.js";
 import { type ProfileOverrides, ProjectProfileStore, readProfileFile } from "./projectProfiles.js";
-import { TASK_PROGRAMS } from "./taskPrograms.js";
+import { TASK_PROGRAMS, taskProgramOf } from "./taskPrograms.js";
 
 /**
  * What the user has set for one project. It only takes away from what the settings allow: private mode can be on here while it is off
@@ -68,7 +66,7 @@ export function rulesForTask(db: OneDb, recordId: string): ProjectRules & { /** 
     ...(limits.length && { programs: limits.reduce((left, right) => left.filter((program) => right.includes(program))) }),
   };
 }
-export const mayWork = ({ programs }: ProjectRules, { model }: Destination): boolean => !programs || programs.includes(providerOfChoice(withoutAccount(model)));
+export const mayWork = ({ programs }: ProjectRules, { model }: Destination): boolean => !programs || programs.includes(taskProgramOf(model) ?? "");
 
 const plain = (text: string) => text.replace(/\s+/g, " ").trim().normalize("NFKC").toLowerCase();
 /** A message that names a private project is private itself. That is known here, before any model has said where the message belongs. */

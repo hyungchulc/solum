@@ -36,7 +36,7 @@ function inboxWork(ctx: SolumContext): { live: LiveWork[]; recent: LiveWork[] } 
     for (const task of inboxTasks(ctx, agent.id)) {
       const item: LiveWork = {
         id: "inbox-" + task.id, kind: "inbox", agent: agent.name, task: task.text, inboxTaskId:task.id,
-        status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "silent" ? "uncertain" : task.state === "failed" ? "failed" : task.state==="cancelled"?"cancelled":"done",
+        status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "silent" ? "silent" : task.state === "failed" ? "failed" : task.state==="cancelled"?"cancelled":"done",
         startedAt: task.createdAt, ...(task.state === "waiting" && { waits: { why: "agent" as const, name: agent.name, ...(agent.lastSeenAt && { seenAt: agent.lastSeenAt }) } }), ...(task.finishedAt && { finishedAt: task.finishedAt }),
       };
       if (["waiting", "claimed", "silent"].includes(task.state)) live.push(item);
@@ -86,7 +86,7 @@ export function liveActivity(ctx: SolumContext): LiveActivity {
     id:"job-"+run.id,kind:"job" as const,jobId:run.jobId,jobRunId:run.id,agent:"Solum",task:run.jobName,
     status:run.status==="ok"?"done" as const:run.status==="error"?"failed" as const:"cancelled" as const,startedAt:run.startedAt,finishedAt:run.finishedAt,
   }));
-  return { ...assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects), ...(ctx.keepAwake?.on && { awake: true as const }) };
+  return { ...assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects), ...(ctx.keepAwake?.on && ctx.taskLifecycle?.works() && { awake: true as const }) };
 }
 
 /** What is over, also from before Solum was started. One page. */

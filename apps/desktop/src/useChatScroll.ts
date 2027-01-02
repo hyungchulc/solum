@@ -25,3 +25,9 @@ export function useChatScroll(visible:boolean,asked:string|undefined,grown:strin
   const beforeEarlier=useCallback(()=>{if(log.current){height.current=log.current.scrollHeight;reading.current??=log.current.scrollTop}},[])
   return {ref:log,onScroll,beforeEarlier}
 }
+
+/** What is in the chat has got taller by `more` on its own, such as a card that has just read its state. Whoever was at the end stays there. */
+export function keepChatEnd(inside:Element|null,more:number) {
+  const view=inside?.closest('[role="log"]')
+  if(view&&more>0&&view.scrollHeight-view.scrollTop-view.clientHeight-more<=NEAR)view.scrollTop=view.scrollHeight
+}

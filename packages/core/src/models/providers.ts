@@ -45,8 +45,8 @@ export interface ModelRequest {
   model?: string;
   /** Explicit cost-bearing service tier, never inferred. */
   serviceTier?: "fast";
-  /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
-  web?: boolean;
+  /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. With "pages" it may open public pages too. */
+  web?: boolean | "pages";
   /** Lets the model use the tools of one server that Solum runs for this request alone, and nothing else. Not together with `web`. */
   tools?: ToolServer;
 }
@@ -85,7 +85,7 @@ export interface ModelAnswer {
   text: string;
   /** As reported by the provider. Missing when it reports nothing. */
   usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd?: number };
-  /** What it has searched the web for. */
+  /** What it has searched the web for, and the addresses that it opened. */
   searched?: string[];
   /** What the program said about its limits on the way. */
   limits?: LimitReading[];
@@ -195,7 +195,7 @@ interface CliProvider {
    * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
    * Missing when it cannot search.
    */
-  web?: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
+  web?: { args(args: string[], pages: boolean): string[]; words(event: Json, pages: boolean): (string | typeof OTHER_TOOL)[] };
   /**
    * What is different with a tool server. `stray` names whatever an event says that it has, or did, beside the tools of that server.
    * `args` has to prevent it. When it is seen, the program is ended and nothing that came of it counts. `lists` is the event that
@@ -438,12 +438,14 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       ] } })}\n`,
     },
     web: {
-      args: (args) => [
-        ...args.map((arg, index) => (args[index - 1] === "--tools" ? "WebSearch" : arg)), "--allowedTools", "WebSearch",
-      ],
-      words: ({ message }) => (!Array.isArray(message?.content) ? [] : message.content.flatMap((part: Json) =>
+      args(args, pages) {
+        const tools = pages ? "WebSearch,WebFetch" : "WebSearch";
+        return [...args.map((arg, index) => (args[index - 1] === "--tools" ? tools : arg)), "--allowedTools", tools];
+      },
+      words: ({ message }, pages) => (!Array.isArray(message?.content) ? [] : message.content.flatMap((part: Json) =>
         ["text", "thinking", "redacted_thinking", "tool_result"].includes(part?.type) ? []
-          : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
+          : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")]
+            : pages && part?.type === "tool_use" && part.name === "WebFetch" ? [String(part.input?.url ?? "")] : [OTHER_TOOL])),
     },
     // Its built-in tools stay off, so it has no shell, no file and no web. It denies whatever nobody has allowed in advance.
     tools: {
@@ -511,7 +513,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         // Its answer is the last text that it writes, and not what it says between two tools.
         if (event?.type === "message_start" || block?.type === "text") written.text = "";
         if (/thinking/.test(block?.type)) written.doing = { kind: "thinking" };
-        else if (block?.type === "tool_use") written.doing = block.name === "WebSearch" ? { kind: "web" } : { kind: "tool", name: String(block.name) };
+        else if (block?.type === "tool_use") written.doing = ["WebSearch", "WebFetch"].includes(block.name) ? { kind: "web" } : { kind: "tool", name: String(block.name) };
         if (delta?.type === "text_delta" && typeof delta.text === "string") written.text += delta.text;
       },
     },
@@ -979,7 +981,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     }
     began = new Date();
     // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
-    const rawBase = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
+    const rawBase = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args, request.web === "pages") : raised ? raisedArgs(provider, raised.args) : provider.args;
     // What this Grok version does not declare, and what its environment covers instead, is left out of the command (#941).
     const base = command === "codex" && metadata ? codexSearchArgs(rawBase, metadata)
       : grokCommand && grokEvidence ? grokArgsFor(grokEvidence, rawBase) : rawBase;
@@ -1048,7 +1050,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       if (lists && !events.some(lists)) throw told(ModelError, "It did not say which tools it has, so nothing of its work was kept. An older version may not be able to.");
       const left = afterAnswer(limits, request.model), said: Partial<ModelAnswer> = { ...(left.length && { limits: left }), ...(code !== 0 && { ended: endOf(code, stderr) }) };
       if (!request.web) return { ...answer, ...said };
-      const used = events.flatMap(provider.web!.words);
+      const used = events.flatMap((event) => provider.web!.words(event, request.web === "pages"));
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
       return { ...answer, ...said, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
     }

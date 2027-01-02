@@ -14,7 +14,7 @@ const home = () => <HomeView data={data} refresh={async () => {}} visible picked
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const access = () => button('Full access')
 const field = () => screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement
-const scope = { available: true, scopeDigest: 'a'.repeat(64), maxWorkers: 2, budget: { maxTokens: 56000, maxCostMicros: 175000 }, recipients: [{ model: 'claude/sonnet', place: { at: 'provider', name: 'Claude (personal)' } }] } as const
+const scope = { available: true, scopeDigest: 'a'.repeat(64), maxWorkers: 2, recipients: ['Claude (personal)', 'Antigravity CLI'] }
 async function send(message: string) {
   fireEvent.change(field(), { target: { value: message } })
   await waitFor(() => expect(button('Send message').disabled).toBe(false))
@@ -29,7 +29,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear() })
 
 it('binds Full access to an explicit Home send after disclosure, leaves the draft alone and turns off in one click', async () => {
-  const daemon = mockHome(), preview = vi.spyOn(api, 'previewTaskAccess').mockResolvedValue({ ...scope, recipients: [...scope.recipients] })
+  const daemon = mockHome(), preview = vi.spyOn(api, 'previewTaskAccess').mockResolvedValue(scope)
   const view = render(home())
   await waitFor(() => expect(access().disabled).toBe(false))
   expect(access().nextElementSibling).toBe(button('Private mode for this message'))
@@ -38,17 +38,14 @@ it('binds Full access to an explicit Home send after disclosure, leaves the draf
   await send('An ordinary question')
   expect(daemon.ask.mock.calls[0]![0]).not.toHaveProperty('taskAccess')
   fireEvent.click(access())
-  expect(await screen.findByText('Claude (personal) · claude/sonnet')).toBeTruthy()
-  expect(screen.getByText(/56000 tokens and USD 0.175/)).toBeTruthy()
-  expect(button('Turn on Full access').disabled).toBe(true)
+  expect(await screen.findByText('Claude (personal)')).toBeTruthy()
   fireEvent.click(button('Cancel'))
   expect(access().getAttribute('aria-pressed')).toBe('false')
   fireEvent.click(access())
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'I accept these estimated limits.' }))
-  fireEvent.click(button('Turn on Full access'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on Full access' }))
   expect(access().getAttribute('aria-pressed')).toBe('true')
   await send('Compare alternatives')
-  expect(daemon.ask.mock.calls[1]![0].taskAccess).toEqual({ scopeDigest: scope.scopeDigest, acceptsSoftBudget: true })
+  expect(daemon.ask.mock.calls[1]![0].taskAccess).toEqual({ scopeDigest: scope.scopeDigest })
   expect(JSON.stringify(daemon.save.mock.calls)).not.toContain(scope.scopeDigest)
   fireEvent.click(button('Private mode for this message'))
   await send('Private comparison')
@@ -57,8 +54,7 @@ it('binds Full access to an explicit Home send after disclosure, leaves the draf
   await send('Back to review')
   expect(daemon.ask.mock.calls[3]![0]).not.toHaveProperty('taskAccess')
   fireEvent.click(access())
-  fireEvent.click(await screen.findByRole('checkbox'))
-  fireEvent.click(button('Turn on Full access'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on Full access' }))
   view.unmount()
   render(home())
   await waitFor(() => expect(access().disabled).toBe(false))
@@ -72,7 +68,7 @@ it('offers no approval when destination discovery fails and keeps the menus of t
   await waitFor(() => expect(access().disabled).toBe(false))
   fireEvent.click(access())
   expect((await screen.findByRole('alert')).textContent).toContain('Full access is off')
-  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Turn on Full access' })).toBeNull()
   fireEvent.click(button('Close'))
   expect(access().getAttribute('aria-pressed')).toBe('false')
   expect(screen.getByRole('group', { name: 'Answer model' }).contains(menuButton('Provider'))).toBe(true)

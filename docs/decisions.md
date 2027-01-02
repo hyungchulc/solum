@@ -66,7 +66,7 @@ What makes records without a press for each one:
 | Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
 | App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key, which an importer always does. A plugin adds only when one of its commands, panels or jobs runs, and an import only what the user has seen | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
-| Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
+| Tasks ordered in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Tasks from Home |
 
 Not in this list: messengers and the scheduled jobs of Solum itself make no records. A capture of the screen is a moment: it has its own store beside One DB (`moments`, #957), is seen in the Timeline and found by the search, and is never a record — so no status, priority, due date or tags. A task or a note made from a moment is an ordinary record linked back to it. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". A meeting is recorded by itself only for an app that the user has chosen for that. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
 
@@ -211,11 +211,11 @@ The owner: "그 solum에서도 병목은 최소화해야함" (Solum itself must 
 
 - **The order of the nightly list counts only between steps that touch the same thing.** Everything else runs side by side. Which steps stay one after another, and why, is in [blueprint.md](blueprint.md), 3.5.2.
 - **Jobs and Tasks run beside each other too** (31 December 2026). What two of them must never do is write the same, and the same list says that for steps and for jobs. The limits are fixed and not in the settings. Which steps and jobs those are, and how it is known, is in the same chapter.
-- **A Task is refused only while the same one is at work.** Before, each start was refused while any other Task ran, and the user had to come back. Now it begins, and its workers wait for a place and say so. Its budgets are reserved at the start, as before, also while they wait.
+- **A Task is refused only while the same one is at work.** Before, each start was refused while any other Task ran, and the user had to come back. Now it begins, and its workers wait for a place and say so.
 - **A failure ends only what waits for that step.** "The run ends there" was the default of all steps from the start, so one full disk or one missing folder kept the whole night from its work. The switch at each step now says whether what waits for it still runs. Nothing that was held back for safety goes on by this: what deletes after a failed backup still does not.
 - **What deletes after a backup in the nightly list goes by that backup alone.** It waits until the night has made its own, also when the Backup job is at work at that moment: the night waits for that job and then makes one itself, whatever became of the other. A backup that failed, was stopped, or was left out because the disk is almost full holds it, unless the switch at the step says that the others go on. The price is a second backup in such a night, and a disk that stays full until the user makes room when their list has the backup first. The Backup job with a time of its own promises less: a cleanup never runs beside it, but its failure holds no night that has no backup in its list.
 - **Never two passes in one forest at a time**, and never two that write one page. That is no waste to be saved.
-- **A picked model stays picked.** Another one is asked only where Solum chooses, and only when it is certain that the first one failed. A yes to one exact model (a pass, a worker of a Task) is no yes to another. A task in the inbox goes to the agent that it was given to and to no other one.
+- **A picked model stays picked.** Another one is asked only where Solum chooses, as for a part of a Task that the user has left to it, and only when it is certain that the first one failed. A yes to one exact model (a pass, a program that the user named for a part of a Task) is no yes to another. A task in the inbox goes to the agent that it was given to and to no other one.
 - **An agent elsewhere holds up nobody.** Each task in the inbox has a claim of its own, so one that is slow or silent keeps only its own task. Solum never gives that out again by itself, because it could be done twice.
 - **No new place to look.** Why something waits stands where the work is shown already: live activity, its details, and the steps in the Scheduler. What waits for a yes stands together at the top of the bell.
 
@@ -249,3 +249,28 @@ Taken while building it, not yet confirmed by the owner. The local way (a model 
 - **Settings → General → Personal touches**, on from the start. It stays off after a restore from a backup that had it off. When the person says to leave it out in the chat, the isolated decision of `consider_change` (`CHANGE_RULES` in `homeChanges.ts`) returns `{"tool":"personal_touches_off"}`, Solum writes `general.personalTouches: false` and answers `Personal touches are off…`, the same way a task or an event is changed by name.
 - **Where it is, and where it never is.** The main conversation (`DIRECT_RULES` in `homeReadTools.ts`, and `answerChat` for the turns whose answer is written through it), and the last step of a Task (`SYSTEM` in `taskAnswer.ts`, whose `onUserComputer` is a marked place filled in when the answer is written). Never for a message to somebody else (`usedFor: "channel"`, `situation`), a saved case (`answer_eval`), a quick question (`quick_lookup`), a question from the Quick Ask window (the `quick` flag that window sends through `home_next`), Quick write, or a prompt of its own (jobs, the morning brief).
 - **`never the same twice`** is in the sentence itself: the earlier replies of the conversation go with the turn, so the model sees what it said before.
+
+## Work that is given in the chat (2027-01-02)
+
+Decided by the owner after using the packaged app.
+
+- **An order is enough.** The message, or the press on **Do this**, is the permission, and the work begins with it. A page with the texts of each
+  request to read and to tick helped nobody: whoever gives an order has said what they want, and a worker can only read the web and write text. What
+  went to whom stays readable behind **Details** and in **What leaves your computer**. Only what a job puts down waits for **Start**, because
+  nobody sits in front of it, and what could not start because of a setting or a limit.
+- **Cancelled is cancelled.** What the user stops needs no review. A worker only returns text, so nothing outside can have happened. What
+  a crash or a quit cuts off is "Interrupted" and can be run again.
+- **No budget for a Task.** How much a search or an analysis needs shows only while it is done, so a number set before would end good work
+  or nothing. What counts is a limit that the user has set and what is left of their plan, and both are looked at before a start.
+- **Workers look things up themselves**, with the search of their own program and under the same switch as the chat. Work in the background
+  that may not look anything up is of little use, and most of what people hand over is research.
+- **Every connected program can work on a Task**, and Solum picks for each part: of all who can do it the one with the most left of its plan, and
+  what the user keeps of a plan only after everybody else. Free models and those on this computer are small, so they get light work, and harder
+  work only when no plan has anything left. Only a program that the user names is fixed. From any other one the next takes over when it returns
+  nothing: Solum has picked it, so a limit or a missing sign-in of it is no news for the user. Models behind an API key are left out, because
+  each call costs money of its own, and so is Apple Intelligence, because its window is too small for a part of a Task.
+- **The results are always put together**, by another program when the one of the chat cannot, and after the next start when Solum ended
+  before. Asking twice after a crash costs a little of the plan. A list of parts that nobody put together is not what was ordered.
+- **The result stays in the task, and the task is done then.** One DB is to hold the work that is really needed, and most of it nobody will touch
+  by hand, so what comes of an order is in its notes and can be found without the chat. A task that the user had written down before is different:
+  a result can be only the first half of it, such as the number for a call. So that one is done only when the worker says that nothing is left.

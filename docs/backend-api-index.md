@@ -52,7 +52,7 @@ Two header rules matter for wiring:
   without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 81 routes) or
   a check inside the handler (the list is in §4.3).
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
-  `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
+  `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the eight
   `/api/task-runs` routes, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry` and the non-GET
   `/api/sync*` routes (which are still behind the product gate below, `DEVICE_SYNC`). A plain
   loopback app call gets 403 "Authenticated workspace … request required." Marked **yes (managed)**.
@@ -274,25 +274,23 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | POST | `/api/annotations/sent` | yes | write | no secrets | #520 · #567 | Records a sent crop in the sent log as its numbers-only summary (`textLength`, `includesImage`, `regionAreaRatio`, `destination`, optional `modelId`/`providerId`); every other field is ignored and never stored. Answers `{ ok: true, id }` |
 | POST | `/api/annotations/prepare` | yes | pure | no secrets | #520 · #580 | One integrated turn: `{ context, provenance, imageSend, crop?, sent }` from `prepareAnnotationTurn`; privacy flags and offline state are read on the server, body privacy fields are ignored. Writes nothing (`sent` is handed to `/sent` by the caller) |
 
-### 3.4 Tasks, routing & task runs (15)
+### 3.4 Tasks, routing & task runs (14)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/tasks/routing/audit` | — | read* | no secrets | #517 · #549 | One page of kept routing decisions, newest first (`limit` 1–200 default 50, `recordId`, `before` cursor → `nextBefore`). Audit rows hold fixed codes, ids and the fixed explanation only — never a task title, body or credential |
 | GET | `/api/tasks/routing/summary` | — | read | no secrets | #517 · #579 | Selector counts (`delegate`/`auto`/`local`/`cloud`/`unassigned`/`invalid`), 24h/7d audit counts by resolved target, and the workspace's own routing conditions now (`environment` snapshot; quota headroom `"unknown"` without a fresh signal). Writes nothing, creates no table, no task title/body/path/token |
-| GET | `/api/task-runs/for/:id` | yes | read | app only | #517 | What has come of the start of this One DB task: a plan that waits, the last run or the last task of an agent |
-| POST | `/api/task-runs/for/:id/plan` | yes | write | app only | #517 | Who would do the task now, with the exact text (`{ model? }`). Leaves an inert Task proposal for a model; starts nothing |
-| DELETE | `/api/task-runs/for/:id/plan` | yes | write | app only | #517 | Ends a plan that waits, never a run |
-| POST | `/api/task-runs/for/:id/agent` | yes | write | app only | #517 | The yes to one agent and one text (`{ agent, digest }`): one task in its inbox. 409 when anything has changed |
+| GET | `/api/task-runs/for/:id` | yes | read | app only | #517 | What has come of this One DB task: the Task of a chat that works on it, the last run or the last task of an agent |
+| GET | `/api/task-runs/for/:id/plan` | yes | read | app only | #517 | Who could do the task now, best first. Starts nothing |
+| POST | `/api/task-runs/for/:id/start` | yes | write | app only | #517 | **Do this**: has it done at once by the one that was picked (`{ model }` or `{ agent }`), or by the first of the plan. 409 when that one cannot, or when it is being worked on |
 | POST | `/api/tasks/routing/plan` | — | pure / write | no secrets | #517 · #549 | Routes the waiting tasks together under one condition set (`ids`, `environment`, `needs`, optional `record: true`). Without `record` nothing is written; with `record: true` each decision is kept in the audit log (`recorded` count) |
 | GET | `/api/tasks/:id/routing` | — | read* | — | #517 · #549 | The task's selector (Auto + `defaulted: true` when none stored) and its current routing decision; any condition/need may be asked in the query as a "what if" (`?offline=true&requiresLocal=true` …). 404 unknown, 400 not a task; private mode still forces `privateOnly`/`localOnly` |
 | PUT | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Sets the selector (`{ target: "delegate", assignee }` / `{ target: "auto" }` / `local` / `cloud`), resolved under current conditions; kept on the record as `desktop_ui` and recorded in `task_routing_audit`. Returns `{ routing, audit }` |
 | DELETE | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Clears the selector (back to Auto) and records that decision in the audit log |
-| POST | `/api/task-runs` | yes (managed) | write | — | #385 | Admits a managed Task run |
-| GET | `/api/task-runs/reconciliation` | yes (managed) | read | — | #385 | Reconciliation blockers (eligible runs, uncertainty) |
+| GET | `/api/task-runs/access` | yes (managed) | read | — | #385 | Which programs could work on a Task, for the switch Full access |
 | GET | `/api/task-runs/:id` | yes (managed) | read | — | #385 | Inspects one Task run |
-| POST | `/api/task-runs/:id/reconcile` | yes (managed) | write | — | #385 | Reconciles a run after uncertainty |
-| POST | `/api/task-runs/:id/start` | yes (managed) | write | — | #385 | Starts a running Task |
+| POST | `/api/task-runs/:id/again` | yes (managed) | write | — | #385 | Asks once more for what has not come back |
+| POST | `/api/task-runs/:id/start` | yes (managed) | write | — | #385 | Starts one that waits. 409 when something is in the way |
 | POST | `/api/task-runs/:id/cancel` | yes (managed) | write | — | #385 | Cancels a Task run |
 | GET | `/api/inbox/tasks/:id` | — | read | — | #385 | One inbox task |
 | POST | `/api/inbox/tasks/:id/cancel` | — | write | — | — | Cancels an inbox task |
@@ -823,7 +821,7 @@ Beyond the 81 `startsPrograms` routes (`yes` in the tables), these handlers chec
 `DELETE /api/connectors/google/drive/picked/:fileId`, what decides about the access of an agent (`decidesAccess`: every
 `POST` of `/api/connection-grants*`, and approve/reject of `/api/forest-proposals/:id`), the seven writes/evaluate/search of `/api/team/*`
 (not `GET /api/team/rbac`; the member-session branch of `POST /api/team/search`, #607, is authenticated by `X-Solum-Member-Session` instead). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
-`completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
+`completed: true`. Managed: the eight `/api/task-runs*` routes, `GET /api/desktop/context`,
 `POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. For the app: `retry` above, `GET /api/speech/setup`, both of `/api/speech/program` and the three `/api/speech/models*`
 routes also work in a `solumd` that is not managed, with `X-Solum-Request: 1` and the exact `X-Solum-Workspace`. In **recovery-only mode**, every non-GET route still allowed
 (`POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty`) also needs

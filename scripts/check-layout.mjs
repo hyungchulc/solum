@@ -117,7 +117,6 @@ try {
       ],
       queue: [], draft: { value: "", onDevice: false, attachmentIds: [], attachments: [], revision: 1 },
     },
-    "/api/task-runs/reconciliation": { blockers: [], otherWorkspace: 0, truncated: false },
   };
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
     const fixtures = ${JSON.stringify(fixtures)};
@@ -219,24 +218,6 @@ try {
       }
       await scan({ ...meta, scene: "page:" + label });
       if (index === 0) await shot("dashboard", meta);
-      // Dashboard's "Review unclear Tasks" opens the empty list with a bare <p> beside smaller controls.
-      if (index === 0) {
-        await cdp.evaluate(`document.querySelector('[data-task-blockers-review]')?.click()`);
-        await sleep(450);
-        await scan({ ...meta, scene: "page:" + label + ":review-tasks" });
-        const taskNote = await cdp.evaluate(`(() => {
-          const list = document.querySelector('.task-reconciliation-list');
-          const p = list && [...list.querySelectorAll('p')].find(node => getComputedStyle(node).display !== 'none');
-          const button = list?.querySelector('button');
-          if (!p || !button) return null;
-          const ps = parseFloat(getComputedStyle(p).fontSize), bs = parseFloat(getComputedStyle(button).fontSize);
-          return { p: ps, button: bs, text: p.textContent.trim() };
-        })()`);
-        if (taskNote && taskNote.p - taskNote.button >= 0.75) {
-          addFinding({ rule: "paragraph-size", el: ".task-reconciliation-list p", text: taskNote.text, message: `bare paragraph is ${taskNote.p} px beside ${taskNote.button} px controls` }, { ...meta, scene: "page:" + label + ":review-tasks" });
-        }
-        await cdp.evaluate(`document.querySelector('[data-task-blockers-review]')?.click()`);
-      }
       if (/^Home$/.test(label) || index === 1) {
         await openAllDetails();
         await sleep(150);

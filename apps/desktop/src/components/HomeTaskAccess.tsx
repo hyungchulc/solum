@@ -13,7 +13,6 @@ export type TaskAccess = NonNullable<Parameters<Api['askHome']>[0]['taskAccess']
 function ConfirmAccess({ close, allow }: { close: () => void; allow: (grant: TaskAccess) => void }) {
   const api = useApi(), { t } = useI18n()
   const [preview, setPreview] = useState<Preview | 'error'>()
-  const [accepted, setAccepted] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     api.previewTaskAccess(controller.signal).then(scope => {
@@ -23,22 +22,17 @@ function ConfirmAccess({ close, allow }: { close: () => void; allow: (grant: Tas
   }, [api])
   return createPortal(<Modal title={t('Turn on Full access?')} close={close}>
     {!preview ? <p role="status">{t('Checking…')}</p> : preview === 'error' ? <p role="alert">{t('Solum could not verify the Task recipients. Full access is off.')}</p>
-      : !preview.available ? <p>{t('Full access needs the desktop app, automatic Task proposals and an available worker model. Private or local-only messages always stay outside Full access.')}</p>
+      : !preview.available ? <p>{t('This needs the desktop app, “Tasks from Home” in the settings and at least one connected program.')}</p>
       : <div className="grid gap-3">
         <p>{t('Start up to {count} workers per Task without asking again when you request research, analysis or writing in this Home window.', { count: preview.maxWorkers })}</p>
         <p>{t('Each worker gets your new message and its instructions. The chat model can combine their results. Only these models and accounts may receive them.')}</p>
         <ul className="max-h-32 overflow-auto break-words rounded-lg border p-2 text-sm" tabIndex={0}>
-          {preview.recipients.map(({ model, place }) => <li key={model}>{place.name} · {model}</li>)}
+          {preview.recipients.map(name => <li key={name}>{name}</li>)}
         </ul>
-        <p>{t('Text only. Tool and app permissions stay the same. Private messages, attachments, queued messages and existing proposals are excluded. Turn it off here or close this window to stop approving new Tasks.')}</p>
-        <p>{t('Per Task, plan for up to {tokens} tokens and {cost}. Actual usage and cost may be higher.', { tokens: preview.budget.maxTokens, cost: 'USD ' + preview.budget.maxCostMicros / 1_000_000 })}</p>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} />
-          {t('I accept these estimated limits.')}
-        </label>
+        <p>{t('Workers only read the web and write text. What tools and apps may do stays as you have set it.')}</p>
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="btn" onClick={close}>{t('Cancel')}</button>
-          <button type="button" className="btn primary" disabled={!accepted} onClick={() => allow({ scopeDigest: preview.scopeDigest, acceptsSoftBudget: true })}>
+          <button type="button" className="btn primary" onClick={() => allow({ scopeDigest: preview.scopeDigest })}>
             {t('Turn on Full access')}
           </button>
         </div>

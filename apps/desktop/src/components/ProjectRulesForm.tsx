@@ -5,12 +5,11 @@ import { saveFile } from '../desktopFiles'
 import { sameRules, together, widens } from '../../../../packages/core/src/profiles/ruleChange'
 import { TASK_PROGRAMS } from '../../../../packages/core/src/profiles/taskPrograms'
 import { useI18n } from '../i18n'
+import { TASK_PROGRAM_NAMES } from '../taskPrograms'
 import { useApi } from '../workspace'
 import { readFileText } from './LayoutPresetsCard'
 import { useFocusOn } from './settingsParts'
 import { Disclosure, useAction } from './ui'
-
-const NAMES = { claude: 'Claude', codex: 'Codex' } as const satisfies Record<typeof TASK_PROGRAMS[number], string>
 
 /** The same as in projectProfiles.ts. */
 const MAX_FILE = 5_000_000
@@ -29,8 +28,8 @@ export function ProjectRulesForm({ id, rules, changed, others = [] }: { id: stri
       <label className="flex items-start gap-2"><input type="checkbox" checked={rules.privateMode} disabled={!!busy} onChange={event => save({ ...rules, privateMode: event.target.checked })}/>
         <span>{t('Private mode')} <span className="muted block">{t('For its Tasks, and for a message that has the name of the project in it. A message that a model puts here by itself has gone out before that, and is covered from then on.')}</span></span></label>
       <fieldset disabled={!!busy}><legend>{t('Programs that may work on its Tasks')}</legend>
-        {TASK_PROGRAMS.map(program => <label key={program} className="flex items-center gap-2"><input type="checkbox" checked={may(program)} onChange={event => programs(program, event.target.checked)}/> {NAMES[program]}</label>)}</fieldset>
-      <p className="muted">{t('This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no tools, records or files, so there is nothing more to take away.')}</p>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3">{TASK_PROGRAMS.map(program => <label key={program} className="flex items-center gap-2"><input type="checkbox" checked={may(program)} onChange={event => programs(program, event.target.checked)}/> {TASK_PROGRAM_NAMES[program]}</label>)}</div></fieldset>
+      <p className="muted">{t('This only takes away from what the settings allow. A worker of a Task gets your message and its instructions, and no records or files. It can search the web while Home may.')}</p>
       {error && <p role="alert">{error}</p>}
       <TakeOver id={id} rules={rules} changed={changed} others={others}/>
     </div>
@@ -48,7 +47,7 @@ function TakeOver({ id, rules, changed, others }: { id: string; rules: ProjectRu
   const onOff = (on: boolean) => t(on ? 'On' : 'Off'), line = (field: string, on: boolean) => t('{field}: {from} → {to}', { field, from: onOff(!on), to: onOff(on) })
   const lines = (from: ProjectRules, to: ProjectRules) => {
     const may = ({ programs }: ProjectRules, program: string) => !programs || programs.includes(program)
-    return [...(from.privateMode === to.privateMode ? [] : [line(t('Private mode'), to.privateMode)]), ...TASK_PROGRAMS.filter(program => may(from, program) !== may(to, program)).map(program => line(NAMES[program], may(to, program)))]
+    return [...(from.privateMode === to.privateMode ? [] : [line(t('Private mode'), to.privateMode)]), ...TASK_PROGRAMS.filter(program => may(from, program) !== may(to, program)).map(program => line(TASK_PROGRAM_NAMES[program], may(to, program)))]
   }
   const more = offer && widens(rules, offer.rules), lets = more && (more.privateMode || more.programs.length > 0), narrow = offer && together(rules, offer.rules), next = wide ? offer?.rules : narrow
   const save = (trusted: boolean) => {

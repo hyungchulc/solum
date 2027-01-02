@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Eye, History, Paperclip, Pencil, Trash2 } from 'lucide-react'
 import { type CalendarChangeInfo, type CalendarEventFacts, type CalendarTaskFacts, type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
 import { useApi } from '../workspace'
@@ -71,10 +72,10 @@ const pickFields=(from:Seen,names:RecordField[])=>Object.fromEntries(names.map(n
 export const RecordForm = dialogPart(function RecordForm(props:Props) {
   /** Counts up when the user takes what is stored now in place of the draft. */
   const [start,setStart]=useState({record:props.record,count:0})
-  return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))}/>
+  return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))} take={record=>setStart(({count})=>({record,count}))}/>
 })
 
-function Form({record,records,flagDirectives,close,open,openHome,made,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
+function Form({record,records,flagDirectives,close,open,openHome,made,refresh,restart,take}:Props & {restart:(record:OneDbRecord)=>void; /** Goes on in the same form. */ take:(record:OneDbRecord)=>void}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const fieldText=useFieldText(true)
@@ -142,6 +143,21 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
     else setBody(body)
   }
   function change() {setChanged(true);setLeaving(undefined);setAsking(undefined);setCalendar(undefined)}
+  /** Without a draft the form takes what a Task has put into its record, and nothing else. A draft finds out at its save. */
+  const idle=useRef(true),notes=useRef<HTMLDivElement>(null);idle.current=!changed&&!conflict&&!deleting&&!busy
+  async function ended() {
+    await refresh()
+    const {records:[stored]}=await api.recordsOf([record!.id])
+    if(!stored||!idle.current) return
+    const {body:text,status,properties}=stored,known=body.split('\n')
+    const heading=text.split('\n').find(line=>line.startsWith('## ')&&!known.includes(line))?.slice(3)
+    seen.current={...seen.current!,body:text,status,properties}
+    flushSync(()=>{setBody(text);setWriting(!text);setProperties(properties);take({...record!,body:text,status,properties})})
+    const box=notes.current,result=[...box?.querySelectorAll('h3,h4,h5,h6')??[]].find(one=>one.textContent===heading)
+    if(!box||!result) return
+    box.scrollTop+=result.getBoundingClientRect().top-box.getBoundingClientRect().top
+    box.scrollIntoView({block:'nearest'})
+  }
   /** Escape, which also ends the input of Korean or Japanese, must not take what was written with it. */
   function leave(go=close) {
     if(!changed) {go();return}
@@ -263,7 +279,7 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
       {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
       <div className="grid grid-cols-2 gap-4">
         <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>pickType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
-        <label>{t('Status')}<select className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
+        <label>{t('Status')}<select key={record?.status} className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
         <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
         <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" max={LAST_DAY} value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
         <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
@@ -282,11 +298,11 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
       <div><div className="flex items-center justify-between mb-1.5"><span>{t('Notes')}</span>
         {!!body.trim()&&<button type="button" className="btn" disabled={!!busy} onClick={()=>setWriting(!writing)}>{writing?<><Eye/>{t('Show as it looks')}</>:<><Pencil/>{t('Edit notes')}</>}</button>}</div>
         {writing?<NotesEditor value={body} change={text=>{setBody(text);change()}} records={records} own={record?.id}/>
-          :<div className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
+          :<div ref={notes} className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
       {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
       {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
       {record?.type==='task'&&type==='task'&&<TaskRoutingControl recordId={record.id} blocked={changed||!!conflict} busy={!!busy} save={saveRouting}/> }
-      {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} blocked={changed||!!conflict} busy={!!busy} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})}/>}
+      {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} blocked={changed||!!conflict} busy={!!busy} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})} ended={()=>ended().catch(()=>{})}/>}
       {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
       <RecordProperties values={Object.fromEntries(Object.entries(properties).filter(([key])=>!hidden.includes(key)))} change={values=>{setProperties({...values,...Object.fromEntries(Object.entries(properties).filter(([key])=>hidden.includes(key)))});change()}} records={records} fixed={record?.type==='capture'} reserved={hidden}/>
       {record&&<div className="space-y-2">{attachments.map(a=><p key={a.id} className="muted wrap-anywhere">{a.name}</p>)}
