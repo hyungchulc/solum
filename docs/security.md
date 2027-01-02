@@ -614,6 +614,7 @@ The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-doe
 - The summary in **Settings → Privacy & Security** is made by solumd from how things are at that moment (`packages/daemon/src/privacyOverview.ts`), and again after each change of a setting. Its sentences are fixed (`packages/core/src/privacy/privacySummary.ts`), and only whole numbers go into them. No title, message, path, address or name of a server is read for it, so none can get into a copy or a file. Solum sends it nowhere.
 - What is not known counts as something that can leave. A backup folder is called local only when it is on the same disk as the workspace and that disk is one of this computer: another disk can be unplugged, and a network or synced folder is somewhere else. When one model in Ollama runs on the servers of Ollama, the line says so for Ollama as a whole.
 - `GET /api/privacy-overview` needs the header `X-Solum-Request: 1`, because it looks for the commands of models and asks Ollama which models it has. It calls no model. Agents cannot ask for it over MCP.
+- Who gets a message in Home is said as the settings are: kept to this computer, answered here until another model is chosen, the default model, or one that Solum picks. So is the search of the web. What a model elsewhere gets stands once, and each program has one line with how it answers and how often it was asked in the last 30 days, over all its accounts and models.
 - It describes what Solum does. What a provider, a tool or a messenger does with what it got is up to them.
 
 ## Known limits

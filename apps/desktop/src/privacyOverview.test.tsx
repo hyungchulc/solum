@@ -52,6 +52,8 @@ it('leads each line to what controls it', async () => {
   const go = (line: RegExp, does = 'Configure') => fireEvent.click(within(screen.getByText(line).closest('li')!).getByRole('button', { name: new RegExp(`^${does}: `) }))
   go(/Execution gate: standard/)
   expect(document.activeElement).toBe(screen.getByLabelText('Execution Gate strictness'))
+  go(/search the web by themselves/)
+  expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'Allow automatic web search in Home' }))
   go(/^Left out before/)
   expect(document.activeElement?.id).toBe('settings-privacy-excludeApps')
   go(/^A problem report/, 'Open')

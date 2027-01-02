@@ -52,14 +52,14 @@ describe("the privacy overview", () => {
     // Solum cannot tell on Windows who may read a file, and says the worse of the two.
     expect(line(before, "local.database.plain")!.key).toBe(`local.database.not-encrypted-${process.platform === "win32" ? "shared" : "private"}`);
     expect(line(before, "can-leave.provider.claude")!.params).toEqual({ used: 0 });
-    expect(line(before, "can-leave.provider.codex")).toBeUndefined();
+    for (const id of ["codex", "opencode"]) expect(line(before, "can-leave.provider." + id)).toBeUndefined();
     expect(line(before, "can-leave.ollama")).toBeUndefined();
     expect(line(before, "can-leave.messengers")!.tag).toBe("local");
     expect(line(before, "can-leave.inbox")!.key).toBe("leaves.inbox.closed");
 
     updateSettings(ctx.db, { privacy: { sentRetentionDays: 12, gateStrictness: "strict", keepSentText: true }, models: { routingMode: "quota" } });
-    new UsageLog(ctx.db).record({
-      at: new Date().toISOString(), model: "claude", task: "chat", reason: "", mode: "manual", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1, status: "ok",
+    for (const model of ["claude", "opencode/big-pickle"]) new UsageLog(ctx.db).record({
+      at: new Date().toISOString(), model, task: "chat", reason: "", mode: "manual", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1, status: "ok",
     } as unknown as Parameters<UsageLog["record"]>[0]);
     ctx.db.createRecord({ type: "event", title: "Meeting", properties: { kind: "meeting" }, provenance: "user_direct" });
     // A capture is a moment, in its own store (#957): it counts as a capture, not as a record of One DB.
@@ -74,8 +74,9 @@ describe("the privacy overview", () => {
     expect(line(after, "kept.exact-words")!.key).toBe("kept.exact-words.on");
     expect(line(after, "can-leave.gate")!.key).toBe("leaves.gate.strict");
     // Quota picks a model by itself too, so this must not read as if only the user picked one.
-    expect(line(after, "can-leave.routing")!.key).toBe("leaves.routing.auto");
+    expect(line(after, "can-leave.routing")!.key).toBe("leaves.routing.quota");
     expect(line(after, "can-leave.provider.claude")!.params).toEqual({ used: 1 });
+    expect(line(after, "can-leave.provider.opencode")!.params).toEqual({ used: 1 });
     expect(line(after, "can-leave.messenger.telegram")!.tag).toBe("leaves");
   });
 

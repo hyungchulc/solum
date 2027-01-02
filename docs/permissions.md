@@ -29,6 +29,11 @@ that moment. There is no copy that could say something else, and nothing can be 
   there at the end, such as when another window allowed it again at the same moment.
 - **Take everything back** leaves refusals (`deny`) alone, because without one a request would be asked again. Each
   refusal can be removed by itself.
+- The search of the web in Home is an entry as long as the setting **Allow automatic web search in Home** is on and Home is not
+  kept to this computer. It is on from the start, so a log that is older than this entry finds it so: nothing is written down as
+  allowed on that day, and the entry says that it is not known since when. Its last use is the last search in the list of what was sent.
+- The section **What has no standing permission** says what asks or is switched on each time: a search of the web in a meeting, tools,
+  speech recognition (by what the setting for one that may send the sound away is) and the jobs of the scheduler.
 - What this means for something that is running is in [security](security.md#what-is-allowed-and-taking-it-back).
 - An address is shown without what follows a `?`, and in a command the value of an option or a variable that is
   called like a key is `[redacted]`. A secret in another place, such as the path of an address, is not recognized.
