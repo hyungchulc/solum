@@ -7,6 +7,18 @@ export { GROK_COMPATIBILITY_NOTES };
  * them up in the one list for a field that only Solum writes. `{name}` stands for what the code puts in.
  */
 
+/** What earlier versions, in which Auto could answer in the chat, have stored with an answer. It is still shown with that one. */
+export const OLD_PICK_TEXTS = [
+  "First available in your list for {task}.",
+  "The others in your list come first for this kind of task.",
+  "First available in your list for {task} with a {tier}.",
+  "You asked for a quick answer, so Auto looks for a {tier}.",
+  "You asked for care, so Auto looks for a {tier}.",
+  "It is long or comes with files or findings, so Auto looks for a {tier}.",
+  "It looks like {task}, so Auto looks for a {tier}.",
+  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
+] as const;
+
 /** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
 export const PICK_TEXTS = [
   "Chosen by you.",
@@ -24,15 +36,7 @@ export const PICK_TEXTS = [
   "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
   "It ran in Manual this time, because what you had allowed does not fit the installed program now. Look at it in Security.",
-  // Stored by versions in which Auto could answer in the chat.
-  "First available in your list for {task}.",
-  "The others in your list come first for this kind of task.",
-  "First available in your list for {task} with a {tier}.",
-  "You asked for a quick answer, so Auto looks for a {tier}.",
-  "You asked for care, so Auto looks for a {tier}.",
-  "It is long or comes with files or findings, so Auto looks for a {tier}.",
-  "It looks like {task}, so Auto looks for a {tier}.",
-  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
+  ...OLD_PICK_TEXTS,
 ] as const;
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
