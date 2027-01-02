@@ -119,6 +119,15 @@ describe("settings", () => {
     expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true, memoryChoiceOffered: true });
   });
 
+  it("resets only the keys of a section that are named, with what is in them, and none that it does not have", () => {
+    const changed = { general: { language: "ko", voiceSendOnRelease: true, voiceShortcut: "CommandOrControl+Alt+V" }, appearance: { theme: "dark" }, models: { taskOverrides: { coding: "claude", chat: "codex" } } } as const;
+    const before = updateSettings(db, changed);
+    expect(resetSettings(db, "general", ["voiceShortcut", "theme", "voice"])).toEqual({ ...before, general: { ...before.general, voiceShortcut: defaults.general.voiceShortcut } });
+    expect(resetSettings(db, "general", [])).toEqual(getSettings(db));
+    expect(getSettings(db).general).toMatchObject({ language: "ko", voiceSendOnRelease: true });
+    expect(resetSettings(db, "models", ["taskOverrides"]).models).toEqual(defaults.models);
+  });
+
   it.each([
     [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }], [{ general: { voiceLanguage: "ko" } }],
     [{ models: { defaultProvider: " " } }], [{ models: { accessToken: "not-a-real-token" } }], [{ models: { taskOverrides: { other: "codex" } } }],

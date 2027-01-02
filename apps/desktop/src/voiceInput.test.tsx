@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import axe from 'axe-core'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api, showWorkspace, type Bootstrap, type SolumSettings } from './api'
 import { HomeView } from './components/HomeView'
-import { WhereVoiceRuns } from './components/VoiceInput'
+import { speakSoon, WhereVoiceRuns } from './components/VoiceInput'
 import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 import { microphone } from './microphone'
@@ -94,6 +94,63 @@ it('is held with the space bar too, and leaves the focus where it is', async () 
   // Not into the button of something else: whoever leaves it while holding is not heard any more.
   fireEvent.keyDown(button(), { key: ' ' }); await pass(400); await act(async () => newest().onstart!()); fireEvent.blur(button()); expect(microphone.used()).toBe(false)
   await act(async () => newest().onend!())
+})
+
+describe('the key for speaking', () => {
+  const down = (more: KeyboardEventInit = {}, at: Element = document.activeElement!) => fireEvent.keyDown(at, { key: 'd', code: 'KeyD', ctrlKey: true, ...more })
+  const up = (key: string, code: string) => fireEvent.keyUp(document.activeElement!, { key, code })
+  const begun = async () => { await pass(0); await act(async () => newest().onstart!()) }
+
+  it('listens while it is held, puts the words at the cursor and leaves it there', async () => {
+    await home(); type('Meet at noon'); cursor(5)
+    expect([button().getAttribute('aria-keyshortcuts'), button().title.endsWith('(Ctrl+D)')]).toEqual(['Control+D', true])
+    // The browser would keep a bookmark with it, and App would open Home.
+    expect(down()).toBe(false); await begun(); expect(button().getAttribute('aria-pressed')).toBe('true')
+    for (let i = 0; i < 5; i++) { down({ repeat: true }); await pass(100) }
+    await say(['Sam', true]); expect([newest().stop.mock.calls.length, started().length]).toEqual([0, 1])
+    up('d', 'KeyD'); expect(newest().stop).toHaveBeenCalledOnce()
+    await act(async () => newest().onend!()); await pass(0)
+    expect([field().value, document.activeElement === field(), field().selectionStart]).toEqual(['Meet Sam at noon', true, 8])
+  })
+
+  it('ends with Command on a Mac, which says nothing of a letter that is let go of under it', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    await home(); field().focus()
+    down(); await pass(500); expect(started()).toHaveLength(0)
+    down({ ctrlKey: false, metaKey: true }); await begun(); await say(['hello', true]); await pass(500)
+    up('Shift', 'ShiftLeft'); expect(newest().stop).not.toHaveBeenCalled()
+    up('Meta', 'MetaLeft'); expect(newest().stop).toHaveBeenCalledOnce()
+    await act(async () => newest().onend!()); await pass(0); expect(field().value).toBe('hello')
+  })
+
+  it('goes on after a short press until the next one, and Escape gives the cursor back', async () => {
+    await home(); type('mine'); field().focus()
+    down(); up('Control', 'ControlLeft'); await begun(); await say(['one', true]); await pass(20_000); expect(newest().stop).not.toHaveBeenCalled()
+    down(); expect(newest().stop).toHaveBeenCalledOnce(); await act(async () => newest().onend!()); await pass(0); expect(field().value).toBe('mine one')
+    field().focus(); down(); await begun(); await say(['never mind', true]); fireEvent.keyDown(document.body, { key: 'Escape' }); await pass(3000)
+    expect([field().value, document.activeElement === field()]).toEqual(['mine one', true])
+  })
+
+  it('leaves keys to what the user had given them to before', async () => {
+    await home({ general: { meetingShortcut: 'CommandOrControl+D' } }); field().focus(); expect(down()).toBe(true); await pass(500)
+    expect([started().length, button().hasAttribute('aria-keyshortcuts'), button().title.includes('Ctrl')]).toEqual([0, false, false])
+  })
+
+  it('does nothing under a window in front, for a syllable that is being written, or where nobody sees the button', async () => {
+    const page = await home(), front = document.body.appendChild(Object.assign(document.createElement('dialog'), { open: true }))
+    down(); front.remove(); down({ isComposing: true }); down({ shiftKey: true }); await page.show(false); down(); await pass(500)
+    expect(started()).toHaveLength(0)
+    await page.show(true); down(); await begun(); up('Control', 'ControlLeft'); fireEvent.keyDown(document.body, { key: 'Escape' }); await pass(3000)
+  })
+
+  it('begins as soon as the chat is open when it was pressed elsewhere, and only then', async () => {
+    speakSoon('CommandOrControl+D'); await home(); await begun(); await say(['from afar', true]); await pass(500)
+    up('Control', 'ControlLeft'); expect(newest().stop).toHaveBeenCalledOnce(); await act(async () => newest().onend!()); await pass(0); expect(field().value).toBe('from afar')
+    // One that was let go of before goes on until the next press.
+    cleanup(); speakSoon('CommandOrControl+D'); up('d', 'KeyD'); await home(); await begun(); await pass(5000); expect(newest().stop).not.toHaveBeenCalled(); down(); await act(async () => newest().onend!()); await pass(0)
+    // A chat that opens much later was not meant.
+    cleanup(); speakSoon('CommandOrControl+D'); await pass(3000); await home(); await pass(500); expect(started()).toHaveLength(2)
+  })
 })
 
 it('goes on after a short press until the next one, also for Enter and the press of a screen reader', async () => {

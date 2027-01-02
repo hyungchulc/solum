@@ -1,7 +1,7 @@
 # Updates of the app
 
 Issue #134. Solum looks for a newer version of itself, gets it, puts it in place on a Mac, and can go back to the version from before.
-Everything needs a press at first. Two switches in Settings → General → Updates, both off, let it look once a day and install by itself.
+Everything needs a press at first. Two switches in Settings → About Solum → Updates, both off, let it look once a day and install by itself.
 
 **This build has no updates.** The address and the public key are empty in
 [`updateSource.ts`](../packages/core/src/updates/updateSource.ts), because they are the owner's to give. As long as they are, the app says so,

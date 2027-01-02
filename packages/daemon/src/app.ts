@@ -2873,7 +2873,7 @@ const sentFilter = (query: Input): SentFilter => ({
 
 async function restoreSettings({ ctx, body }: RouteCall) {
   ctx.forest.begin();
-  const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
+  const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS), optStrings(body, "keys"));
   // Resetting the privacy section (or everything) puts the telemetry switch back off: the folder goes with it.
   if (settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
   forgetVectors(ctx, settings);
