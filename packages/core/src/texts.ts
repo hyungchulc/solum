@@ -88,6 +88,7 @@ export const RUN_TEXTS = [
   "That was the last run, as you have set it.",
   "A Task waits for you to look at it. Nothing has started.",
   "The Task of an earlier run still waits for you, so there is no second one.",
+  "Nothing new",
   "Nothing is new there since the last time, so no model was asked.",
   "The model found nothing to change in the forest.",
   "{done} of {count} days are done. It goes on the next time.",

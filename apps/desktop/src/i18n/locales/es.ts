@@ -2,6 +2,14 @@
 import type { LoadedTexts } from '../index'
 
 export const es: LoadedTexts = {
+  "Nothing new": "Nada nuevo",
+  "When it tells you": "Cuándo te avisa",
+  "Only when there is something new. A run that finds nothing new stays silent.": "Solo cuando hay algo nuevo. La ejecución que no encuentra nada nuevo se queda en silencio.",
+  "Every time it runs, whether or not anything has changed.": "Cada vez que se ejecuta, aunque no haya cambiado nada.",
+  "Only tell me when something changes": "Avísame solo cuando cambie algo",
+  "Without this, the job tells you every time it runs, also when little has changed.": "Si lo desactivas, el trabajo te avisa cada vez que se ejecuta, aunque haya cambiado poco.",
+  "Looked once since yesterday, nothing new.": "Ha revisado una vez desde ayer y no hay nada nuevo.",
+  "Looked {count} times since yesterday, nothing new.": "Ha revisado {count} veces desde ayer y no hay nada nuevo.",
   "Memory graph": "Grafo de memoria",
   "Showing {count} of {total} pages": "{count} de {total} páginas",
   "Reset zoom": "Restablecer zoom",

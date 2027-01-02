@@ -1,6 +1,14 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Nothing new": "새 내용이 없습니다.",
+  "When it tells you": "알려 주는 때",
+  "Only when there is something new. A run that finds nothing new stays silent.": "새 내용이 있을 때만 알립니다. 새 내용이 없으면 조용히 지나갑니다.",
+  "Every time it runs, whether or not anything has changed.": "바뀐 내용이 있든 없든 실행할 때마다 알립니다.",
+  "Only tell me when something changes": "바뀐 내용이 있을 때만 알리기",
+  "Without this, the job tells you every time it runs, also when little has changed.": "끄면 실행할 때마다 알립니다. 바뀐 것이 거의 없어도 알립니다.",
+  "Looked once since yesterday, nothing new.": "어제 이후 한 번 확인했고, 새 내용은 없습니다.",
+  "Looked {count} times since yesterday, nothing new.": "어제 이후 {count}번 확인했고, 새 내용은 없습니다.",
   "Memory graph": "메모리 그래프",
   "Showing {count} of {total} pages": "전체 {total}개 중 {count}개 표시",
   "Reset zoom": "원래 크기로",

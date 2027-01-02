@@ -2,6 +2,14 @@
 import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
+  "Nothing new": "Nada de novo",
+  "When it tells you": "Quando ela avisa você",
+  "Only when there is something new. A run that finds nothing new stays silent.": "Só quando há algo novo. A execução que não encontra nada novo fica em silêncio.",
+  "Every time it runs, whether or not anything has changed.": "Toda vez que executa, mesmo que nada tenha mudado.",
+  "Only tell me when something changes": "Só me avise quando algo mudar",
+  "Without this, the job tells you every time it runs, also when little has changed.": "Sem isso, a rotina avisa você toda vez que executa, mesmo quando pouco mudou.",
+  "Looked once since yesterday, nothing new.": "Olhou uma vez desde ontem e não há nada novo.",
+  "Looked {count} times since yesterday, nothing new.": "Olhou {count} vezes desde ontem e não há nada novo.",
   "Memory graph": "Grafo de memória",
   "Showing {count} of {total} pages": "{count} de {total} páginas",
   "Reset zoom": "Redefinir zoom",
