@@ -116,7 +116,7 @@ export class HomeConversationStore {
    const id=String(row.active_id),{waiting,tools,live}=attempt(id)??{},interrupted=row.active_phase==="interrupted";
    return {id,message:String(row.active_message),onDevice:row.active_private===1,
     phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),...device(id),...(additionsOf(row).length&&{additions:additionsOf(row).map(item=>({...item,...device(item.id)}))}),
-    ...(live?live.state():interrupted&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(interrupted&&row.active_end==="stopped"&&{end:"stopped" as const}),...(interrupted&&this.filesOf(row)),...(interrupted&&this.failed.has(id)&&{problem:this.failed.get(id)!})};
+    ...(live?live.state():interrupted&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(interrupted&&row.active_end==="stopped"&&{end:"stopped" as const}),...this.filesOf(row),...(interrupted&&this.failed.has(id)&&{problem:this.failed.get(id)!})};
   };
   const active=typeof row.active_id==="string"?shown(row):undefined,beside=this.asides().map(shown);
   const covered=getSettings(this.db).privacy.privateMode?"settings" as const:this.private(row)?"conversation" as const:undefined;
@@ -279,22 +279,22 @@ export class HomeConversationStore {
  }
  /** A turn without an answer stands at the end of the conversation until something else is asked. Then it takes its place in it, marked as not complete. */
  private settleLeft(row:Row,conversationId:string):void {
-  const reply=String(row.active_partial??""),ids=list(row.active_files);
+  const reply=String(row.active_partial??"");
   this.clear(String(row.active_id));
   // Without a word of an answer, and with its words back in the draft, nothing is lost.
   if(!reply&&row.active_restored===1)return;
-  const names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]),model=typeof row.active_model==="string"?row.active_model:undefined;
+  const model=typeof row.active_model==="string"?row.active_model:undefined;
   const kept=this.conversations.addInTransaction(conversationId,{message:saidIn(row),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
-   files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted",...(row.active_private_mode===1&&{privateMode:true as const})});
+   files:this.filesOf(row).files??[],unfinished:row.active_end==="stopped"?"stopped":"interrupted",...(row.active_private_mode===1&&{privateMode:true as const})});
   if(!kept)return;
   const turn=this.conversations.lastTurn(conversationId),why=this.failed.get(String(row.active_id));
   this.questions.became(idsOf(row),turn);
   if(why&&turn!==undefined)this.reasons.set(turn,why);
  }
  /** What is left of the files of a message. */
- private filesOf(row:Row):{files:string[]}|undefined {
-  const ids=list(row.active_files),known=new Set((ids.length?this.db.listAttachments():[]).map(({id})=>id)),files=ids.filter(id=>known.has(id));
-  return files.length?{files}:undefined;
+ private filesOf(row:Row):Pick<HomeActive,"files"> {
+  const files=list(row.active_files).flatMap(id=>{const file=this.db.getAttachment(id);return file?[{id,name:file.name}]:[];});
+  return files.length?{files}:{};
  }
  /** Puts a turn that has no answer into the conversation now, and not only once something else is asked. */
  putAway(id:string):boolean {

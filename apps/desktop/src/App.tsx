@@ -63,7 +63,6 @@ import { useQuickWriteShortcuts } from './nativeQuickWrite'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingNotice } from './components/MeetingNotice'
 import { MeetingsView } from './components/MeetingsView'
-import { SPOKEN } from '../../../packages/core/src/captions/captions'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
@@ -760,7 +759,7 @@ export default function App() {
       setMeeting(record.id)
       await refresh()
       if (workspace.current===workspaceKey) setKept(record.title)
-    },data.settings.appearance.captionSpoken||SPOKEN[locale],own)
+    },data.settings.appearance.captionSpoken||data.settings.general.voiceLanguage||undefined,own)
   }
   const windowBack = () => paletteNow.current ? paletteReturn.current : null
   /** A page over the one that is shown, which stays as it is behind it. On that page itself there is nothing to open. */

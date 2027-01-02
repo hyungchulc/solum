@@ -21,6 +21,7 @@ import {cleanProbeText,CLI_PROBE_HELP_MAX_LENGTH} from "./cliCapabilityProbe.js"
 import { accountIn, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { codexDiagnostic, codexSearchArgs, codexSignedOut } from "./codexSearch.js";
 import { accountById, accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
+import { mediaType } from "../mediaType.js";
 import { accountProblem, accountSignIn, forgetAccountCheck } from "./accountStatus.js";
 import {GROK_CONTROL_ENV,cachedGrok,grokArgsFor,grokEnvironment,grokIdentity,grokLoginPath,probeGrok,seenGrok,signedInFromGrok,type GrokEvidence} from "./grokCompatibility.js";
 import {grokCompatibilityText} from "./grokCompatibilityText.js";
@@ -35,7 +36,7 @@ export interface ModelRequest {
   /** Standing instructions. */
   system: string;
   prompt: string;
-  /** Pictures of marked parts of a screen that the user asked about (#520). Only a model whose own metadata says it sees pictures is given them: an Ollama model whose `/api/show` lists `vision`, an official API model whose company's model list says it takes images, or Claude Code or Codex when the program's own help declares the picture input (#954). */
+  /** Pictures that the user has attached, and those of marked parts of a screen that they asked about (#520). Only a model whose own metadata says it sees pictures is given them: an Ollama model whose `/api/show` lists `vision`, an official API model whose company's model list says it takes images, or Claude Code or Codex when the program's own help declares the picture input (#954). */
   images?: readonly ModelImage[];
   /** The user answered "this time only" for the picture of this message: a picture outside this computer goes once, and the next message asks again (#520). */
   pictureOnce?: true;
@@ -51,16 +52,19 @@ export interface ModelRequest {
   tools?: ToolServer;
 }
 
+export type PictureType = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 /** One picture that goes with a request to a model that positively sees pictures (#520). */
 export interface ModelImage {
-  /** Only a JPEG: what the app cuts out of a marked part of a Timeline picture. */
-  mimeType: "image/jpeg";
+  /** A JPEG, unless it was attached where Solum has nothing that makes one of it. */
+  mimeType: PictureType;
   /** The picture itself, in standard Base64. */
   dataBase64: string;
+  /** What it is called, for one that the user has attached by hand. That was their yes, so what they chose about pictures of their screen says nothing about it. */
+  name?: string;
 }
 
-/** Most pictures one request may carry, and the most bytes of one: the same bound that the app accepts for a marked part. Two go when the whole screen accompanies the marked part (#954). */
-export const MODEL_IMAGE_LIMITS = { count: 2, bytes: 1_500_000 } as const;
+/** Most pictures one request may carry, and the most bytes of one. Every provider that takes pictures takes that many in one message. */
+export const MODEL_IMAGE_LIMITS = { count: 10, bytes: 1_500_000 } as const;
 
 /** Whether a model can positively be given pictures here, and whether it positively runs on this computer. */
 export interface ModelPictureSupport {
@@ -184,12 +188,12 @@ interface CliProvider {
   picture?: {
     /** True only when this program's own help output declares the documented picture input; anything else is false. */
     declared(help: unknown): boolean;
-    /** The arguments added to the command for a request that carries `count` pictures. */
-    args(count: number): string[];
-    /** Where the picture at `index` is written in the folder of this run (0600, removed right after the run). Missing when it goes in the input. */
-    file?(index: number): string;
-    /** The message written to the program's input for a request that carries a picture (base64 JPEG). Missing keeps `input`. */
-    input?(request: ModelRequest, pictures: readonly string[]): string;
+    /** The arguments added to the command for a request with pictures, in the files of these names when `file` says so. */
+    args(files: readonly string[]): string[];
+    /** It reads them from the folder of this run, where they are written for its user alone and removed right after it. Missing when they go in the input. */
+    files?: true;
+    /** The message written to the program's input for a request that carries pictures. Missing keeps `input`. */
+    input?(request: ModelRequest, pictures: readonly Picture[]): string;
   };
   /**
    * What is different for a search of the web. `words` tells what an event of the output searched for, or that
@@ -229,10 +233,11 @@ interface CliProvider {
 const SYSTEM_FILE = "instructions.txt";
 const PROMPT_FILE = "prompt.txt";
 const SERVER_FILE = "tools.json", TOKEN = "SOLUM_TOOLS_TOKEN";
-/** The picture of a marked part in the folder of one run: only its user can read it, and it is removed right after the run. */
-const PICTURE_FILE = "picture.jpg";
-/** The file of the picture at `index` in the folder of one run: the marked part keeps its name, a second (the whole screen) adds its number (#954). */
-const codexPictureFile = (index: number) => index === 0 ? PICTURE_FILE : `picture-${index + 1}.jpg`;
+export const noPicture = () => Object.assign(told(ModelError, "This model cannot take the picture, so nothing was sent."), { unsent: true as const });
+/** A picture as every provider takes it: what kind it is, and its Base64. */
+export interface Picture { type: PictureType; data: string }
+/** The file of a picture in the folder of one run. */
+const pictureFile = ({ type }: Picture, index: number) => `picture${index ? `-${index + 1}` : ""}.${type === "image/jpeg" ? "jpg" : type.slice(6)}`;
 const OTHER_TOOL = Symbol();
 
 /** The block of one option in a program's help: its declaration and the indented lines under it, or undefined when absent. */
@@ -434,14 +439,14 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     model: (name) => ["--model", name],
     signInStatus: ["auth", "status"],
     input: ({ prompt }) => prompt,
-    // A picture of a marked part goes as a picture block of its stream-json input (#954), and only when its own help
-    // declares `--input-format` with `stream-json`. The system prompt still goes in its file beside it.
+    // A picture goes as a picture block of its stream-json input (#954), and only when its own help declares
+    // `--input-format` with `stream-json`. The system prompt still goes in its file beside it.
     picture: {
       declared: claudePictureInput,
       args: () => ["--input-format", "stream-json"],
       input: ({ prompt }, pictures) => `${JSON.stringify({ type: "user", message: { role: "user", content: [
         { type: "text", text: prompt },
-        ...pictures.map((data) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } })),
+        ...pictures.map(({ type, data }) => ({ type: "image", source: { type: "base64", media_type: type, data } })),
       ] } })}\n`,
     },
     web: {
@@ -540,14 +545,10 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     model: (name) => ["--model", name],
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
-    // A picture of a marked part is attached to the first message as a file in the folder of this run (#954), and only
-    // when `codex exec --help` declares `--image <FILE>...`. Each picture is its own file, named with the bound form
-    // `--image=<name>`, which keeps the last `-` as the prompt. Two go when the whole screen accompanies the mark.
-    picture: {
-      declared: codexPictureInput,
-      args: (count) => Array.from({ length: count }, (_, index) => `--image=${codexPictureFile(index)}`),
-      file: codexPictureFile,
-    },
+    // A picture is attached to the first message as a file in the folder of this run (#954), and only when
+    // `codex exec --help` declares `--image <FILE>...`. Each picture is its own file, named with the bound form
+    // `--image=<name>`, which keeps the last `-` as the prompt.
+    picture: { declared: codexPictureInput, args: (files) => files.map((file) => `--image=${file}`), files: true },
     web: {
       args: (args) => args.map((arg, index) => args[index - 1] === "--web-search" ? "live" : arg),
       words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
@@ -914,13 +915,13 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   if (command === OPENCODE && isOldOpenCode(await programSaid(path))) throw Object.assign(told(ModelError, OLD_OPENCODE), { unsent: true as const });
-  // The picture of a marked part goes only to a program whose own help declares the documented picture input here, with
-  // a check that it may still go (a model at its company is never on this computer). Anything else gets no picture.
-  let pictures: string[] = [], pictureProof: CatalogIdentity | undefined;
+  // A picture goes only to a program whose own help declares the documented picture input here, with a check that it may
+  // still go (a model at its company is never on this computer). Anything else gets no picture.
+  let pictures: Picture[] = [], pictureProof: CatalogIdentity | undefined;
   if (request.images?.length) {
-    if (!provider.picture || !pictureCheck) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+    if (!provider.picture || !pictureCheck) throw noPicture();
     pictureProof = await cliPictureProof(command, path);
-    if (!pictureProof) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+    if (!pictureProof) throw noPicture();
     pictures = picturesOf(request.images);
   }
   let metadata:CatalogIdentity|undefined;
@@ -969,10 +970,9 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
-    // Each picture of a marked part is written only for a program that reads it from files of this folder, for its user
-    // alone (0600), and is removed right after the run below.
-    const pictureFiles = pictures.length && provider.picture?.file ? pictures.map((_, index) => join(cwd, provider.picture!.file!(index))) : [];
-    for (const [index, file] of pictureFiles.entries()) await writeFile(file, Buffer.from(pictures[index]!, "base64"), { mode: 0o600 });
+    // Written only for a program that reads them from files of this folder, for its user alone, and removed right after the run below.
+    const pictureFiles = provider.picture?.files ? pictures.map(pictureFile) : [];
+    for (const [index, file] of pictureFiles.entries()) await writeFile(join(cwd, file), Buffer.from(pictures[index]!.data, "base64"), { mode: 0o600 });
     for (const [file, text] of Object.entries(provider.files ?? {})) {
       await mkdir(dirname(join(cwd, file)), { recursive: true });
       await writeFile(join(cwd, file), text);
@@ -1008,7 +1008,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       : grokCommand && grokEvidence ? grokArgsFor(grokEvidence, rawBase) : rawBase;
     const chosen = model ?? request.model;
     const insertAt = grokCommand ? 0 : 1;
-    const pictureArgs = pictures.length && provider.picture ? provider.picture.args(pictures.length) : [];
+    const pictureArgs = pictures.length && provider.picture ? provider.picture.args(pictureFiles) : [];
     const args = base.toSpliced(insertAt, 0, ...account?.args ?? [], ...pictureArgs, ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
     const grokAuth = grokCommand ? grokLoginPath(account?.env ?? process.env, account?.home ?? grokEvidence?.identity.profile) : undefined;
@@ -1045,8 +1045,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         && !eventsOf(stdout).some((event) => event.type === "text" || event.type === "end")) continue;
       break;
     }
-    // The pictures of a marked part are removed as soon as the answer is there; a run that threw removes the folder below.
-    for (const file of pictureFiles) await rm(file, { force: true }).catch(() => {});
+    // The pictures are removed as soon as the answer is there; a run that threw removes the folder below.
+    for (const file of pictureFiles) await rm(join(cwd, file), { force: true }).catch(() => {});
     const { code, stderr: diagnostics, gone } = outcome!;
     if (code === undefined) atWork = gone;
     const stderr = command === "codex" ? codexDiagnostic(diagnostics) : diagnostics;
@@ -1173,30 +1173,35 @@ export async function ollamaPictureSupport(model: string, signal: AbortSignal = 
   } catch { return { seesPictures: false, onThisComputer }; }
 }
 
+/** The files of programs that have said so, by their identity. The same file says the same again, also when the computer is too busy to ask it in time. */
+const takePictures = new Set<string>();
 /**
- * Whether the program of this command, at this path, declares the documented picture input in its own help right now
- * (#954). Anything not positively shown — no such option, help unreadable, or the file behind the path changed while
+ * Whether the program of this command, at this path, declares the documented picture input in its own help (#954).
+ * Anything not positively shown — no such option, help unreadable, or the file behind the path changed while
  * the help was read — is false.
  */
 async function cliPictureProof(command: string, path: string): Promise<CatalogIdentity | undefined> {
   const picture = CLI_PROVIDERS[command]?.picture;
   if (!picture) return undefined;
   const before = await catalogIdentity(path);
-  if (!before) return undefined;
+  if (!before || takePictures.has(before.key)) return before;
   const help = await metadataCommand(path, command === "claude" ? "claude-help" : "codex-help");
   if (!help || (await catalogIdentity(path))?.key !== before.key) return undefined;
-  try { return picture.declared(help.stdout) === true ? before : undefined; } catch { return undefined; }
+  try { if (picture.declared(help.stdout) !== true) return undefined; } catch { return undefined; }
+  takePictures.add(before.key);
+  return before;
 }
 
 /**
- * Whether the model's program — Claude Code or Codex — can be given the picture of a marked part here (#954): only when
+ * Whether the model's program — Claude Code or Codex — can be given pictures here (#954): only when
  * the program is there and its own help declares the documented picture input right now (`--input-format` with
  * `stream-json` for Claude Code; `--image` on `codex exec` for Codex). Anything not positively shown is false, and so is
- * every other model. Both programs answer at their company, never on this computer.
+ * every other model. Both programs answer at their company, never on this computer. `noFile`: a program that reads them
+ * from a file counts as one that cannot, because nothing may be on the disk now.
  */
-export async function cliPictureSupport(modelId: string): Promise<ModelPictureSupport> {
+export async function cliPictureSupport(modelId: string, { noFile = false } = {}): Promise<ModelPictureSupport> {
   const provider = providerOfChoice(modelId);
-  if (provider !== "claude" && provider !== "codex") return { seesPictures: false, onThisComputer: false };
+  if (provider !== "claude" && provider !== "codex" || noFile && CLI_PROVIDERS[provider]!.picture!.files) return { seesPictures: false, onThisComputer: false };
   const path = await findExecutable(provider);
   return { seesPictures: path !== undefined && (await cliPictureProof(provider, path)) !== undefined, onThisComputer: false };
 }
@@ -1226,15 +1231,15 @@ async function piecesOf(response: Response, live: AnswerLive): Promise<Json | nu
   return typeof last.error === "string" ? last : { ...last, message: { content: written.text } };
 }
 
-/** The pictures of a request as the bare Base64 that every provider takes; anything over the bound or not a JPEG is refused before anything is sent. */
-export function picturesOf(images: readonly ModelImage[] | undefined): string[] {
+/** The pictures of a request as every provider takes them; anything over the bound, or that is not what it says, is refused before anything is sent. */
+export function picturesOf(images: readonly ModelImage[] | undefined): Picture[] {
   if (!images?.length) return [];
-  if (images.length > MODEL_IMAGE_LIMITS.count) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+  if (images.length > MODEL_IMAGE_LIMITS.count) throw noPicture();
   return images.map(({ mimeType, dataBase64 }) => {
-    const bytes = typeof dataBase64 === "string" && mimeType === "image/jpeg" ? Buffer.from(dataBase64, "base64") : Buffer.alloc(0);
-    if (bytes.length < 2 || bytes.length > MODEL_IMAGE_LIMITS.bytes || bytes[0] !== 0xff || bytes[1] !== 0xd8)
-      throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
-    return bytes.toString("base64");
+    const bytes = typeof dataBase64 === "string" ? Buffer.from(dataBase64, "base64") : Buffer.alloc(0);
+    if (bytes.length > MODEL_IMAGE_LIMITS.bytes || mediaType("picture", bytes) !== mimeType)
+      throw noPicture();
+    return { type: mimeType, data: bytes.toString("base64") };
   });
 }
 
@@ -1245,10 +1250,10 @@ async function runOllama(model: string, { system, prompt, images }: ModelRequest
   const pictures = picturesOf(images);
   if (pictures.length) {
     const support = await ollamaPictureSupport(model, signal);
-    if (!support.seesPictures) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+    if (!support.seesPictures) throw noPicture();
     // Nobody to say whether a picture may leave: a model that is not certainly on this computer gets none.
     if (pictureCheck) pictureCheck(support);
-    else if (!support.onThisComputer) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+    else if (!support.onThisComputer) throw noPicture();
   }
   // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
   // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
@@ -1260,7 +1265,7 @@ async function runOllama(model: string, { system, prompt, images }: ModelRequest
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model, stream: !!live, messages: [{ role: "system", content: system }, { role: "user", content: prompt, ...(pictures.length && { images: pictures }) }],
+      model, stream: !!live, messages: [{ role: "system", content: system }, { role: "user", content: prompt, ...(pictures.length && { images: pictures.map(({ data }) => data) }) }],
     }),
     signal,
     // Another address would get the text too, and its refusal would say nothing about the first one.
@@ -1342,9 +1347,9 @@ export async function askModel(
   }else if(request.serviceTier)throw Object.assign(told(ModelError,"Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
   const runner = runnerOf(modelId), cli = runner?.cli;
   const apple = modelId === APPLE_MODEL;
-  // A picture of a marked part goes to Ollama here (checked in runOllama), and to the Claude Code and Codex programs whose own help declares the picture input (checked in runCli). A model of a company's API with a key goes through `ApiKeys.ask`, which refuses it unless that company's model list says it takes images. Anything else is refused before anything is sent.
+  // A picture goes to Ollama here (checked in runOllama), and to the Claude Code and Codex programs whose own help declares the picture input (checked in runCli). A model of a company's API with a key goes through `ApiKeys.ask`, which refuses it unless that company's model list says it takes images. Anything else is refused before anything is sent.
   const pictureCli = runner?.command === "claude" || runner?.command === "codex";
-  if (request.images?.length && !modelId.startsWith(OLLAMA_PREFIX) && !pictureCli) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+  if (request.images?.length && !modelId.startsWith(OLLAMA_PREFIX) && !pictureCli) throw noPicture();
   if (!cli && !apple && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
   if (request.tools && !cli?.tools) throw new TypeError("This model cannot use tools here.");

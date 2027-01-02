@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, CalendarDays, File, Folder, Image, LayoutDashboard, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
+import { ArrowUp, CalendarDays, LayoutDashboard, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
 import { homeError, homeReason } from '../homeError'
 import { type AttachmentMeta, type Bootstrap, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
@@ -9,6 +9,7 @@ import { errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
+import { DraftFiles, FileWindows, screenPictures, SentFiles, type Attached } from './AttachedFiles'
 import { Part } from './Part'
 import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
 import { useLearnChoice } from './LearnConsent'
@@ -46,7 +47,7 @@ const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {/** The number of its turn. */of?:number; privateMode?:true; text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; unfinished?:ConversationTurn['unfinished']; onDevice?:boolean; /** The paired device that asked it. */ device?:string; /** The saved turn that this answer is from. */ turn?:HomeSnapshot['turns'][number]}
+type Message = {/** The number of its turn. */of?:number; privateMode?:true; text:string; model?:string; files?:readonly Attached[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; unfinished?:ConversationTurn['unfinished']; onDevice?:boolean; /** The paired device that asked it. */ device?:string; /** The saved turn that this answer is from. */ turn?:HomeSnapshot['turns'][number]}
 
 type HomeProps = ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
@@ -59,7 +60,7 @@ type HomeProps = ViewProps & {
 /** While Solum is incognito for all of it, Home is the chat that is only in the memory of solumd. The shared conversation is left as it is. */
 export function HomeView(props: HomeProps) {
   const session=props.data.incognito?.session
-  return session ? <IncognitoHome {...props} session={session}/> : <CanonicalHome {...props}/>
+  return <FileWindows key={session?.id}>{session ? <IncognitoHome {...props} session={session}/> : <CanonicalHome {...props}/>}</FileWindows>
 }
 
 /** The one shared Home conversation, saved in One DB. */
@@ -91,7 +92,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const onDevice=!!data.settings?.privacy?.homeLocalOnly || canonical.draft.onDevice
   const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
   const messages=useMemo<Message[]>(()=>(canonical.snapshot?.turns??[]).flatMap(turn=>[
-    ...(!turn.message&&!turn.files.length?[]:[{of:turn.id,text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice,privateMode:turn.privateMode,device:turn.device}]),
+    ...(!turn.message&&!turn.files.length?[]:[{of:turn.id,text:turn.message,files:turn.files,onDevice:turn.onDevice,privateMode:turn.privateMode,device:turn.device}]),
     ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{of:turn.id,text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,recordContext:turn.recordContext,routing:turn.routing,rules:turn.rules,web:turn.web,unfinished:turn.unfinished,tools:turn.tools,turn}]),
   ]),[canonical.snapshot?.turns])
   // Twice, because the first one can be a look that began before the change.
@@ -198,7 +199,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const withheld=!onDevice&&(messages.some(m=>m.onDevice)||!!canonical.snapshot?.earlier?.here)
   // What is different from an ordinary message, in words. When nothing is, no line is shown.
   const localModel=onDevice||alone||models.some(item=>item.id===model&&item.kind==='local')
-  const pictures=files.filter(file=>file.kind==='image'), otherFiles=files.filter(file=>file.kind!=='image')
+  const pictures=screenPictures(files), otherFiles=files.filter(file=>!pictures.includes(file))
   const excludesHistory=withheld&&!localModel
   const contextNotes=[
     ...(excludesHistory?[t('Without earlier messages')]:[]),
@@ -223,7 +224,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     // By its turn, so that it stays what it is when earlier ones come before it.
     const key=m.of===undefined?i:(m.model?'answer-':'question-')+m.of
     return m.model?<ChatAnswer key={key} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{message:m.turn?.message,reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,problem:m.turn?.problem,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined} menu={messageMenu}
-      rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<ContextMenuArea key={key} className="message-user" items={()=>messageMenu(m.text)}>{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
+      rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<ContextMenuArea key={key} className="message-user" items={()=>messageMenu(m.text)}>{m.text}<SentFiles files={m.files}/>{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
   </ContextMenuArea>}),[messages,!!active,!!askAgain,onDevice,visible,withoutAi,models,data.models,data.records,data.settings.general,
     conversation?.id,locale,openSource,openTaskRecord,openModelSettings,openSetup,api,refresh,canonical.editDraft,canonical.refresh])
   return <div className="home-view" hidden={!visible}>
@@ -233,7 +234,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {!!canonical.snapshot?.earlier&&<p className="text-center"><button type="button" className="btn" disabled={fetching} onClick={()=>void showEarlier()}>{t('Earlier messages')}</button></p>}
           {history}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
-            <ContextMenuArea className="message-user" items={()=>messageMenu(item.message)}>{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</ContextMenuArea>
+            <ContextMenuArea className="message-user" items={()=>messageMenu(item.message)}>{item.message}<SentFiles files={item.files}/></ContextMenuArea>
             <div className="queued-line">
               <span>{item.state==='waiting'?t('Previous queued message for {model}',{model:nameOf(item.chosen)})
                 :item.state==='sending'?t('On its way to {model}…',{model:nameOf(item.chosen)})
@@ -258,17 +259,12 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         {canonical.conflict&&<div className="refresh-notice" role="status"><span>{t('The draft changed in another window. Choose which version to keep.')}</span><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.retryLocal()}>{t('Keep this draft')}</button><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.useRemote()}>{t('Use shared draft')}</button></div>}
         <BesideTurns turns={canonical.snapshot?.beside} decision={decision} stop={cancel} next={next} identity={identity} nameOf={nameOf} model={nameOf('auto')} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>
         <KeptMessages next={next}/>
-        <form className="composer" {...(preparing?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
+        <form className="composer" {...(preparing?{}:uploads.dropProps())} onPaste={uploads.onPaste} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending||widget.changing)&&<div className="flex flex-wrap gap-2 mb-3">
             {widget.changing&&<span className="chip max-w-full"><LayoutDashboard/><span className="truncate">{t('Changes “{name}”',{name:widget.changing.title})}</span>
               <button type="button" aria-label={t('Do not change “{name}”',{name:widget.changing.title})} onClick={()=>{widget.stop();composer.current?.focus()}}><X/></button></span>}
-            {files.map(f=>{
-              const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
-              return <span className="chip max-w-full" key={f.id}><Icon/><span className="truncate">{f.name}</span>
-                <button type="button" aria-label={t('Remove {item}',{item:f.name})} onClick={()=>canonical.editDraft(current=>({attachmentIds:current.attachmentIds.filter(id=>id!==f.id)}))}><X/></button>
-              </span>
-            })}
+            <DraftFiles files={files} remove={removed=>canonical.editDraft(current=>({attachmentIds:current.attachmentIds.filter(id=>id!==removed)}))}/>
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
           <textarea ref={composer} {...canonical.composerEvents} data-home-composer rows={3} disabled={preparing} placeholder={t('Ask {assistant} anything…',{assistant:identity.assistantName||'Solum'})} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
@@ -360,7 +356,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   }
   const messageMenu=(text:string)=>messageMenuItems({t,text,onReply:replyTo,onMakeTask:makeTaskOf})
   const messages:Message[]=turns.flatMap(turn=>[
-    {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
+    {text:turn.message,files:turn.files,onDevice:turn.onDevice},
     {text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools},
   ])
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
@@ -403,22 +399,17 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         <div className="chat-thread-inner">
           {messages.map((m,i)=>{
             return m.model?<ChatAnswer key={i} identity={identity} stays={m.turn?.onDevice} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} menu={messageMenu}/>:<ContextMenuArea key={i} className="message-user" items={()=>messageMenu(m.text)}>
-            {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
+            {m.text}<SentFiles files={m.files}/>
           </ContextMenuArea>})}
           {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
         {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
-        <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
+        <form className="composer" {...(busy?{}:uploads.dropProps())} onPaste={uploads.onPaste} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
-            {files.map(f=>{
-              const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
-              return <span className="chip max-w-full" key={f.id}><Icon/><span className="truncate">{f.name}</span>
-                <button type="button" aria-label={t('Remove {item}',{item:f.name})} onClick={()=>{void api.dropUpload(f.id).catch(()=>{});setFiles(list=>list.filter(item=>item.id!==f.id))}}><X/></button>
-              </span>
-            })}
+            <DraftFiles files={files} remove={removed=>{void api.dropUpload(removed).catch(()=>{});setFiles(list=>list.filter(item=>item.id!==removed))}}/>
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
           <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={t('Ask {assistant} anything…',{assistant:identity.assistantName||'Solum'})} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}

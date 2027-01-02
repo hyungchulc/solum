@@ -1,5 +1,6 @@
 import { lstat, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { INCOMING_FOLDER } from "../adapters/deviceFiles.js";
 import type { OneDb } from "../db/oneDb.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { RECOVERY_FOLDER } from "./recovery.js";
@@ -12,6 +13,8 @@ const OF_RECOVERY = /^\.[\w.-]+\.\d+\.[0-9a-f]{8}\.new$/;
 const OF_MEMORY = new RegExp(`.\\.(?:md|json|txt)\\.${ID}\\.tmp$`), MEMORIES = ["memory-forest", "llm-wiki"];
 /** A sound file that is only its header: it was made, and Solum stopped before the meeting was written down. */
 const RECORDING = new RegExp(`^(${ID})\\.wav$`), HEADER_BYTES = 44;
+/** A large file on its way from a window, or its sound. Whoever sent it has it. */
+const COMING = new RegExp(`^${ID}(?:\\.[a-z0-9]+)?$`);
 
 /** Nothing for a link, so nobody is led out of the workspace. */
 const folderThere = async (path: string) => !!(await lstat(path).catch(() => undefined))?.isDirectory();
@@ -39,6 +42,7 @@ export async function clearUnfinishedFiles(db: OneDb, now = Date.now()): Promise
   for await (const { path, name } of filesIn(db.workspaceDir)) if (OF_WORKSPACE.test(name)) await remove(path, 1);
   for await (const { path, name } of filesIn(join(db.workspaceDir, RECOVERY_FOLDER))) if (OF_RECOVERY.test(name)) await remove(path, 1);
   for (const memory of MEMORIES) for await (const { path, name } of filesIn(join(db.workspaceDir, memory), true)) if (OF_MEMORY.test(name)) await remove(path, 30);
+  for await (const { path, name } of filesIn(join(db.workspaceDir, INCOMING_FOLDER))) if (COMING.test(name)) await remove(path, 1);
   const known = db.sqlite.prepare("SELECT 1 FROM recordings WHERE attachment_id = ?");
   for await (const { path, name } of filesIn(join(db.workspaceDir, RECORDINGS_FOLDER))) {
     const id = RECORDING.exec(name)?.[1];

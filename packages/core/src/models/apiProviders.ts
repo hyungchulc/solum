@@ -4,7 +4,7 @@ import type { Effort } from "../types.js";
 import { API_VENDORS, apiChoice, type ApiModel, type ApiVendorId } from "./apiVendors.js";
 import { limitText } from "./limits.js";
 import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
-import { ModelError, picturesOf, wasUnsent, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { ModelError, noPicture, picturesOf, wasUnsent, type ModelAnswer, type ModelRequest, type Picture } from "./providers.js";
 
 type Json = Record<string, any>;
 
@@ -18,8 +18,8 @@ interface Api {
   headers(key: string): Record<string, string>;
   /** The list costs nothing. `next` is the address of the next page. */
   list: { path: string; read(body: Json): { models: (ApiModel | undefined)[]; next?: string } };
-  /** `pictures` are the JPEGs of marked parts of a screen already checked by `picturesOf`, as bare Base64; empty for a text-only request. */
-  ask(model: ApiModel, request: ModelRequest, pictures: readonly string[]): { path: string; body: Json };
+  /** `pictures` are already checked by `picturesOf`; empty for a text-only request. */
+  ask(model: ApiModel, request: ModelRequest, pictures: readonly Picture[]): { path: string; body: Json };
   /** Throws what an event reports as a failure. */
   read(event: Json, reading: Reading): void;
 }
@@ -53,7 +53,7 @@ const responses: Pick<Api, "headers" | "ask" | "read"> = {
     body: {
       model: id, stream: true, input: [...(system ? [{ role: "system", content: system }] : []),
         { role: "user", content: pictures.length
-          ? [...pictures.map((data) => ({ type: "input_image", image_url: `data:image/jpeg;base64,${data}` })), { type: "input_text", text: prompt }]
+          ? [...pictures.map(({ type, data }) => ({ type: "input_image", image_url: `data:${type};base64,${data}` })), { type: "input_text", text: prompt }]
           : prompt }],
       // Both keep a request for later use otherwise.
       store: false,
@@ -116,7 +116,7 @@ const APIS: Record<ApiVendorId, Api> = {
       // An image is a content block before the text (https://platform.claude.com/docs/en/build-with-claude/vision).
       body: { model: id, max_tokens: Math.min(maxTokens, 32_000), stream: true, ...(system && { system }),
         messages: [{ role: "user", content: pictures.length
-          ? [...pictures.map((data) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } })), { type: "text", text: prompt }]
+          ? [...pictures.map(({ type, data }) => ({ type: "image", source: { type: "base64", media_type: type, data } })), { type: "text", text: prompt }]
           : prompt }],
         ...(effort && { output_config: { effort } }) },
     }),
@@ -298,7 +298,7 @@ export async function askApi(call: ApiCall, model: ApiModel, request: ModelReque
   const { ask, read } = APIS[call.vendor];
   // Fail-closed: a picture goes only to a model whose company's own list says it takes images, never to an API that cannot carry one.
   const pictures = picturesOf(request.images);
-  if (pictures.length && model.seesPictures !== true) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+  if (pictures.length && model.seesPictures !== true) throw noPicture();
   let refused: { error: unknown } | undefined;
   try {
     return await exchange(call, model.id, async (get) => {

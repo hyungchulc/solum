@@ -18,7 +18,7 @@ const refresh = vi.fn(async () => {})
 const show = async (first: MeetingSpeechState, more: Partial<{ hasTranscript: boolean; visible: boolean; endAt: string | null }> = {}) => {
   api.autoSummary.mockResolvedValue(first)
   const { endAt = '2026-12-29T10:00:00Z', ...props } = more
-  render(<WorkspaceApi value={api as unknown as Api}><MeetingSpeech meeting={{ id: 'm', endAt, updatedAt: '' } as OneDbRecord} hasTranscript={false} spoken="ko-KR" visible refresh={refresh} {...props}/></WorkspaceApi>)
+  render(<WorkspaceApi value={api as unknown as Api}><MeetingSpeech meeting={{ id: 'm', endAt, updatedAt: '' } as OneDbRecord} hasTranscript={false} visible refresh={refresh} {...props}/></WorkspaceApi>)
   await act(async () => {})
 }
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
@@ -64,7 +64,7 @@ it('asks macOS only after a press, and goes on by itself after a yes', async () 
   permission.mockResolvedValueOnce('prompt'); await press('Allow speech recognition')
   expect([screen.getByRole('alert').textContent, api.retryAutoSummary.mock.calls.length]).toEqual(['macOS has no answer yet. Try again.', 0])
   permission.mockResolvedValueOnce('granted'); await press('Allow speech recognition')
-  expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'ko-KR'); expect(screen.getByRole('status')).toBeTruthy()
+  expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'auto'); expect(screen.getByRole('status')).toBeTruthy()
 })
 
 it('says what to do after a no, and looks whether it is allowed by now', async () => {
@@ -101,7 +101,7 @@ it('says what is missing for a transcript here, and offers it once that is there
   expect(document.body.textContent).toContain('unpack it into this folder: /home/me/.local/share/whisper.cpp'); expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   api.speechSetup.mockResolvedValueOnce(setup(true)); api.autoSummary.mockResolvedValue(state({ state: 'failed', reason: 'helperUnavailable' }))
   await press('Check again'); expect(refresh).toHaveBeenCalledOnce()
-  await press('Try again'); expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'ko-KR')
+  await press('Try again'); expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'auto')
 })
 
 it('offers nothing that cannot work, and does not look when there is nothing to see', async () => {
@@ -118,7 +118,7 @@ it('offers nothing that cannot work, and does not look when there is nothing to 
 })
 
 const endedRecord=(id:string)=>({id,endAt:'2026-12-29T10:00:00Z',updatedAt:'',attachments:[]} as unknown as OneDbRecord)
-const panel=(bound=api as unknown as Api,id='m',visible=true,hasTranscript=false)=><WorkspaceApi value={bound}><MeetingSpeech meeting={endedRecord(id)} hasTranscript={hasTranscript} spoken="ko-KR" visible={visible} refresh={refresh}/></WorkspaceApi>
+const panel=(bound=api as unknown as Api,id='m',visible=true,hasTranscript=false)=><WorkspaceApi value={bound}><MeetingSpeech meeting={endedRecord(id)} hasTranscript={hasTranscript} visible={visible} refresh={refresh}/></WorkspaceApi>
 it('does not send a retry if the permission result arrives after changing the selected meeting',async()=>{
   api.autoSummary.mockResolvedValue(state({state:'failed',reason:'authorizationNotDetermined'}))
   let grant!:(answer:'granted')=>void

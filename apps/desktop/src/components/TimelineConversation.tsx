@@ -2,7 +2,9 @@ import {useEffect,useRef,useState,type KeyboardEvent as ReactKeyboardEvent,type 
 import {createPortal} from 'react-dom'
 import {nativeQuickAsk} from '../nativeQuickAsk'
 import {useOverlaySearch} from './TimelineSearch'
-import {ArrowUp,ArrowUpRight,Paperclip,Pencil,X} from 'lucide-react'
+import {useUploads} from './uploads'
+import {ArrowUp,ArrowUpRight,Paperclip,Pencil,ScanText,X} from 'lucide-react'
+import {DraftFiles,FileBelow,FilesBelow,screenPictures,SentFiles,type Attached} from './AttachedFiles'
 import {useApi} from '../workspace'
 import type {AttachmentMeta,Bootstrap,Api,RecordSearchHit} from '../api'
 import type {Mark} from '../timelineDraw'
@@ -92,9 +94,14 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const mine=useMyTools('chat',true,true)
   const web=!localOnly&&!!model&&searchesWeb(models??[],model),tools=!localOnly&&!!model&&offersTools(model,mine)
   const same=model===requestedModel
+  const [added,setAdded]=useState<AttachmentMeta[]>([])
+  const uploads=useUploads(file=>{
+    setAdded(all=>[...all,file])
+    editDraft(now=>({attachmentIds:[...now.attachmentIds,file.id],...(localOnly&&{onDevice:true})}))
+  })
   // No per-window privacy switch. An already-private draft or the workspace
   // policy remains private; never lower privacy for this submission.
-  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,localCards:!conflict,needsYes,
+  const {send,sending,why,tried,error:failure,setError:setFailure}=useHomeSend(canonical,{onDevice:localOnly,modelId:same?draft.modelId:model,effort:same?draft.effort:undefined,available:models||modelError?available:undefined,localCards:!conflict,uploading:!!uploads.pending,needsYes,
     more:accepted=>({...(model?helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined):{}),...(quickAsk&&{quick:true})}),failed:()=>mine.look(),
     // Before the request, because the window can be gone when it is answered.
     before:()=>{
@@ -163,14 +170,14 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   }
   // Only a press takes a moment along, and only the one that is on the screen then. It is a file of the draft from there on.
   // With a part that was marked, it is two, and they take the place of what was taken of this moment before.
-  const [taken,setTaken]=useState<Record<string,string[]>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
+  const [taken,setTaken]=useState<Record<string,string[]>>({})
   /** The marked part the answer beside the picture belongs to (issue 954), and the question that was asked about it. */
   const [beside,setBeside]=useState<{mark:Mark;momentId:string;files:string[];asked?:{base:number;before:string[];seq:number;private:boolean;question:string}}>(),[besideClosed,setBesideClosed]=useState(false)
   const askSeq=useRef(0)
   useEffect(()=>{setBeside(undefined);setBesideClosed(false)},[moment?.id])
   const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]?.[0]??'')
-  const field=useRef<HTMLTextAreaElement>(null),drawButton=useRef<HTMLButtonElement>(null),marked=useRef(false)
-  const [options,setOptions]=useState(false)
+  const field=useRef<HTMLTextAreaElement>(null),fileInput=useRef<HTMLInputElement>(null),drawButton=useRef<HTMLButtonElement>(null),marked=useRef(false)
+  const [options,setOptions]=useState(false),[look,setLook]=useState<Attached>()
   const launching=useRef(false)
   const leaveFor=(open:(id:string)=>void|Promise<void>)=>async(id:string,signal:AbortSignal)=>{
     if(launching.current||sending||pending||canonical.composing.current)return
@@ -191,7 +198,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     // Remember that this question is about the marked part when its files are still attached (issue 954).
     const ids=draft.attachmentIds
     setBeside(now=>now&&{...now,asked:now.files.length>0&&now.files.every(file=>ids.includes(file))?{base:turnCount(snapshot),before:turns.map(turn=>turn.id),seq:++askSeq.current,private:!!draft.privateMode||!!snapshot?.privateMode,question:draft.value.trim()}:undefined})
-    if(!why){search.dismiss();setOptions(false)}
+    if(!why){search.dismiss();setOptions(false);setLook(undefined)}
     askedHere.add(draft.value)
     void send()
   }
@@ -226,9 +233,8 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const messageMenu=(text:string)=>messageMenuItems({t,text,onReply:replyTo,onMakeTask:makeTaskOf})
   const drew=useRef(false)
   useEffect(()=>{if(drew.current&&!drawing&&document.activeElement===document.body)drawButton.current?.focus();drew.current=drawing},[drawing])
-  const fileOf=(id:string)=>[...draft.attachments,...added].find(item=>item.id===id),fileNames=(id:string)=>fileOf(id)?.name??t('Attachment')
-  // The two files of a mark have the same name but for the ending.
-  const names=new Set(draft.attachmentIds.map(id=>fileOf(id)?.name)),withPart=draft.attachmentIds.some(id=>{const file=fileOf(id);return file?.kind==='image'&&names.has(file.name.replace(/jpg$/,'txt'))})
+  const files=draft.attachmentIds.map((id):Attached=>[...draft.attachments,...added].find(item=>item.id===id)??{id,name:t('Attachment')})
+  const withPart=screenPictures(files).length>0
   const waiting=active?.phase==='waiting'?active.waiting:undefined
   const decision=useDecision(canonical,setFailure),stop=({id}:{id:string})=>action(()=>api.cancelHome(id))
   // The answer that has just come is read from its start, so only one that is written here is followed.
@@ -236,7 +242,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const scroll=useChatScroll(true,asked.current,live.partial?active?.id+' '+live.partial.length:'',undefined,turnCount(snapshot))
   const exchange=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {(!active||isNew)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
-        {!quickAsk&&!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></ContextMenuArea>}
+        {!quickAsk&&!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}<SentFiles files={currentExchange.files}/><AskedOn device={currentExchange.device}/></ContextMenuArea>}
         <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}} menu={messageMenu}/>
       </div>}
       {queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
@@ -281,8 +287,10 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
             editDraft({value,...(localOnly&&{onDevice:true})})
           }}
           onKeyDown={onKeyDown}/>
-        {moment?.text&&!has&&<button type="button" className="icon" aria-label={t('Ask about this moment: {moment}',{moment:moment.name})} disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><Paperclip aria-hidden="true"/></button>}
+        {moment?.text&&!has&&<button type="button" className="icon" aria-label={t('Ask about this moment: {moment}',{moment:moment.name})} disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><ScanText aria-hidden="true"/></button>}
         {onDraw&&moment?.text&&moment.picture&&<button ref={drawButton} type="button" className="icon" aria-label={t('Draw to ask')} aria-pressed={drawing} disabled={!ready||pending||conflict} title={t('Draw around a part of the picture to ask about it. It is sent only when you ask.')} onClick={()=>onDraw(!drawing)}><Pencil aria-hidden="true"/></button>}
+        <input hidden multiple type="file" ref={fileInput} onChange={event=>{void uploads.add([...event.target.files??[]]);event.target.value=''}}/>
+        <button type="button" className="icon" disabled={!ready||pending||sending||conflict} aria-label={t('Attach files')} title={t('Attach files or drop a folder')} onClick={()=>fileInput.current?.click()}><Paperclip aria-hidden="true"/></button>
         <PrivateModeButton canonical={canonical} disabled={!ready||pending||sending||conflict}/>
         {(!quickAsk||onClose)&&<button className="icon" type="button" aria-label={t('Home')} title={t('Continue in Home chat')+' ('+timelineHomeKeys()+')'} onClick={()=>void expand()}><ArrowUpRight aria-hidden="true"/></button>}
         <button type="submit" className="icon primary" disabled={!!why||pending||sending||!draft.value.trim()} aria-label={t('Ask')} title={why?t(why.key):t('Ask')}><ArrowUp aria-hidden="true"/></button>
@@ -291,8 +299,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {(drawing||withPart)&&<p className="muted">{t(pictureNote)}</p>}
       <KeptMessages next={next}/>
       {conflict&&<div role="alert"><p>{t('The draft changed in another window. Choose which version to keep.')}</p><button className="btn" type="button" disabled={saving} onClick={()=>void retryLocal()}>{t('Keep this draft')}</button><button className="btn" type="button" disabled={saving} onClick={()=>void useRemote()}>{t('Use shared draft')}</button></div>}
-      {!!draft.attachmentIds.length&&<ul className="flex flex-wrap gap-1" aria-label={t('Files: {count}',{count:draft.attachmentIds.length})}>{draft.attachmentIds.map(id=><li key={id} className="chip"><span dir="auto">{fileNames(id)}</span>
-        <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
+      {(!!files.length||uploads.pending)&&<div role="group" className="flex flex-wrap items-center gap-1" aria-label={t('Files: {count}',{count:files.length})}>
+        <DraftFiles files={files} remove={id=>{if(look?.id===id)setLook(undefined);editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}}/>
+        {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}</div>}
       {details&&<div className="actions">
         {!!draft.value.trim()&&<span role="status" className="muted"><kbd>↵</kbd> {search.selected?t('Open the result'):t('Ask')}</span>}
         {models&&defaultModel&&model?<HomeModelControls needsConsentInHome={unasked} models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'quota':defaultModel} effort={model!==requestedModel?undefined:draft.effort} defaultEffort={currentInventory?.defaultEffort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))} onDevice={localOnly}/>:<span className="muted" role="status">{t('Answer model')}: {model?friendly(model):t('Loading…')}</span>}
@@ -305,7 +314,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {details&&(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="sr-only">{t('Saving…')}</span>}
-      {(failure||error)&&<p role="alert">{failure||error}</p>}
+      {(failure||error||uploads.error)&&<p role="alert">{failure||error||uploads.error}</p>}
     </form>
   // The answer to the marked part, beside the mark on the picture (issue 954). It shows only while this window is still looking at that moment and the question was sent with that mark.
   const markAsked=beside&&moment&&beside.momentId===moment.id&&!besideClosed&&!drawing?beside.asked:undefined
@@ -321,11 +330,15 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     :activeForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={activeForMark.message} text={activePartial} running={activeForMark.phase!=='interrupted'} incomplete={activeForMark.phase==='interrupted'&&activeForMark.end!=='stopped'} status={activeStatus} modelName={activeForMark.modelId?friendly(activeForMark.modelId):undefined} identity={identity} nextDisabled allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
     :finishedForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={finishedForMark.message} text={answerText(finishedForMark,t,locale)} status={finishedForMark.unfinished==='stopped'?t('Stopped'):undefined} incomplete={finishedForMark.unfinished==='interrupted'} modelName={finishedForMark.modelUsed?friendly(finishedForMark.modelUsed):undefined} identity={identity} nextDisabled={!ready||pending||sending||conflict} allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
     :null
-  return <section className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(turns.length||currentExchange||queue.length||next.items.length)||undefined} aria-label={t('Home')}>
+  return <FilesBelow shown={look} open={setLook}><section onKeyDownCapture={event=>{
+    if(!look||event.key!=='Escape'||isImeEvent(event))return
+    event.preventDefault();event.stopPropagation();setLook(undefined)
+  }} {...(!ready||pending||sending||conflict?{}:uploads.dropProps())} onPaste={uploads.onPaste} className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(turns.length||currentExchange||queue.length||next.items.length)||undefined} aria-label={t('Home')}>
     {compose}
+    {look&&<FileBelow file={look} close={()=>{setLook(undefined);field.current?.focus()}}/>}
     <BesideTurns turns={others} decision={decision} stop={stop} stopping={pending} next={next} identity={identity} nameOf={friendly} model={friendly('auto')} onReviewHome={expand}/>
     {search.results}
     {exchange}
     {besideCard&&pictureHost&&createPortal(besideCard,pictureHost)}
-  </section>
+  </section></FilesBelow>
 }

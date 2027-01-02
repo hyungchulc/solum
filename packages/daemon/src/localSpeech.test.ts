@@ -36,7 +36,7 @@ async function ready(tools: Partial<LocalSpeechTools> = {}) {
   service = new NativeSpeechService(db, new DaemonSpeechOwner(db, speech, () => true));
 }
 /** A tone, so that it is not silent. It has a pause in each half minute, and `quiet` seconds of nothing at the end. */
-function recorded(seconds: number, { language = "ko-KR", quiet = 0 } = {}) {
+function recorded(seconds: number, { language, quiet = 0 }: { language?: string; quiet?: number } = {}) {
   const recordings = new Recordings(db), { record, lease } = recordings.start("견본 회의"), sound = Buffer.alloc((seconds + quiet) * AUDIO.bytesPerSecond);
   for (let at = 0; at < seconds * AUDIO.bytesPerSecond; at += 2) if (at / AUDIO.bytesPerSecond % 30 < 29) sound.writeInt16LE(at % 64 < 32 ? 4000 : -4000, at);
   for (let at = 0; at < sound.length; at += 1024 * 1024) recordings.add(lease, at, sound.subarray(at, at + 1024 * 1024));
@@ -65,17 +65,12 @@ describe("a recording with whisper.cpp", () => {
   });
   it("is told a language only when somebody has chosen one", async () => {
     await ready();
-    const languages = async (language: string, retry?: string) => {
+    const languages = async (language?: string, retry?: string) => {
       const record = recorded(4, { language });
       say("refuse"); if (retry) { await run(record.id); service.retry(record.id, retry); await service.running(); } else await run(record.id);
       return calls().at(-1)!.args[5];
     };
-    // The app gives every recording its own language as long as nobody has chosen one for the captions.
-    expect(await languages("ko-KR")).toBe("auto");
-    expect(await languages("ko-KR", "ko-KR")).toBe("auto");
-    expect(await languages("ko-KR", "ja-JP")).toBe("ja");
-    updateSettings(db, { appearance: { captionSpoken: "de-DE" } });
-    expect(await languages("de-DE")).toBe("de");
+    expect([await languages(), await languages("de-DE"), await languages(undefined, "ja-JP"), await languages("de-DE", "auto")]).toEqual(["auto", "de", "ja", "auto"]);
   });
   it("is read in pieces, with times in the whole recording, and nothing is started for silence", async () => {
     await ready();

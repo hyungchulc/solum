@@ -92,7 +92,7 @@ it('listens after one press until the next, and the words wait for Return', asyn
   await press()
   expect(said()).toContain('Listening')
   await speak(); await press()
-  expect([check.mock.calls, recognize.mock.calls.length, field().value]).toEqual([[['en-US']], 1, 'how does it work'])
+  expect([check.mock.calls, recognize.mock.calls.length, field().value]).toEqual([[['auto']], 1, 'how does it work'])
   expect(home.ask).not.toHaveBeenCalled()
   // The words are to be seen in the field, where the cursor is again.
   expect(document.activeElement).toBe(field())

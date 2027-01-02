@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { beginIncognito } from "../incognito/session.js";
 import { updateSettings } from "../settings/settings.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { Notices } from "../notices.js";
-import { Recordings } from "./recordings.js";
+import { addRecording,Recordings,wavHeader } from "./recordings.js";
 import { MeetingCompletion } from "./meetingCompletion.js";
 import { makeMeetingTasks,undoMeetingTasks } from "./meetingTasks.js";
 import { leftOpen,tickItems,todosOf } from "./todos.js";
@@ -48,6 +49,20 @@ it("defaults on only for an explicitly completed recording, preserves an explici
   expect(service.notices()).toEqual([]);
 });
 
+it("makes the same meeting of a sound from elsewhere as of its own recording, and nothing of it while Solum is incognito",async()=>{
+  const sound=join(dir,"from elsewhere.wav"),bytes=64_000,made=new Date("2026-12-30T09:00:00.000Z"),put=()=>writeFileSync(sound,Buffer.concat([wavHeader(bytes),Buffer.alloc(bytes,1)]));put();
+  const meeting=addRecording(db,sound,{title:"Interview 1/2",startAt:made,bytes,language:"ko-KR"}),own=stopOwned(),shape=({type,provenance,properties,attachments}:typeof own)=>({type,provenance,properties,files:attachments.map(({name,mimeType,kind,relativePath,id})=>[name.slice(-4),mimeType,kind,relativePath.replace(id,"ID")])});
+  expect(shape(meeting)).toEqual(shape(own));
+  expect(meeting).toMatchObject({title:"Interview 1/2",startAt:made.toISOString(),endAt:"2026-12-30T09:00:02.000Z",attachments:[{name:"Interview 1-2.wav",sizeBytes:bytes+44}]});
+  // The file has moved there, and is kept.
+  expect(existsSync(sound)).toBe(false);db.removeDeletedFiles();expect(readFileSync(join(dir,meeting.attachments[0]!.relativePath))).toHaveLength(bytes+44);
+  expect(new MeetingCompletion(db).status(meeting.id)).toMatchObject({state:"waiting_transcript",language:"ko-KR"});
+  const service=new MeetingCompletion(db);expect(service.complete(await claim(meeting.id),terminal,true)?.state).toBe("done");
+  put();beginIncognito(db,false);const before=readdirSync(join(dir,"uploads"));
+  expect(()=>addRecording(db,sound,{title:"Later",startAt:made,bytes})).toThrow("incognito");
+  expect(existsSync(sound)).toBe(true);expect(readdirSync(join(dir,"uploads"))).toEqual(before);expect(db.listRecords().filter(({title})=>title==="Later")).toEqual([]);
+});
+
 it("publishes an actual local transcript, summary and durable one-time notice receipt once across database restart",async()=>{
   enable();const completed=stopOwned(),ticket=await claim(completed.id);
   expect(ticket).toBeTruthy();
@@ -83,6 +98,20 @@ it.each([["system","zh-TW","逐字稿","摘要"],["system","de-AT","Transkript",
     expect(new MeetingCompletion(db).complete(await claim(id),terminal,true)?.state).toBe("done");
     expect(db.getRecord(id)!.body.match(/^## .+$/gm)).toEqual([`## ${summary}`,`## ${transcript}`]);
   });
+
+it("keeps the language that was found in the sound, and only where nobody has chosen one",async()=>{
+  updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"},general:{language:"system"}});
+  const service=new MeetingCompletion(db),heard={version:1,status:"transcribedPieces",lines:[{ms:0,text:"Wir testen das Beispiel."}],missing:[],language:"de-DE"};
+  const recorded=(language?:string)=>{const recordings=new Recordings(db),{lease}=recordings.start("Synthetic fixture");recordings.add(lease,0,new Uint8Array([0,0,0,0]));return recordings.stop(lease,undefined,true,language)!.id;};
+  const free=recorded();
+  expect(service.complete(await claim(free),heard,true)).toMatchObject({language:"de-DE"});
+  expect(db.getRecord(free)!.body).toMatch(/^## Transkript$/m);
+  const chosen=recorded("ko-KR");
+  expect(service.complete(await claim(chosen),heard,true)).toMatchObject({state:"failed",language:"ko-KR"});
+  expect(service.retry(chosen,"auto")).toMatchObject({state:"waiting_transcript"});
+  expect(service.status(chosen)).not.toHaveProperty("language");
+  expect(service.complete(await claim(chosen),heard,true)).toMatchObject({language:"de-DE"});
+});
 
 it("does not overwrite manual changes, removed/changed sound, or an older workspace generation",async()=>{
   enable();

@@ -15,12 +15,12 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, cliPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, pictureSupport, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, budgetStatus, chatModel, connectedPrograms, defaultModelOf, EFFORTS, programOrder, programRooms, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, noteSignIn, withSignIns, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, needsNoAccount, jobModel, withAccounts, withoutAccount, programIn, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, needsNoAccount, jobModel, withAccounts, withoutAccount, programIn, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, grokLoginOffer, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveOldChoices, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, TASK_STARTED, TASK_NOT_STARTED, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -33,16 +33,19 @@ import {
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
-  liveThrough, type AnswerLive, chooseCapture, pauseCapture, AUDIO, chooseMeetings,
+  liveThrough, type AnswerLive, chooseCapture, pauseCapture, ANY_LANGUAGE, AUDIO, chooseMeetings,
   examplesState, seedExamples, removeExamples, undoRemoveExamples, keepExamples,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
-import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
+import { MAX_FILES,runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import type { RunningTurns } from "./homeWorks.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { homeWidgetOffer, localWidgetAnswer, localWidgetPlan, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
-import { attachedFiles, type AttachedFiles } from "./attachedText.js";
+import { attachedFiles, type AttachedFiles, type SeenFile } from "./attachedText.js";
+import { addMeeting } from "./addedMeeting.js";
+import { ComingFiles } from "./comingFiles.js";
+import { FileReading, type AttachedFile, type Waits } from "./fileReading.js";
 import { noteAsked } from "./noteAsked.js";
 import { momentFacts, sourceRules, type SourceFilter } from "./homeSources.js";
 import { appleHomeLooks, changeAppleHomeLook, changePluginHomeLook, HomeConnected } from "./homeConnected.js";
@@ -226,6 +229,10 @@ export interface SolumContext {
   funnel: InboxFunnel;
   /** The chats that are kept nowhere else. */
   incognito: IncognitoChats;
+  /** What is in the files that the user has attached. */
+  fileReading: FileReading;
+  /** Large files on their way from a window. */
+  comingFiles: ComingFiles;
   /** What the bell counts, for the icon of the app. */
   waiting: WaitingNotices;
   /** The user's own phones and other devices. */
@@ -471,12 +478,12 @@ export async function createSolumContext(
       resting: () => isIncognito(db),
       connectionTools: accountScopedConnectionToolsOf(db,()=>ctx,true,(decision,accountId,ttlMs)=>askForConnection(ctx,decision,accountId,ttlMs)), forestTools: () => inboxForestToolsOf(ctx),
     });
-    const funnel = new InboxFunnel(inbox, () => inboxServer.listening());
+    const funnel = new InboxFunnel(inbox, () => inboxServer.listening()), incognito = new IncognitoChats();
     const ctx: SolumContext = {
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, meaning, disk, scheduler, nativeCaptureRuntime, pendingFreezes: new PendingFreezes(), nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, meaning, disk, scheduler, nativeCaptureRuntime, pendingFreezes: new PendingFreezes(), nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito, fileReading: new FileReading(db, (id) => attachedFile({ db, incognito }, id), () => ctx.nativeSpeech), comingFiles: new ComingFiles(db), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -621,7 +628,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
-    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(), waiting: unavailable("waiting") as WaitingNotices,
+    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(), fileReading: new FileReading(db, () => undefined), comingFiles: new ComingFiles(db), waiting: unavailable("waiting") as WaitingNotices,
     chatQueue,
     skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
@@ -1301,10 +1308,19 @@ const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
 /** For <img>. Every other kind of file, SVG with its scripts included, is refused. */
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
-/** An attached picture, by what the file is and not by what its name or the upload said. */
+/** An attached picture, by what the file is and not by what its name or the upload said. One that only some windows can show is made anew where that is possible. */
 async function attachedImage({ ctx, params }: RouteCall) {
-  const file = found(ctx.db.getAttachment(params[0]!), "Attachment");
-  return readAttachedImage(ctx,file);
+  const file = found(attachedFile(ctx, params[0]!), "Attachment");
+  const asItIs = (file.bytes ? Promise.resolve(file.bytes).then(shownImage) : readAttachedImage(ctx, file.meta)).catch((error: unknown) => {
+    if (error instanceof HttpError && error.status === 415) return error;
+    throw error;
+  });
+  const shown = await asItIs;
+  if (!(shown instanceof HttpError) && !shown.dataUrl.startsWith("data:image/heic")) return shown;
+  const dataUrl = await ctx.fileReading.shown(file);
+  if (dataUrl) return { dataUrl };
+  if (shown instanceof HttpError) throw shown;
+  return shown;
 }
 
 async function readAttachedImage(ctx: SolumContext, file: AttachmentMeta) {
@@ -1318,11 +1334,15 @@ async function readAttachedImage(ctx: SolumContext, file: AttachmentMeta) {
     const { size } = await handle.stat();
     const room = Buffer.alloc(Math.min(size, MAX_IMAGE_BYTES) + 1);
     const { bytesRead } = await handle.read(room, 0, room.length, 0);
-    if (size > MAX_IMAGE_BYTES || bytesRead > MAX_IMAGE_BYTES) throw refuse(415, "This picture is too large to show.");
+    if (size > MAX_IMAGE_BYTES) throw refuse(415, "This picture is too large to show.");
     bytes = room.subarray(0, bytesRead);
   } finally {
     await handle.close();
   }
+  return shownImage(bytes);
+}
+function shownImage(bytes: Buffer) {
+  if (bytes.length > MAX_IMAGE_BYTES) throw refuse(415, "This picture is too large to show.");
   const type = mediaType("picture", bytes);
   if (!type) throw refuse(415, "This file is not a picture that Solum can show.");
   return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
@@ -1435,13 +1455,19 @@ const removeSpeechModel = withLocalSpeech(async (speech, { ctx, params }) => {
   await speech.remove(model.id);
 });
 
+/** What is spoken, such as ko-KR, or auto when Solum has to find that out. */
+function optSpoken(body: Input): string | undefined {
+  const language = optString(body, "language");
+  if (language !== undefined && language !== ANY_LANGUAGE && !/^[a-z]{2,3}-[A-Z]{2}$/.test(language)) throw new InputError("language must be such as ko-KR, or auto.");
+  return language;
+}
 /** Only the app itself, for the workspace that it shows, as for a recording that is transcribed. Nothing of it while Solum is incognito, because the sound needs a file. */
 const spoken = (handler: (speech: NativeSpeechService, language: string, call: RouteCall) => Promise<unknown>, ...allowed: string[]): Handler => (call) => {
-  const { ctx, body, taskAuthorized } = call, language = optString(body, "language");
+  const { ctx, body, taskAuthorized } = call, language = optSpoken(body);
   if (!taskAuthorized || !ctx.nativeSpeech) throw new HttpError(403, "Authenticated workspace speech request required.");
   if (isIncognito(ctx.db)) throw told(IncognitoError, "Solum is incognito, so it records nothing. Leave that first.");
   if (Object.keys(body).some((key) => key !== "language" && !allowed.includes(key))) throw new InputError(`Speech accepts only ${["language", ...allowed].join(" and ")}.`);
-  if (!language || !/^[a-z]{2,3}-[A-Z]{2}$/.test(language)) throw new InputError("language must be such as ko-KR.");
+  if (!language) throw new InputError("language must be such as ko-KR, or auto.");
   return handler(ctx.nativeSpeech, language, call);
 };
 /** The words of a message that was spoken. The sound is in no database, and in a file only for as long as the recognition needs it. */
@@ -1450,8 +1476,8 @@ const recognizeSpoken = spoken(async (speech, language, { body, signal }) => {
   if (!isSpokenSound(sound)) throw new HttpError(415, "wavBase64 must be a WAV of at most two minutes, with 16-bit samples of one channel at 16 kHz.");
   return speech.hear(sound, language, signal);
 }, "wavBase64");
-/** Whether this Mac recognizes a language by itself, or why not. No sound is needed for that. */
-const checkSpoken = spoken(async (speech, language) => { const reason = await speech.language(language); return reason ? { reason } : {}; });
+/** In which languages this Mac would hear it by itself, or why it does not. No sound is needed for that. */
+const checkSpoken = spoken(async (speech, language) => { const found = await speech.languages(language); return typeof found === "string" ? { reason: found } : { languages: found }; });
 
 /** While the user records or wants to, the disk is looked at again when the last look is older than this. */
 const ROOM_AGE_MS = 5000;
@@ -1465,12 +1491,24 @@ function endRecording(call: RouteCall) {
   // Missing/false (older clients, interrupted or recovered recording) preserves
   // accepted audio without enrolling a post-meeting transcript/summary.
   if(requestedComplete&&lease===undefined)throw new InputError("A completed recording needs its owning lease.");
-  const language=optString(body,"language");
-  if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
+  const language=optSpoken(body);
   const record=lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete,language);
   ctx.nativeMeetingRuntime?.quiet(lease);
   if(record&&complete&&mayTranscribe(call))ctx.nativeSpeech?.offer(record.id);
   return {record};
+}
+
+/** A sound or a film that was recorded elsewhere. The window has sent it before this. */
+async function addRecordedFile(call: RouteCall) {
+  const { ctx, body, signal } = call, { changedAt } = body, title = reqString(body, "title").trim().slice(0, 200), language = optSpoken(body);
+  const source = ctx.comingFiles.take(reqString(body, "pieces"));
+  try {
+    const record = await addMeeting(ctx.db, ctx.fileReading.helper, source, { title, language, ...(typeof changedAt === "number" && { changedAt }) }, signal);
+    if (mayTranscribe(call)) ctx.nativeSpeech?.offer(record.id);
+    return { record };
+  } finally {
+    await rm(source, { force: true });
+  }
 }
 
 function rowId(value: string | undefined, name: string): number {
@@ -1544,21 +1582,15 @@ function decodeBase64(value: unknown): Buffer {
   return Buffer.from(data, "base64");
 }
 
-function upload({ ctx, body }: RouteCall) {
-  const recordId = optString(body, "recordId");
-  if (recordId === undefined && (optBoolean(body, "incognito") || isIncognito(ctx.db))) {
-    return { attachment: attachHere(ctx, { name: reqString(body, "name"), mimeType: optString(body, "mimeType"), kind: optEnum(body, "kind", ATTACHMENT_KINDS), bytes: decodeBase64(body.contentBase64) }) };
-  }
+/** `pieces` names a large file that has come before this. */
+async function upload({ ctx, body }: RouteCall) {
+  const recordId = optString(body, "recordId"), pieces = optString(body, "pieces");
+  const file = { name: reqString(body, "name"), mimeType: optString(body, "mimeType"), kind: optEnum(body, "kind", ATTACHMENT_KINDS) };
+  if (pieces === undefined && recordId === undefined && (optBoolean(body, "incognito") || isIncognito(ctx.db))) return { attachment: attachHere(ctx, { ...file, bytes: decodeBase64(body.contentBase64) }) };
   if (recordId !== undefined) found(ctx.db.getRecord(recordId), "Record");
-  return {
-    attachment: ctx.db.addAttachment({
-      name: reqString(body, "name"),
-      mimeType: optString(body, "mimeType"),
-      kind: optEnum(body, "kind", ATTACHMENT_KINDS),
-      bytes: decodeBase64(body.contentBase64),
-      recordId,
-    }),
-  };
+  if (pieces === undefined) return { attachment: ctx.db.addAttachment({ ...file, bytes: decodeBase64(body.contentBase64), recordId }) };
+  const from = ctx.comingFiles.take(pieces);
+  try { return { attachment: ctx.db.addAttachment({ ...file, bytes: { from }, recordId }) }; } finally { await rm(from, { force: true }); }
 }
 
 function createDashboard({ ctx, body }: RouteCall) {
@@ -1577,7 +1609,39 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   return ids.map((id) => found(attachments.get(id), "Attachment"));
 }
 
-const readAttached = async (ctx: SolumContext, items: AttachmentMeta[]) => attachedFiles(await Promise.all(items.map(async (meta) => ({ meta, bytes: await readFile(path.join(ctx.workspaceDir, meta.relativePath)) }))));
+/** A file that is attached, of One DB or held in memory while Solum is incognito. */
+const attachedFile = (ctx: Pick<SolumContext, "db" | "incognito">, id: string): AttachedFile | undefined => { const meta = ctx.db.getAttachment(id); return meta ? { meta } : ctx.incognito.file(id) ?? undefined; };
+/**
+ * What the files of a message give whoever gets it. Attaching them was the yes, so nothing is asked. But what stays on this computer
+ * stays here, and in private mode no picture goes out, because nothing can be taken out of it.
+ */
+const attachedOf = (ctx: SolumContext, seen: SeenFile[], staysHere: boolean, before = 0): AttachedFiles | undefined => attachedFiles(seen, {
+  before, sees: async (modelId) => {
+    const { seesPictures, onThisComputer } = await pictureSupport(ctx.db, modelId, { noFile: isIncognito(ctx.db) });
+    return seesPictures && (onThisComputer || !staysHere && !privateMode(ctx.db).on);
+  },
+});
+
+/** How many of the last messages can give files to the next one. Where nobody decides whether it needs them, fewer do. */
+const EARLIER_TURNS = 30, LAST_TURNS = 4;
+/** `ago`: how many messages before the last one it came. */
+type EarlierFile = AttachedFile & { ago: number };
+/**
+ * What was attached to earlier messages, the newest first and each name once. A picture of the screen that was marked there is none of
+ * these: it went with that message alone, as the user has decided about it.
+ */
+async function earlierFiles(ctx: SolumContext, messages: readonly (readonly { id: string }[])[], now: readonly { id: string }[] = []): Promise<EarlierFile[]> {
+  const files = new Map<string, EarlierFile>(), taken = new Set(now.map(({ id }) => id));
+  for (const [ago, message] of messages.entries()) {
+    const there = message.flatMap(({ id }) => attachedFile(ctx, id) ?? []), metas = there.map(({ meta }) => meta), pair = annotationCropPair(metas);
+    const mark = pair && (await ctx.fileReading.text({ meta: pair.text })).text.includes(ANNOTATION_CROP_MARKER) ? [pair.text, pair.picture, annotationWholePicture(metas, pair.picture)] : [];
+    for (const file of there) if (!mark.includes(file.meta) && !taken.has(file.meta.id) && !files.has(file.meta.name) && files.size < MAX_FILES) files.set(file.meta.name, { ...file, ago });
+  }
+  return [...files.values()];
+}
+const fromEarlier = async (ctx: SolumContext, files: readonly AttachedFile[], signal: AbortSignal, live?: AnswerLive): Promise<SeenFile[]> => (await ctx.fileReading.seen(files, signal, toldIn(live))).map((file) => ({ ...file, earlier: true }));
+/** Says in the running message which of its files it waits for. */
+const toldIn = (live: AnswerLive | undefined): Waits | undefined => live && ((file) => live.doing(file && { kind: file.heard ? "hearing" : "reading", name: file.name }));
 
 /** What the files of a message give the model, and the picture of a marked part of a Timeline frame when it goes along (#520). */
 interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop?: { destination: "local" | "cloud" }; pictureOnce?: true }
@@ -1592,29 +1656,12 @@ async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined, 
   // model of its cloud, a company for one of its API, or unknown).
   const place = await placeOf(modelId).catch(() => ({ at: "unknown" as const }));
   const to: PictureConsentTo = place.at === "provider" || place.at === "host" ? { kind: place.at === "provider" ? "company" : "computer", name: place.name } : { kind: "unknown" };
-  if (modelId.startsWith(OLLAMA_PREFIX)) {
-    // Only an Ollama model whose own metadata lists `vision` (asked right now) can be given a picture here.
-    const support = await ollamaPictureSupport(modelId.slice(OLLAMA_PREFIX.length));
-    return { ...support, to: support.onThisComputer ? { kind: "unknown" } : to };
-  }
-  // A model of a company's API with the user's key: its list says which model takes images, and it runs outside this computer.
-  const api = apiChoice(modelId);
-  if (!api) {
-    // Claude Code and Codex can be given the picture of the marked part when their own help declares the documented
-    // picture input right now (#954): `--input-format` with `stream-json`, or `--image` on `codex exec`. They answer at
-    // their company, never on this computer, so the same consent and privacy gates hold as for any other model elsewhere.
-    const provider = providerOfChoice(modelId);
-    if (provider === "claude" || provider === "codex") {
-      // Where no picture may go to a model elsewhere anyway — incognito, a message that stays on this computer, or the
-      // choice "only an AI on this computer" — the program is not even asked for its help.
-      const { privacy } = getSettings(ctx.db);
-      if (staysHere || isIncognito(ctx.db) || privacy.pictureOutside === "local_only") return { seesPictures: false, onThisComputer: false, to };
-      return { ...await cliPictureSupport(modelId), to };
-    }
-    return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
-  }
-  const seesPictures = new ApiKeys(ctx.db).list().find(({ slot }) => slot === api.slot)?.models.find(({ id }) => id === api.model)?.seesPictures === true;
-  return { seesPictures, onThisComputer: false, to };
+  // Where no picture may go to a model elsewhere anyway — incognito, a message that stays on this computer, or the
+  // choice "only an AI on this computer" — a program is not even asked for its help.
+  const provider = providerOfChoice(modelId);
+  if ((provider === "claude" || provider === "codex") && (staysHere || isIncognito(ctx.db) || getSettings(ctx.db).privacy.pictureOutside === "local_only")) return { seesPictures: false, onThisComputer: false, to };
+  const support = await pictureSupport(ctx.db, modelId);
+  return { ...support, to: support.onThisComputer ? { kind: "unknown" } : to };
 }
 
 /**
@@ -1623,15 +1670,12 @@ async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined, 
  * asked once, with the picture, the model and the company or computer that gets it. Without it (a waiting message, a
  * phone, a job) no picture goes until the user has chosen, and the text says so.
  */
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string, ask?: AskPicture, staysHere = false): Promise<PictureSnippets> {
-  const base = await readAttached(ctx, items), images: ModelImage[] = [];
-  if (!base) return { images };
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string, ask?: AskPicture, staysHere = false, signal?: AbortSignal, live?: AnswerLive): Promise<PictureSnippets> {
+  const seen = await ctx.fileReading.seen(items.map((meta) => ({ meta })), signal, toldIn(live)), images: ModelImage[] = [];
   // The two files of a mark on a Timeline picture (#520): its text and the JPEG beside it.
   const pair = annotationCropPair(items);
-  if (!pair) return { attached: base, images };
-  const at = items.indexOf(pair.text), wrote = base.texts[at] ?? "";
   // Only the text that `homeMoment` wrote is the text of a mark; another pair of files is left as it is.
-  if (!wrote.includes(ANNOTATION_CROP_MARKER)) return { attached: base, images };
+  if (!pair || !seen.find(({ meta }) => meta === pair.text)?.text.includes(ANNOTATION_CROP_MARKER)) return { attached: attachedOf(ctx, seen, staysHere), images };
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
   // The whole screen beside the marked part, when the app sent it along (#954): its own file, read and checked the same
   // way. It goes only together with the marked part, under the same decision and to the same place.
@@ -1670,22 +1714,19 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   }
   // The user chose that only an AI on this computer gets it: neither the picture nor its text goes to a model elsewhere.
   if (delivery.blocked) throw told(ModelError, "You chose that screen pictures go only to an AI on this computer, so nothing was sent to {model}. Choose a model on this computer, or change it in Settings.", { model: modelId ?? "" });
-  const pictureAt = items.indexOf(pair.picture), wholeAt = wholeItem ? items.indexOf(wholeItem) : -1;
-  const withCrop = (texts: string[]): string[] => {
-    const out = [...texts];
-    out[at] = `${out[at] ?? ""}\n${annotationCropDeliveryNote(delivery.reason, wholeItem !== undefined)}`;
-    if (pictureAt >= 0) out[pictureAt] = delivery.sendPicture ? `Attached image: ${pair.picture.name}` : `The picture ${pair.picture.name} is not attached to this message.`;
-    if (wholeAt >= 0) out[wholeAt] = delivery.sendPicture ? `Attached image: ${wholeItem!.name}` : `The picture ${wholeItem!.name} is not attached to this message.`;
-    return out;
-  };
-  const attached: AttachedFiles = { texts: withCrop(base.texts), to: async (forModel) => withCrop(await base.to(forModel)) };
+  const pictureSaid = ({ name }: AttachmentMeta) => () => delivery.sendPicture ? `Attached image: ${name}` : `The picture ${name} is not attached to this message.`;
+  const marked = new Map<SeenFile["meta"], NonNullable<SeenFile["instead"]>>([
+    [pair.text, (text) => `${text}\n${annotationCropDeliveryNote(delivery.reason, wholeItem !== undefined)}`], [pair.picture, pictureSaid(pair.picture)], ...(wholeItem ? [[wholeItem, pictureSaid(wholeItem)] as const] : []),
+  ]);
+  // They are no pictures that were attached by hand, so they go only as it was decided here.
+  const files = seen.map((file) => (marked.has(file.meta) ? { ...file, pictures: [], words: undefined, instead: marked.get(file.meta) } : file));
   if (delivery.sendPicture && jpegOk(bytes)) {
     images.push({ mimeType: "image/jpeg", dataBase64: bytes!.toString("base64") });
     // The whole screen goes second, under the same decision; the note above says which is which (#954).
     if (wholeItem && jpegOk(wholeBytes)) images.push({ mimeType: "image/jpeg", dataBase64: wholeBytes!.toString("base64") });
-    return { attached, images, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
+    return { attached: attachedOf(ctx, files, staysHere, images.length), images, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
   }
-  return { attached, images };
+  return { attached: attachedOf(ctx, files, staysHere), images };
 }
 
 export interface Question {
@@ -1706,7 +1747,7 @@ export interface Question {
   usedFor?: "chat" | "channel" | "answer_eval";
   /** What came with the message that nobody here can look into, in a line of Solum's. For the model only: nothing is searched with it. */
   unseen?: string;
-  files?: Pick<AttachmentMeta, "name">[];
+  files?: Pick<AttachmentMeta, "id" | "name">[];
   /** Pictures that go with the message to a model that positively sees pictures (#520). */
   images?: ModelImage[];
   /** The picture of a marked part goes along (#520): where it goes, for the sent log. */
@@ -1790,6 +1831,9 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
     return label;
   });
 }
+/** What is kept with the answer of the text of a file. All of it is kept once, with the file. */
+const FILE_START=2_000;
+const startOfFile=(text:string)=>text.length>FILE_START?`${text.slice(0,FILE_START).trimEnd()}…`:text;
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
 async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, quick, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
@@ -1840,7 +1884,10 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,moment,quick,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live,...(canonicalToken&&conversationId&&{running:runningBeside(ctx,canonicalToken)}),...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent,check).catch(error=>{
+  const before=canonicalHome&&conversationId&&chosen!==LOCAL_MODEL?await earlierFiles(ctx,new Conversations(ctx.db).attached(conversationId,!!onDevice&&!standsIn,EARLIER_TURNS),files):[];
+  // The next question is likely about the picture of the last one.
+  const pictures=attached?.pictures||!!images?.length||before.some(({meta,ago})=>meta.kind==="image"&&ago<LAST_TURNS);
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{files:files.map(({name})=>name),earlierFiles:before.map(({meta})=>meta.name),pictures,message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,moment,quick,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live,...(canonicalToken&&conversationId&&{running:runningBeside(ctx,canonicalToken)}),...(timeZone&&{timeZone}),...(writtenAt&&{writtenAt})},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
       if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
       throw error;
@@ -1870,15 +1917,17 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.job.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),...run.jobProposal}}]};
   if(run?.widgetProposal)return {reply:HOME_WIDGET_TEXTS.proposed,modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_widget",input:{title:run.widgetProposal.widget.title},outcome:"answered",text:"",widgetProposal:run.widgetProposal}]};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
+  const wanted=run?.files,again=wanted?before.filter(({meta,ago})=>wanted.length?wanted.includes(meta.name):ago===before[0]!.ago):[];
+  const given=again.length?await fromEarlier(ctx,again,signal,live).then(seen=>attached?.and(seen)??attachedOf(ctx,seen,!!onDevice||privateMode(ctx.db).localOnly)):attached;
   const actualModel=run?.modelId??chosen;
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
-    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,...(attached&&{attached:async(id:string)=>fromFiles=await attached.to(id)}),recordStats, ...(images?.length && { images, ...(pictureOnce && { pictureOnce: true as const }) }), place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,...(moment&&{moment}),...(quick&&{quick:true}),because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
+    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,...(given&&{attached:async(id:string)=>{const got=await given.to(id);fromFiles=got.texts;return got;}}),pictures,recordStats, ...(images?.length && { images, ...(pictureOnce && { pictureOnce: true as const }) }), place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,...(moment&&{moment}),...(quick&&{quick:true}),because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
     about:[
-      {kind:"files",names:files.map(({name})=>name)},
+      {kind:"files",names:[...files.map(({name})=>name),...again.map(({meta})=>meta.name)]},
       ...(crop?[{kind:"crop" as const,includesImage:true,destination:crop.destination}]:[]),
       {kind:"memory",names:run?run.memories.flatMap(x=>x.citations.map(c=>c.title)):hits.filter(({excerpt})=>excerpt).map(({title})=>title)},
       ...(run?.records.length?[{kind:"records" as const,names:run.records.map(x=>x.source.title)}]:[]),
@@ -1912,7 +1961,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
   // What a connected service or app had is not kept with the conversation, only what it is called and where it is.
-  return {...answer,contextSnippets:[...fromFiles,...(run?.kept??contextSnippets)],recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
+  return {...answer,contextSnippets:[...fromFiles.map(startOfFile),...(run?.kept??contextSnippets)],recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
 }
 
 /** One saved case, through the same function as a message on Home, so that a change there is one here. */
@@ -2011,9 +2060,10 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
     message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, quick: optBoolean(body, "quick"), modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice, timeZone: optString(body, "timeZone"), writtenAt: optString(body, "writtenAt"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
   };
+  const live = canonicalToken ? homeConversation(ctx).attempts.get(canonicalToken)?.live : undefined;
   /** What is sent once the files of the message, and the picture of a marked part when it goes along (#520), are known. */
   const continueWith = async (snippets: PictureSnippets) => {
-    const question: ChatQuestion = { ...base, ...snippets, ...(canonicalToken && { live: homeConversation(ctx).attempts.get(canonicalToken)?.live }) };
+    const question: ChatQuestion = { ...base, ...snippets, ...(canonicalToken && { live }) };
     requireHomePolicy(ctx.db,home);
     // A complete card request can be answered here, before a model, an external tool or the offline queue sees it.
     if (asked && canonicalToken && conversationId && !fromDevice && !ctx.recoveryOnly &&
@@ -2034,11 +2084,10 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   // A window can answer about a picture that would go to a model outside this computer (#520). A message from a phone,
   // one that goes out by itself after waiting and a job of the scheduler have nobody to ask.
   if (asked === true && !fromDevice && !byItself) {
-    const live = canonicalToken ? homeConversation(ctx).attempts.get(canonicalToken)?.live : undefined;
-    const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask, staysHere).then(continueWith));
+    const run = new PictureQuestion(ctx, signal, (ask) => attachmentSnippets(ctx, files, chosen, ask, staysHere, signal, live).then(continueWith));
     return goOn(ctx, { run, finish: () => run.work, live }, undefined, signal);
   }
-  return continueWith(await attachmentSnippets(ctx, files, chosen, undefined, staysHere));
+  return continueWith(await attachmentSnippets(ctx, files, chosen, undefined, staysHere, signal, live));
 }
 
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
@@ -2528,10 +2577,12 @@ async function incognitoChat({ ctx, body, signal }: Pick<RouteCall, "ctx" | "bod
   const asked: ChatQuestion = {
     message, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), incognito: true, reads, situation: INCOGNITO_SITUATION, files: files.map(({ meta }) => meta),
     history: held ? ctx.incognito.history(held.id, onDevice) : [],
-    attached: attachedFiles(files),
   };
   const question = ctx.incognito.ask(held?.id), either = AbortSignal.any([signal, question.signal]);
   try {
+    // Nobody is asked first whether it needs what was attached before, so the files of the last few messages go along.
+    const before = held ? await earlierFiles(ctx, ctx.incognito.turns(held.id).slice(-LAST_TURNS).reverse().map(({ files }) => files), files.map(({ meta }) => meta)) : [];
+    asked.attached = attachedOf(ctx, [...await ctx.fileReading.seen(files, either), ...await fromEarlier(ctx, before, either)], onDevice);
     const { reply, modelUsed, usage, routing, rules, web, contextSnippets, generatedDashboard } = await answerQuestion(ctx, asked, either)
       .catch((error: unknown) => unreachedIncognito(chatPartsOf(ctx), asked, error, either));
     if (generatedDashboard) throw noDashboard();
@@ -4254,9 +4305,7 @@ const ROUTES: Route[] = [
     const {ctx,params,body}=call;
     if(!mayTranscribe(call)||!ctx.nativeSpeech)throw new HttpError(403,"Authenticated workspace speech request required.");
     if(Object.keys(body).some(key=>key!=="language"))throw new InputError("Speech retry accepts only spoken language.");
-    const language=optString(body,"language");
-    if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
-    const completion=ctx.nativeSpeech.retry(params[0]!,language);
+    const completion=ctx.nativeSpeech.retry(params[0]!,optSpoken(body));
     if(!completion)throw new HttpError(409,"The recording cannot be retried now.");
     return meetingSpeechStatus(ctx,params[0]!);
   }),
@@ -4308,11 +4357,18 @@ const ROUTES: Route[] = [
   route("PUT", "/api/records/:id/part-of/:whole", linkRecords(true)),
   route("DELETE", "/api/records/:id/part-of/:whole", linkRecords(false)),
   route("GET", "/api/attachments/:id/image", attachedImage),
+  // Whoever asks how far it is wants it read, so that begins it. The text is all that was read, which a model gets as much of as it has room for.
+  route("GET", "/api/attachments/:id/reading", ({ ctx, params }) => ctx.fileReading.state(found(attachedFile(ctx, params[0]!), "Attachment"))),
+  // Once more, such as when Solum may recognize speech now, or when something else is spoken in it than was heard.
+  route("POST", "/api/attachments/:id/reading", ({ ctx, params, body }) => ctx.fileReading.again(found(attachedFile(ctx, params[0]!), "Attachment"), optSpoken(body))),
+  route("DELETE", "/api/attachments/:id/reading", ({ ctx, params }) => { ctx.fileReading.stop(found(attachedFile(ctx, params[0]!), "Attachment")); return { stopped: true }; }),
+  route("GET", "/api/attachments/:id/text", ({ ctx, params, signal }) => ctx.fileReading.text(found(attachedFile(ctx, params[0]!), "Attachment"), signal)),
   route("GET", "/api/attachments/:id/audio", attachedSound),
   route("GET", "/api/recording", ({ ctx }) => ({ recording: new Recordings(ctx.db).state() })),
   route("POST", "/api/recording", startRecording),
   route("POST", "/api/recording/audio", addSound),
   route("POST", "/api/recording/end", endRecording),
+  route("POST", "/api/recording/file", startsPrograms(addRecordedFile)),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
   route("PATCH", "/api/views/:id", ({ ctx, params, body }) => ({
     view: found(new SavedViews(ctx.db).update(params[0]!, { name: optString(body, "name"), view: body.view, pinned: optBoolean(body, "pinned") }), "View"),
@@ -4372,6 +4428,9 @@ const ROUTES: Route[] = [
     forgotten: found(new RecordSearch(ctx.db).forget(params[0]!) || null, "Search"),
   })),
   route("POST", "/api/upload", upload),
+  route("POST", "/api/upload/pieces", ({ ctx, body }) => ctx.comingFiles.begin(reqString(body, "name"), body.bytes, optBoolean(body, "incognito"))),
+  route("POST", "/api/upload/pieces/:id", async ({ ctx, params, body }) => { await ctx.comingFiles.add(params[0]!, body.offset, decodeBase64(body.contentBase64)); return {}; }),
+  route("DELETE", "/api/upload/pieces/:id", async ({ ctx, params }) => { await ctx.comingFiles.drop(params[0]!); return {}; }),
   // Only one that an incognito chat has not used yet. Any other upload belongs to the workspace.
   route("DELETE", "/api/upload/:id", ({ ctx, params }) => ({ removed: ctx.incognito.detach(params[0]!) > 0 })),
   route("GET", "/api/incognito", ({ ctx }) => ({ incognito: incognitoState(ctx) })),

@@ -1,23 +1,55 @@
-import { useRef, useState, type DragEvent } from 'react'
+import { useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import type { Api, AttachmentMeta } from '../api'
+import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
 import { errorMessage } from './ui'
 
 export type UploadItem = File|FileSystemEntry
 
+/** The handles have to be taken while the browser still allows it. */
+function itemsOf(data:DataTransfer):UploadItem[] {
+  const items:UploadItem[]=[]
+  for(const item of Array.from(data.items||[])) {
+    const entry=item.webkitGetAsEntry?.()
+    const source=entry?.isDirectory ? entry : item.getAsFile()
+    if(source) items.push(source)
+  }
+  return items.length?items:Array.from(data.files)
+}
+/** Words win: a spreadsheet puts a picture of its cells beside them. The name or the address of what was copied is none. */
+function pasted(data:DataTransfer):UploadItem[] {
+  const items=itemsOf(data), names=items.map(item=>item.name)
+  const words=data.getData('text/plain').split('\n').map(line=>line.trim()).filter(line=>line&&!/^(?:https?|file|data|blob):\S+$/.test(line)&&!names.some(name=>line.endsWith(name)))
+  return words.length?[]:items
+}
+
 export function encode(blob:Blob) {
   return new Promise<string>((resolve,reject)=>{
     const reader=new FileReader()
     reader.onerror=()=>reject(reader.error)
-    reader.onload=()=>resolve(String(reader.result).split(',')[1])
+    // An empty file has nothing behind the comma, and in some browsers no comma.
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]??'')
     reader.readAsDataURL(blob)
   })
 }
 
-
+/** As one request a file becomes a third larger, and solumd takes 100 MB. */
+const WHOLE_BYTES=70_000_000, PIECE_BYTES=8*1024*1024
+/** Gives what solumd calls the file until something is made of it. Nothing of one that does not come whole stays there. */
+export async function sendInPieces(api:Api,file:File,signal?:AbortSignal,incognito?:boolean) {
+  const {id}=await api.beginFile(file.name,file.size,incognito,signal)
+  try {
+    for(let at=0;at<file.size;at+=PIECE_BYTES) await api.addToFile(id,at,await encode(file.slice(at,at+PIECE_BYTES)),signal)
+    return id
+  } catch(error) {
+    void api.dropFile(id).catch(()=>{})
+    throw error
+  }
+}
 async function upload(api:Api,file:File,recordId?:string,incognito?:boolean) {
+  const content=file.size>WHOLE_BYTES?{pieces:await sendInPieces(api,file,undefined,incognito)}:{contentBase64:await encode(file)}
   return (await api.upload({name:file.name,mimeType:file.type||'application/octet-stream',
-    kind:file.type.startsWith('image/')?'image':'file',contentBase64:await encode(file)},recordId,...(incognito?[true]:[]))).attachment
+    kind:file.type.startsWith('image/')?'image':'file',...content},recordId,...(incognito?[true]:[]))).attachment
 }
 
 // The upload API takes a single blob. Store relative paths and attachment IDs
@@ -44,7 +76,7 @@ async function uploadFolder(api:Api,root:FileSystemEntry,recordId?:string,incogn
 }
 
 export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?:()=>Promise<void>,/** Only solumd holds them, in its memory. */ incognito?:boolean) {
-  const api=useApi()
+  const api=useApi(), {t}=useI18n()
   const [pending,setPending]=useState('')
   const [error,setError]=useState('')
   const [over,setOver]=useState('')
@@ -92,16 +124,18 @@ export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?
         if(e.defaultPrevented||!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         setOver('')
-        // Acquire handles synchronously while the browser still allows access.
-        const items:UploadItem[]=[]
-        for(const item of Array.from(e.dataTransfer.items||[])) {
-          const entry=item.webkitGetAsEntry?.()
-          const source=entry?.isDirectory ? entry : item.getAsFile()
-          if(source) items.push(source)
-        }
-        take(items.length?items:Array.from(e.dataTransfer.files))
+        take(itemsOf(e.dataTransfer))
       }
     }
   }
-  return {pending,error,dropProps,add}
+  /** Files and pictures of the clipboard. Words go into the field as always. */
+  function onPaste(e:ClipboardEvent) {
+    const items=pasted(e.clipboardData)
+    if(!items.length) return
+    e.preventDefault()
+    // The system calls every picture of the clipboard the same.
+    const time=new Date().toTimeString().slice(0,8).replaceAll(':','.')
+    void add(items.map(item=>item instanceof File&&/^image\.\w+$/.test(item.name)?new File([item],t('Pasted picture')+' '+time+item.name.slice(5),{type:item.type}):item))
+  }
+  return {pending,error,dropProps,onPaste,add}
 }

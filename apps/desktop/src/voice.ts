@@ -121,7 +121,7 @@ export function createVoice(web = voiceSpeech, captions = speech, onMac = macSpe
       const unwatchCaptions = captions.watch(() => { if (captions.get().step !== 'off') end('captions') })
       const timer = setTimeout(() => end('limit'), LONGEST_MS)
       mine.quiet = () => { clearTimeout(timer); unwatch(); unwatchCaptions() }
-      if (by === 'mac') onMac.start(workspace, language, mac!.api)
+      if (by === 'mac') onMac.start(workspace, mac!.language, mac!.api)
       else web.start(workspace, language, by === 'here')
     },
     /** The user let go, or pressed again. */
