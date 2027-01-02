@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { AppWindow, AudioLines, ChevronRight, History, Volume2, X } from 'lucide-react'
 import { intlLocale, useI18n } from '../i18n'
+import { isImeEvent } from '../commandPalette'
+import { onWindowFocus } from '../windowFocus'
 import './repriseSearchResults.css'
 
 /** The shortest viewport a results list keeps, `max(44, contentHeight)` in MemorySearchResultsView.swift:10. */
@@ -66,12 +68,11 @@ export function RepriseSearchField({ value, onChange, focused = false, onFocusCh
     }
     apply()
     if (!focused || typeof window === 'undefined') return
-    window.addEventListener('focus', apply)
-    return () => window.removeEventListener('focus', apply)
+    return onWindowFocus(apply)
   }, [focused])
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter' || composing.current || event.nativeEvent.isComposing) return
+    if (event.key !== 'Enter' || composing.current || isImeEvent(event)) return
     event.preventDefault()
     const node = event.currentTarget
     onChange(node.value)
