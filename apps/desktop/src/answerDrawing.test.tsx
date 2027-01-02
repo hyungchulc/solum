@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sanitizeAnswerDrawing, type AnswerDrawing as Drawing, type AnswerDrawingShape } from '../../../packages/core/src/capture/answerDrawing'
-import { AnswerDrawing, answerDrawingParts } from './components/AnswerDrawing'
+import { AnswerDrawing, PictureAnswerDrawing, answerDrawingParts } from './components/AnswerDrawing'
 import { ChatAnswer, PartialAnswer } from './components/ChatAnswer'
 import { homeTurnFixture } from './homeTestFixture'
 import { initializeI18n } from './i18n'
@@ -98,6 +98,111 @@ describe('AnswerDrawing', () => {
       return value
     }
     expect(answerDrawingParts({ place: 'card', shapes: shapes() }, t as never)).toHaveLength(6)
+  })
+})
+
+describe('a drawing placed on the picture itself (place: picture)', () => {
+  it('lays every known shape over the picture in the picture’s own 0–1 coordinates, letting pointer events through', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+    const { container } = render(<div className="timeline-picture" style={{ position: 'relative' }}><PictureAnswerDrawing drawing={{ place: 'picture', shapes: shapes() }}/></div>)
+    const overlay = container.querySelector('.answer-on-picture') as HTMLElement
+    expect(overlay.parentElement?.className).toBe('timeline-picture')
+    // It fills the picture's box like the mark does, beneath the answer card, and lets the pointer through.
+    expect(overlay.style.position).toBe('absolute')
+    expect([overlay.style.top, overlay.style.right, overlay.style.bottom, overlay.style.left]).toEqual(['0px', '0px', '0px', '0px'])
+    expect(overlay.style.pointerEvents).toBe('none')
+    expect(Number(overlay.style.zIndex)).toBeLessThan(2)
+    // The shapes are decoration beside the parts list, which the answer card reads for VoiceOver.
+    expect(overlay.getAttribute('aria-hidden')).toBe('true')
+    expect(within(overlay).queryByRole('list')).toBeNull()
+
+    const svg = overlay.querySelector('svg')!
+    expect(svg.getAttribute('aria-hidden')).toBe('true')
+    expect(svg.getAttribute('focusable')).toBe('false')
+    // The box is the picture's box, so 0–1 covers the whole picture width and height, not a square.
+    expect(svg.getAttribute('viewBox')).toBe('0 0 1000 500')
+    expect(svg.getAttribute('preserveAspectRatio')).toBe('none')
+    expect([svg.style.position, svg.style.width, svg.style.height]).toEqual(['absolute', '100%', '100%'])
+
+    const line = svg.querySelector('line:not([marker-end])')!
+    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['100', '100', '500', '100'])
+    const arrow = svg.querySelector('line[marker-end]')!
+    expect([arrow.getAttribute('x1'), arrow.getAttribute('y1'), arrow.getAttribute('x2'), arrow.getAttribute('y2')]).toEqual(['500', '100', '300', '250'])
+    expect(arrow.getAttribute('marker-end')).toMatch(/^url\(#picture-answer-arrow-/)
+    const rect = svg.querySelector('rect')!
+    expect([rect.getAttribute('x'), rect.getAttribute('y'), rect.getAttribute('width'), rect.getAttribute('height')]).toEqual(['100', '50', '300', '100'])
+    const circle = svg.querySelector('circle')!
+    // Centre 0.5, 0.5 of 1000×500; radius 0.2 of the shorter side (500), round and inside the picture.
+    expect([circle.getAttribute('cx'), circle.getAttribute('cy'), circle.getAttribute('r')]).toEqual(['500', '250', '100'])
+    const text = svg.querySelector('text')!
+    expect([text.getAttribute('x'), text.getAttribute('y'), text.textContent]).toEqual(['200', '150', 'lens'])
+    // The curve goes through the same box: (0.1,0.1) → (100,50), (0.2,0.3) → (200,150), (0.4,0.2) → (400,100).
+    const paths = [...svg.querySelectorAll('path')]
+    expect(paths.at(-1)!.getAttribute('d')).toBe('M100 50Q200 150 300 125L400 100')
+
+    // Nothing is loaded or linked from what a model wrote.
+    expect(overlay.querySelectorAll('script,img,a,iframe,image,foreignObject')).toHaveLength(0)
+    expect(overlay.querySelector('[href],[src]')).toBeNull()
+  })
+
+  it('stays on the same spot of the picture when it is zoomed or resized', () => {
+    let notify: ((entries: { contentRect: { width: number; height: number } }[]) => void) | undefined
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: (entries: { contentRect: { width: number; height: number } }[]) => void) { notify = callback }
+      observe = observe
+      disconnect = disconnect
+    })
+    // Zoomed to 150%: the shown rectangle is 1200×750, but the picture's layout box is still 800×500.
+    const ownWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    const ownHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 500 })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1200, height: 750 } as DOMRect)
+    try {
+      const drawing: Drawing = { place: 'picture', shapes: [{ kind: 'circle', x: 0.5, y: 0.5, r: 0.2 }] }
+      const { container, unmount } = render(<div className="timeline-picture"><PictureAnswerDrawing drawing={drawing}/></div>)
+      const svg = container.querySelector('.answer-on-picture svg')!
+      // The unzoomed layout size is the drawing's box, so zooming the picture carries the overlay with it unchanged.
+      expect(svg.getAttribute('viewBox')).toBe('0 0 800 500')
+      expect(svg.querySelector('circle')!.getAttribute('r')).toBe('100')
+      expect(observe).toHaveBeenCalledTimes(1)
+
+      // The window is resized: the observer reports the new content box and the drawing follows it.
+      act(() => { notify!([{ contentRect: { width: 400, height: 400 } }]) })
+      expect(svg.getAttribute('viewBox')).toBe('0 0 400 400')
+      expect(svg.querySelector('circle')!.getAttribute('r')).toBe('80')
+
+      unmount()
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      if (ownWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', ownWidth)
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth
+      if (ownHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', ownHeight)
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight
+    }
+  })
+
+  it('draws a picture-placed block with an unknown shape or an address without the part it cannot use', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+    const read = sanitizeAnswerDrawing({
+      place: 'picture',
+      shapes: [
+        { kind: 'arrow', from: p(0.2, 0.2), to: p(0.8, 0.5) },
+        { kind: 'label', x: 0.1, y: 0.1, text: 'https://example.com/evil' },
+        { kind: 'foreignObject', html: '<script>alert(1)</script>' },
+        { kind: 'label', x: 0.5, y: 0.9, text: 'lens' },
+      ],
+    })
+    expect(read.drawing.place).toBe('picture')
+    const { container } = render(<PictureAnswerDrawing drawing={read.drawing}/>)
+    expect(container.textContent).not.toMatch(/example\.com|alert|foreignObject/)
+    expect(container.querySelectorAll('script, img, image, a, iframe, foreignObject')).toHaveLength(0)
+    expect(container.querySelector('[href], [src]')).toBeNull()
+    expect(container.querySelectorAll('line')).toHaveLength(1)
+    expect(container.querySelector('text')?.textContent).toBe('lens')
   })
 })
 
