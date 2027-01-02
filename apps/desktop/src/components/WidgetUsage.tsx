@@ -46,7 +46,7 @@ export function UsagePart({ part: { total, rows, period, groupBy } }: { part: Wi
       <table className="w-full text-xs" aria-label={label}>
         <thead><tr className="muted"><th scope="col" className="text-start">{t(GROUPS[groupBy])}</th><th scope="col" className="text-end">{t('Requests')}</th><th scope="col" className="text-end">{t('Tokens')}</th></tr></thead>
         <tbody>{(expanded ? rows : rows.slice(0, FOLDED)).map(row => <tr key={row.label}>
-          <th scope="row" className="py-1 text-start font-medium"><bdi>{row.label}</bdi></th><td className="whitespace-nowrap ps-3 text-end">{formatNumber(locale, row.calls)}</td><td className="whitespace-nowrap ps-3 text-end"><Tokens counts={row} compact/></td>
+          <th scope="row" className="py-1 text-start font-medium wrap-anywhere"><bdi>{row.label}</bdi></th><td className="whitespace-nowrap ps-3 text-end">{formatNumber(locale, row.calls)}</td><td className="whitespace-nowrap ps-3 text-end"><Tokens counts={row} compact/></td>
         </tr>)}</tbody>
       </table>
     </div>}

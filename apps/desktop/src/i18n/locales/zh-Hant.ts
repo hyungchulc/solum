@@ -355,6 +355,7 @@ export const zhHant: LoadedTexts = {
   "{count} more": "還有 {count} 項",
   "No open tasks.": "沒有未完成的任務。",
   "No notices.": "沒有通知。",
+  "The notices could not be read. Solum tries it again.": "無法讀取通知。Solum 會再試一次。",
   "No notes yet.": "還沒有筆記。",
   "AI that can answer: {names}": "可以回答的 AI：{names}",
   "No AI is connected yet.": "還沒有連接 AI。",

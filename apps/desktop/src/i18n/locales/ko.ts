@@ -298,6 +298,7 @@ export const ko = {
   "{count} more": "{count}개 더",
   "No open tasks.": "남은 작업이 없습니다.",
   "No notices.": "알림이 없습니다.",
+  "The notices could not be read. Solum tries it again.": "알림을 읽지 못했습니다. Solum이 다시 시도합니다.",
   "No notes yet.": "아직 메모가 없습니다.",
   "AI that can answer: {names}": "답할 수 있는 AI: {names}",
   "No AI is connected yet.": "아직 연결된 AI가 없습니다.",

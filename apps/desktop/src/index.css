@@ -388,7 +388,7 @@
   .empty { padding: 24px; text-align: center; }
 
   .btn, .icon, .send, .prompts button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 7px; border-radius: var(--radius-control); font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); letter-spacing: -0.008em; }
-  .btn, .prompts button { min-height: 29px; padding: 5px 12px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); box-shadow: 0 1px 2px var(--shadow-color); }
+  .btn, .prompts button { max-width: 100%; min-height: 29px; padding: 5px 12px; background: var(--bg-elevated); color: var(--label-primary); border: 1px solid var(--separator); box-shadow: 0 1px 2px var(--shadow-color); }
   .btn:enabled:hover, .prompts button:enabled:hover { background: var(--fill-subtle); }
   /* For what is rarely wanted, at the end of something that is done. */
   .btn.quiet { padding-inline: 9px; border-color: transparent; background: transparent; box-shadow: none; color: var(--label-secondary); }
@@ -684,7 +684,7 @@
 .local-model-head > .btn { margin-inline-start: auto; }
 .local-model-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .local-model-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-variant-numeric: tabular-nums; }
-.local-model-progress progress { flex: 1; min-inline-size: 160px; block-size: 6px; accent-color: var(--accent); }
+.local-model-progress progress { flex: 1; min-inline-size: min(160px, 100%); block-size: 6px; accent-color: var(--accent); }
 .local-model .settings-confirm { margin-block: 4px; }.provider-priority li[data-dragged] { opacity: .5; }
 .settings-role + .settings-role { border-block-start: 1px solid var(--separator); }
 .settings-role > .disclosure { padding: 0 16px; }
@@ -1633,6 +1633,8 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 :root[dir="rtl"] .first-card-resize > span { transform: scaleX(-1); }
 .first-card h4 { font: var(--type-callout); margin-block: 10px 4px; }
 .first-card .live-activity { margin: 0; }
+.first-card .live-activity :is(h3, h4) { color: inherit; text-transform: none; letter-spacing: normal; }
+.first-card .live-activity .empty-state h3 { font: var(--type-headline); }
 .first-card .live-activity > h3 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 .first-card[data-running] > h3::after { content: ""; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--accent); animation: first-alive 1.6s ease-in-out infinite; }
 .first-card[data-kind="usage"] .compact-usage { border: 0; background: transparent; padding: 0; margin: 0; }
@@ -1643,19 +1645,20 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-week strong { color: var(--label-primary); font-weight: 600; }
 .first-clock { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font: var(--type-callout); }
 .first-clock time { font-variant-numeric: tabular-nums; }
-.first-list { display: grid; gap: 1px; margin-block: 6px; }
-/* Metadata stays whole: a long title gives way with an ellipsis, and a narrow card moves the date to its own line. */
-.first-list button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
+.first-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin-block: 6px; }
+/* Metadata stays whole: a long title takes a second line and then an ellipsis, and a narrow card moves the date to its own line. */
+.first-list button:not(.icon) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
 .first-list button:hover { background: var(--fill-subtle); }
 .first-list .status-dot { flex: none; }
 .first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; }
 .first-row-main > .chip { flex: none; }
-.first-row-main > .truncate { min-inline-size: 0; }
+.first-row-main > .line-clamp-2 { min-inline-size: 0; }
 .first-meta { flex: none; margin-inline-start: auto; white-space: nowrap; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 .first-when { flex: none; min-inline-size: 62px; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 @container first-card (max-width: 190px) {
   .first-list .first-when { min-inline-size: 0; }
   .first-list .first-row-main { flex-basis: 100%; }
+  .first-list .first-meta { flex: 0 1 auto; white-space: normal; }
 }
 .first-list [data-over] button { color: var(--label-secondary); }
 .first-list [data-now] { border-block-start: 2px solid var(--accent); }

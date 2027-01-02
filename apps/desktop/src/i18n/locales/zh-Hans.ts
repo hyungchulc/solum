@@ -355,6 +355,7 @@ export const zhHans: LoadedTexts = {
   "{count} more": "还有 {count} 项",
   "No open tasks.": "没有未完成的任务。",
   "No notices.": "没有提醒。",
+  "The notices could not be read. Solum tries it again.": "无法读取提醒。Solum 会重试。",
   "No notes yet.": "还没有笔记。",
   "AI that can answer: {names}": "可以回答的 AI：{names}",
   "No AI is connected yet.": "还没有连接 AI。",

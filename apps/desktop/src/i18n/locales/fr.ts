@@ -355,6 +355,7 @@ export const fr: LoadedTexts = {
   "{count} more": "Encore {count}",
   "No open tasks.": "Aucune tâche ouverte.",
   "No notices.": "Aucune notification.",
+  "The notices could not be read. Solum tries it again.": "Les notifications n’ont pas pu être lues. Solum réessaie.",
   "No notes yet.": "Aucune note pour l’instant.",
   "AI that can answer: {names}": "IA qui peuvent répondre : {names}",
   "No AI is connected yet.": "Aucune IA n’est encore connectée.",

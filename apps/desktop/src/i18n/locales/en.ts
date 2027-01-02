@@ -296,6 +296,7 @@ export const en = {
   "{count} more": "{count} more",
   "No open tasks.": "No open tasks.",
   "No notices.": "No notices.",
+  "The notices could not be read. Solum tries it again.": "The notices could not be read. Solum tries it again.",
   "No notes yet.": "No notes yet.",
   "AI that can answer: {names}": "AI that can answer: {names}",
   "No AI is connected yet.": "No AI is connected yet.",

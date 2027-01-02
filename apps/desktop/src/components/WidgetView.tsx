@@ -5,6 +5,7 @@ import { intlLocale, useI18n } from '../i18n'
 import { timeLeft } from '../schedule'
 import { dateOf, dayKey, longDate, shortDate, StatusDot } from './ui'
 import { ExampleBadge } from './Examples'
+import { LineTitle } from './LineTitle'
 
 const DayCounts = lazy(() => import('./charts/EvilCharts').then(module => ({ default: module.DayCountChart })))
 type Part = WidgetValues['parts'][number]
@@ -52,21 +53,23 @@ const Title = ({ record: { id, title, example }, open }: { record: Shown; open?:
 function Records({ part, acts, busy }: { part: Extract<Part, { records: unknown }>; acts: WidgetActs; busy: boolean }) {
   const { t } = useI18n(), when = useWhen(), boxes = part.kind === 'check_list'
   if (!part.records.length) return <p className="muted">{t('No matching records')}</p>
-  return <><ul className="first-list">{part.records.map(record => <li key={record.id} className="flex items-center gap-1">
-    {boxes && record.check && <input type="checkbox" checked={false} disabled={busy || !acts.checkOff} aria-label={t('Mark as done: {title}', { title: record.title })} title={t('Done')} onChange={() => void acts.checkOff?.(record)}/>}
+  return <><ul className="first-list">{part.records.map(record => <li key={record.id} className="flex items-start gap-1">
+    {boxes && record.check && <input type="checkbox" className="mt-2" checked={false} disabled={busy || !acts.checkOff} aria-label={t('Mark as done: {title}', { title: record.title })} title={t('Done')} onChange={() => void acts.checkOff?.(record)}/>}
     <button type="button" disabled={!acts.open} onClick={() => void acts.open?.(record.id)}>
-      <span className="min-w-0 flex-1" dir="auto">{record.title}{record.example && <ExampleBadge/>}</span>{record.at && <span className="muted">{when(record.at)}</span>}</button></li>)}</ul>
+      <LineTitle title={record.title} example={record.example}/>{record.at && <span className="first-meta">{when(record.at)}</span>}</button></li>)}</ul>
     {part.total > part.records.length && <p className="muted">{t('{count} more', { count: part.total - part.records.length })}</p>}</>
 }
 
+/** What is on a button here is the person's own, so it can be a whole question. */
+const BUTTON = 'btn wrap-anywhere'
 function Buttons({ part, acts, busy }: { part: Extract<Part, { kind: 'buttons' }>; acts: WidgetActs; busy: boolean }) {
   const { t } = useI18n()
   return <div className="flex flex-wrap gap-2">{part.buttons.map((button, index) => {
-    if (button.do === 'ask_home') return <button key={index} type="button" className="btn" disabled={!acts.ask} title={button.question} onClick={() => void acts.ask?.(button.question)}>{button.label ?? button.question}</button>
-    if (button.do === 'write_note') return <button key={index} type="button" className="btn" disabled={!acts.writeNote} onClick={() => void acts.writeNote?.()}>{button.label ?? t('Write a note')}</button>
+    if (button.do === 'ask_home') return <button key={index} type="button" className={BUTTON} disabled={!acts.ask} title={button.question} onClick={() => void acts.ask?.(button.question)}>{button.label ?? button.question}</button>
+    if (button.do === 'write_note') return <button key={index} type="button" className={BUTTON} disabled={!acts.writeNote} onClick={() => void acts.writeNote?.()}>{button.label ?? t('Write a note')}</button>
     const { record } = button
-    return <button key={index} type="button" className="btn min-w-0" disabled={busy || !record || !acts.checkOff} title={record && t('Mark as done: {title}', { title: record.title })} aria-label={record && button.label ? `${button.label}: ${record.title}` : undefined}
-      onClick={() => record && void acts.checkOff?.(record)}><span className="truncate">{button.label ?? (record ? t('Mark as done: {title}', { title: record.title }) : t('Done'))}</span></button>
+    return <button key={index} type="button" className={BUTTON} disabled={busy || !record || !acts.checkOff} title={record && t('Mark as done: {title}', { title: record.title })} aria-label={record && button.label ? `${button.label}: ${record.title}` : undefined}
+      onClick={() => record && void acts.checkOff?.(record)}>{button.label ?? (record ? t('Mark as done: {title}', { title: record.title }) : t('Done'))}</button>
   })}</div>
 }
 

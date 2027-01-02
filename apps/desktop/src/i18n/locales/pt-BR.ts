@@ -355,6 +355,7 @@ export const ptBR: LoadedTexts = {
   "{count} more": "Mais {count}",
   "No open tasks.": "Nenhuma tarefa aberta.",
   "No notices.": "Nenhum aviso.",
+  "The notices could not be read. Solum tries it again.": "Não foi possível ler os avisos. O Solum tenta de novo.",
   "No notes yet.": "Nenhuma nota ainda.",
   "AI that can answer: {names}": "IA que pode responder: {names}",
   "No AI is connected yet.": "Nenhuma IA conectada ainda.",

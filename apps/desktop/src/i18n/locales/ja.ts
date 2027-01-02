@@ -298,6 +298,7 @@ export const ja = {
   "{count} more": "あと {count} 件",
   "No open tasks.": "残っている作業はありません。",
   "No notices.": "お知らせはありません。",
+  "The notices could not be read. Solum tries it again.": "お知らせを読み込めませんでした。Solum がもう一度試します。",
   "No notes yet.": "まだメモはありません。",
   "AI that can answer: {names}": "答えられる AI: {names}",
   "No AI is connected yet.": "まだ AI がつながっていません。",

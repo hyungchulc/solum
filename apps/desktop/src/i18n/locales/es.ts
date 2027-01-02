@@ -355,6 +355,7 @@ export const es: LoadedTexts = {
   "{count} more": "{count} más",
   "No open tasks.": "No hay tareas abiertas.",
   "No notices.": "No hay avisos.",
+  "The notices could not be read. Solum tries it again.": "No se pudieron leer los avisos. Solum lo vuelve a intentar.",
   "No notes yet.": "Aún no hay notas.",
   "AI that can answer: {names}": "IA que puede responder: {names}",
   "No AI is connected yet.": "Aún no hay ninguna IA conectada.",

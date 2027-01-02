@@ -355,6 +355,7 @@ export const sv: LoadedTexts = {
   "{count} more": "{count} till",
   "No open tasks.": "Inga öppna uppgifter.",
   "No notices.": "Inga notiser.",
+  "The notices could not be read. Solum tries it again.": "Notiserna kunde inte läsas. Solum försöker igen.",
   "No notes yet.": "Inga anteckningar än.",
   "AI that can answer: {names}": "AI som kan svara: {names}",
   "No AI is connected yet.": "Ingen AI är ansluten än.",
