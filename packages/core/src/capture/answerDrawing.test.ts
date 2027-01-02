@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  ANSWER_DRAWING_INSTRUCTION, ANSWER_DRAWING_LIMITS, looksLikeAddressOrScript, MARK_ANSWER_INSTRUCTION, parseDrawnAnswer,
-  sanitizeAnswerDrawing, type AnswerDrawing, type AnswerDrawingShape,
+  ANSWER_DRAWING_INSTRUCTION, ANSWER_DRAWING_LIMITS, looksLikeAddressOrScript, parseDrawnAnswer, sanitizeAnswerDrawing,
+  type AnswerDrawing, type AnswerDrawingShape,
 } from "./answerDrawing.js";
 import { ANNOTATION_LIMITS, buildAnnotationContext, makeAnnotation } from "./annotation.js";
 
@@ -51,17 +51,19 @@ describe("sanitizeAnswerDrawing", () => {
     expect(read.dropped).toBe(6);
   });
 
-  it("never copies an unknown field, so nothing like a link, color or handler can ride along", () => {
+  it("never copies an unknown field or a color that is not one of its pens, so nothing like a link or handler can ride along", () => {
     const read = sanitizeAnswerDrawing({
       version: 9, title: "t", script: "alert(1)",
       shapes: [
         { kind: "label", x: 0.2, y: 0.2, text: "lens", href: "https://example.com", onclick: "alert(1)", fill: "#ff0000" },
-        { kind: "box", x: 0.1, y: 0.1, width: 0.2, height: 0.2, style: "background:url(https://example.com)" },
+        { kind: "box", x: 0.1, y: 0.1, width: 0.2, height: 0.2, style: "background:url(https://example.com)", color: "url(https://example.com)" },
+        { kind: "circle", x: 0.5, y: 0.5, r: 0.1, color: "red" },
       ],
     });
     expect(read.drawing.shapes).toEqual([
       { kind: "label", x: 0.2, y: 0.2, text: "lens" },
       { kind: "box", x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+      { kind: "circle", x: 0.5, y: 0.5, r: 0.1, color: "red" },
     ]);
     expect(JSON.stringify(read.drawing)).not.toMatch(/example\.com|alert|href|onclick|fill|style|version|script/);
   });
@@ -267,7 +269,7 @@ describe("parseDrawnAnswer", () => {
   it("waits for the place, so that no shape moves from a card to the picture", () => {
     const begun = '```solum-drawing\n{"shapes":[{"kind":"label","x":0.1,"y":0.1,"text":"lens"},';
     expect(parseDrawnAnswer(begun).drawing).toBeUndefined();
-    expect(parseDrawnAnswer(begun.replace("{", '{"place":"picture",')).drawing).toEqual({ place: "picture", shapes: [{ kind: "label", x: 0.1, y: 0.1, text: "lens" }] });
+    expect(parseDrawnAnswer(begun.replace("{", '{"place":"picture",')).drawing).toEqual({ place: "picture", shapes: [{ kind: "label", x: 0.1, y: 0.1, text: "lens" }], open: true });
   });
 
   it("draws what is right in a block that ends wrongly", () => {
@@ -311,9 +313,7 @@ describe("the drawing instruction for the model", () => {
     expect(ctx.characters).toBeLessThan(ANNOTATION_LIMITS.text + 2000);
   });
 
-  it("gives both instructions the same shapes, and an example that is drawn whole", () => {
-    for (const text of [ANSWER_DRAWING_INSTRUCTION, MARK_ANSWER_INSTRUCTION]) for (const { kind } of allShapes()) expect(text).toContain(`"${kind}"`);
-    const example = JSON.parse(/^\{"place".*$/m.exec(MARK_ANSWER_INSTRUCTION)![0]) as { shapes: unknown[] }, { drawing, dropped } = sanitizeAnswerDrawing(example);
-    expect([drawing.shapes, dropped]).toEqual([example.shapes, 0]);
+  it("names every shape that it teaches as JSON", () => {
+    for (const { kind } of allShapes()) expect(ANSWER_DRAWING_INSTRUCTION).toContain(`"${kind}"`);
   });
 });

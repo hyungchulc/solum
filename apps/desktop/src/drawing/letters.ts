@@ -120,8 +120,10 @@ const SIGNS: Record<string, readonly [number, string]> = {
   '£': [58, 'M48 28Q42 12 28 16Q16 22 20 46Q22 66 8 82L52 80M8 50L40 49'], '₩': [84, 'M4 14L23 82L42 28L61 82L80 14M2 44L82 43'], '¥': [58, 'M4 14L29 48L54 14M29 48L29 82M10 52L48 51M10 66L48 65'], ß: [54, 'M9 82L10 32Q12 12 28 14Q44 18 38 34Q30 42 32 48Q50 58 46 72Q38 86 24 80'],
   æ: [76, 'M34 46Q26 36 17 40Q5 46 7 62Q9 84 22 82Q34 78 36 60M36 40L36 60L68 57Q67 38 52 39Q36 42 36 62Q38 84 55 83Q64 82 70 74'], œ: [78, 'O24 61 17 22M40 60L71 57Q70 38 55 39Q40 42 40 62Q42 84 58 83Q67 82 72 74'],
   ø: [52, 'O26 61 18 22M44 34L8 88'], '¿': [46, 'M24 40L24 37M24 54L24 64Q10 74 8 86Q8 102 24 103Q38 102 41 90'], '¡': [22, 'M11 40L11 37M11 54L11 104'], '[': [30, 'M24 9L9 9L9 92L24 92'], ']': [30, 'M6 9L21 9L21 92L6 92'],
-  '“': [30, 'M12 12L8 26M24 12L20 26'], '”': [30, 'M10 12L7 26M22 12L19 26'], '‘': [18, 'M11 12L7 26'], '’': [18, 'M11 12L7 26'], '…': [60, 'M10 79L11 82M30 79L31 82M50 79L51 82'], '²': [32, 'M6 20Q8 9 16 10Q26 13 22 24L5 42L28 41'], '³': [30, 'M6 13Q16 6 22 14Q24 24 12 26Q26 27 23 37Q16 46 5 39'],
+  '“': [30, 'M12 12L8 26M24 12L20 26'], '”': [30, 'M10 12L7 26M22 12L19 26'], '‘': [18, 'M11 12L7 26'], '’': [18, 'M11 12L7 26'], '…': [60, 'M10 79L11 82M30 79L31 82M50 79L51 82'],
 }
+/** Small ones over and under the line, as in Li⁺ and CO₂, by the ones that they are small ones of. */
+const RAISED = ['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ', '0123456789+–=()ni'] as const, LOWERED = ['₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₙ', '0123456789+–=()n'] as const
 /** What stands over or under a letter, around the middle of it: over a small one, and 24 higher over a tall one. */
 const MARKS: Record<string, string> = {
   '\u0300': 'M-10 16L4 28', '\u0301': 'M10 16L-4 28', '\u0302': 'M-11 28L0 17L11 28', '\u0303': 'M-13 27Q-6 16 0 23Q6 30 13 19', '\u0308': 'M-9 22L-9 25M9 22L9 25', '\u030a': 'O0 20 7 8', '\u0327': 'M0 83L1 90Q10 94 3 101L-7 102', '\u030c': 'M-11 17L0 28L11 17', '\u0304': 'M-11 24L11 23',
@@ -138,8 +140,12 @@ function make(sign: string): Letter | undefined {
   const code = sign.codePointAt(0)! - HANGUL
   if (code >= 0 && code < 11172) return syllable(code)
   if (/^\s$/.test(sign)) return { width: SPACE, strokes: [] }
-  const plain = SIGNS[sign]
+  const plain = SIGNS[sign === '−' ? '–' : sign]
   if (plain) return { width: plain[0], strokes: read(plain[1]) }
+  for (const [[small, all], top] of [[RAISED, 4], [LOWERED, 56]] as const) {
+    const at = small.indexOf(sign), of = at < 0 ? undefined : SIGNS[all[at]!]
+    if (of) return { width: of[0] * 0.58 + 3, strokes: read(of[1]).map(stroke => stroke.map(([x, y]) => [x * 0.58, top + (y - 14) * 0.58] as const)) }
+  }
   // ① to ⑳: the number, and a round about it.
   const count = sign.codePointAt(0)! - 0x2460 + 1
   if (count >= 1 && count <= 20) {

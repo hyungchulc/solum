@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { besideMark, isAbout, QUESTION_WIDTH } from './drawAsk'
+import { besideMark, isAbout, questionWidth } from './drawAsk'
 
 const display = { width: 1728, height: 1117 }, edges = { top: 37, right: 0, bottom: 0, left: 0 }
+const WIDTH = questionWidth(display.width)
 /** The picture of a display without the strip of its menu bar. */
 const picture = { width: 3456, height: 2160 }
 const place = (x: number, y: number, width: number, height: number, more: Partial<typeof edges> = {}) => besideMark({ x, y, width, height }, picture, display, { ...edges, ...more })
@@ -17,15 +18,19 @@ describe('the place of the question', () => {
   })
   it('is to the left of a mark at the right edge, and grows upward from one in the lower half', () => {
     const at = place(0.75, 0.75, 0.2, 0.125)
-    expect(at.left).toBe(0.75 * 1728 - 12 - QUESTION_WIDTH)
+    expect(at.left).toBe(0.75 * 1728 - 12 - WIDTH)
     expect(at.top).toBeUndefined()
     expect(1117 - at.bottom!).toBe(37 + 0.875 * 1080)
     expect(1117 - at.bottom! - at.height).toBe(37 + 12)
   })
+  it('is as wide as a part of the display, within limits, and has that width from the beginning', () => {
+    expect([1024, 1440, 1728, 2056, 3440].map(questionWidth)).toEqual([440, 440, 518, 560, 560])
+    expect(place(0.25, 0.25, 0.125, 0.125).width).toBe(518)
+  })
   it('goes under a wide mark, or over it where there is more room', () => {
     const under = place(0.05, 0.1, 0.9, 0.2)
     expect(under.top).toBe(37 + 0.3 * 1080 + 12)
-    expect(under.left).toBeCloseTo((1728 - QUESTION_WIDTH) / 2)
+    expect(under.left).toBeCloseTo((1728 - WIDTH) / 2)
     expect(1117 - place(0.05, 0.6, 0.9, 0.3).bottom!).toBe(37 + 0.6 * 1080 - 12)
   })
   it.each([[0, 0, 1, 1], [0.01, 0.02, 0.98, 0.9], [0.9, 0.97, 0.1, 0.03], [0, 0, 0.02, 0.02], [0.45, 0, 0.1, 1]])('never leaves the room that the menu bar, the Dock and the hint leave (%s %s %s %s)', (...box) => {
@@ -33,7 +38,7 @@ describe('the place of the question', () => {
       const at = place(...box as [number, number, number, number], dock), all = { ...edges, ...dock }
       const top = at.top ?? 1117 - at.bottom! - at.height, bottom = at.bottom === undefined ? at.top! + at.height : 1117 - at.bottom
       expect(at.left).toBeGreaterThanOrEqual(all.left)
-      expect(at.left + QUESTION_WIDTH).toBeLessThanOrEqual(1728 - all.right)
+      expect(at.left + WIDTH).toBeLessThanOrEqual(1728 - all.right)
       expect(top).toBeGreaterThanOrEqual(all.top)
       expect(bottom).toBeLessThanOrEqual(1117 - all.bottom - 60)
       expect(at.height).toBeGreaterThanOrEqual(220)

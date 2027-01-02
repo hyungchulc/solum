@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { sanitizeAnswerDrawing, type AnswerDrawing as Drawing, type AnswerDrawingShape } from '../../../packages/core/src/capture/answerDrawing'
+import { parseDrawnAnswer, sanitizeAnswerDrawing, type AnswerDrawing as Drawing, type AnswerDrawingShape } from '../../../packages/core/src/capture/answerDrawing'
 import { AnswerDrawing, PictureAnswerDrawing, answerDrawingParts } from './components/AnswerDrawing'
 import { ChatAnswer, PartialAnswer } from './components/ChatAnswer'
 import { homeTurnFixture } from './homeTestFixture'
@@ -47,10 +47,10 @@ describe('AnswerDrawing', () => {
     // All of it is strokes of a pen: the form of each part, and the letters of the label.
     const forms = [...svg.querySelectorAll('path.drawn-form')]
     expect(forms).toHaveLength(5)
-    expectInk(forms[0]!, [60, 120, 300, 120])
-    expectInk(forms[2]!, [60, 60, 240, 180])
-    // Moved off the box that it would touch.
-    expectInk(forms[3]!, [180, 194, 420, 434])
+    // Inside the margin of the card: 0.1 of 568, from 16 at the left and 24 at the top.
+    expectInk(forms[0]!, [73, 138, 300, 138])
+    expectInk(forms[2]!, [73, 81, 243, 194])
+    expectInk(forms[3]!, [186, 194, 414, 422])
     expect(svg.querySelectorAll('path.drawn-words')).toHaveLength(1)
     expect(svg.querySelectorAll('text')).toHaveLength(0)
 
@@ -76,9 +76,20 @@ describe('AnswerDrawing', () => {
     ])
   })
 
+  it('draws in the colours of the pens that the model takes, and fills a part with its colour', () => {
+    const { drawing } = parseDrawnAnswer('```solum-drawing\ncard 50\nbox cup 20,10 30x35 blue "cup"\narea tea 20,25 30x20 orange "tea"\narrow 80,25 cup red "heat"\ntext 80,45 black "a warm hand"\n```')
+    const { container } = render(<AnswerDrawing drawing={drawing!}/>), strokes = (kind: string) => [...container.querySelectorAll<SVGPathElement>(`path.${kind}`)].map(path => path.style.stroke)
+    expect(strokes('drawn-form')).toEqual(['var(--pen-blue)', 'var(--pen-red)'])
+    expect(strokes('drawn-color')).toEqual(['var(--tint-blue)', 'var(--tint-orange)'])
+    expect(strokes('drawn-words')).toEqual(['var(--label-primary)', 'var(--label-primary)', 'var(--pen-red)', 'var(--label-primary)'])
+    // What is filled ends at the edge of its part, and the tea at that of the cup.
+    expect([...container.querySelectorAll('.drawn-color')].map(path => { let depth = 0, at = path.parentElement; while (at?.getAttribute('clip-path')) { depth++; at = at.parentElement } return depth })).toEqual([1, 2])
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Box “cup”', 'Area “tea”', 'Arrow “heat”', 'Label “a warm hand” at 80%, 90%'])
+  })
+
   it('is as high as the model wants it, and has letters of a font only where it has no strokes', () => {
     const { container } = render(<AnswerDrawing drawing={{ place: 'card', height: 0.5, shapes: [{ kind: 'label', x: 0.1, y: 0.2, text: '렌즈 レンズ 2.5m' }] }} />)
-    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 600 300')
+    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 600 332')
     expect([...container.querySelectorAll('text')].map(text => text.textContent).join('')).toBe('レンズ')
     expect(container.querySelectorAll('path.drawn-words')).toHaveLength(1)
   })
@@ -161,9 +172,9 @@ describe('a drawing placed on the picture itself (place: picture)', () => {
     // Centre 0.5, 0.5 of 1000×500; radius 0.2 of the shorter side (500), round and inside the picture.
     expectInk(circle!, [400, 150, 600, 350], 6)
     expectInk(curve!, [100, 50, 400, 150], 8)
-    const words = drawn!.querySelector('path.drawn-words')!
-    expect(ink(words)[0]).toBeGreaterThanOrEqual(198)
-    expect(ink(words)[0]).toBeLessThan(206)
+    // The label is at 200, 150, moved only as far as it needs to be read beside the edge of the box that is there.
+    const [left, top] = ink(drawn!.querySelector('path.drawn-words')!)
+    expect(Math.hypot(left! - 200, top! - 150)).toBeLessThan(18)
     const strokes = (group: Element) => [...group.querySelectorAll('path')].map(path => path.getAttribute('d'))
     expect(strokes(edge!)).toEqual(strokes(drawn!))
     const colours = (group: Element) => [...new Set([...group.querySelectorAll('path')].map(path => /stroke: ([^;]+);/.exec(path.getAttribute('style')!)![1]))]
@@ -245,7 +256,7 @@ describe('a drawing placed on the picture itself (place: picture)', () => {
     }
     within(1000, 500)
     rerender(<AnswerDrawing drawing={{ place: 'card', shapes }}/>)
-    within(600, 600)
+    within(600, 616)
   })
 })
 
