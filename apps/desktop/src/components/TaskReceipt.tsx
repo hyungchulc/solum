@@ -119,7 +119,8 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
   const whyOf=(worker?:Worker)=>worker&&(asleepText(worker)??(worker.state!=='succeeded'&&!cancelled&&worker.reason&&WHY[worker.reason]?t(WHY[worker.reason]!):undefined))
   const row=({id,role,destination}:typeof workers[number])=>{
     const worker=found.get(id),[label,tone]=cancelled&&worker?.state!=='succeeded'?OUTCOMES.cancelled:stateOf(worker,working),why=whyOf(worker)
-    const took=worker?.sentAt!==undefined&&(working&&worker.state==='sending'||worker.finishedAt!==undefined)?clockText((worker.finishedAt??now)-worker.sentAt):undefined
+    // When Solum found it cut off says nothing about how long it worked.
+    const took=worker?.sentAt!==undefined&&label!=='Interrupted'&&(working&&worker.state==='sending'||worker.finishedAt!==undefined)?clockText((worker.finishedAt??now)-worker.sentAt):undefined
     const line=<><StatusDot tone={tone}/><span className="task-part"><strong>{role}</strong> <span className="muted">{programOf(destination,t)}</span></span><span className="muted">{t(label)}{took&&<> · <span className="tabular-nums">{took}</span></>}</span></>
     return <li key={id}>{worker?.result?<details><summary>{line}</summary><Result text={worker.result} t={t}/></details>:<div className="task-line">{line}</div>}{why&&<p className="muted">{why}</p>}</li>
   }
