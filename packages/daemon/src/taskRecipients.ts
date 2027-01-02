@@ -13,6 +13,10 @@ export async function aiHere(db: OneDb) {
   return { installed, exact: await namedModelRows(installed), here: await modelsHere(db, installed) };
 }
 
+/** The models on this computer. One that the user names, or a Task that is to stay here, finds them also when Solum may not choose them by itself. */
+export const recipientsHere = (here: readonly string[]): TaskRecipient[] => here.filter((id) => taskProgramOf(id) === "ollama" && isLanguageModel({ id, kind: "local" }))
+  .map((id) => ({ id, name: called("ollama", id.slice("ollama/".length)), destination: { model: id, place: { at: "here" } }, efforts: [] }));
+
 /**
  * Everybody who can do a part of a Task: each connected program with its models, and the models on this computer, but nobody that the user
  * has switched off. Those in the user's own list come first, in its order, and only there an account counts that is not the chosen one.
@@ -25,11 +29,7 @@ export async function taskRecipients(db: OneDb, { installed, here }: { installed
   }));
   for (const login of logins) {
     const program = taskProgramOf(login)!;
-    if (program === "ollama") {
-      for (const model of here) if (taskProgramOf(model) === program && isLanguageModel({ id: model, kind: "local" }))
-        found.push({ id: model, name: called(program, model.slice("ollama/".length)), destination: { model, place: { at: "here" } }, efforts: [] });
-      continue;
-    }
+    if (program === "ollama") { found.push(...recipientsHere(here)); continue; }
     const all = installed.filter((model) => model.available && taskProgramOf(model.id) === program);
     if (!all.length) continue;
     if (program === "opencode") {

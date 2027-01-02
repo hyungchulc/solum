@@ -101,7 +101,7 @@ setTimeout(() => process.exit(9), 30_000).unref();`);
     });
   }).listen(0, "127.0.0.1");
   await once(ollama, "listening");
-  key = disk((db) => { db.setSetting("models.providerPriority", ["claude"]); return workspaceKey(db); });
+  key = disk((db) => { db.setSetting("models.providerPriority", ["claude"]); db.setSetting("models.providersOff", []); return workspaceKey(db); });
   await start();
 });
 afterEach(async () => {
@@ -199,6 +199,17 @@ it("gives a task that stays here only to a model of this computer, also where Ho
   here = [];
   expect(await refused(other)).toContain("cannot take the task now");
   expect([heard.length, asked().length]).toEqual([1, 0]);
+});
+
+it("finds the models of this computer for a task that is to stay here, also when Solum may not choose them by itself", async () => {
+  here = ["gemma:2b"];
+  await ok("PATCH", "/api/settings", { models: { providersOff: ["ollama"] } });
+  expect((await plan(await task())).models!.map(({ id }) => id)).toEqual(["claude"]);
+  const id = await task({ target: "local" });
+  expect(await plan(id)).toMatchObject({ reason: "explicit_local", onlyHere: true, models: [{ id: "ollama/gemma:2b" }] });
+  expect((await press(id)).status).toBe(200);
+  await done(id);
+  expect([asked().length, heard.length]).toEqual([0, 1]);
 });
 
 it("makes one task in the inbox of the agent that the user picked, and brings its answer back to the record", async () => {

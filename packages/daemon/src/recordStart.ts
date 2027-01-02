@@ -6,7 +6,7 @@ import {
 import type { SolumContext } from "./app.js";
 import { HttpError, refuse } from "./refuse.js";
 import type { TaskLifecycle } from "./taskLifecycle.js";
-import { aiHere, taskRecipients } from "./taskRecipients.js";
+import { aiHere, recipientsHere, taskRecipients } from "./taskRecipients.js";
 import { InputError, optString, reqString, type Input } from "./validate.js";
 import { bestWorkers } from "./workerFit.js";
 
@@ -64,8 +64,8 @@ function routeOf({ db }: SolumContext, record: OneDbRecord, installed: readonly 
 const STAYS: readonly TaskRoutingReason[] = ["explicit_local", "requires_local", "local_only", "offline"];
 
 /** Who could do it: the connected programs where the task may leave this computer, and the models on it. Whoever suits it and has the most left comes first. */
-function modelsFor({ db }: SolumContext, { installed, exact, recipients }: Looked, { id, title, body }: OneDbRecord, onlyHere: boolean): { models: (StartModel & { destination: Destination; thinking?: TaskThinking })[]; others: Destination[] } {
-  const rules = rulesForTask(db, id), near = recipients.filter(({ destination: { place } }) => !onlyHere || place.at === "here");
+function modelsFor({ db }: SolumContext, { installed, exact, here, recipients }: Looked, { id, title, body }: OneDbRecord, onlyHere: boolean): { models: (StartModel & { destination: Destination; thinking?: TaskThinking })[]; others: Destination[] } {
+  const rules = rulesForTask(db, id), near = onlyHere ? [...new Map([...recipients.filter(({ destination: { place } }) => place.at === "here"), ...recipientsHere(here)].map((one) => [one.id, one])).values()] : recipients;
   const may = near.filter(({ destination }) => mayWork(rules, destination)), best = bestWorkers(db, may.length ? may : near, { title, text: body });
   return { others: best.others, models: best.recipients.map((recipient) => {
     const { id, destination } = recipient, thinking = best.thinking(recipient);
