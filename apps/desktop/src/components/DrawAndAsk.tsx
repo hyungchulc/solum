@@ -24,6 +24,9 @@ const START: AnnotationRect = { x: 0.35, y: 0.35, width: 0.3, height: 0.3 }
 /** How far the pen may go, in pixels, and it is still a click. */
 const CLICK = 4
 
+/** An opening that takes longer says what it waits for. A window that stays empty for three seconds is closed by the app. */
+const SLOW_MS = 1500
+
 const REFUSED: Record<FreezeRefusal, MessageKey> = {
   unsupported: 'Draw and ask works only in the Mac app.',
   incognito: 'Solum is incognito, so it does not look at the screen. Leave incognito and try again.',
@@ -70,17 +73,18 @@ interface Props {
  */
 export function DrawAndAsk({ workspaceKey, policyLocalOnly, modelDefault, voice, shown, onShown, toHome, close }: Props) {
   const api = useApi(), { t } = useI18n(), hint = useId(), display = useDisplay(), [edges] = useState(overlayEdges)
-  const [screen, setScreen] = useState<FrozenScreen>(), [size, setSize] = useState<{ width: number; height: number }>(), [refused, setRefused] = useState<FreezeRefused>()
+  const [screen, setScreen] = useState<FrozenScreen>(), [size, setSize] = useState<{ width: number; height: number }>(), [refused, setRefused] = useState<FreezeRefused>(), [slow, setSlow] = useState(false)
   const [lines, setLines] = useState<readonly Line[]>([]), [line, setLine] = useState<Line>(), [box, setBox] = useState<AnnotationRect>()
   const question = useMarkQuestion(workspaceKey, { shown, policyLocalOnly, modelDefault })
   const image = useRef<HTMLImageElement>(null), surface = useRef<SVGSVGElement>(null), field = useRef<HTMLTextAreaElement>(null), microphone = useRef<DictateControl>(undefined)
   const taking = useRef(0), pen = useRef<{ id: number; x: number; y: number; line: Line }>(undefined), files = useRef<{ lines: readonly Line[]; ids: string[] }>(undefined), leaving = useRef(false)
 
   const take = async (ask: boolean) => {
-    const mine = ++taking.current
+    const mine = ++taking.current, late = setTimeout(() => { if (mine === taking.current) { setSlow(true); onShown() } }, SLOW_MS)
     setRefused(undefined)
     const answer = await api.freezeScreen(ask, overlayDisplay()).then(({ freeze }) => freeze, (): FreezeRefused => ({ state: 'refused', reason: 'helper' }))
-    if (mine === taking.current) { if (answer.state === 'frozen') setScreen(answer); else setRefused(answer) }
+    clearTimeout(late)
+    if (mine === taking.current) { setSlow(false); if (answer.state === 'frozen') setScreen(answer); else setRefused(answer) }
     else if (answer.state === 'frozen') void api.releaseFreeze(answer.id).catch(() => {})
   }
   useEffect(() => { void take(false); return () => { taking.current++ } }, [])
@@ -210,7 +214,7 @@ export function DrawAndAsk({ workspaceKey, policyLocalOnly, modelDefault, voice,
         {line && <Lines lines={[line]} {...size}/>}
         {box && <rect x={box.x * size.width} y={box.y * size.height} width={box.width * size.width} height={box.height * size.height}/>}
       </svg>}
-      {about && drawn.drawing?.place === 'picture' && <PictureAnswerDrawing drawing={drawn.drawing}/>}
+      {about && drawn.drawing?.place === 'picture' && <PictureAnswerDrawing drawing={drawn.drawing} live/>}
     </div>}
     {size && <>
       <div className="draw-ask-line" aria-hidden="true"/>
@@ -225,6 +229,7 @@ export function DrawAndAsk({ workspaceKey, policyLocalOnly, modelDefault, voice,
         {shutButton}
       </div>
     </>}
+    {slow && <div className="draw-ask-pill"><p role="status">{t('Taking a picture of the screen…')}</p>{shutButton}</div>}
     {refused && <div className="draw-ask-pill draw-ask-refused">
       <p role="alert">{t(REFUSED[refused.reason])}</p>
       {refused.reason === 'permission' && <p className="muted">{t('Switch Solum on in System Settings, under Screen Recording. If it is on there already, as after an update, switch it off and on again. If macOS wants to open Solum again, let it.')}</p>}

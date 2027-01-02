@@ -22,8 +22,8 @@ import { errorMessage } from './ui'
  *
  * The drawn answer is the sanitized one from `parseDrawnAnswer`: only known shapes, no link, image or
  * script is ever created here, so an unknown shape, a script or an address can never get onto the screen.
- * While the answer is still coming, an unfinished `solum-drawing` block stays out of the text and the
- * drawing appears once it is whole, so the sentences never jump.
+ * While the answer is still coming, an unfinished `solum-drawing` block stays out of the text, and each part
+ * of it is drawn as it comes, in the room that the drawing has from its first one, so nothing jumps.
  *
  * `mark` is the marked box from 0 to 1 of the picture; the card is rendered inside the picture's own box
  * (through a portal from the conversation), so its position follows the mark when the picture is zoomed or
@@ -149,7 +149,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
   const who = identity?.assistantName || modelName
 
   return <>
-    {pictureDrawing && <PictureAnswerDrawing drawing={pictureDrawing}/>}
+    {pictureDrawing && <PictureAnswerDrawing drawing={pictureDrawing} live={running}/>}
     <aside className="mark-answer" role="region" aria-label={t('Answer beside the mark')} data-mark-answer="" data-drawing-place={drawn.drawing?.place} data-expanded={expanded || undefined} data-side={side}
     aria-busy={running || undefined} style={style} onKeyDown={cardKey}>
     <div className="mark-answer-head" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -171,7 +171,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
     {shown && <div className="mark-answer-text" style={{ fontSize: 'calc(13px * var(--text-scale))' }} aria-live={running ? 'off' : 'polite'}>
       <Markdown text={running ? closeMarkdown(shown) : shown}/>
     </div>}
-    {cardDrawing && <AnswerDrawing drawing={cardDrawing}/>}
+    {cardDrawing && <AnswerDrawing drawing={cardDrawing} live={running}/>}
     {pictureDrawing && <AnswerDrawingParts drawing={pictureDrawing}/>}
     {running && <p className="muted" role="status" aria-live="off" style={{ margin: 0 }}>{status ?? t('Answering…')}</p>}
     {incomplete && <p className="muted" style={{ margin: 0 }}>{t('This answer is not complete.')}</p>}

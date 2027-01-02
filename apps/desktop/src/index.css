@@ -1040,6 +1040,15 @@ span.timeline-app { border-radius: 5px; background: var(--app); color: #fff; fon
 .draw-question[data-up] > .draw-question-answer { border-width: 0 0 1px; }
 .draw-question-answer:focus-visible { outline-offset: -3px; }
 .draw-question-more { display: flex; gap: 2px; margin: 0 -6px -4px; }
+.ask-picture { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; max-width: 560px; padding: 12px 14px; border: 1px solid var(--separator); border-radius: var(--radius-card); background: var(--bg-elevated); }
+.ask-picture > * { flex: 1 1 100%; margin: 0; }
+.ask-picture p { margin: 0; }
+.ask-picture > .ask-picture-what { flex: 1 1 200px; display: grid; gap: 4px; min-width: 0; }
+.ask-picture > .ask-picture-shots { flex: 0 0 auto; display: flex; gap: 6px; }
+.ask-picture-shots > img { height: 56px; max-width: 92px; object-fit: cover; border: 1px solid var(--separator); border-radius: 6px; }
+.ask-picture > .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-picture-kept { color: var(--label-tertiary); font: var(--type-caption); }
+.draw-question-answer > .ask-picture { padding: 2px 0; border: 0; background: none; }
 :is(.draw-ask-line, .draw-ask-pill, .draw-question) { transition: opacity var(--motion-duration) var(--motion-ease); }
 .draw-ask:not([data-shown]) :is(.draw-ask-line, .draw-ask-pill), .draw-ask[data-drawing] .draw-ask-pill, .draw-question[data-away] { opacity: 0; pointer-events: none; }
 /* Meetings (#13) */

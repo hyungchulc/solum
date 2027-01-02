@@ -18,17 +18,19 @@
  *   fetches, loads or opens anything; the drawing is only data;
  * - `parseDrawnAnswer`, which takes a model's answer text apart into its sentences and the optional
  *   `solum-drawing` fenced block after them. An unfinished or broken block is still taken out of the
- *   sentences so its raw JSON never shows as text, while no drawing is given until the whole block is there
- *   and holds at least one known shape;
- * - `smoothAnswerPath`, the path for a curve in the drawing's own box (600 by 600, so every coordinate from
- *   0 to 1 is the same length in both directions and a circle stays a circle);
- * - `ANSWER_DRAWING_INSTRUCTION`, the one paragraph appended to the annotation context that tells a model
- *   the block and the shapes it may use.
+ *   sentences so its raw JSON never shows as text. While the block arrives, each shape that is complete is
+ *   given at once, so that the drawing is made in front of the person who asked;
+ * - `MARK_ANSWER_INSTRUCTION`, what a model is told about a question that was asked in front of the screen, and
+ *   `ANSWER_DRAWING_INSTRUCTION`, the one paragraph for the annotation context. Both say which shapes there are.
  *
  * Coordinates are fractions of the thing the drawing stands on, 0 to 1, with (0, 0) at the top left —
  * the same convention as the annotation selection (`annotation.ts`). `place` says what that is:
  * `"picture"` draws the shapes on the picture of the whole screen ("this part here is the lens"), `"card"`
  * draws them in a card of their own. An unknown place is read as `"card"`.
+ *
+ * A model knows neither how wide its words are nor where exactly a line should end, so it need not say so: a
+ * part carries its `text`, an arrow the `id` of the parts that it joins, and where the words stand and the
+ * lines end is settled where it is drawn (`apps/desktop/src/drawing/place.ts`).
  *
  * The desktop app imports this file too, so nothing here may need Node at run time.
  */
@@ -41,9 +43,13 @@ export const ANSWER_DRAWING_LIMITS = {
   label: 80,
   /** Points of one curve. */
   points: 96,
+  /** The name by which an arrow finds its part, in code points. */
+  id: 24,
+  /** How high a card may be, as a part of its width. */
+  height: { least: 0.3, most: 1.2 },
 } as const;
 
-/** The drawing's own box. Square, so a coordinate from 0 to 1 covers the same distance both ways. */
+/** The drawing's own box, for one that names no height. */
 export const ANSWER_DRAWING_BOX = { width: 600, height: 600 } as const;
 
 /** What the drawing stands on: the marked picture itself, or a card of its own. */
@@ -54,6 +60,8 @@ export interface AnswerDrawingPoint {
   x: number;
   y: number;
 }
+/** Where a line begins or ends: a point, or the `id` of a shape that was drawn before it. */
+export type AnswerDrawingEnd = AnswerDrawingPoint | string;
 
 /**
  * One shape of a drawn answer. Every shape carries only the fields its kind names; an extra field in what
@@ -61,21 +69,25 @@ export interface AnswerDrawingPoint {
  *
  * - `line` and `arrow` run from `from` to `to`;
  * - `box` starts at `x`, `y` (its top-left corner) and has a `width` and a `height` greater than 0;
- * - `circle` is centred on `x`, `y` with a radius `r` greater than 0;
+ * - `circle` is centred on `x`, `y` with a radius `r` greater than 0, as a part of the shorter side;
  * - `curve` is a smooth line through 2 to `ANSWER_DRAWING_LIMITS.points` points;
  * - `label` is a short word or phrase whose left end sits at `x`, `y`.
+ *
+ * `text` is what stands in or at a shape. One with an `id` can be the end of a line.
  */
 export type AnswerDrawingShape =
-  | { kind: "line"; from: AnswerDrawingPoint; to: AnswerDrawingPoint }
-  | { kind: "arrow"; from: AnswerDrawingPoint; to: AnswerDrawingPoint }
-  | { kind: "box"; x: number; y: number; width: number; height: number }
-  | { kind: "circle"; x: number; y: number; r: number }
+  | { kind: "line"; from: AnswerDrawingEnd; to: AnswerDrawingEnd; id?: string; text?: string }
+  | { kind: "arrow"; from: AnswerDrawingEnd; to: AnswerDrawingEnd; id?: string; text?: string }
+  | { kind: "box"; x: number; y: number; width: number; height: number; id?: string; text?: string }
+  | { kind: "circle"; x: number; y: number; r: number; id?: string; text?: string }
   | { kind: "label"; x: number; y: number; text: string }
-  | { kind: "curve"; points: AnswerDrawingPoint[] };
+  | { kind: "curve"; points: AnswerDrawingPoint[]; id?: string; text?: string };
 
 /** A drawing that Solum itself can draw: only known shapes, already clean. */
 export interface AnswerDrawing {
   place: AnswerDrawingPlace;
+  /** How high the card is, as a part of its width. Without it the card is square. */
+  height?: number;
   shapes: AnswerDrawingShape[];
 }
 
@@ -89,7 +101,7 @@ export interface AnswerDrawingRead {
 export interface ParsedDrawnAnswer {
   /** The answer without the `solum-drawing` block. When there is no block, the answer exactly as given. */
   sentences: string;
-  /** The clean drawing, only when a complete block held at least one known shape. */
+  /** The clean drawing, as soon as there is one known shape. It grows while the block arrives, and what is there already stays as it is. */
   drawing?: AnswerDrawing;
   /** Shapes left out of the drawing that was used (unknown kind, outside the frame, an address, ...). */
   dropped: number;
@@ -101,10 +113,25 @@ export interface ParsedDrawnAnswer {
  * What a model is told about a drawn answer. One paragraph, short enough to stay inside the annotation
  * context's character budget, and static: nothing from the screen or the user is ever put in it.
  */
-export const ANSWER_DRAWING_INSTRUCTION = `When a small drawing would make the explanation clearer, add after the sentences one fenced code block beginning with \`\`\`solum-drawing and ending with \`\`\`, holding only JSON: {"place":"card","shapes":[...]}. "place" is "picture" to draw on the screen itself, at positions in the whole screen as in "region", or "card" for a drawing of its own. Shapes: {"kind":"line","from":{"x":0.1,"y":0.2},"to":{"x":0.5,"y":0.2}}; {"kind":"arrow","from":{...},"to":{...}}; {"kind":"box","x":0.1,"y":0.1,"width":0.3,"height":0.2}; {"kind":"circle","x":0.5,"y":0.5,"r":0.2} (x and y are the centre); {"kind":"label","x":0.2,"y":0.3,"text":"lens"} (x and y are the left end of the text); {"kind":"curve","points":[{"x":0.1,"y":0.1},{"x":0.2,"y":0.3}]}. Coordinates are 0 to 1 from the top left. At most 32 shapes, a few plain words per label; no links, addresses, code, HTML or scripts and no other kind.`;
+export const ANSWER_DRAWING_INSTRUCTION = `When a small drawing would make the explanation clearer, add after the sentences one fenced code block beginning with \`\`\`solum-drawing and ending with \`\`\`, holding only JSON: {"place":"card","height":0.6,"shapes":[...]}. "place" is "picture" to draw on the screen itself, at positions in the whole screen as in "region", or "card" for a drawing of its own, whose "height" is a part of its width, 0.3 to 1.2. Shapes: {"kind":"box","id":"a","x":0.1,"y":0.3,"width":0.25,"height":0.3,"text":"lamp"}; {"kind":"circle","id":"b","x":0.8,"y":0.45,"r":0.15,"text":"lens"} (x and y are the centre); {"kind":"arrow","from":"a","to":"b","text":"light"}; {"kind":"line",...} like an arrow; {"kind":"curve","points":[{"x":0.1,"y":0.1},{"x":0.2,"y":0.3}]}; {"kind":"label","x":0.2,"y":0.3,"text":"note"}. "from" and "to" are the id of a part or a point {"x":0.1,"y":0.2}. Give a part its "text": Solum writes it by hand where it fits. Begin with what a hand would draw first. Coordinates are 0 to 1 from the top left. At most 32 shapes, a few plain words per text; no links, addresses, code, HTML or scripts and no other kind.`;
 
-/** Floating point may put a corner a hair past 1 after a calculation; anything further is outside. */
-const EDGE_SLACK = 1e-6;
+/**
+ * What a model is told when somebody has marked a part of their screen and waits in front of it for the answer. It is static
+ * too. That the first sentence comes at once is said because some models otherwise think for several seconds before it.
+ */
+export const MARK_ANSWER_INSTRUCTION = `Somebody waits in front of the screen: they drew on it, and ask about the part that they marked. Use the rest of the screen only to understand that part. Write the first sentence at once, without thinking it over before, and in all at most four short sentences.
+
+Then explain it with a drawing, also when nobody asked for one, whenever the question is about how something works or is built, what is where, what belongs to what, the order of steps, or a comparison. For a plain fact, a name, a number or a translation, write only the sentences.
+
+The drawing is one fenced code block after the sentences. It begins with \`\`\`solum-drawing, ends with \`\`\` and holds only JSON, in this order:
+{"place":"card","height":0.5,"shapes":[{"kind":"circle","id":"sun","x":0.15,"y":0.5,"r":0.2,"text":"sun"},{"kind":"box","id":"panel","x":0.6,"y":0.25,"width":0.2,"height":0.5,"text":"solar panel"},{"kind":"arrow","from":"sun","to":"panel","text":"light"}]}
+"place" is "card" for a drawing of its own, best for how something works inside or for steps, or "picture" to draw on the screen itself, to show where something is. On the screen, positions are those of the picture of the whole screen. "height" is the height of the card as a part of its width, from 0.3 to 1.2, and only as much as the drawing needs.
+Kinds: "box" (x and y are its top left), "circle" (x and y are its centre, r is a part of the shorter side), "arrow" and "line" (each of "from" and "to" is the id of a part that was drawn before, or a point like {"x":0.1,"y":0.2}), "curve" ("points", a list of points) for other outlines such as a lens or a wave, and "label" for words that belong to no part (x and y are their left end).
+Positions are from 0 to 1, from the top left. Solum writes the words by hand and finds the place for them, so give each part its "text", and leave room around it for the words of arrows.
+Draw in the order of a hand that explains: a part with its name, then the arrow to the next one. 4 to 14 shapes, each with one to three words, in the language of the answer. No links, addresses, code or HTML.`;
+
+/** As far past the frame as the edge of a shape may be after a calculation of a model, which is then cut there. Anything further is outside. */
+const EDGE_SLACK = 0.08;
 
 /** Characters that have no place in a label: control characters, before and after trimming. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -167,13 +194,17 @@ function readLabel(value: unknown): string | undefined {
   return cut || undefined;
 }
 
-/** One shape of unknown origin, cleaned, or `undefined` when it is not a shape this code draws. */
-function readShape(value: unknown): AnswerDrawingShape | undefined {
+const ID = new RegExp(`^[\\p{L}\\p{N}_-]{1,${ANSWER_DRAWING_LIMITS.id}}$`, "u");
+const readId = (value: unknown): string | undefined => typeof value === "string" && ID.test(value) ? value : undefined;
+
+/** One shape of unknown origin, cleaned, or `undefined` when it is not a shape this code draws. What is unusable of its words or its id is left out alone. */
+function readShape(value: unknown, place: AnswerDrawingPlace, high: number): AnswerDrawingShape | undefined {
   if (!isRecord(value)) return undefined;
-  const kind = value.kind;
+  const kind = value.kind, said = kind === "label" ? undefined : readLabel(value.text), name = readId(value.id);
+  const text = said && { text: said }, id = name && { id: name };
   if (kind === "line" || kind === "arrow") {
-    const from = readPoint(value.from), to = readPoint(value.to);
-    return from && to ? { kind, from, to } : undefined;
+    const from = readPoint(value.from) ?? readId(value.from), to = readPoint(value.to) ?? readId(value.to);
+    return from && to && from !== to ? { kind, from, to, ...id, ...text } : undefined;
   }
   if (kind === "box") {
     const x = readUnit(value.x), y = readUnit(value.y);
@@ -181,18 +212,20 @@ function readShape(value: unknown): AnswerDrawingShape | undefined {
     const height = typeof value.height === "number" && Number.isFinite(value.height) ? value.height : undefined;
     if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
     if (width <= 0 || height <= 0 || x + width > 1 + EDGE_SLACK || y + height > 1 + EDGE_SLACK) return undefined;
-    return { kind, x, y, width: Math.min(width, 1 - x), height: Math.min(height, 1 - y) };
+    return { kind, x, y, width: Math.min(width, 1 - x), height: Math.min(height, 1 - y), ...id, ...text };
   }
   if (kind === "circle") {
     const x = readUnit(value.x), y = readUnit(value.y);
     const r = typeof value.r === "number" && Number.isFinite(value.r) ? value.r : undefined;
     if (x === undefined || y === undefined || r === undefined || r <= 0) return undefined;
-    if (x - r < -EDGE_SLACK || x + r > 1 + EDGE_SLACK || y - r < -EDGE_SLACK || y + r > 1 + EDGE_SLACK) return undefined;
-    return { kind, x, y, r: Math.min(r, x, 1 - x, y, 1 - y) };
+    // How the picture lies is known only where it is shown, and there a circle may go over its edge.
+    if (place === "picture") return r <= 0.5 ? { kind, x, y, r, ...id, ...text } : undefined;
+    const short = Math.min(1, high), most = Math.min(x, 1 - x, y * high, (1 - y) * high) / short;
+    return r <= most + EDGE_SLACK && most > 0 ? { kind, x, y, r: Math.min(r, most), ...id, ...text } : undefined;
   }
   if (kind === "label") {
-    const x = readUnit(value.x), y = readUnit(value.y), text = readLabel(value.text);
-    return x !== undefined && y !== undefined && text !== undefined ? { kind, x, y, text } : undefined;
+    const x = readUnit(value.x), y = readUnit(value.y), words = readLabel(value.text);
+    return x !== undefined && y !== undefined && words !== undefined ? { kind, x, y, text: words } : undefined;
   }
   if (kind === "curve") {
     const { points } = value;
@@ -203,7 +236,7 @@ function readShape(value: unknown): AnswerDrawingShape | undefined {
       if (!read) return undefined;
       clean.push(read);
     }
-    return { kind, points: clean };
+    return { kind, points: clean, ...id, ...text };
   }
   return undefined;
 }
@@ -215,79 +248,111 @@ function readShape(value: unknown): AnswerDrawingShape | undefined {
  * were known, with `dropped` counting the shapes left out. Out-of-frame shapes and labels holding a
  * script, markup or an address are left out whole, as are shapes over the limit. Unknown fields are never
  * copied, so nothing outside the known shapes can travel on the drawing.
+ *
+ * A line to a part that comes only later waits for it, and one to a part that never comes is left out.
  */
 export function sanitizeAnswerDrawing(value: unknown): AnswerDrawingRead {
   if (!isRecord(value)) return { drawing: { place: "card", shapes: [] }, dropped: 0 };
   const place: AnswerDrawingPlace = value.place === "picture" ? "picture" : "card";
-  if (!Array.isArray(value.shapes)) return { drawing: { place, shapes: [] }, dropped: 0 };
-  const shapes: AnswerDrawingShape[] = [];
-  let dropped = Math.max(0, value.shapes.length - ANSWER_DRAWING_LIMITS.shapes);
+  const { least, most } = ANSWER_DRAWING_LIMITS.height;
+  const height = place === "card" && typeof value.height === "number" && Number.isFinite(value.height) && value.height > 0 ? Math.min(Math.max(value.height, least), most) : undefined;
+  const shapes: AnswerDrawingShape[] = [], drawing: AnswerDrawing = { place, ...(height !== undefined && { height }), shapes };
+  if (!Array.isArray(value.shapes)) return { drawing, dropped: 0 };
+  const known = new Set<string>(), ready = (shape: AnswerDrawingShape) => shape.kind !== "line" && shape.kind !== "arrow" || [shape.from, shape.to].every((end) => typeof end !== "string" || known.has(end));
+  let waiting: AnswerDrawingShape[] = [], dropped = Math.max(0, value.shapes.length - ANSWER_DRAWING_LIMITS.shapes);
   for (const raw of value.shapes.slice(0, ANSWER_DRAWING_LIMITS.shapes)) {
-    const shape = readShape(raw);
-    if (shape) shapes.push(shape);
-    else dropped++;
+    const shape = readShape(raw, place, height ?? 1);
+    if (!shape) { dropped++; continue; }
+    if (!ready(shape)) { waiting.push(shape); continue; }
+    shapes.push(shape);
+    if (shape.kind === "label" || !shape.id) continue;
+    known.add(shape.id);
+    shapes.push(...waiting.filter(ready));
+    waiting = waiting.filter((line) => !ready(line));
   }
-  return { drawing: { place, shapes }, dropped };
+  return { drawing, dropped: dropped + waiting.length };
 }
 
 /** The opening of a `solum-drawing` fenced block, complete or still arriving. */
 const BLOCK_OPEN = /```solum-drawing/i;
 const COMPLETE_BLOCK = /```solum-drawing[ \t]*\r?\n([\s\S]*?)```/gi;
-const UNFINISHED_BLOCK = /```solum-drawing[ \t]*(?:\r?\n[\s\S]*)?$/i;
+const UNFINISHED_BLOCK = /```solum-drawing[ \t]*(?:\r?\n([\s\S]*))?$/i;
+/** The first letters of an opening, which could still become one. */
+const BEGUN = /(?:^|\n)```s(?:o(?:l(?:u(?:m(?:-[a-z]*)?)?)?)?)?$/i;
 
 /** Whitespace left behind where a block was taken out: no trailing spaces, no more than one blank line. */
 function tidySentences(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** Where a string of JSON that begins at `start` ends, just behind its last quote, or -1 when it does not. */
+function endOfString(text: string, start: number): number {
+  for (let at = start + 1; at < text.length; at++) {
+    if (text[at] === "\\") at++;
+    else if (text[at] === '"') return at + 1;
+  }
+  return -1;
+}
+/** Where the object that begins at `start` ends, just behind its last brace, or -1 when it does not. */
+function endOfObject(text: string, start: number): number {
+  for (let at = start, depth = 0; at < text.length; at++) {
+    const sign = text[at];
+    if (sign === '"') { at = endOfString(text, at) - 1; if (at < 0) return -1; }
+    else if (sign === "{" || sign === "[") depth++;
+    else if ((sign === "}" || sign === "]") && !--depth) return at + 1;
+  }
+  return -1;
+}
+/**
+ * What there is of a drawing while it arrives, and of one that ends wrongly: each shape that is complete. Nothing before the
+ * model has said what the drawing stands on, so that no shape has to move from a card to the picture.
+ */
+function readSoFar(text: string): Record<string, unknown> | undefined {
+  const list = /"shapes"\s*:\s*\[/.exec(text);
+  if (!list) return undefined;
+  let head: unknown;
+  try { head = JSON.parse(`${text.slice(0, list.index)}"shapes":[]}`); } catch { return undefined; }
+  if (!isRecord(head) || head.place === undefined) return undefined;
+  const shapes: unknown[] = [];
+  for (let at = list.index + list[0].length; at < text.length; at++) {
+    if (text[at] === "]") break;
+    if (text[at] !== "{") continue;
+    const end = endOfObject(text, at);
+    if (end < 0) break;
+    try { shapes.push(JSON.parse(text.slice(at, end))); } catch { shapes.push(undefined); }
+    at = end - 1;
+  }
+  return { ...head, shapes };
+}
+
 /**
  * Takes a model's answer apart: the sentences first, and after them the drawing that a `solum-drawing`
  * fenced block holds. The block is always taken out of the sentences, also when its JSON is broken or the
  * block is still arriving (no closing fence yet), so raw JSON never shows as text. A drawing is returned
- * only for a complete block whose JSON holds at least one known shape; when several blocks are present the
- * first one with a drawable shape is used. A block to a model that saw screen data is data as well: it is
- * sanitized by `sanitizeAnswerDrawing` before anything can draw it.
+ * as soon as one known shape of it is complete; when several blocks are present the first one with a
+ * drawable shape is used. A block to a model that saw screen data is data as well: it is sanitized by
+ * `sanitizeAnswerDrawing` before anything can draw it.
  */
 export function parseDrawnAnswer(answer: string): ParsedDrawnAnswer {
-  if (typeof answer !== "string" || !BLOCK_OPEN.test(answer)) {
-    return { sentences: typeof answer === "string" ? answer : "", dropped: 0, hasDrawingBlock: false };
+  if (typeof answer !== "string") return { sentences: "", dropped: 0, hasDrawingBlock: false };
+  if (!BLOCK_OPEN.test(answer)) {
+    const begun = BEGUN.exec(answer);
+    return begun ? { sentences: tidySentences(answer.slice(0, begun.index)), dropped: 0, hasDrawingBlock: true } : { sentences: answer, dropped: 0, hasDrawingBlock: false };
   }
-  const blocks = [...answer.matchAll(COMPLETE_BLOCK)];
-  if (!blocks.length) {
-    const open = UNFINISHED_BLOCK.exec(answer);
-    const sentences = open ? tidySentences(answer.slice(0, open.index)) : answer;
-    return { sentences, dropped: 0, hasDrawingBlock: true };
-  }
+  const blocks = [...answer.matchAll(COMPLETE_BLOCK)], values: unknown[] = [];
   let sentences = answer;
-  for (const block of blocks) sentences = sentences.replace(block[0], "\n");
-  // A second block that is still arriving is taken out too, so its raw JSON stays out of the sentences.
-  const rest = UNFINISHED_BLOCK.exec(sentences);
-  if (rest) sentences = sentences.slice(0, rest.index);
-  sentences = tidySentences(sentences);
   for (const block of blocks) {
-    let value: unknown;
-    try {
-      value = JSON.parse(block[1]!.trim());
-    } catch {
-      continue;
-    }
-    const read = sanitizeAnswerDrawing(value);
-    if (read.drawing.shapes.length) {
-      return { sentences, drawing: read.drawing, dropped: read.dropped, hasDrawingBlock: true };
-    }
+    sentences = sentences.replace(block[0], "\n");
+    const text = block[1]!.trim();
+    try { values.push(JSON.parse(text)); } catch { values.push(readSoFar(text)); }
+  }
+  // One that is still arriving is taken out too, so its raw JSON stays out of the sentences.
+  const open = UNFINISHED_BLOCK.exec(sentences);
+  if (open) { values.push(readSoFar(open[1] ?? "")); sentences = sentences.slice(0, open.index); }
+  sentences = tidySentences(sentences);
+  for (const value of values) {
+    const { drawing, dropped } = sanitizeAnswerDrawing(value);
+    if (drawing.shapes.length) return { sentences, drawing, dropped, hasDrawingBlock: true };
   }
   return { sentences, dropped: 0, hasDrawingBlock: true };
-}
-
-/**
- * The path of a smooth curve through the points, in the drawing's box, for a `path` element. It meets each
- * middle point with a quadratic bend, the same way the Timeline's own drawing does. With no points it is
- * an empty path.
- */
-export function smoothAnswerPath(points: readonly AnswerDrawingPoint[], box: { width: number; height: number } = ANSWER_DRAWING_BOX): string {
-  const at = ({ x, y }: AnswerDrawingPoint) => `${Math.round(x * box.width)} ${Math.round(y * box.height)}`;
-  return points.map((point, index) => {
-    const next = points[index + 1];
-    return !index ? `M${at(point)}` : next ? `Q${at(point)} ${at({ x: (point.x + next.x) / 2, y: (point.y + next.y) / 2 })}` : `L${at(point)}`;
-  }).join("");
 }

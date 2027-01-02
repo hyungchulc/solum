@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  ANSWER_DRAWING_BOX, ANSWER_DRAWING_INSTRUCTION, ANSWER_DRAWING_LIMITS, looksLikeAddressOrScript, parseDrawnAnswer,
-  sanitizeAnswerDrawing, smoothAnswerPath, type AnswerDrawing, type AnswerDrawingShape,
+  ANSWER_DRAWING_INSTRUCTION, ANSWER_DRAWING_LIMITS, looksLikeAddressOrScript, MARK_ANSWER_INSTRUCTION, parseDrawnAnswer,
+  sanitizeAnswerDrawing, type AnswerDrawing, type AnswerDrawingShape,
 } from "./answerDrawing.js";
 import { ANNOTATION_LIMITS, buildAnnotationContext, makeAnnotation } from "./annotation.js";
 
@@ -103,6 +103,48 @@ describe("sanitizeAnswerDrawing", () => {
     }
   });
 
+  it("pulls in a circle that a model drew a little over the edge of a low card, and lets one on the picture go over its edge", () => {
+    const circle = (place: string, more: object) => sanitizeAnswerDrawing({ place, height: 0.5, shapes: [{ kind: "circle", y: 0.5, ...more }] }).drawing.shapes[0];
+    // The card is twice as wide as high, so a radius of 0.3 takes 0.15 of its width.
+    expect(circle("card", { x: 0.15, r: 0.3 })).toMatchObject({ x: 0.15, r: 0.3 });
+    expect(circle("card", { x: 0.12, r: 0.3 })).toMatchObject({ x: 0.12, r: 0.24 });
+    expect(circle("card", { x: 0.05, r: 0.3 })).toBeUndefined();
+    expect(circle("picture", { x: 0.02, r: 0.1 })).toMatchObject({ x: 0.02, r: 0.1 });
+    expect(circle("picture", { x: 0.5, r: 0.7 })).toBeUndefined();
+  });
+
+  it("keeps the words of a part, and the name by which a line finds it", () => {
+    const shapes = [
+      { kind: "circle", id: "lamp", x: 0.2, y: 0.5, r: 0.1, text: " LED \n lamp " },
+      { kind: "curve", id: "lens", points: [p(0.5, 0.3), p(0.55, 0.5), p(0.5, 0.7)], text: "lens" },
+      { kind: "line", id: "wall", from: p(0.9, 0.2), to: p(0.9, 0.8) },
+      { kind: "arrow", from: "lamp", to: "lens", text: "light" },
+      { kind: "arrow", from: "lens", to: "wall" },
+    ];
+    const { drawing, dropped } = sanitizeAnswerDrawing({ shapes });
+    expect(dropped).toBe(0);
+    expect(drawing.shapes).toEqual([{ ...shapes[0], text: "LED lamp" }, ...shapes.slice(1)]);
+  });
+
+  it("leaves out only the words or the name of a part that cannot be used", () => {
+    const box = { kind: "box", x: 0.1, y: 0.1, width: 0.2, height: 0.2 };
+    for (const more of [{ text: "https://example.com" }, { text: "<b>lamp</b>" }, { text: 4 }, { id: "a b" }, { id: "x".repeat(ANSWER_DRAWING_LIMITS.id + 1) }, { id: 1 }])
+      expect(sanitizeAnswerDrawing({ shapes: [{ ...box, ...more }] }).drawing.shapes, JSON.stringify(more)).toEqual([box]);
+  });
+
+  it("lets a line wait for a part that comes later, and leaves out one to a part that never comes or to itself", () => {
+    const box = (id: string, x: number) => ({ kind: "box", id, x, y: 0.1, width: 0.2, height: 0.2 }), arrow = (from: unknown, to: unknown) => ({ kind: "arrow", from, to });
+    const { drawing, dropped } = sanitizeAnswerDrawing({ shapes: [box("a", 0.1), arrow("a", "b"), arrow("a", "nowhere"), arrow("a", "a"), box("b", 0.6), arrow("b", p(0.5, 0.9))] });
+    expect(drawing.shapes).toEqual([box("a", 0.1), box("b", 0.6), arrow("a", "b"), arrow("b", p(0.5, 0.9))]);
+    expect(dropped).toBe(2);
+  });
+
+  it("gives a card the height that the model wants, within limits, and the picture none", () => {
+    const of = (value: object) => sanitizeAnswerDrawing({ shapes: [], ...value }).drawing.height;
+    expect([of({ height: 0.5 }), of({ height: 0.01 }), of({ height: 9 })]).toEqual([0.5, ANSWER_DRAWING_LIMITS.height.least, ANSWER_DRAWING_LIMITS.height.most]);
+    expect([of({}), of({ height: "0.5" }), of({ height: -1 }), of({ height: 0.5, place: "picture" })]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
   it("keeps at most the shape limit and counts everything past it as left out", () => {
     const many = Array.from({ length: ANSWER_DRAWING_LIMITS.shapes + 5 }, (_, i) => ({ kind: "line", from: p(0, i / 100), to: p(1, i / 100) }));
     const read = sanitizeAnswerDrawing({ shapes: many });
@@ -201,7 +243,40 @@ describe("parseDrawnAnswer", () => {
     expect(parsed.drawing).toBeUndefined();
   });
 
-  it("takes an unfinished block out while the answer is still arriving, and draws nothing yet", () => {
+  it("gives each shape as soon as it is complete, and never changes what is there already", () => {
+    const shapes = [
+      { kind: "box", id: "a", x: 0.05, y: 0.3, width: 0.25, height: 0.4, text: 'say "hi" {or} [not]' },
+      { kind: "arrow", from: "a", to: "b", text: "light" },
+      { kind: "circle", id: "b", x: 0.8, y: 0.5, r: 0.15, text: "\\ lens" },
+      { kind: "label", x: 0.4, y: 0.9, text: "and so on" },
+    ];
+    const answer = `The lamp lights the lens.\n\n${block({ place: "card", height: 0.5, shapes })}`, whole = parseDrawnAnswer(answer).drawing!;
+    expect(whole.shapes.map(({ kind }) => kind)).toEqual(["box", "circle", "arrow", "label"]);
+    const counts = new Set<number>();
+    for (let at = 0; at <= answer.length; at++) {
+      const { sentences, drawing } = parseDrawnAnswer(answer.slice(0, at));
+      // Nothing of the block is ever read as words, not even half of its fence.
+      expect("The lamp lights the lens.".startsWith(sentences.replace(/\s*`{0,3}$/, "")), sentences).toBe(true);
+      expect(drawing?.shapes ?? []).toEqual(whole.shapes.slice(0, drawing?.shapes.length ?? 0));
+      if (drawing) expect(drawing).toMatchObject({ place: "card", height: 0.5 });
+      counts.add(drawing?.shapes.length ?? 0);
+    }
+    expect([...counts]).toEqual([0, 1, 3, 4]);
+  });
+
+  it("waits for the place, so that no shape moves from a card to the picture", () => {
+    const begun = '```solum-drawing\n{"shapes":[{"kind":"label","x":0.1,"y":0.1,"text":"lens"},';
+    expect(parseDrawnAnswer(begun).drawing).toBeUndefined();
+    expect(parseDrawnAnswer(begun.replace("{", '{"place":"picture",')).drawing).toEqual({ place: "picture", shapes: [{ kind: "label", x: 0.1, y: 0.1, text: "lens" }] });
+  });
+
+  it("draws what is right in a block that ends wrongly", () => {
+    const { drawing, sentences } = parseDrawnAnswer('Answer.\n\n```solum-drawing\n{"place":"card","shapes":[{"kind":"label","x":0.1,"y":0.1,"text":"lens"},{"kind":"label","x":0.1 "y":0.3},{"kind":"label","x":0.1,"y":0.5,"text":"lamp"}\n```');
+    expect(drawing?.shapes).toEqual([{ kind: "label", x: 0.1, y: 0.1, text: "lens" }, { kind: "label", x: 0.1, y: 0.5, text: "lamp" }]);
+    expect(sentences).toBe("Answer.");
+  });
+
+  it("takes an unfinished block out while the answer is still arriving, and draws nothing before its first shape is there", () => {
     const answer = "The light goes from the lamp to the lens.\n\n```solum-drawing\n{\"shapes\":[{\"kind\":\"arrow\",";
     const parsed = parseDrawnAnswer(answer);
     expect(parsed.hasDrawingBlock).toBe(true);
@@ -220,16 +295,6 @@ describe("parseDrawnAnswer", () => {
   });
 });
 
-describe("smoothAnswerPath", () => {
-  it("draws a straight start and end with a bend through the points between, in the drawing box", () => {
-    const path = smoothAnswerPath([p(0.1, 0.2), p(0.5, 0.6), p(0.9, 0.2)]);
-    expect(path.startsWith("M60 120")).toBe(true);
-    expect(path).toContain(`Q${Math.round(0.5 * ANSWER_DRAWING_BOX.width)} ${Math.round(0.6 * ANSWER_DRAWING_BOX.height)}`);
-    expect(path.endsWith("L540 120")).toBe(true);
-    expect(smoothAnswerPath([])).toBe("");
-  });
-});
-
 describe("the drawing instruction for the model", () => {
   it("names the block, every known shape and the rules, and fits the annotation context budget", () => {
     expect(ANSWER_DRAWING_INSTRUCTION).toContain("```solum-drawing");
@@ -244,5 +309,11 @@ describe("the drawing instruction for the model", () => {
     expect(ctx.prompt).toContain(ANSWER_DRAWING_INSTRUCTION);
     expect(ctx.characters).toBe(ctx.prompt.length);
     expect(ctx.characters).toBeLessThan(ANNOTATION_LIMITS.text + 2000);
+  });
+
+  it("gives both instructions the same shapes, and an example that is drawn whole", () => {
+    for (const text of [ANSWER_DRAWING_INSTRUCTION, MARK_ANSWER_INSTRUCTION]) for (const { kind } of allShapes()) expect(text).toContain(`"${kind}"`);
+    const example = JSON.parse(/^\{"place".*$/m.exec(MARK_ANSWER_INSTRUCTION)![0]) as { shapes: unknown[] }, { drawing, dropped } = sanitizeAnswerDrawing(example);
+    expect([drawing.shapes, dropped]).toEqual([example.shapes, 0]);
   });
 });

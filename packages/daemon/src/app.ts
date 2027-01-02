@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, cliPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, MARK_ANSWER_INSTRUCTION, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, cliPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
@@ -1562,7 +1562,7 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
 const readAttached = async (ctx: SolumContext, items: AttachmentMeta[]) => attachedFiles(await Promise.all(items.map(async (meta) => ({ meta, bytes: await readFile(path.join(ctx.workspaceDir, meta.relativePath)) }))));
 
 /** What the files of a message give the model, and the picture of a marked part of a Timeline frame when it goes along (#520). */
-interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop?: { destination: "local" | "cloud" }; pictureOnce?: true }
+interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop?: { destination: "local" | "cloud" }; pictureOnce?: true; /** A part of the screen was marked. */ mark?: true }
 
 /**
  * Whether a model can be given pictures, whether it is one of this computer, and who would get it if not (#520).
@@ -1665,9 +1665,9 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
     images.push({ mimeType: "image/jpeg", dataBase64: bytes!.toString("base64") });
     // The whole screen goes second, under the same decision; the note above says which is which (#954).
     if (wholeItem && jpegOk(wholeBytes)) images.push({ mimeType: "image/jpeg", dataBase64: wholeBytes!.toString("base64") });
-    return { attached, images, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
+    return { attached, images, mark: true, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
   }
-  return { attached, images };
+  return { attached, images, mark: true };
 }
 
 export interface Question {
@@ -1738,6 +1738,8 @@ export interface Question {
   quick?: boolean;
   /** The user answered "this time only" for the picture of this message (#520). */
   pictureOnce?: true;
+  /** It is about a part that the user marked on the screen, so they wait there for an answer that can be a drawing (#954). */
+  mark?: true;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -1774,7 +1776,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, taskAccess, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, quick, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], images, crop, pictureOnce, mark, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, taskAccess, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, quick, standsIn, live, timeZone, writtenAt }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1860,7 +1862,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const citationRules=run&&sourceRules(run);
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
     onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,...(attached&&{attached:async(id:string)=>fromFiles=await attached.to(id)}),recordStats, ...(images?.length && { images, ...(pictureOnce && { pictureOnce: true as const }) }), place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,...(moment&&{moment}),...(quick&&{quick:true}),because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
-    situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
+    situation:mark?[situation,MARK_ANSWER_INSTRUCTION].filter(Boolean).join("\n\n"):situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
     about:[
       {kind:"files",names:files.map(({name})=>name)},
       ...(crop?[{kind:"crop" as const,includesImage:true,destination:crop.destination}]:[]),

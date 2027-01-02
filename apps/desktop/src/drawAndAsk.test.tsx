@@ -100,7 +100,7 @@ describe('the screen as it was, with a pen over it', () => {
     expect((await told('lens')).closest('.draw-question-answer')!.textContent).toBe('This is the lens')
     expect(screen.queryByText('How does this work?')).toBeNull()
     act(() => home.finish('This is the **lens** of it.' + DRAWING('picture')))
-    await waitFor(() => expect(document.querySelector('.draw-ask-picture .answer-on-picture text')?.textContent).toBe('Lens'))
+    await waitFor(() => expect(document.querySelectorAll('.draw-ask-picture .answer-on-picture path.drawn-words')).toHaveLength(2))
     expect(document.querySelector('.draw-question .answer-drawing')).toBeNull()
     expect(within(screen.getByRole('list', { name: 'Parts of the drawing' })).getAllByRole('listitem')).toHaveLength(2)
     expect([await screen.findByRole('button', { name: 'Copy answer' }), button('Continue in Home chat')].every(Boolean)).toBe(true)
@@ -111,7 +111,7 @@ describe('the screen as it was, with a pen over it', () => {
     expect(api.homeMoment).toHaveBeenCalledOnce()
     act(() => home.finish('That is a fan.' + DRAWING('card')))
     expect(await told('That is a fan.')).toBeTruthy()
-    expect(document.querySelector('.draw-question .answer-drawing text')!.textContent).toBe('Lens')
+    await waitFor(() => expect(document.querySelectorAll('.draw-question .answer-drawing path.drawn-words')).toHaveLength(1))
     expect(document.querySelector('.answer-on-picture')).toBeNull()
     expect(home.read().turns.map(turn => turn.message)).toEqual(['How does this work?', 'And this?'])
   })
@@ -344,6 +344,17 @@ describe('when there is no picture', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('The picture of the screen could not be taken. Try again.')
   })
 
+  it('says what it waits for when the picture takes long, and can be closed then', async () => {
+    let come!: (answer: { freeze: typeof FROZEN }) => void
+    vi.mocked(api.freezeScreen).mockReturnValueOnce(new Promise(resolve => { come = resolve }))
+    render(<Window/>)
+    expect(screen.queryByText('Taking a picture of the screen…')).toBeNull()
+    expect(await screen.findByText('Taking a picture of the screen…', {}, { timeout: 4000 })).toBeTruthy()
+    await waitFor(() => expect(button('Close')).toBeTruthy())
+    await act(async () => come({ freeze: FROZEN }))
+    expect(await screen.findByRole('application', { name: 'Picture of the screen to draw on' })).toBeTruthy()
+    expect(screen.queryByText('Taking a picture of the screen…')).toBeNull()
+  })
   it('lets go of a picture that comes when the window is closed already', async () => {
     let give!: (answer: { freeze: typeof FROZEN }) => void
     vi.mocked(api.freezeScreen).mockReturnValue(new Promise(resolve => { give = resolve }))
