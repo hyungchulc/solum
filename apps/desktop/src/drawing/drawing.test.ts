@@ -126,6 +126,15 @@ describe('where everything in a drawing stands', () => {
     expect(rect).toMatchObject({ x: 110, y: 100, width: 200, height: 50 })
   })
 
+  it('writes no name where something covers the picture', () => {
+    const drawing = lines('picture', 'circle lens 40,50 5 red "lens"', 'box vent 60,45 8x10 blue "vent"', 'arrow vent 64,20 orange "warm air"', 'text 70,70 purple "the wall"'), area = { width: 1000, height: 600 }, card: Rect = { left: 560, top: 250, right: 900, bottom: 560 }
+    const lies = (words: Part['words']) => !apart(around(wordsOf({ words }, 0).strokes.flatMap(({ points }) => points)), card)
+    expect(arrange(drawing, area, 18).filter(({ words }) => lies(words))).toHaveLength(2)
+    const parts = arrange(drawing, area, 18, [{ x: card.left, y: card.top, width: card.right - card.left, height: card.bottom - card.top }])
+    expect(parts.filter(({ words }) => words)).toHaveLength(4)
+    expect(parts.filter(({ words }) => lies(words))).toEqual([])
+  })
+
   it('draws what is around something that is there already under it', () => {
     const order = (...all: string[]) => layersOf(placed(lines('card 50', ...all)))
     expect(order('box lamp 40,20 10x10 yellow', 'box room 10,5 80x40 gray')).toEqual([1, 0])

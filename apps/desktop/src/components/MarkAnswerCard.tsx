@@ -79,7 +79,7 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState('')
   const drag = useRef<{ id: number; x: number; y: number; start: { x: number; y: number } }>(undefined)
-  const handle = useRef<HTMLButtonElement>(null)
+  const handle = useRef<HTMLButtonElement>(null), card = useRef<HTMLElement>(null), [over] = useState([card])
 
   // Sentences first, the drawing after them. An unfinished block never shows as raw JSON.
   const drawn = parseDrawnAnswer(text)
@@ -149,8 +149,8 @@ export function MarkAnswerCard({ mark, question, text, running = false, incomple
   const who = identity?.assistantName || modelName
 
   return <>
-    {pictureDrawing && <PictureAnswerDrawing drawing={pictureDrawing} live={running}/>}
-    <aside className="mark-answer" role="region" aria-label={t('Answer beside the mark')} data-mark-answer="" data-drawing-place={drawn.drawing?.place} data-expanded={expanded || undefined} data-side={side}
+    {pictureDrawing && <PictureAnswerDrawing drawing={pictureDrawing} live={running} over={over}/>}
+    <aside ref={card} className="mark-answer" role="region" aria-label={t('Answer beside the mark')} data-mark-answer="" data-drawing-place={drawn.drawing?.place} data-expanded={expanded || undefined} data-side={side}
     aria-busy={running || undefined} style={style} onKeyDown={cardKey}>
     <div className="mark-answer-head" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
       <button ref={handle} type="button" className="icon mark-answer-move" aria-label={t('Move the answer')} title={t('Move the answer')}

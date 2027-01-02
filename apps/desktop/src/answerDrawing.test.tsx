@@ -246,6 +246,19 @@ describe('a drawing placed on the picture itself (place: picture)', () => {
     expect([container.querySelectorAll('path.drawn-form').length, container.querySelectorAll('path.drawn-words').length]).toEqual([2, 2])
   })
 
+  it('writes a name in the colour of its part, and where the card with the answer does not lie', () => {
+    const at = (left: number, top: number, width: number, height: number) => ({ left, top, width, height }) as DOMRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) { return this.id === 'card' ? at(550, 250, 350, 200) : at(50, 50, 1000, 500) })
+    const { drawing } = parseDrawnAnswer('```solum-drawing\npicture\ncircle lens 55,40 4 red "lens"\n```'), over = [{ current: null as Element | null }]
+    const top = () => ink([...container.querySelectorAll('path.drawn-words')].at(-1)!)[1]!
+    const { container, rerender } = render(<><div id="card" ref={node => { over[0]!.current = node }}/><PictureAnswerDrawing drawing={drawing!} over={[]}/></>)
+    expect([...container.querySelectorAll<SVGPathElement>('path.drawn-words')].map(path => path.style.stroke)).toEqual(['var(--bg-elevated)', 'var(--pen-red)'])
+    // Under the lens, where the card begins at 200 of this picture, and then over it.
+    expect(top()).toBeGreaterThan(200)
+    rerender(<><div id="card" ref={node => { over[0]!.current = node }}/><PictureAnswerDrawing drawing={drawing!} over={over}/></>)
+    expect(top()).toBeLessThan(180)
+  })
+
   it('moves a label to where it is read whole', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
     const shapes: AnswerDrawingShape[] = [{ kind: 'label', x: 0.97, y: 0.99, text: 'at the right edge' }]

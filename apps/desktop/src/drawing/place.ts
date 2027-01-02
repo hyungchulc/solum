@@ -157,8 +157,8 @@ const EDGE = { x: 16, y: 24 }
 /** How large the card of a drawing is. */
 export const cardOf = ({ height = 1 }: AnswerDrawing, width: number): Area => ({ width, height: Math.round((width - 2 * EDGE.x) * height + 2 * EDGE.y) })
 
-/** The drawing with its lines, and with its words as soon as all of it is there, where they belong. */
-export function arrange(drawing: AnswerDrawing, area: Area, size: number): Part[] {
+/** The drawing with its lines, and with its words as soon as all of it is there, where they belong and nothing that is `covered` hides them. */
+export function arrange(drawing: AnswerDrawing, area: Area, size: number, covered: readonly Rect[] = []): Part[] {
   const { shapes } = drawing, onPicture = drawing.place === 'picture', solids: Solid[] = []
   const space: Rect = onPicture ? { x: 0, y: 0, ...area } : { x: EDGE.x, y: EDGE.y, width: area.width - 2 * EDGE.x, height: area.height - 2 * EDGE.y }, short = Math.min(space.width, space.height), unit = space.width / 100
   const spot = ({ x, y }: AnswerDrawingPoint): Point => [space.x + x * space.width, space.y + y * space.height]
@@ -270,7 +270,7 @@ export function arrange(drawing: AnswerDrawing, area: Area, size: number): Part[
     return { ...color, form: { is: 'lines', lines } }
   })
   // The words stand where they are free of everything, so they wait for the last part.
-  return drawing.open ? parts : named(drawing, parts, solids, area, size, spot)
+  return drawing.open ? parts : named(drawing, parts, solids, area, size, spot, covered)
 }
 
 const boundsIn = (form: Form): Rect => form.is === 'circle' ? { x: form.x - form.r, y: form.y - form.r, width: 2 * form.r, height: 2 * form.r } : form.is === 'lines' ? boundsOf(form.lines.flat()) : form.is === 'line' || form.is === 'dots' ? boundsOf(form.points) : form
@@ -298,7 +298,7 @@ const NONE: Found = { rows: [], width: 0, height: 0, letters: 0, x: 0, y: 0, ali
 const least = (places: Iterable<Found>) => { let found = NONE; for (const place of places) if (place.cost < found.cost) found = place; return found }
 
 /** The names of the parts and what goes along the lines, each where it is free. */
-function named({ shapes, place }: AnswerDrawing, parts: Part[], solids: readonly Solid[], area: Area, size: number, spot: (point: AnswerDrawingPoint) => Point): Part[] {
+function named({ shapes, place }: AnswerDrawing, parts: Part[], solids: readonly Solid[], area: Area, size: number, spot: (point: AnswerDrawingPoint) => Point, covered: readonly Rect[]): Part[] {
   const sheet = new Sheet(area), frame = grown({ x: 0, y: 0, ...area }, -10), all = [...parts], of = (index: number) => solids.find(solid => solid.index === index), onPicture = place === 'picture'
   for (const index of layersOf(parts)) {
     const { form } = parts[index]!
@@ -316,6 +316,7 @@ function named({ shapes, place }: AnswerDrawing, parts: Part[], solids: readonly
     else if (!onPicture) sheet.ground(lines.filter(isClosed), index)
     lines.forEach(line => sheet.draw(line))
   }
+  covered.forEach(rect => sheet.write(rect))
 
   const inFrame = (rect: Rect) => ({ x: within(rect.x, frame.x, right(frame) - rect.width), y: within(rect.y, frame.y, bottom(frame) - rect.height) })
   const write = (index: number, found: Place) => {
@@ -403,12 +404,17 @@ function named({ shapes, place }: AnswerDrawing, parts: Part[], solids: readonly
   }
   /** Where the model has put these words, or as near to it as they are free. */
   const near = (index: number, text: string, [x, y]: Point, centred: boolean): Found => {
-    const places: Found[] = [], holders = around([x, y], index)
-    for (const way of waysTo(text, size, [0.94])) for (let by = 0; by <= 12; by++) for (let turn = 0; turn < (by ? 12 : 1); turn++) {
-      const home = { x: x - (centred ? way.width / 2 : 0) + Math.cos(turn * Math.PI / 6) * by * 7, y: y - way.height / 2 + Math.sin(turn * Math.PI / 6) * by * 7, width: way.width, height: way.height }, rect = { ...way, ...inFrame(home) }
-      places.push({ ...rect, align: centred ? 'middle' : 'left', cost: sheet.cost(grown(rect, 2), index, holders) + by * 0.3 + way.rows.length * 0.6 + far([rect.x, rect.y], [home.x, home.y]) * 0.05 })
+    const holders = around([x, y], index), ways = waysTo(text, size, [0.94])
+    const search = (from: number, to: number) => {
+      const places: Found[] = []
+      for (const way of ways) for (let by = from; by <= to; by++) for (let turn = 0; turn < (by ? 12 : 1); turn++) {
+        const home = { x: x - (centred ? way.width / 2 : 0) + Math.cos(turn * Math.PI / 6) * by * 7, y: y - way.height / 2 + Math.sin(turn * Math.PI / 6) * by * 7, width: way.width, height: way.height }, rect = { ...way, ...inFrame(home) }
+        places.push({ ...rect, align: centred ? 'middle' : 'left', cost: sheet.cost(grown(rect, 2), index, holders) + by * 0.3 + way.rows.length * 0.6 + far([rect.x, rect.y], [home.x, home.y]) * 0.05 })
+      }
+      return least(places)
     }
-    return least(places)
+    const found = search(0, 12)
+    return found.cost < TOO_MUCH ? found : least([found, search(13, 60)])
   }
 
   const later: (() => void)[] = [], texts = shapes.flatMap((shape, index) => shape.text && shape.kind !== 'dots' ? [{ shape, index, text: shape.text }] : [])
