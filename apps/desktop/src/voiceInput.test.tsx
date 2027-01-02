@@ -144,13 +144,32 @@ describe('the key for speaking', () => {
   })
 
   it('begins as soon as the chat is open when it was pressed elsewhere, and only then', async () => {
-    speakSoon('CommandOrControl+D'); await home(); await begun(); await say(['from afar', true]); await pass(500)
+    const pressedNow = () => ({ shortcut: 'CommandOrControl+D', since: new Event('keydown').timeStamp })
+    speakSoon(pressedNow()); await home(); await begun(); await say(['from afar', true]); await pass(500)
     up('Control', 'ControlLeft'); expect(newest().stop).toHaveBeenCalledOnce(); await act(async () => newest().onend!()); await pass(0); expect(field().value).toBe('from afar')
     // One that was let go of before goes on until the next press.
-    cleanup(); speakSoon('CommandOrControl+D'); up('d', 'KeyD'); await home(); await begun(); await pass(5000); expect(newest().stop).not.toHaveBeenCalled(); down(); await act(async () => newest().onend!()); await pass(0)
+    cleanup(); speakSoon(pressedNow()); up('d', 'KeyD'); await home(); await begun(); await pass(5000); expect(newest().stop).not.toHaveBeenCalled(); down(); await act(async () => newest().onend!()); await pass(0)
     // A chat that opens much later was not meant.
-    cleanup(); speakSoon('CommandOrControl+D'); await pass(3000); await home(); await pass(500); expect(started()).toHaveLength(2)
+    cleanup(); speakSoon(pressedNow()); await pass(3000); await home(); await pass(500); expect(started()).toHaveLength(2)
   })
+})
+
+it('begins for a command too, in view or soon to be, and goes on until the next press', async () => {
+  const page = await home(), end = async () => { fireEvent.click(button(), { detail: 0 }); await act(async () => newest().onend!()); await pass(0) }
+  act(() => speakSoon()); await pass(0); await act(async () => newest().onstart!()); await say(['here', true]); await pass(5000)
+  expect([started().length, newest().stop.mock.calls.length]).toEqual([1, 0])
+  await end(); expect(field().value).toBe('here')
+  await page.show(false); act(() => speakSoon()); await pass(500); expect(started()).toHaveLength(1)
+  await page.show(true); await pass(0); await act(async () => newest().onstart!()); expect(started()).toHaveLength(2); await end()
+})
+
+it('takes a press for as long as it was, however late a busy window hears of it', async () => {
+  await home()
+  const at = (type: string, timeStamp: number) => { const event = new MouseEvent(type, { bubbles: true, cancelable: true }); Object.defineProperty(event, 'timeStamp', { value: timeStamp }); fireEvent(button(), event) }
+  at('pointerdown', 1000); await pass(0); await act(async () => newest().onstart!()); await pass(2000)
+  at('pointerup', 1080); await say(['short', true]); await pass(5000); expect(newest().stop).not.toHaveBeenCalled()
+  at('pointerdown', 9000); expect(newest().stop).toHaveBeenCalledOnce(); at('pointerup', 9050); await act(async () => newest().onend!()); await pass(0)
+  at('pointerdown', 20_000); await pass(0); await act(async () => newest().onstart!()); at('pointerup', 20_400); expect(newest().stop).toHaveBeenCalledOnce(); await act(async () => newest().onend!()); await pass(0)
 })
 
 it('goes on after a short press until the next one, also for Enter and the press of a screen reader', async () => {
