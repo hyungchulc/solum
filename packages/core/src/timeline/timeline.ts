@@ -68,67 +68,33 @@ export function frameOfDay(frames: readonly Pick<TimelineFrame, "at">[], start: 
   return index >= 0 && frames[index]!.at < end ? { index, found: true } : { index: nearestFrame(frames, start), found: false };
 }
 
-export interface StripSizes {
-  /** From one frame to the next. */
-  step: number;
-  /** How much further the next one is when nothing was captured for `gapMs`. */
-  gap: number;
-  gapMs: number;
-  /** Between two frames, each of these is a gap too, however short it was. */
-  pauses?: readonly SpacePause[];
+/** A silence longer than this is folded on the rail, and this is how much room it then takes (Reprise `gapThreshold` and `gapWidth`). */
+export const GAP_THRESHOLD_MS = 300_000, GAP_WIDTH_MS = 32_000;
+
+/** How much of the rail a silence takes: as much as it was long, unless it is folded. */
+export const displayDuration = (ms: number): number => (ms > GAP_THRESHOLD_MS ? GAP_WIDTH_MS : Math.max(0, ms));
+
+/** A capture as the rail draws it: when it was, and of which app. */
+export type RailCapture = Pick<TimelineFrame, "id" | "at" | "app" | "bundleId">;
+
+/** What the rail shows around a moment, oldest first. It is light, so it reaches much further than a part of the frames. */
+export interface TimelineOverview {
+  captures: RailCapture[];
+  /** Whether there is more before and after it. */
+  older: boolean;
+  newer: boolean;
+  pauses?: SpacePause[];
 }
 
-export type StripItem = { kind: "frame"; index: number; x: number } | { kind: "gap"; after: number; x: number; ms: number; /** Why, when Solum knows it. */ pause?: SpacePause };
-
-/** The pause after a frame. After the last one, that is what is going on now. */
-const pauseAfter = (frames: readonly Pick<TimelineFrame, "at">[], index: number, { pauses }: StripSizes) =>
-  pauses?.find(({ from, until = Infinity }) => until > frames[index]!.at && from < (frames[index + 1]?.at ?? Infinity));
-const isGap = (frames: readonly Pick<TimelineFrame, "at">[], index: number, sizes: StripSizes) =>
-  frames[index + 1]!.at - frames[index]!.at > sizes.gapMs || pauseAfter(frames, index, sizes) !== undefined;
-const between = (frames: readonly Pick<TimelineFrame, "at">[], index: number, sizes: StripSizes) => sizes.step + (isGap(frames, index, sizes) ? sizes.gap : 0);
-
-/**
- * What is on the screen of a strip with `index` in its middle, moved by `shift`. It looks at nothing else, so it costs the same for
- * a day and for a year, and frames that are added at either end move nothing. `x` is the distance of a middle from the middle.
- */
-export function stripAround(frames: readonly Pick<TimelineFrame, "at">[], index: number, shift: number, half: number, sizes: StripSizes): StripItem[] {
-  if (!frames[index]) return [];
-  const items: StripItem[] = [{ kind: "frame", index, x: 0 - shift }], reach = half + sizes.step;
-  const gapAt = (after: number, x: number) => {
-    const pause = pauseAfter(frames, after, sizes);
-    if (isGap(frames, after, sizes)) items.push({ kind: "gap", after, x, ms: frames[after + 1]!.at - frames[after]!.at, ...(pause && { pause }) });
-  };
-  for (let i = index, x = -shift; i + 1 < frames.length && x < reach; i++) {
-    const next = x + between(frames, i, sizes);
-    gapAt(i, (x + next) / 2);
-    items.push({ kind: "frame", index: i + 1, x: x = next });
-  }
-  for (let i = index, x = -shift; i > 0 && x > -reach; i--) {
-    const next = x - between(frames, i - 1, sizes);
-    gapAt(i - 1, (x + next) / 2);
-    items.push({ kind: "frame", index: i - 1, x: x = next });
-  }
-  return items;
-}
-
-/** Moves the strip by so many pixels. The frame that is nearest to the middle is the new one, and `shift` is what is left. */
-export function moveStrip(frames: readonly Pick<TimelineFrame, "at">[], index: number, shift: number, sizes: StripSizes): { index: number; shift: number } {
-  while (index + 1 < frames.length) {
-    const way = between(frames, index, sizes);
-    if (shift <= way / 2) break;
-    shift -= way;
-    index++;
-  }
-  while (index > 0) {
-    const way = between(frames, index - 1, sizes);
-    if (shift >= -way / 2) break;
-    shift += way;
-    index--;
-  }
-  // At either end there is nothing further to pull in.
-  if (index + 1 >= frames.length) shift = Math.min(shift, 0);
-  if (index === 0) shift = Math.max(shift, 0);
-  return { index, shift };
+/** Leaves out the captures that change nothing on the rail: of the same app as the one before, where no silence is folded without them. */
+export function thinned(captures: readonly RailCapture[]): RailCapture[] {
+  const kept: RailCapture[] = [];
+  captures.forEach((capture, index) => {
+    const last = kept.at(-1), next = captures[index + 1];
+    const same = last && last.app === capture.app && last.bundleId === capture.bundleId;
+    if (!same || !next || next.at - last.at > GAP_THRESHOLD_MS) kept.push(capture);
+  });
+  return kept;
 }
 
 const known: [RegExp, string, string][] = [

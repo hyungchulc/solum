@@ -851,7 +851,11 @@ describe("records, uploads and dashboards", () => {
     expect(await ok("GET", "/api/timeline/lines?at=2026-12-01T09:00:10.000Z")).toMatchObject({ lines: [{ at: start, text: "Hello" }] });
     expect((await ok("GET", "/api/timeline/lines?until=2026-12-01T09:00:10.000Z&id=x")).lines).toHaveLength(1);
     expect((await ok("GET", "/api/timeline/lines?from=2026-12-01T09:00:10.000Z&id=x")).lines).toEqual([]);
-    for (const wrong of ["?around=yesterday", "/lines", "/lines?at=x", "/lines?until=2026-12-01T09:00:10.000Z"]) expect((await call("GET", "/api/timeline" + wrong)).status).toBe(400);
+    const rail = await ok("GET", "/api/timeline/overview?around=2026-12-01T09:00:02.000Z&span=600000");
+    expect(rail).toMatchObject({ captures: [{ id: "c0", at: start, app: "" }, { id: "c4", at: start + 4000, app: "" }], older: false, newer: false });
+    expect(Object.keys(rail.captures[0])).toEqual(["id", "at", "app"]);
+    expect((await ok("GET", "/api/timeline/overview")).captures).toHaveLength(2);
+    for (const wrong of ["?around=yesterday", "/overview?around=x", "/overview?span=-1", "/lines", "/lines?at=x", "/lines?until=2026-12-01T09:00:10.000Z"]) expect((await call("GET", "/api/timeline" + wrong)).status).toBe(400);
   });
 
   it("links records, keeps views with a name, and shows attached pictures only", async () => {

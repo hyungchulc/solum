@@ -251,6 +251,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | GET | `/api/searches/:id` | — | read | — | — | Reopens one saved search |
 | DELETE | `/api/searches/:id` | — | write | — | — | Deletes one saved search |
 | GET | `/api/timeline` | — | read | — | — | Timeline window (`query`) |
+| GET | `/api/timeline/overview` | — | read | — | #956 | What the rail of the Timeline shows around a moment (`around`, `span` in milliseconds): the captures where the app changes or a silence begins or ends, without texts and pictures |
 | GET | `/api/timeline/lines` | — | read | — | — | Timeline lines (`query`) |
 | GET | `/api/timeline/context` | — | read | — | #385, #954 | Timeline context for the assistant, and the narrow voice fields of the frozen screen: `voice` with `language`, `elsewhere`, `privateMode`, `speaksHere` and `incognito` |
 | GET | `/api/timeline/picture/:id` | — | read | — | #385 | Timeline frame image bytes |

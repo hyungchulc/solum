@@ -1376,6 +1376,11 @@ export class OneDb {
     }
   }
 
+  getAttachment(id: string): AttachmentMeta | undefined {
+    const row = this.sqlite.prepare("SELECT * FROM attachments WHERE id = ?").get(id);
+    return row && toAttachment(row);
+  }
+
   listAttachments(recordId?: string): AttachmentMeta[] {
     const rows =
       recordId === undefined

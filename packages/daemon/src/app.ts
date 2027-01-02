@@ -115,7 +115,7 @@ import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWork
 import { dashboardSummary } from "./dashboardSummary.js";
 import { answersHere, fromEarlierDay, INCOGNITO_SITUATION, mayGoToMessenger, messengerSituation, recordsMayLeave, withoutLabels } from "./channelPlace.js";
 import { deleteTeamRbacMemberships, deleteTeamRbacPolicy, evaluateTeamRbac, getTeamRbac, saveTeamRbacMemberships, saveTeamRbacPolicy, searchTeam, setTeamRbacPolicyActive } from "./teamRbacRoutes.js";
-import { timelineLines, timelineWindow } from "./timeline.js";
+import { timelineLines, timelineOverview, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optRepeat, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
@@ -1285,7 +1285,7 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 /** An attached picture, by what the file is and not by what its name or the upload said. */
 async function attachedImage({ ctx, params }: RouteCall) {
-  const file = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
+  const file = found(ctx.db.getAttachment(params[0]!), "Attachment");
   return readAttachedImage(ctx,file);
 }
 
@@ -1318,7 +1318,7 @@ async function timelineImage({ ctx, params }: RouteCall) {
     WHERE a.id=? AND m.kind<>'transcript'
     AND a.id=(SELECT candidate.id FROM attachments candidate WHERE candidate.moment_id=m.id AND (candidate.kind='image' OR candidate.mime_type LIKE 'image/%') ORDER BY candidate.rowid LIMIT 1)`).get(id);
   if(!owner) throw refuse(404,"It is no longer in your list.");
-  const file=found(ctx.db.listAttachments(owner.id as string).find(item=>item.id===id),"Attachment");
+  const file=found(ctx.db.getAttachment(id),"Attachment");
   return readAttachedImage(ctx,file);
 }
 
@@ -1326,12 +1326,11 @@ async function timelineImage({ ctx, params }: RouteCall) {
 async function pictureQuestionImage({ ctx, params }: RouteCall) {
   const picture = ctx.toolRuns.get(params[0]!)?.run.openPicture?.();
   if (!picture) throw refuse(404, "This question is no longer open, so nothing was done. Ask again.");
-  const items = ctx.db.listAttachments();
-  const file = found(items.find(({ id }) => id === picture.attachmentId), "Attachment");
+  const file = found(ctx.db.getAttachment(picture.attachmentId), "Attachment");
   const shown = await readAttachedImage(ctx, file);
   // The whole screen that goes out beside the marked part (#954): shown from the same open question only.
   if (!picture.wholeAttachmentId) return shown;
-  const whole = found(items.find(({ id }) => id === picture.wholeAttachmentId), "Attachment");
+  const whole = found(ctx.db.getAttachment(picture.wholeAttachmentId), "Attachment");
   return { ...shown, wholeDataUrl: (await readAttachedImage(ctx, whole)).dataUrl };
 }
 
@@ -1354,7 +1353,7 @@ class BytesAnswer {
 }
 
 async function attachedSound({ ctx, params }: RouteCall) {
-  const { relativePath } = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
+  const { relativePath } = found(ctx.db.getAttachment(params[0]!), "Attachment");
   const file = await open(path.join(ctx.workspaceDir, relativePath)).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") throw refuse(404, "The file of this recording is missing.");
     throw error;
@@ -4288,6 +4287,7 @@ const ROUTES: Route[] = [
   }),
   route("GET", "/api/timeline/picture/:id", timelineImage),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
+  route("GET", "/api/timeline/overview", ({ ctx, query }) => timelineOverview(ctx, query)),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
   // Screen-region annotation context (#520, Slice 2): reads an annotation strictly and builds the injection-safe prompt.
   route("POST", "/api/annotations/context", annotationContext),
