@@ -144,6 +144,16 @@ it('goes on with the next microphone, and does not send the message by itself af
   await speak(); await letGo(); expect([field().value, said().includes('A part of what you said is missing'), daemon.ask.mock.calls.length, ask.mock.calls.length]).toEqual(['see you at three', true, 0, 2])
 })
 
+it('sends the message when the first microphone never gave a sound, because nothing of it is missing', async () => {
+  await home({ general: { voiceSendOnRelease: true } }); await hold(); await speak(1, 0); await act(async () => track.onended!()); await pass(1000); expect([said().includes('Listening'), ask.mock.calls.length]).toEqual([true, 2])
+  await speak(); await letGo(); expect([said().includes('A part of what you said is missing'), daemon.ask.mock.calls.map(([{ message }]) => message)]).toEqual([false, ['see you at three']])
+})
+
+it('says so when nothing but zeros came, and nothing when it was only quiet', async () => {
+  await home(); await hold(); await speak(2, 0.001); await letGo(); expect(said()).not.toContain('No sound came')
+  await hold(); await speak(2, 0); await letGo(); expect([said().includes('No sound came from the microphone of your computer.'), recognize.mock.calls.length]).toEqual([true, 0])
+})
+
 it('never goes over to a recognition that may send the sound away without a word', async () => {
   const update = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: DEFAULT_SOLUM_SETTINGS }), why = 'This Mac cannot recognize this language by itself yet.'
   check.mockResolvedValue({ reason: 'onDeviceUnsupported' })

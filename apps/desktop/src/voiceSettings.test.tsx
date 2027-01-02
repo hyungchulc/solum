@@ -35,7 +35,8 @@ it('shows in a test that sound arrives, in words too, and lets go of the microph
   fireEvent.click(screen.getByRole('button', { name: 'End the test' })); expect([microphone.used(), said()]).toEqual([false, ''])
   // By itself after a while, with the settings, and when the microphone goes.
   fireEvent.click(screen.getByRole('button')); await pass(20_000); expect(microphone.used()).toBe(false)
-  fireEvent.click(screen.getByRole('button')); await pass(0); act(() => track.onended!()); expect(said()).toContain('The microphone is gone')
+  fireEvent.click(screen.getByRole('button')); await pass(0); give(0.1); act(() => track.onended!()); expect(said()).toContain('The microphone is gone')
+  fireEvent.click(screen.getByRole('button')); await pass(0); act(() => track.onended!()); expect(said()).toContain('No sound came from the microphone of your computer.')
   refuse = true; fireEvent.click(screen.getByRole('button')); await pass(0); expect(said()).toContain('Solum may not use the microphone.')
   refuse = false; fireEvent.click(screen.getByRole('button')); await pass(0); cleanup(); expect(microphone.used()).toBe(false)
   // On Linux it is Solum that asks.

@@ -2515,6 +2515,7 @@ export const zhHans: LoadedTexts = {
   "no sound": "没有声音",
   "This app cannot use a microphone here.": "此 App 无法在这里使用麦克风。",
   "Solum may not use the microphone. Allow it in the settings of your computer, and try again.": "Solum 没有麦克风权限。请在电脑的设置中允许，然后重试。",
+  "No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.": "电脑的麦克风没有传来声音。请在电脑的声音设置中选择其他麦克风，然后重试。",
   "Solum may not use the microphone. Try again and choose “Allow”.": "Solum 没有麦克风使用权限。请重试并选择“允许”。",
   "No microphone was found.": "没有找到麦克风。",
   "The microphone could not be opened.": "无法打开麦克风。",

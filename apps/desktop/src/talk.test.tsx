@@ -24,11 +24,13 @@ class Engine {
   start = vi.fn((_track?: unknown) => { Engine.made.push(this); this.onstart?.() }); abort = vi.fn(); stop = vi.fn(() => { setTimeout(() => this.onend?.(), 50) })
 }
 const hears = (...said: [text: string, final: boolean][]) => act(() => Engine.made.at(-1)!.onresult!({ resultIndex: 0, results: said.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })) }))
-interface Track { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }
-let tracks: Track[], nodes: ((samples: Float32Array) => void)[]
-const ask = vi.fn(async (_: MediaStreamConstraints) => { const track: Track = { stop: vi.fn(), onended: null }; tracks.push(track); return { getTracks: () => [track], getAudioTracks: () => [track] } })
+interface Track { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null; getSettings: () => { deviceId?: string } }
+let tracks: Track[], device: string | undefined, nodes: ((samples: Float32Array) => void)[]
+const ask = vi.fn(async (_: MediaStreamConstraints) => { const track: Track = { stop: vi.fn(), onended: null, getSettings: () => ({ deviceId: device }) }; tracks.push(track); return { getTracks: () => [track], getAudioTracks: () => [track] } })
 const open = () => tracks.filter(({ stop }) => !stop.mock.calls.length).length
-class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {} }); resume = async () => {}; close = async () => {} }
+/** What the engine is asked for: with the sound of the speakers in it, or without that. */
+const wanted = (echoless: boolean) => ({ audio: { channelCount: 1, echoCancellation: echoless, noiseSuppression: echoless, autoGainControl: true } })
+class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} }); resume = async () => {}; close = async () => {} }
 class Node { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { nodes.push(data => this.port.onmessage?.({ data })) } }
 /** The voices of the computer, which speak until a test lets a sentence end. */
 class Synth extends EventTarget {
@@ -73,7 +75,7 @@ async function home(patch: Patch = {}, more: object = { speaksHere: true }) {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers(); synth = new Synth(); tracks = []; nodes = []; Engine.made = []; Engine.here = 'available'
+  vi.useFakeTimers(); synth = new Synth(); tracks = []; device = undefined; nodes = []; Engine.made = []; Engine.here = 'available'
   vi.stubGlobal('SpeechRecognition', Engine); vi.stubGlobal('AudioContext', Context); vi.stubGlobal('AudioWorkletNode', Node); vi.stubGlobal('speechSynthesis', synth)
   vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: ask } })
@@ -92,7 +94,7 @@ afterEach(async () => {
 it('listens, sends what was said after a pause, and listens again, with the microphone off in between', async () => {
   await home(); expect([on(), microphone.used()]).toEqual([false, false])
   await begin()
-  expect([on(), said().includes('Listening'), ask.mock.calls[0]![0], open()]).toEqual([true, true, { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }, 1])
+  expect([on(), said().includes('Listening'), ask.mock.calls[0]![0], open()]).toEqual([true, true, wanted(true), 1])
   const first = later(); await sentence()
   expect([messages(), said().includes('Solum is thinking. The microphone is off.'), open()]).toEqual([['what is on today'], true, 0])
   await pass(20_000); await first.answer(); expect([said().includes('Listening'), open(), synth.said.length, field().value]).toEqual([true, 1, 0, ''])
@@ -131,6 +133,21 @@ it('is interrupted by a voice, which becomes the next message from its first wor
   await sound(500, 0.05); await sound(1300, 0.001); await pass(0)
   expect([messages().at(-1), synth.said.length]).toEqual(['stop, only tomorrow', 2])
   expect((atob(recognize.mock.calls[1]![1]).length - 44) / 32_000).toBeGreaterThan(2.2)
+})
+
+it('goes on with a microphone that only works with the speakers in it, and does not listen while it reads the answer', async () => {
+  const wants = () => ask.mock.calls.map(([{ audio }]) => (audio as MediaTrackConstraints).echoCancellation)
+  device = 'Two in one'; await home(aloud); await begin(); act(() => tracks[0]!.onended!()); await pass(0)
+  expect([wants(), on(), said().includes('Listening'), open()]).toEqual([[true, false], true, true, 1])
+  const one = later(); await sentence(); await one.answer({ reply: 'A long answer. It goes on.' })
+  expect([messages(), said().includes('Reading the answer aloud'), open()]).toEqual([['what is on today'], true, 0])
+  await readOn(); await readOn(); expect(open()).toBe(0); await pass(1000)
+  expect([said().includes('Listening'), open(), wants().slice(2), synth.cancel.mock.calls.length]).toEqual([true, 1, [false], 0])
+  // The voice stops by the button then.
+  const two = later(); understood('and tomorrow'); await sentence(); await two.answer({ reply: 'One. Two.' }); fireEvent.click(screen.getByRole('button', { name: 'Stop reading' })); await pass(1000)
+  expect([messages().at(-1), synth.cancel.mock.calls.length, said().includes('Listening'), open()]).toEqual(['and tomorrow', 1, true, 1])
+  // Another microphone may be able to.
+  fireEvent.click(button()); device = 'Headset'; await begin(); expect([wants().slice(-2), on(), open()]).toEqual([[false, true], true, 1])
 })
 
 it('says so when no voice of this computer has the language, sends no text to another, and goes on', async () => {
@@ -250,7 +267,7 @@ it('gives way to a recording and to the captions, and does not begin beside them
   const stream = vi.fn(); let recording!: ReturnType<typeof microphone.hold>; act(() => { recording = microphone.hold('recording', false, () => {}) })
   expect([on(), said().includes('The recording of a meeting has the microphone now.'), open()]).toEqual([false, true, 0])
   // The recording has a microphone of its own, as if there had been no conversation.
-  await act(async () => { await recording.stream().then(stream) }); expect([stream.mock.calls.length, open(), ask.mock.calls.at(-1)![0]]).toEqual([1, 1, { audio: { channelCount: 1 } }])
+  await act(async () => { await recording.stream().then(stream) }); expect([stream.mock.calls.length, open(), ask.mock.calls.at(-1)![0]]).toEqual([1, 1, wanted(false)])
   await begin(); expect([on(), said().includes('A meeting is being recorded. End the recording first')]).toEqual([false, true])
   act(() => recording.release())
   // An answer that is being read stops too, so that it is not in the recording.
@@ -266,7 +283,7 @@ it('ends when nobody is there any more', async () => {
     ['You went somewhere else.', () => page.show({ visible: false })],
     ['Nobody has looked at Solum for a minute.', async () => { hidden.mockReturnValue('hidden'); fireEvent(document, new Event('visibilitychange')); await pass(59_000); expect(microphone.used()).toBe(true); await pass(1000); hidden.mockReturnValue('visible') }],
     ['Solum\'s background service does not answer.', async () => { vi.mocked(api.incognito).mockRejectedValueOnce(new Error('gone')); await pass(3000) }],
-    ['The microphone is gone', async () => { act(() => tracks.at(-1)!.onended!()) }],
+    ['The microphone is gone', async () => { await sound(200, 0.001); act(() => tracks.at(-1)!.onended!()); await pass(0) }],
     ['Another workspace was opened', async () => { act(() => showWorkspace('other')); await pass(0); act(() => showWorkspace('key')) }],
   ]
   for (const [words, end] of ends) {

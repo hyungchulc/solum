@@ -2,7 +2,7 @@ import type { SpeechFailure } from '../../../packages/core/src/meetings/meetingC
 import { watchWorkspace, type Api } from './api'
 import type { MessageKey } from './i18n'
 import type { MicrophoneEnd } from './microphone'
-import { base64, BYTES_PER_SECOND, createConverter, MICROPHONE_DENIED, openMicrophone, RecorderProblem, type OpenMicrophone } from './recorder'
+import { base64, BYTES_PER_SECOND, createConverter, MICROPHONE_DENIED, MICROPHONE_SILENT, openMicrophone, RecorderProblem, type OpenMicrophone } from './recorder'
 import type { SpeechProblem } from './speech'
 import { joinSpoken } from './voiceText'
 
@@ -26,7 +26,7 @@ export type MacProblem = (typeof WHY_NOT)[WhyNot] | typeof LOST | typeof PARTLY 
 /** Why nobody listens any more when the microphone was taken away. */
 export const TAKEN: Record<MicrophoneEnd, SpeechProblem> = {
   gone: 'The microphone is gone, so nobody listens any more.', incognito: 'Solum went incognito or left it, so nobody listens any more.',
-  denied: MICROPHONE_DENIED,
+  denied: MICROPHONE_DENIED, silent: MICROPHONE_SILENT,
 }
 
 /** The Mac app with the helper that recognizes speech. Not there anywhere else. */
@@ -105,15 +105,15 @@ export function createMacSpeech(open: OpenMicrophone = openMicrophone) {
     watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     start(workspace: string, language: string, api: Mac['api']) {
       if (run) return
-      let pieces: Uint8Array[] = [], bytes = 0, loud = false, convert: ReturnType<typeof createConverter> | undefined
+      let pieces: Uint8Array[] = [], bytes = 0, loud = false, sounded = false, convert: ReturnType<typeof createConverter> | undefined
       const mine: Run = run = {
         microphone: new AbortController(), asking: new AbortController(),
         unwatch: watchWorkspace(key => { if (run === mine && key !== workspace) end('Another workspace was opened, so nobody listens any more.') }),
         finish() {
           mine.microphone.abort()
           if (state.step === 'writing') return
-          // Only silence is nothing to recognize.
-          if (state.step !== 'listening' || !loud) { end(mine.problem); return }
+          // Only silence is nothing to recognize. Nothing but zeros is not even that: no room is so quiet.
+          if (state.step !== 'listening' || !loud) { end(mine.problem ?? (!sounded && bytes > BYTES_PER_SECOND ? MICROPHONE_SILENT : undefined)); return }
           set({ step: 'writing' })
           const sound = pieces
           pieces = []
@@ -123,7 +123,7 @@ export function createMacSpeech(open: OpenMicrophone = openMicrophone) {
       set({ ...OFF, step: 'starting', problem: undefined })
       open(samples => {
         if (run !== mine || !convert || state.step !== 'listening') return
-        loud ||= samples.some(value => Math.abs(value) > 0.002)
+        sounded ||= samples.some(value => value !== 0); loud ||= samples.some(value => Math.abs(value) > 0.002)
         const piece = new Uint8Array(convert(samples).slice().buffer).subarray(0, MOST_BYTES - bytes)
         pieces.push(piece); bytes += piece.length
       }, (why = 'gone') => {
@@ -131,8 +131,8 @@ export function createMacSpeech(open: OpenMicrophone = openMicrophone) {
         // What was said in incognito, or before it, is not for the other field.
         if (why === 'incognito' || state.step !== 'listening') { if (state.step !== 'writing' || why === 'incognito') end(TAKEN[why]); return }
         mine.problem = TAKEN[why]; mine.finish()
-      // A moment is missing between the two microphones, so the user reads it before it is sent.
-      }, mine.microphone.signal, 'voice', () => { mine.problem = PARTLY }).then(({ rate, close }) => {
+      // A moment is missing between the two microphones, so the user reads it before it is sent. Nothing is, when the first one never gave a sound.
+      }, mine.microphone.signal, 'voice', () => { if (loud) mine.problem = PARTLY }).then(({ rate, close }) => {
         if (run !== mine) { close(); return }
         convert = createConverter(rate)
         set({ step: 'listening' })
