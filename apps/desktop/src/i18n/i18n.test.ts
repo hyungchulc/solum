@@ -48,7 +48,7 @@ describe('translation catalogs', () => {
       const messages: Partial<Record<MessageKey, string>> = ['en', 'ko', 'ja'].includes(locale) ? LOCALES[locale].messages! : await LOCALES[locale].load!()
       const name = messages['Quick note']?.toLowerCase()
       expect(name, locale).toBeTruthy()
-      for (const key of ['Quick note shortcut', 'Global Quick note on this device', 'In Quick note'] as const) expect(messages[key]?.toLowerCase(), `${locale}: ${key}`).toContain(name!)
+      for (const key of ['This is the shortcut of Quick note. Choose another one.', 'In Quick note'] as const) expect(messages[key]?.toLowerCase(), `${locale}: ${key}`).toContain(name!)
     }
   })
   it('calls every language by its own name', () => {

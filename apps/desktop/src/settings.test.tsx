@@ -2,14 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../../packages/core/src/settings/settings'
-import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
+import type { SolumSettings } from '../../../packages/core/src/types'
 import { ComputerHere } from './computer'
 import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { mockHome, homeSnapshot } from './homeTestFixture'
 import { ModelPicker } from './components/ModelPicker'
-import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
+import { SettingsModal, settingsTabFromUrl, settingsTabs, type SettingsTab } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
 import { initializeI18n, LOCALES } from './i18n'
 
@@ -45,14 +45,15 @@ beforeEach(() => {
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
   vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})
   vi.spyOn(api,'allowLearnOnce').mockImplementation(async()=>({allowed:true}))
-  vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
-    stored=mergeSettings(stored,section ? {[section]:DEFAULT_SOLUM_SETTINGS[section]} : DEFAULT_SOLUM_SETTINGS)
+  vi.spyOn(api,'resetSettings').mockImplementation(async (section,keys)=>{
+    const values=section&&Object.fromEntries(Object.entries(DEFAULT_SOLUM_SETTINGS[section]).filter(([key])=>!keys||keys.includes(key)))
+    stored=mergeSettings(stored,section ? {[section]:values} : DEFAULT_SOLUM_SETTINGS)
     return {settings:structuredClone(stored)}
   })
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved|저장됨|保存しました/))
-const modal=(tab:SettingsSection='general')=>render(<SettingsModal data={fixture()} initialTab={tab} close={vi.fn()} onSettings={vi.fn()}/>)
+const modal=(tab:SettingsTab='general')=>render(<SettingsModal data={fixture()} initialTab={tab} close={vi.fn()} onSettings={vi.fn()}/>)
 const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('combobox',{name}),{target:{value}})
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
@@ -190,12 +191,12 @@ describe('Settings window integration',()=>{
   })
   it('offers a device-local Quick Ask shortcut opt-in and manual open without changing workspace settings',()=>{
     const open=vi.fn(),toggle=vi.fn(),changeShortcut=vi.fn(async()=>true)
-    render(<SettingsModal data={fixture()} close={vi.fn()} onSettings={vi.fn()} quickAsk={{shortcut:'Alt+Space',enabled:false,status:'inactive',open,toggle,changeShortcut}}/>)
-    const switcher=screen.getByRole('switch',{name:'Global Quick Ask on this device'})
+    render(<SettingsModal data={fixture()} initialTab="shortcuts" close={vi.fn()} onSettings={vi.fn()} quickAsk={{shortcut:'Alt+Space',enabled:false,status:'inactive',open,toggle,changeShortcut}}/>)
+    const switcher=screen.getByRole('switch',{name:'Quick Ask in every app'})
     expect(switcher.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(switcher);expect(toggle).toHaveBeenCalledExactlyOnceWith(true)
-    fireEvent.click(screen.getByRole('button',{name:'Open Quick Ask'}));expect(open).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button',{name:/^Quick Ask shortcut:/}))
+    fireEvent.click(screen.getByRole('button',{name:'Open'}));expect(open).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button',{name:/^Quick Ask:/}))
     fireEvent.keyDown(window,{key:'j',code:'KeyJ',metaKey:true,shiftKey:true})
     expect(changeShortcut).toHaveBeenCalledTimes(1)
     expect(api.updateSettings).not.toHaveBeenCalled()
@@ -266,7 +267,7 @@ describe('Settings window integration',()=>{
     expect(screen.getByRole('dialog',{name:'Setup Wizard'})).toBeTruthy()
   })
   it('sends the sound of voice input nowhere and no message by itself until each is switched on, and says where it is recognized',async()=>{
-    modal()
+    modal('voice')
     const send=screen.getByRole('switch',{name:'Send as soon as I let go'}),away=screen.getByRole('switch',{name:'Allow speech recognition that may send the sound away'})
     expect([send,away].map(item=>item.getAttribute('aria-checked'))).toEqual(['false','false'])
     // No engine is here.
@@ -280,7 +281,7 @@ describe('Settings window integration',()=>{
     const synth=Object.assign(new EventTarget(),{getVoices:()=>[{voiceURI:'far',name:'Far',lang:'en-US',localService:false},{voiceURI:'near',name:'Near',lang:'en_US',localService:true},{voiceURI:'odd',name:'Odd',lang:'not a language',localService:true}],cancel(){},speak(){}})
     vi.stubGlobal('speechSynthesis',synth)
     try{
-      modal()
+      modal('voice')
       const read=screen.getByRole('switch',{name:'Read answers to spoken messages aloud'});expect(read.getAttribute('aria-checked')).toBe('false')
       const voice=screen.getByRole<HTMLSelectElement>('combobox',{name:'Voice'});expect([...voice.options].map(option=>option.text)).toEqual(['By the language of the answer','Near · American English','Odd · not a language'])
       select('Voice','near');await waitFor(()=>expect(stored.general.voiceAnswerVoice).toBe('near'))
@@ -307,13 +308,13 @@ describe('Settings window integration',()=>{
   })
   it('opens a deterministic URL tab and ignores invalid tabs',async()=>{
     expect(settingsTabFromUrl('?settings=bogus')).toBeUndefined()
-    expect(settingsTabFromUrl('?settings=about')).toBe('about')
+    expect(['about','voice','shortcuts'].map(tab=>settingsTabFromUrl('?settings='+tab))).toEqual(['about','voice','shortcuts'])
     window.history.replaceState({},'','/?settings=models')
     render(<App/>);await screen.findByRole('dialog')
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
-  it('renders all ten tabs, changes panels, and supports vertical keyboard navigation',()=>{
-    modal();expect(screen.getAllByRole('tab')).toHaveLength(10)
+  it('renders all twelve tabs, changes panels, and supports vertical keyboard navigation',()=>{
+    modal();expect(screen.getAllByRole('tab')).toHaveLength(12)
     for(const item of settingsTabs){tab(item.title);expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(`settings-tab-${item.id}`)}
     fireEvent.keyDown(screen.getByRole('tab',{name:'Advanced'}),{key:'Home'})
     expect(document.activeElement).toBe(screen.getByRole('tab',{name:'General'}))
@@ -556,7 +557,7 @@ describe('Settings window integration',()=>{
       tab(item.title)
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
-    expect((screen.getAllByRole('tab')).length).toBe(10)
+    expect((screen.getAllByRole('tab')).length).toBe(12)
     expect(disabled).toEqual([])
     for(const path of STAGED_SETTINGS)expect(document.getElementById('settings-'+path.replace('.','-')),path).toBeNull()
   })
@@ -782,6 +783,16 @@ describe('Settings window integration',()=>{
     expect(stored.appearance.theme).toBe('system');expect(stored.general.language).toBe('en')
     tab('Advanced');fireEvent.click(screen.getByRole('button',{name:'Reset all settings'}));fireEvent.click(screen.getByRole('button',{name:'Reset'}));await saved()
     expect(stored).toEqual(DEFAULT_SOLUM_SETTINGS)
+  })
+  it('resets of General only what the page shows, so a key is not lost with the language',async()=>{
+    const changed={language:'en',voiceSendOnRelease:true,quickWrite:true,voiceShortcut:'CommandOrControl+Alt+V',quickWriteDictateShortcut:'CommandOrControl+Alt+D',updateCheck:false,dueReminders:false,onboardingCompleted:true} satisfies Partial<SolumSettings['general']>
+    const own=Object.keys(changed) as (keyof typeof changed)[],kept=()=>own.filter(key=>stored.general[key]===changed[key])
+    const reset=async(name:string)=>{tab(name);fireEvent.click(screen.getByRole('button',{name:'Reset current tab'}));screen.getByRole('alertdialog',{name:`Reset ${name}?`});fireEvent.click(screen.getByRole('button',{name:'Reset'}));await saved();return kept()}
+    Object.assign(stored.general,changed);modal()
+    expect(await reset('General')).toEqual(own.filter(key=>!['language','dueReminders'].includes(key)))
+    Object.assign(stored.general,changed);expect(await reset('Voice & Dictation')).toEqual(own.filter(key=>!['voiceSendOnRelease','quickWrite','voiceShortcut','quickWriteDictateShortcut'].includes(key)))
+    Object.assign(stored.general,changed);expect(await reset('Shortcuts')).toEqual(own.filter(key=>!['voiceShortcut','quickWriteDictateShortcut'].includes(key)))
+    tab('About Solum');expect(screen.queryByRole('button',{name:'Reset current tab'})).toBeNull()
   })
   it('rolls back optimistic appearance when saving fails and allows retry',async()=>{
     vi.mocked(api.updateSettings).mockRejectedValueOnce(Error('Offline'));modal('appearance')

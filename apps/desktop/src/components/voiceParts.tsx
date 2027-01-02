@@ -23,7 +23,7 @@ const ALIVE_MS = 3000
 
 /** The settings that a microphone button reads, and nothing else of the workspace. */
 export type VoiceSettings = {
-  general: Pick<SolumSettings['general'], 'voiceLanguage' | 'voiceElsewhere' | 'voiceSendOnRelease'>
+  general: Pick<SolumSettings['general'], 'voiceLanguage' | 'voiceElsewhere' | 'voiceSendOnRelease'> & Partial<Pick<SolumSettings['general'], 'voiceShortcut'>>
   appearance: Pick<SolumSettings['appearance'], 'captionSpoken'>
   privacy: Pick<SolumSettings['privacy'], 'privateMode'>
 }

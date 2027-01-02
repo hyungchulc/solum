@@ -44,7 +44,7 @@ afterEach(() => { cleanup(); showWorkspace(undefined); vi.unstubAllGlobals(); vi
 
 const openApp = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Home' }) }
 const pressFreeze = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: 'F', code: 'KeyF', metaKey: true, shiftKey: true, ...init })
-const settings = () => fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
+const settings = () => { fireEvent.click(screen.getByRole('button', { name: /^Settings/ })); fireEvent.click(screen.getByRole('tab', { name: 'Shortcuts' })) }
 
 describe('the freeze shortcut (#954)', () => {
   it('opens the frozen screen from the app shortcut once, and is off as a global key on this device until turned on', async () => {
@@ -62,9 +62,9 @@ describe('the freeze shortcut (#954)', () => {
     await waitFor(() => expect(nativeTimelineWindow.openFreeze).toHaveBeenCalledTimes(1))
     // Settings shows the key and the switch of this device.
     settings()
-    const toggle = () => screen.getByRole('switch', { name: 'Global freeze on this device' }) as HTMLButtonElement
+    const toggle = () => screen.getByRole('switch', { name: 'Freeze the screen in every app' }) as HTMLButtonElement
     expect(toggle().getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText('Freezes the screen to draw on it and ask about a part of it, while Solum is in front.')).toBeTruthy()
+    expect(screen.getByText('Keeps the screen as it is, to draw on it and ask about a part of it.')).toBeTruthy()
     fireEvent.click(toggle())
     await waitFor(() => expect(register.mock.calls.at(-1)?.[0]).toBe(stored.general.freezeShortcut))
     expect(toggle().getAttribute('aria-checked')).toBe('true')
@@ -92,7 +92,7 @@ describe('the freeze shortcut (#954)', () => {
     await openApp()
     expect(register.mock.calls.at(-1)?.[0]).toBe('CommandOrControl+Shift+F')
     settings()
-    const recorder = screen.getByRole('button', { name: /^Freeze shortcut/ })
+    const recorder = screen.getByRole('button', { name: /^Freeze the screen:/ })
     fireEvent.click(recorder)
     fireEvent.keyDown(recorder, { key: 'y', code: 'KeyY', metaKey: true, altKey: true })
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ general: { freezeShortcut: 'CommandOrControl+Alt+Y' } }))
@@ -109,8 +109,8 @@ describe('the freeze shortcut (#954)', () => {
     // Nothing is ever registered for a window that this computer does not have.
     expect(register.mock.calls.every(([key]) => key === null)).toBe(true)
     settings()
-    expect(screen.queryByRole('switch', { name: 'Global freeze on this device' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Freeze shortcut/ })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Freeze the screen in every app' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Freeze the screen:/ })).toBeNull()
     fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.keyDown(window, { key: 'F', code: 'KeyF', ctrlKey: true, shiftKey: true })
     expect(openFreeze).not.toHaveBeenCalled()
