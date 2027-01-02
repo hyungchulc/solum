@@ -4,7 +4,8 @@ import type { DeletedPage, MemoryForgetPlan, MemoryPageVersion, PageVersion, Ver
 import { useApi } from '../workspace'
 import { formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { Markdown } from './Markdown'
-import { ChangedLines, errorMessage, stamp, useAction } from './ui'
+import { agentName } from './memoryLayers'
+import { ChangedText, errorMessage, stamp, useAction } from './ui'
 
 const PART = 20
 const actions = {created:'Created',changed:'Changed',deleted:'Deleted',restored:'Went back to an earlier version',imported:'Imported'} satisfies Record<PageVersion['action'],MessageKey>
@@ -19,7 +20,7 @@ type Reading = {reading:unknown}
 
 function useWho() {
   const {t} = useI18n()
-  return ({by,name,approved}:VersionAuthor) => (by==='user'?t('You'):by==='agent'?name!:by==='job'?t(jobs[name!]??'Solum’s own work'):t('Nobody gave a name'))+(approved?', '+t('approved by you'):'')
+  return ({by,name,approved}:VersionAuthor) => (by==='user'?t('You'):by==='agent'?agentName(name!):by==='job'?t(jobs[name!]??'Solum’s own work'):t('Nobody gave a name'))+(approved?', '+t('approved by you'):'')
 }
 
 const Text = ({label,text,none}:{label:string;text:string|null;none:string}) => <div className="space-y-1">
@@ -70,7 +71,7 @@ function Difference({instance,path,revision}:{instance:string;path:string;revisi
   if (!found) return <p role="status">{t('Loading…')}</p>
   if (found.diff===undefined) return <><p className="muted">{t('Another program changed the page right after this, so only the text from before is known.')}</p>
     <Text label={t('Before this change')} text={found.before} none={t('There was no page before this change.')}/></>
-  return found.diff?<ChangedLines diff={found.diff} label={t('What was different')}/>
+  return found.diff?<div className="memory-kept-text" tabIndex={0} role="group" aria-label={t('What was different')}><ChangedText diff={found.diff}/></div>
     :<p className="muted">{t('The text is the same.')}</p>
 }
 

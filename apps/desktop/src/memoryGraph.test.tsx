@@ -78,6 +78,22 @@ describe('memory graph', () => {
     expect(open).toHaveBeenCalledWith(list.pages.at(-1)!.path)
   })
 
+  it('covers no dot with the name of another one like it, and names what stands out in any case', () => {
+    const list = listing([...Array.from({length: 9}, (_, i) => page('02-ltm/Topic ' + i + '.md', 'ltm')), ...Array.from({length: 60}, (_, i) => page('05-daily/2026-' + (10 + i) + '.md', 'daily'))])
+    const graph = memoryGraph(list, list.pages, 'memory-forest')
+    for (const width of [320, 580, 1100]) {
+      const frame = viewport(graph, width, 560, home), labels = visibleLabels(graph, frame, 1), daily = labels.filter(({node}) => node.page.layer === 'daily')
+      expect(labels.filter(({node}) => node.page.layer === 'ltm').length).toBeGreaterThan(5)
+      for (const name of daily) for (const node of graph.nodes) {
+        const {x, y} = project(node, frame)
+        expect(Math.abs(x - name.x) < name.width / 2 && y > name.y && y < name.y + 24, name.node.page.title + ' over ' + node.page.title).toBe(false)
+      }
+    }
+    // Where everything is large, a dozen names are enough.
+    const large = listing(Array.from({length: 400}, (_, i) => page('01-xltm/Fact ' + i + '.md', 'xltm')))
+    expect(visibleLabels(memoryGraph(large, large.pages, 'memory-forest'), viewport(memoryGraph(large, large.pages, 'memory-forest'), 580, 560, home), 1).length).toBeLessThan(20)
+  })
+
   it('uses real layer paths without fabricating links, omits hidden endpoints, and ignores other instances', () => {
     const list = listing([page('01 xltm/XLTM.md','xltm'), page('02 ltm/Work_LTM.md','ltm'),
       page('03 mtm/Work/Tools.md','mtm'), page('04 stm/Work/Tools/Task.md','stm'), page('05 daily/2026-01-05.md','daily')])

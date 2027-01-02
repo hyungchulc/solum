@@ -5,10 +5,16 @@ import { type MemoryAdapterStatus, type RecentMemory } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { MenuButton } from './MenuButton'
-import { dayKey, errorMessage, longDate } from './ui'
+import { dayKey, errorMessage, weekdayDate } from './ui'
 import { authorName, authorNames } from './memoryLayers'
 
 const PART = 50, AHEAD = 600
+
+/** What an entry says, without the day that it stands under. */
+function saidOn(day:string,excerpt:string):string {
+  const said = plainLine(excerpt)
+  return said.startsWith(day)&&said.slice(day.length).replace(/^[\s:.,–—-]+/,'')||said
+}
 
 /** Today, also when the app stays open over midnight. */
 function useToday(): string {
@@ -24,9 +30,10 @@ function useToday(): string {
  * What the pages of the memory date, newest day first. It goes through every page, so it is read when it is opened, when the
  * memory, its connection, its revision, the days or the date are others, and when the user asks. Never by a clock alone.
  */
-export function MemoryTimeline({memory,days,refresh,current,open}:{
+export function MemoryTimeline({memory,days,refresh,current,words,open}:{
   memory:MemoryAdapterStatus; days:number; refresh:()=>Promise<void>
-  current?:string
+  /** The page that is open, and the entry of it that somebody came by. */
+  current?:string; words?:string
   /** With the words of the entry, so that they can be found on the page. */
   open:(path:string,words:string)=>void
 }) {
@@ -77,12 +84,14 @@ export function MemoryTimeline({memory,days,refresh,current,open}:{
       {!found && !error && <p className="muted" role="status">{t('Loading…')}</p>}
       {found && !entries.length && !found.incomplete && <p className="muted">{t(author===undefined ? 'No page has a date from these days.' : 'Nothing with a date from these days is by this author.')}</p>}
       {[...new Set(entries.map(({date})=>date))].map(date=><section key={date}>
-        <h3>{longDate(date,locale)}</h3>
-        <ul>{entries.filter(entry=>entry.date===date).map(({path,title,excerpt,authors:by},index)=><li key={index}>
-          <button type="button" className="memory-row" aria-label={title} aria-description={plainLine(excerpt)} aria-current={path===current?'page':undefined} onClick={()=>open(path,excerpt)}>
-            <strong>{title}</strong><span className="memory-row-when">{authors.length>1&&authorNames(by,t)}</span>
-            <span className="memory-row-said">{plainLine(excerpt)}</span>
-          </button></li>)}</ul>
+        <h3>{weekdayDate(date,locale)}</h3>
+        <ul>{entries.filter(entry=>entry.date===date).map(({path,title,excerpt,authors:by},index)=>{
+          // The note of this day is called like the line above.
+          const name = title!==date&&title, said = <span className="memory-row-said">{saidOn(date,excerpt)}</span>
+          return <li key={index}><button type="button" className="memory-row" aria-label={name||saidOn(date,excerpt)} aria-description={name?saidOn(date,excerpt):undefined} aria-current={path===current&&(words??excerpt)===excerpt?'page':undefined} onClick={()=>open(path,excerpt)}>
+            {name?<strong>{name}</strong>:said}<span className="memory-row-when">{authors.length>1&&authorNames(by,t)}</span>{name&&said}
+          </button></li>
+        })}</ul>
       </section>)}
       {found?.truncated && count>=found.entries.length && <p className="muted">{t(found.incomplete?'Only {count} are shown. There are more in these days.':'These are the newest {count}. There are older ones in these days.',{count:found.entries.length})}</p>}
     </div>

@@ -3,12 +3,12 @@ import { MessageCircle, Settings2 } from 'lucide-react'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useI18n } from '../i18n'
 import { MemoryPages } from './MemoryPages'
-import { memoryNames, type ViewProps } from './ui'
+import { EmptyState, memoryNames, type ViewProps } from './ui'
 
-type MemoryViewProps = ViewProps & {page?:{path:string;instance?:string;line?:number};openSearch?:()=>void;openSettings?:()=>void}
+type MemoryViewProps = ViewProps & {page?:{path:string;instance?:string;line?:number};openSearch?:()=>void;openSettings?:()=>void;chooseMemory?:()=>void}
 
 /** `page` is one that the command palette asked for. */
-export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryViewProps) {
+export function MemoryView({data,refresh,page,openSearch,openSettings,chooseMemory}:MemoryViewProps) {
   const {t} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals,settings:{general,memory,privacy}} = data
   const current = memoryStatuses.find(s=>s.kind===active), instance = current?.instance
@@ -26,11 +26,11 @@ export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryVie
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[page])
 
-  if (current?.connected===false||!reachable||!instance) return <div className="page memory-view">
-    {current?.connected===false?<p className="muted">{t('Choose a memory in Connections.')}</p>
-      :!current?<p role="status" className="muted">{t('No registered memory systems were reported.')}</p>
-      :!reachable?<p role="alert">{t('{name} is out of reach.',{name})} {current.problem??t('Its folder {folder} cannot be opened.',{folder:current.unavailableDir!})}</p>
-      :<p role="status" className="muted">{t('The active memory did not report a page connection.')}</p>}
+  if (current?.connected===false) return <div className="page memory-view"><div className="memory-pages"><div className="memory-panes memory-empty">
+    <EmptyState level={2} title={t('Nothing is remembered yet')} description={t('You have not chosen a memory yet.')}
+      action={chooseMemory&&<button type="button" className="btn primary" onClick={chooseMemory}>{t('Choose a memory')}</button>}/></div></div></div>
+  if (!reachable||!instance) return <div className="page memory-view">
+    <p role="alert">{t('{name} is out of reach.',{name})} {current?.problem??(current?.unavailableDir&&t('Its folder {folder} cannot be opened.',{folder:current.unavailableDir}))}</p>
     {openSettings&&<button type="button" className="btn" onClick={openSettings}><Settings2/>{t('Memory settings')}</button>}
   </div>
   return <div className="page memory-view">

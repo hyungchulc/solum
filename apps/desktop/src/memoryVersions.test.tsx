@@ -6,6 +6,7 @@ import { lineDiff } from '../../../packages/core/src/memory/lineDiff'
 import { api, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList, type PageVersion } from './api'
 import { memoryDrafts } from './components/memoryDrafts'
 import { MemoryPages } from './components/MemoryPages'
+import { ChangedText } from './components/ui'
 import { initializeI18n } from './i18n'
 
 const path = '02-ltm/plan.md'
@@ -57,9 +58,10 @@ const history = async () => { press('History'); return within(await screen.findB
 it('puts a page back at once when nothing has changed it since, and takes that back', async () => {
   const { container } = await open()
   const list = await history()
-  expect(list.getAllByRole('listitem').map(item => item.querySelector('p')!.textContent!.replace(/ · [^·]*$/, ''))).toEqual(['Changed · codex, approved by you', 'Created · You'])
+  expect(list.getAllByRole('listitem').map(item => item.querySelector('p')!.textContent!.replace(/ · [^·]*$/, ''))).toEqual(['Changed · Codex, approved by you', 'Created · You'])
   fireEvent.click(list.getAllByRole('button', { name: 'What was different' })[0]!)
-  expect([...(await screen.findByLabelText('What was different')).children].map(line => [line.getAttribute('data-mark'), line.textContent])).toEqual([['@', 'Line 1\n'], [' ', '# Plan\n'], [' ', '\n'], ['-', 'Monday\n'], ['+', 'Friday\n']])
+  const different = await screen.findByRole('group', { name: 'What was different' })
+  expect([different.textContent, different.querySelector('del')!.textContent, different.querySelector('ins')!.textContent]).toEqual(['Monday\nFriday', 'Monday', 'Friday'])
   expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([])
   fireEvent.click(list.getByRole('button', { name: 'Put back the text from before this' }))
   // The page is there again as it reads now.
@@ -72,6 +74,16 @@ it('puts a page back at once when nothing has changed it since, and takes that b
   expect((await history()).getAllByRole('listitem')).toHaveLength(4)
   press('Done')
   expect(article()).toContain('Friday')
+})
+
+it('shows what is different as it reads, and of a long text only what is next to it', () => {
+  const long = (words: string) => Array.from({ length: 40 }, (_, i) => words + i).join(' '), page = (drink: string, more = '') => `# Plan\n\n${long('before')} ${drink} ${long('after')}\n\n## Later\n\n- [[Lisbon]] in **March**\n${more}\n${'\n'.repeat(6)}Last\n`
+  const { container } = render(<ChangedText diff={lineDiff(page('tea'), page('coffee', '- Home in April\n').replace('Last', '**Last**'))}/>)
+  const shown = [...container.querySelectorAll('p')].map(({ innerHTML }) => innerHTML)
+  expect(shown[0]).toMatch(/^…before3\d .* before39 <del>tea<\/del><ins>coffee<\/ins> after0 .* after\d+…$/)
+  expect(shown.slice(1)).toEqual(['Later\n• Lisbon in March', '<ins>• Home in April</ins>', '…', '<ins>**</ins>Last<ins>**</ins>'])
+  cleanup()
+  expect(render(<ChangedText diff={lineDiff('', '# Plan\n\nFriday\n')}/>).container.querySelector('p')!.innerHTML).toBe('Plan\nFriday')
 })
 
 it('shows both texts first when the page has changed since, also when that happens in between', async () => {
@@ -115,13 +127,17 @@ it('deletes with one press, and brings the page back from the message and from t
   press('Delete')
   await screen.findByText('“Plan” is deleted.')
   expect(api.deleteMemoryPage).toHaveBeenCalledExactlyOnceWith({ instance: 'one', path, seen: seenOf('# Plan\n\nFriday\n') })
+  // The next page takes its place, and the second press of a double click is not meant for that.
+  await screen.findByText('Green.')
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }), { detail: 2 })
+  expect(api.deleteMemoryPage).toHaveBeenCalledOnce()
   press('Undo')
   await waitFor(() => expect(article()).toContain('Friday'))
   press('Delete')
-  await screen.findByText('“Plan” is deleted.')
-  // The message goes with the next page, and what was deleted is still to be had.
-  press('Tea')
   await screen.findByText('Green.')
+  // The message goes with the next press, and what was deleted is still to be had.
+  press('Tea')
+  expect(screen.queryByText('“Plan” is deleted.')).toBeNull()
   press('History')
   const trash = within(await screen.findByRole('list', { name: 'Deleted pages' }))
   expect(trash.getByText('Plan')).toBeTruthy()

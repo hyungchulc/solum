@@ -49,7 +49,7 @@ describe('the brief of the morning', () => {
   const rent = { item: 'record:t1', part: 'due' as const, when: 'overdue' as const, record: { id: 't1', type: 'task' as const, title: 'Pay the rent', dueAt: '2026-12-01' } }
   const failed = { item: 'notice:run:r1', part: 'news' as const, notice: { id: 'run:r1', at: '2026-12-30T00:00:00Z', seen: false, kind: 'job_done' as const, run: 'r1', job: { id: 'own-1', type: 'own' as const, name: 'Plan' } } }
   const brief = (extra: Partial<Brief> = {}): Brief => ({ day, at: `${day}T08:00:00`, items: [review, rent, failed], more: { due: 3 }, told: 6, ...extra })
-  const data = { activeMemorySystem: 'memory-forest', models: [{ id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }] } as unknown as Bootstrap
+  const data = { activeMemorySystem: 'memory-forest', settings: { general: {} }, models: [{ id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }] } as unknown as Bootstrap
   const open = vi.fn(), go = vi.fn()
   const show = async (first: Brief | null) => { const get = vi.spyOn(api, 'brief').mockResolvedValue(first); const { rerender } = render(<MorningBrief data={data} open={open} go={go}/>); await act(async () => {}); return { get, again: async () => { rerender(<MorningBrief data={{ ...data }} open={open} go={go}/>); await act(async () => {}) } } }
   beforeEach(() => { open.mockClear(); go.mockClear(); act(() => initializeI18n().setPreference('en')) })

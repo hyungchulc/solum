@@ -1106,12 +1106,11 @@ span.timeline-app { border-radius: 5px; background: var(--app); color: #fff; fon
 .pipeline-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 10px 16px; font: var(--type-callout); }
 .pipeline-facts dt { color: var(--label-secondary); }
 .pipeline-facts .field { width: auto; max-width: 100%; margin-block-start: 2px; }
-.diff-line { display: block; padding-inline-start: 16px; text-indent: -16px; }
-.diff-line::before { content: attr(data-mark); display: inline-block; inline-size: 16px; text-indent: 0; }
-.diff-line[data-mark="+"] { color: var(--success-text); }
-.diff-line[data-mark="-"] { color: var(--destructive); }
-.diff-line[data-mark="@"] { color: var(--label-secondary); }
-.diff-line[data-mark="@"]::before { content: none; }
+.changed-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.changed-text > p + p { margin-block-start: 8px; }
+.changed-text del { color: var(--label-secondary); text-decoration-color: var(--destructive); }
+.changed-text ins { padding: 1px 2px; border-radius: 3px; text-decoration: none; background: color-mix(in srgb, var(--success) 18%, transparent); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.changed-text del + ins { margin-inline-start: 3px; }
 .pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }
 
 /* Long provider-supplied group labels remain readable in Usage and never widen the sidebar. */

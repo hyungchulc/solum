@@ -21,16 +21,16 @@
   .memory-page { border-block-start:0; border-inline-start:1px solid var(--separator); }
 }
 
-.memory-side-head, .memory-page-head { display:flex; align-items:center; gap:6px; flex-shrink:0; padding:10px; min-block-size:calc(29px * var(--text-scale) + 20px); }
+.memory-side-head, .memory-page-head { display:flex; align-items:center; gap:6px; flex-shrink:0; padding:10px; min-block-size:calc(30px * var(--text-scale) + 21px); }
 .memory-side-head > .field { flex:1 1 0; }
 .memory-side-head > .menu-button { max-inline-size:50%; }
 .memory-dates-head > :first-child { flex:1; padding-inline-start:8px; }
-.memory-side-foot { flex-shrink:0; padding:8px 18px 10px; border-block-start:1px solid var(--separator); color:var(--label-secondary); font:var(--type-caption); overflow-wrap:anywhere; }
+.memory-side-foot { flex-shrink:0; margin-block-start:auto; padding:8px 18px 10px; border-block-start:1px solid var(--separator); color:var(--label-secondary); font:var(--type-caption); overflow-wrap:anywhere; }
 .memory-side-foot > p + p { margin-block-start:4px; }
 .memory-none { padding:6px 18px; }
 
 .memory-list { flex:1; min-block-size:0; overflow-y:auto; overscroll-behavior:none; padding:0 8px 8px; }
-.memory-list > :is(p, section > h3) { padding-inline:10px; }
+.memory-list > p, .memory-list h3 { padding-inline:10px; }
 .memory-list h3 { font:var(--type-subheadline); color:var(--label-secondary); padding-block:12px 4px; }
 /* What is far from the eye is not laid out, so that thousands of pages scroll like ten. */
 .memory-list li { content-visibility:auto; contain-intrinsic-size:auto calc(54px * var(--text-scale)); }
@@ -39,9 +39,10 @@
 .memory-row[aria-current] { background:var(--fill-active); }
 .memory-row > * { min-inline-size:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .memory-row strong { font:var(--type-headline); font-weight:550; }
-.memory-row-when, .memory-row-group { font:var(--type-caption); color:var(--label-tertiary); }
+.memory-row-when, .memory-row-group { font:var(--type-caption); color:var(--label-tertiary); text-align:end; }
 .memory-row-said { font:var(--type-callout); color:var(--label-secondary); min-block-size:calc(17px * var(--text-scale)); }
 .memory-row-said:last-child { grid-column:1 / -1; }
+.memory-row-said:first-child { color:var(--label-primary); }
 
 .memory-page-head { border-block-end:1px solid transparent; }
 .memory-page-head > .icon:first-child { margin-inline-start:-2px; }
@@ -57,11 +58,11 @@
 /* A line of about 70 letters, also when the window is wide. */
 .memory-page-body { flex:1; min-block-size:0; overflow-y:auto; overscroll-behavior:none; padding:14px 32px 40px; }
 .memory-page-body:focus-visible { outline-offset:-2px; }
-.memory-column { inline-size:100%; max-inline-size:calc(560px * var(--text-scale)); margin-inline:auto; }
+.memory-column { inline-size:100%; max-inline-size:calc(500px * var(--text-scale)); margin-inline:auto; }
 .memory-text { overflow-wrap:anywhere; }
 .memory-text > h2, .memory-editor-title.field { font:var(--type-title1); letter-spacing:-0.016em; }
 .memory-text > h2 { margin-block-end:12px; }
-.memory-text, .memory-text .markdown, .memory-editor-text.field { font:400 calc(14.5px * var(--text-scale))/calc(24px * var(--text-scale)) var(--font-sans); }
+.memory-text, .memory-text .markdown, .memory-editor-text.field { font:400 calc(15px * var(--text-scale))/calc(25px * var(--text-scale)) var(--font-sans); }
 .memory-text .markdown h3 { font:var(--type-title2); }
 .memory-text .markdown h4 { font:600 calc(15px * var(--text-scale))/calc(22px * var(--text-scale)) var(--font-sans); }
 .memory-text .markdown > :is(h3, h4, h5, h6):not(:first-child) { margin-block-start:24px; }
@@ -70,19 +71,19 @@
 .memory-linked h3 { font:var(--type-subheadline); color:var(--label-secondary); margin-block-end:4px; }
 .memory-linked .memory-row, .memory-linked > .btn { margin-inline-start:-10px; }
 
-/* Written where it is read, with the same letters in the same place. */
-.memory-page-body[data-writing] { display:flex; overflow:hidden; padding-block-end:16px; }
+/* Written where it is read, with the same letters in the same place. Like the message in Home it has no frame: the caret shows where one is. */
+.memory-page-body[data-writing] { display:flex; overflow:hidden; padding-block-end:0; }
 .memory-editor { display:flex; flex-direction:column; min-block-size:0; }
-.memory-editor > .field { border-color:transparent; background:transparent; padding-inline:10px; margin-inline:-10px; inline-size:calc(100% + 20px); }
-.memory-editor > .field:hover { background:var(--fill-subtle); }
-.memory-editor > .field:focus { background:transparent; }
-.memory-editor-title.field { flex-shrink:0; padding-block:4px; }
-.memory-editor-text.field { flex:1; min-block-size:0; resize:none; padding-block:8px; overflow-y:auto; overscroll-behavior:none; }
+.memory-editor > .field { border-color:transparent; background:transparent; padding-inline:10px; margin-inline:-11px; inline-size:calc(100% + 22px); }
+.memory-editor > .field:focus { border-color:transparent; outline:0; }
+.memory-editor-title.field { flex-shrink:0; padding-block:4px; margin-block-start:-5px; }
+.memory-editor-text.field { flex:1; min-block-size:0; resize:none; padding-block:6px 40px; overflow-y:auto; overscroll-behavior:none; }
 
 /* What somebody else wants to write here. It is above everything, and not higher than it has to be. */
 .memory-waiting { padding:12px 14px; border:1px solid var(--separator); border-radius:var(--radius-card); background:var(--bg-elevated); }
 .memory-waiting > * + * { margin-block-start:8px; }
 .memory-waiting-head, .memory-waiting-pager { display:flex; align-items:center; gap:8px; }
+.memory-waiting-head { min-block-size:27px; }
 .memory-waiting-head > svg { inline-size:16px; block-size:16px; flex-shrink:0; color:var(--accent); }
 .memory-waiting-head h2 { flex:1; min-inline-size:0; font:var(--type-headline); overflow-wrap:anywhere; }
 .memory-waiting-pager { gap:2px; font:var(--type-caption); color:var(--label-secondary); }

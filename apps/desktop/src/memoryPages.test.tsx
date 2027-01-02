@@ -75,11 +75,13 @@ describe('the pages of the memory', () => {
   it('opens with what changed last beside the list, which says what each page is about', async () => {
     list.pages.push({ path: '01-xltm/index.md', title: 'Memory Forest', layer: 'xltm', updatedAt: '2026-12-31T09:00:00Z', first: 'Where things are.', upkept: true })
     list.pages.push({ path: '05-daily/2026-12-01.md', title: 'Welcome to Solum', layer: 'daily', updatedAt: '2026-12-31T09:00:00Z', starter: true })
+    const weeksAgo = new Date(Date.now() - 40 * 86_400_000), lately = weeksAgo.toLocaleDateString('en', { month: 'short', day: 'numeric' })
+    list.pages[0]!.updatedAt = weeksAgo.toISOString()
     await openTrip()
     const rows = within(pages()).getAllByRole('button')
     expect(rows.map(row => [...row.children].map(part => part.textContent))).toEqual([
-      ['여행 계획', 'Dec 22, 2025', 'About 여행 계획.', 'Medium term'], ['Today notes', 'Dec 21, 2025', 'About Today notes.', 'Short term'],
-      // Solum keeps the index by itself, so nobody has to know when. The greeting of a new memory is no page of anybody.
+      ['여행 계획', lately, 'About 여행 계획.', 'Medium term'], ['Today notes', 'Dec 21, 2025', 'About Today notes.', 'Short term'],
+      // The year is there only for what is long ago. Solum keeps the index by itself, so nobody has to know when. The greeting of a new memory is no page of anybody.
       ['2026-12-20', 'Dec 20, 2025', 'About 2026-12-20.', 'Daily'], ['Memory Forest', '', 'Where things are.', 'Lasting'],
     ])
     expect(rows.map(row => row.getAttribute('aria-current'))).toEqual(['page', null, null, null])
@@ -148,13 +150,14 @@ describe('the pages of the memory', () => {
     vi.mocked(api.pagesWith).mockResolvedValue([
       { path: trip, title: '여행 계획', layer: 'mtm', line: 9, excerpt: 'not this again', score: 1 },
       { path: christmas, title: '2026-12-20', layer: 'daily', line: 3, excerpt: 'A **quiet** day with 계획.', score: 1 },
+      { path: notes, title: 'Today notes', layer: 'stm', line: 1, excerpt: '# Today notes', also: [{ line: 3, excerpt: 'Plan: [[여행 계획]]' }], score: 1 },
     ] as unknown as Awaited<ReturnType<typeof api.pagesWith>>)
     await openTrip()
     const search = screen.getByRole('searchbox', { name: 'Search the pages' })
     fireEvent.change(search, { target: { value: '계획' } })
     const found = () => within(pages()).getAllByRole('button').map(row => row.querySelector('strong')!.textContent + ': ' + row.querySelector('.memory-row-said')!.textContent)
     expect(found()).toEqual(['여행 계획: About 여행 계획.'])
-    await waitFor(() => expect(found()).toEqual(['여행 계획: About 여행 계획.', '2026-12-20: A quiet day with 계획.']))
+    await waitFor(() => expect(found()).toEqual(['여행 계획: About 여행 계획.', '2026-12-20: A quiet day with 계획.', 'Today notes: Plan: 여행 계획']))
     expect(api.pagesWith).toHaveBeenCalledExactlyOnceWith('계획', 'one', expect.anything())
     await pick('2026-12-20')
     await opened('2026-12-20')
@@ -260,6 +263,22 @@ describe('writing in the memory', () => {
     expect(save).toHaveBeenCalledWith({ instance: 'one', path: trip, content: '# 여행 계획\n\n부산\n', seen })
     expect(refresh).toHaveBeenCalledOnce()
     expect(screen.getByText('부산')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit' }))
+  })
+
+  it('stays as far down in the text when somebody begins to write there, looks at it, and is done', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000); vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+    await openTrip()
+    const pane = () => document.querySelector('.memory-page-body')!
+    pane().scrollTop = 400; fireEvent.scroll(pane())
+    press('Edit'); expect(field().scrollTop).toBe(400)
+    field().scrollTop = 600; fireEvent.scroll(field())
+    press('Preview'); expect(pane().scrollTop).toBe(600)
+    press('Write'); press('Cancel'); expect(pane().scrollTop).toBe(600)
+    press('History'); pane().scrollTop = 800; fireEvent.scroll(pane()); press('Done')
+    expect(pane().scrollTop).toBe(600)
+    await pick('Today notes'); await opened('Today notes')
+    press('Edit'); expect(field().scrollTop).toBe(0)
   })
 
   it('goes on at once with what was just saved, before the page is read again', async () => {
@@ -313,6 +332,7 @@ describe('writing in the memory', () => {
       expect(screen.getByRole('alertdialog')).toBeTruthy()
       press('Keep writing')
       expect(field().value).toBe('Mine')
+      expect(document.activeElement).toBe(field())
     }
     await pick('Today notes')
     discard()
@@ -606,6 +626,17 @@ describe('the memory in use', () => {
     await opened('Today notes')
   })
 
+  it('asks for a memory while none is chosen, and says why one cannot be read', () => {
+    const chooseMemory = vi.fn(), data = (more: Partial<MemoryAdapterStatus>) => dataOf('memory-forest', { memoryStatuses: [{ ...memory(), name: 'Memory Forest', ...more }] })
+    const view = render(<MemoryView data={data({ connected: false })} refresh={refresh} chooseMemory={chooseMemory}/>)
+    expect(screen.getByText('You have not chosen a memory yet.')).toBeTruthy()
+    press('Choose a memory')
+    expect(chooseMemory).toHaveBeenCalledOnce()
+    view.rerender(<MemoryView data={data({ unavailableDir: '/drive/forest' })} refresh={refresh}/>)
+    expect(screen.getByRole('alert').textContent).toBe('Memory Forest is out of reach. Its folder /drive/forest cannot be opened.')
+    expect(api.memoryPages).not.toHaveBeenCalled()
+  })
+
   it('takes nothing of a page along to another workspace, even with a connection of the same name', async () => {
     const request = { path: notes, instance: 'one' }
     const view = render(<MemoryView data={dataOf('memory-forest', { workspaceKey: 'alpha' })} page={request} refresh={refresh}/>)
@@ -634,15 +665,20 @@ describe('the memory in use', () => {
   it('lists what has a date, says who wrote it when there are several, and goes to the words', async () => {
     const entry = (title: string, path: string, excerpt: string, authors: string[]) => ({ date: today, title, path, layer: 'mtm' as const, excerpt, authors })
     vi.spyOn(api, 'recentMemory').mockResolvedValue({ system: 'memory-forest', instance: 'one', revision: 'r1', readAt: today, changed: false, incomplete: false, truncated: false, authors: ['@user', 'codex'],
-      entries: [entry('Trip booked', trip, '- **See** Today notes and there', ['codex']), entry('Coffee', notes, 'Coffee with Ann', ['@user'])] })
+      entries: [entry('Trip booked', trip, '- **See** Today notes and there', ['codex']), entry('Trip moved', trip, 'Another day', ['codex']), entry('Coffee', notes, 'Coffee with Ann', ['@user']), entry(today, `05-daily/${today}.md`, `# ${today}\n\nWalked home.`, ['@user'])] })
     render(<MemoryView data={dataOf()} refresh={refresh}/>)
     await opened('여행 계획')
     look('By date')
     const booked = await screen.findByRole('button', { name: 'Trip booked' })
-    expect(booked.textContent).toBe('Trip bookedcodexSee Today notes and there')
+    expect(screen.getByRole('heading', { name: new Date(today + 'T00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) })).toBeTruthy()
+    expect(booked.textContent).toBe('Trip bookedCodexSee Today notes and there')
     expect(screen.getByRole('button', { name: 'Coffee' }).textContent).toBe('CoffeeYouCoffee with Ann')
+    // The day stands above its own note already.
+    expect(screen.getByRole('button', { name: 'Walked home.' }).textContent).toBe('Walked home.You')
     fireEvent.click(booked)
     await waitFor(() => expect(document.activeElement?.textContent).toContain('See Today notes and there'))
+    expect(booked.getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('button', { name: 'Trip moved' }).getAttribute('aria-current')).toBeNull()
     expect(api.recentMemory).toHaveBeenCalledWith(expect.objectContaining({ instance: 'one', until: today }), expect.anything())
   })
 
@@ -674,9 +710,9 @@ describe('the memory in use', () => {
 
   it('goes through several of them, shows what would go away, and leaves the memory as it is on a no', async () => {
     const reject = vi.spyOn(api, 'reject').mockResolvedValue({} as Awaited<ReturnType<typeof api.reject>>), commit = vi.spyOn(api, 'commit')
-    stored[notes]!.content = '# Today notes\n\nTea\n'
+    stored[notes]!.content = '# Today notes\n\nTea at four with [[여행 계획]].\n\n- Cake\n'
     const data = dataOf('memory-forest', { memoryProposals: [
-      proposal({ id: 'a', path: notes, mode: 'replace', content: '# Today notes\n\nCoffee\n', agent: undefined, authorModel: 'solum-local' }),
+      proposal({ id: 'a', path: notes, mode: 'replace', content: '# Today notes\n\nTea at five with [[여행 계획]].\n\n- Cake\n- Lemon\n', agent: undefined, authorModel: 'solum-local' }),
       proposal({ id: 'b', path: '02-ltm/tea.md', mode: 'replace', content: '# Tea\n\nGreen.\n', agent: undefined }),
       proposal({ id: 'c', stale: true }),
     ] })
@@ -684,13 +720,18 @@ describe('the memory in use', () => {
     render(<MemoryView data={data} refresh={refresh}/>)
     await waitFor(() => expect(card()).toBeTruthy())
     expect(sentence()).toBe('Mole wants to change “Today notes”')
-    expect([...written().querySelectorAll('.diff-line')].map(line => line.getAttribute('data-mark') + line.textContent!.trim())).toEqual(['@Line 1', ' # Today notes', ' ', '-Tea', '+Coffee'])
+    // As it reads, and without the name of the page, which the sentence has.
+    expect([...written().querySelectorAll('p')].map(({ innerHTML }) => innerHTML)).toEqual(['Tea at <del>four</del><ins>five</ins> with 여행 계획.', '• Cake', '<ins>• Lemon</ins>'])
     expect(within(card()!).getByText('1 of 3')).toBeTruthy()
     press('Next')
     await waitFor(() => expect(sentence()).toBe('An agent wants to write a new page, “Tea”'))
     expect(written().textContent).toBe('Green.')
-    press('Don’t save')
+    const no = screen.getByRole('button', { name: 'Don’t save' })
+    no.focus(); fireEvent.click(no, { detail: 1 })
     await waitFor(() => expect(sentence()).toBe('Claude Code wants to add to “여행 계획”'))
+    await waitFor(() => expect(document.activeElement).toBe(written()))
+    // The second press of a double click says nothing about the one that came up under it.
+    fireEvent.click(screen.getByRole('button', { name: 'Don’t save' }), { detail: 2 })
     expect(reject).toHaveBeenCalledExactlyOnceWith('b')
     expect(within(card()!).getByText('The page has changed since then, so this cannot be saved any more.')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Save it' }) as HTMLButtonElement).disabled).toBe(true)

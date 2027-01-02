@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Pencil, Plus, Undo2 } from 'lucide-react'
 import { type Bootstrap, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
 import { useApi } from '../workspace'
@@ -87,6 +87,9 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
   const next = useRef<string>(undefined)
   const alive = useRef(false)
   useEffect(()=>{ alive.current = true; return ()=>{ alive.current = false } },[])
+  const pane = useRef<HTMLDivElement>(null), edit = useRef<HTMLButtonElement>(null), wrote = useRef(false)
+  /** How far down somebody is in the text, from 0 to 1. They stay there when they begin to write in it, and when they are done. */
+  const far = useRef(0)
   const changed = !!draft&&isChanged(draft)
   const {page} = shown??{}, readOnly = !!list?.readOnly
   // There is no map of a memory that does not tell its pages.
@@ -150,6 +153,7 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
   function show(path:string,{from=[],...to}:Spot&{from?:string[]}={},known?:MemoryPage) {
     setTrail(from);setSpot(to)
     setDraft(undefined);setConflict(undefined);setPreview(false);setLeaving(undefined);setError('');setNotice(undefined);setHistory(false);setComparing(undefined);setWide(false)
+    if (shown?.path!==path) far.current = 0
     if (known) setShown({path,page:known})
     else if (shown?.path!==path||!shown.page) setShown({path,before:shown?.page??shown?.before})
     void load(path)
@@ -218,31 +222,36 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
       if (alive.current) setSaving(false)
     }
   }
-  /** Changes a page as a whole, with nothing else under way. Afterwards it can be taken back with one press. */
-  async function changePage(path:string,change:()=>Promise<Notice>,opens=true) {
+  /** Changes a page as a whole, with nothing else under way. Afterwards it can be taken back with one press. `to` is the page to read then. */
+  async function changePage(path:string,change:()=>Promise<Notice>,to?:string) {
     if (busy.current) return
     busy.current = true;setSaving(true);setError('');setNotice(undefined)
     try {
       const notice = await change()
       if (alive.current) {
+        if (to!==undefined&&to!==shown?.path&&!draft) show(to)
         // The page stays on the screen until it is read again, and so does the list of its earlier versions.
-        if (shown?.path===path) {await load(path);setComparing(undefined);setHistory(false)} else if (opens&&!draft) show(path)
+        else if (shown?.path===path) {await load(path);setComparing(undefined);setHistory(false)}
         setNotice(notice)
       }
       readAgain()
     } finally { busy.current = false; if (alive.current) setSaving(false) }
   }
-  const putBack:PutBack = ({path,revision,seen}) => changePage(path,async()=>({key:'The page is as it was before that.',undo:await api.putPageBack({instance,path,revision,...(seen!==undefined&&{seen})})}))
+  const putBack:PutBack = ({path,revision,seen}) => changePage(path,async()=>({key:'The page is as it was before that.',undo:await api.putPageBack({instance,path,revision,...(seen!==undefined&&{seen})})}),path)
   const undo = (change:{path:string;revision:string}) => putBack(change).catch((failure:unknown)=>{
     if (!alive.current) return
     // Somebody has changed it meanwhile, so both texts are shown before anything happens.
     if ((failure as {page?:unknown}).page) {setComparing(change);setHistory(true)} else setError(failed(failure))
   })
-  /** Moves a page to the trash of its memory. `seen` is that of the page on the screen. */
+  /** Moves a page to the trash of its memory, and opens the one that takes its place in the list. `seen` is that of the page on the screen. */
   const remove = (path:string,seen?:string) => changePage(path,async()=>{
     const {title,seen:now} = seen===undefined||!page?same(await api.memoryPage(instance,path)):page
     return {key:'“{title}” is deleted.',params:{title},undo:await api.deleteMemoryPage({instance,path,seen:now})}
-  },false).catch((failure:unknown)=>{ if (alive.current) setError(failed(failure)) })
+  },shown?.path===path?beside(path):undefined).catch((failure:unknown)=>{ if (alive.current) setError(failed(failure)) })
+  function beside(path:string) {
+    const at = found.findIndex(({page})=>page.path===path)
+    return [found[at+1]?.page,found[at-1]?.page,...pages].find(page=>page&&page.path!==path)?.path
+  }
 
   function write(draft:Draft) {
     setDraft(draft);setConflict(undefined);setPreview(false);setLeaving(undefined);setError('');setNotice(undefined);setHistory(false);setWide(false)
@@ -280,6 +289,15 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
     } catch (failure) { setRenamingError(failed(failure)) }
     finally { setRenamingBusy(false) }
   }
+  const writing = !!draft, field = () => pane.current?.querySelector('textarea')
+  useLayoutEffect(()=>{
+    const text = history?undefined:field()??pane.current
+    if (text) text.scrollTop = far.current*(text.scrollHeight-text.clientHeight)
+    // Whoever has written with the keys goes on with them.
+    if (wrote.current&&!writing&&document.activeElement===document.body) edit.current?.focus({preventScroll:true})
+    wrote.current = writing
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[writing,preview,history])
   const current = draft?draft.path:shown?.path
   const pageMenu = (path:string) => () => {
     const editing = !!draft&&current===path
@@ -316,7 +334,7 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
       entries={Object.entries(layerHints).map(([id,line])=>({id,label:t(layers[id as keyof typeof layers]),line:t(line),checked:id===draft.layer}))}/>}
     {told??<span className="memory-meta">{draft.path===undefined&&!forest&&t('New page')}</span>}
     <span className="memory-head-end">
-      <button type="button" className="btn quiet" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{t(preview?'Write':'Preview')}</button>
+      <button type="button" className="btn quiet" onClick={()=>setPreview(!preview)}>{t(preview?'Write':'Preview')}</button>
       <button type="button" className="btn" disabled={saving} onClick={stop}>{t('Cancel')}</button>
       <button type="button" className="btn primary" disabled={saving||!changed} onClick={()=>void save()}>{t(saving?'Saving…':conflict?'Save mine instead':'Save')}</button></span>
   </>:history?<>
@@ -329,9 +347,10 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
       <button type="button" className="icon" aria-label={t('Next day')} title={t('Next day')} disabled={!near(1)} onClick={()=>open(near(1)!)}><ChevronRight/></button></>}
     {told??<span className="memory-meta">{seen&&[groups.length>1&&groupName(groupOf(seen,forest),forest,t),item?.updatedAt&&!item.upkept&&t('Changed {date}',{date:stamp(item.updatedAt,locale)})].filter(Boolean).join(' · ')}</span>}
     {seen&&<span className="memory-head-end">
-      {!readOnly&&<button type="button" className="btn" disabled={saving} onClick={()=>{ if (page) write(draftOf(here,page)) }}><Pencil/>{t('Edit')}</button>}
+      {/* Edit stands where Save was. The second press of a double click deletes no page that has just come up. */}
+      {seen.mayDelete&&<button type="button" className="btn quiet" disabled={saving} onClick={({detail})=>{ if (page&&detail<2) void remove(page.path,page.seen) }}>{t('Delete')}</button>}
       {list?.versions==='kept'&&<button type="button" className="btn quiet" onClick={()=>setHistory(true)}>{t('History')}</button>}
-      {seen.mayDelete&&<button type="button" className="btn quiet" disabled={saving} onClick={()=>{ if (page) void remove(page.path,page.seen) }}>{t('Delete')}</button>}</span>}
+      {!readOnly&&<button ref={edit} type="button" className="btn" disabled={saving} onClick={()=>{ if (page) write(draftOf(here,page)) }}><Pencil/>{t('Edit')}</button>}</span>}
   </>
 
   const scope = JSON.stringify([term.trim(),group]), total = pages.length
@@ -377,7 +396,7 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
     </div>
     :<div className="memory-panes" aria-busy={saving}>
       <div className="memory-side">
-        {view==='dates'?<MemoryTimeline memory={memory} days={days} refresh={refresh} current={current} open={(path,words)=>open(path,{words})}/>:<>
+        {view==='dates'?<MemoryTimeline memory={memory} days={days} refresh={refresh} current={current} words={spot?.words} open={(path,words)=>open(path,{words})}/>:<>
           {search}
           {view==='map'&&list?.listed?<MemoryGraph list={list} pages={visible} kind={memory.kind} group={group} choose={setGroup} scope={scope} current={seen} open={path=>{ if (path!==current) open(path); else setWide(false) }} wide={wide} widen={setWide}/>
             :<>{!!found.length&&<MemoryList found={found} scope={scope} forest={forest} grouped={groups.length>1&&!group} current={current} open={(path,line)=>open(path,{line})} menu={pageMenu} label={t('Memory pages')}/>}
@@ -389,7 +408,7 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
         <div className="memory-page-head">{head}</div>
         {leaving&&<div role="alertdialog" aria-label={t('Your changes to this page are not saved.')} className="memory-asks">
           <p>{t('Your changes to this page are not saved.')}</p>
-          <button type="button" className="btn" autoFocus onClick={()=>setLeaving(undefined)}>{t('Keep writing')}</button>
+          <button type="button" className="btn" autoFocus onClick={()=>{setLeaving(undefined);field()?.focus()}}>{t('Keep writing')}</button>
           <button type="button" className="btn text-destructive" onClick={leaving}>{t('Discard')}</button></div>}
         {error&&<p role="alert" className="memory-asks">{error}</p>}
         {conflict&&draft&&<div className="memory-conflict">
@@ -397,15 +416,17 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
           {conflict.content!==null&&<div className="memory-kept-text" tabIndex={0} role="group" aria-label={t('What is stored now')}><Markdown text={conflict.content}/></div>}
           <button type="button" className="btn" disabled={saving} onClick={()=>show(draft.path!)}>{t('Go on with what is stored')}</button></div>}
         {/* Another page begins at its top. */}
-        <div key={draft?'writing':history?'history':seen?.path} className="memory-page-body" data-writing={!!draft&&!preview||undefined} tabIndex={draft?undefined:0} role="region" aria-label={draft?t('Text'):history?t('History'):seen?.title??t('Text')}>
+        <div key={draft?'writing':history?'history':seen?.path} ref={pane} onScrollCapture={({target})=>{
+          const {scrollTop,scrollHeight,clientHeight} = target as HTMLElement
+          if (!history) far.current = scrollTop/Math.max(1,scrollHeight-clientHeight)
+        }} className="memory-page-body" data-writing={!!draft&&!preview||undefined} tabIndex={draft?undefined:0} role="region" aria-label={draft?t('Text'):history?t('History'):seen?.title??t('Text')}>
           {draft?<MemoryEditor draft={draft} name={draft.path===undefined?'':nameOf(draft.path)} preview={preview} locked={saving} links={{links:page?.path===draft.path?page?.links??[]:[]}} change={setDraft} save={()=>void save()} stop={stop}/>
             :<div className="memory-column">{history?<MemoryHistory instance={instance} page={shown&&{path:shown.path,title:page?.title??nameOf(shown.path),seen:page?.seen??null}} reading={memory} comparing={comparing?.revision} busy={saving} putBack={putBack} refresh={async()=>readAgain()}/>
             :seen?<MemoryReader page={seen} pages={list?.pages??[]} spot={page&&spot} open={follow}/>
-            :!shown?list&&!list.listed&&<p className="muted">{t('Choose a page, or open a search result, to read it here.')}</p>
-            :shown.error?<p role="alert">{shown.error}</p>
-            :shown.missing?!notice?.undo&&<><p>{t('“{title}” is not written yet.',{title:nameOf(shown.path)})}</p>
+            :shown?.error?<p role="alert">{shown.error}</p>
+            :shown?.missing?!notice?.undo&&<><p>{t('“{title}” is not written yet.',{title:nameOf(shown.path)})}</p>
               {!readOnly&&<button type="button" className="btn primary" disabled={saving} onClick={()=>write(newDraft(here,{path:shown.path,title:nameOf(shown.path)}))}>{t('Write this page')}</button>}</>
-            :<p className="muted" role="status">{t('Loading…')}</p>}</div>}
+            :shown&&<p className="muted" role="status">{t('Loading…')}</p>}</div>}
         </div>
       </div>
     </div>}

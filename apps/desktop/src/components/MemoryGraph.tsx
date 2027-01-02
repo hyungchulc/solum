@@ -50,8 +50,8 @@ export function MemoryGraph({list, pages, kind, group, choose, scope, current, o
         <defs><marker id={arrow} viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--graph-line)"/></marker></defs>
         {edges.map((edge, i) => <path key={i} className="graph-arrow" data-emphasis={focus === edge.from || focus === edge.to} d={linkLine(edge, view)} markerEnd={'url(#' + arrow + ')'}/>)}
       </svg>}
-      {labels.map(({node, x, y, width}) => <button type="button" key={node.page.path} className="graph-label" dir="auto"
-        style={{left: x, top: y, width}} title={node.page.title} aria-current={node === active ? 'page' : undefined}
+      {labels.map(({node, x, y, width, most, side}) => <button type="button" key={node.page.path} className="graph-label" dir="auto"
+        style={{left: x - side * width / 2, top: y, maxWidth: most, translate: (side - 1) * 50 + '%'}} title={node.page.title} aria-current={node === active ? 'page' : undefined}
         data-emphasis={focus === node} onClick={() => open(node.page.path)} onMouseEnter={() => hover(node.page.path)}
         onMouseLeave={() => hover(undefined)} onFocus={() => hover(node.page.path)} onBlur={() => hover(undefined)}>{node.page.title}</button>)}
       {focus && !labels.some(label => label.node === focus) && <span dir="auto" className="graph-hover">{focus.page.title}</span>}

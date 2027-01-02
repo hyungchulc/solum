@@ -30,7 +30,7 @@ export function MemoryEditor({draft,name,preview,locked,links,change,save,stop}:
   }}>
     <input className="field memory-editor-title" autoFocus={unnamed} readOnly={locked} aria-label={t('Title')} placeholder={name||t('Title')} value={draft.title}
       onChange={event=>change({...draft,title:event.target.value})} onKeyDown={event=>{ if (event.key==='Enter'&&!isImeEvent(event)) {event.preventDefault();text.current?.focus()} }}/>
-    <textarea ref={text} className="field memory-editor-text" autoFocus={!unnamed} readOnly={locked} aria-label={t('Text of the page')} value={draft.text}
+    <textarea ref={text} className="field memory-editor-text" autoFocus={!unnamed} readOnly={locked} aria-label={t('Text of the page')} placeholder={t('What should be remembered?')} value={draft.text}
       onChange={event=>change({...draft,text:event.target.value})}/>
   </div>
 }

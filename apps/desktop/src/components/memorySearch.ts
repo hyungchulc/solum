@@ -49,11 +49,12 @@ export function useFound(list:MemoryPageList|undefined,{instance,forest,term,gro
       ranked[rank]!.push({page,said:page.first??''})
     }
     const known = new Map(list?.pages.map(page=>[page.path,page]))
-    for (const {path,title,layer,line,excerpt,date,dateOf} of answer.hits) {
+    for (const {path,title,layer,line,excerpt,also=[],date,dateOf} of answer.hits) {
       const page = known.get(path)??{path,title,layer,...(dateOf==='page'&&{updatedAt:date})}
       if (page.starter||there.has(path)||group&&groupOf(page,forest)!==group) continue
       there.add(path)
-      ranked[2]!.push({page,line,said:plainLine(excerpt)})
+      // The name stands above it already.
+      ranked[2]!.push({page,line,said:[excerpt,...also.map(({excerpt})=>excerpt)].map(plainLine).find(said=>said!==page.title)??page.first??''})
     }
     return ranked.flat()
   },[pages,list,answer.hits,asked,group,forest])

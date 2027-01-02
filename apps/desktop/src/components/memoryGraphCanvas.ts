@@ -6,7 +6,7 @@ export type Viewport = {width: number; height: number; scale: number; scaleX: nu
 
 export function viewport(graph: Graph, width: number, height: number, camera: Camera): Viewport {
   const small = graph.nodes.length <= 8
-  const margin = small ? Math.min(120, width / 4) : Math.min(48, width / 6)
+  const margin = small ? Math.min(90, width / 5) : Math.min(48, width / 6)
   const horizontal = (width - margin * 2) / Math.max(1, graph.width)
   const vertical = Math.max(1, height - 106) / Math.max(1, graph.height)
   const scale = Math.min(horizontal, vertical, small ? 8 : 5)
@@ -27,8 +27,11 @@ export function zoomAt(view: Viewport, factor: number, point?: Point): Camera {
     y: camera.y + ((point?.y ?? height / 2) - height / 2) * delta / scale, zoom}
 }
 
+/** From this size on, a dot stands out at every scale. */
+const HUB = 14
+
 function radius(node: PageNode, view: Viewport) {
-  const minimum = node.radius >= 14 ? node.radius * 0.29 : Math.max(0.8, node.radius * 0.21)
+  const minimum = node.radius >= HUB ? node.radius * 0.29 : Math.max(0.8, node.radius * 0.21)
   return Math.min(18, Math.max(minimum, node.radius * Math.min(1.6, view.scale) + Math.min(3, view.scale)))
 }
 
@@ -44,30 +47,40 @@ export function hitTest(graph: Graph, view: Viewport, point: Point) {
   return nearest
 }
 
+/** So many dots are tried for a name. In a large memory, more would hold up each move of the map. */
+const TRIED = 300
+/** So many of the largest dots have a name in any case. */
+const NAMED = 12
+
 /** Keep native, focusable labels for hubs and nearby pages. Labels stay
- * screen-sized when the graph moves beneath them. */
+ * screen-sized when the graph moves beneath them. `x` is their middle, `width` about what they take, and `most` what a
+ * long one can take. At the right of its dot (`side` 1) a name starts there, and at the left (-1) it ends there. */
 export function visibleLabels(graph: Graph, view: Viewport, fontScale: number, focus?: PageNode) {
-  const labels: (Point & {node: PageNode; width: number})[] = []
+  const labels: (Point & {node: PageNode; width: number; most: number; side: -1 | 0 | 1})[] = []
   const h = 24 * fontScale, small = graph.nodes.length <= 8
-  function add(node: PageNode) {
-    const p = project(node, view)
-    if (p.x < 0 || p.x > view.width || p.y < 0 || p.y > view.height) return
-    const width = Math.min(view.width - 8, (small ? 208 : 146) * fontScale,
-      (18 + node.page.title.slice(0, 30).replace(/[^\x00-\x7f]/g,'aa').length * 8) * fontScale)
-    const x = Math.max(4, Math.min(p.x - width / 2, view.width - width - 4))
-    const gap = radius(node, view) + 4
-    for (const y of [p.y + gap, p.y - gap - h]) {
-      if (y < 2 || y + h > view.height - 2) continue
-      if (labels.some(other => Math.abs(other.y - y) < h && x < other.x + other.width && x + width > other.x)) continue
-      labels.push({node, x, y, width})
-      break
-    }
+  const dots = graph.labels.map(node => ({node, r: radius(node, view), ...project(node, view)}))
+    .filter(({x, y}) => x >= 0 && x <= view.width && y >= 0 && y <= view.height)
+  function add({node, r, ...dot}: typeof dots[number]) {
+    const title = node.page.title.slice(0, 30), broad = title.replace(/[\x00-\x7f]/g, '').length
+    const most = Math.min(view.width - 8, (small ? 208 : 146) * fontScale), width = Math.min(most, (10 + title.length * 6.9 + broad * 5.6) * fontScale)
+    const middle = Math.max(4, Math.min(dot.x - width / 2, view.width - width - 4)), away = r + 4
+    const spots = ([{x: middle, y: dot.y + away, side: 0}, {x: middle, y: dot.y - away - h, side: 0},
+      {x: dot.x + away, y: dot.y - h / 2, side: 1}, {x: dot.x - away - width, y: dot.y - h / 2, side: -1}] as const)
+      .filter(({x, y}) => x >= 2 && x + width <= view.width - 2 && y >= 2 && y + h <= view.height - 2
+        && !labels.some(other => Math.abs(other.y - y) < h && Math.abs(other.x - x - width / 2) < (other.width + width) / 2))
+    // Over other dots, a name hides more than it says. Only what stands out is named there as well, and a handful of pages.
+    // At the side of its own dot it would name the other one.
+    const spot = spots.find(({x, y}) => !dots.some(other => other.node !== node && other.r * 2 > r
+      && Math.hypot(Math.max(x - other.x, 0, other.x - x - width), Math.max(y - other.y, 0, other.y - y - h)) < other.r))
+      ?? (small || node === focus || node.radius >= HUB && labels.length < NAMED ? spots.find(({side}) => !side) : undefined)
+    if (spot) labels.push({node, x: spot.x + width / 2, y: spot.y, width, most, side: spot.side})
   }
-  if (focus) add(focus)
-  for (const node of graph.labels) {
+  const focused = dots.find(({node}) => node === focus)
+  if (focused) add(focused)
+  for (const dot of dots.slice(0, TRIED)) {
     if (labels.length >= 36) break
-    if (labels.length >= 4 && graph.nodes.length > 80 && radius(node, view) < 2.7) break
-    if (node !== focus) add(node)
+    if (labels.length >= 4 && graph.nodes.length > 80 && dot.r < 2.7) break
+    if (dot !== focused) add(dot)
   }
   return labels
 }
@@ -112,7 +125,8 @@ export function drawGraph(canvas: HTMLCanvasElement, graph: Graph, view: Viewpor
       ctx.moveTo(a.x, a.y)
       ctx.lineTo(b.x, b.y)
       if (active) { adjacent.add(edge.from); adjacent.add(edge.to) }
-      if (!dotted && !dense) {
+      // With so many lines, an arrow on each of them would be noise. Those of one page say which way they go.
+      if (selected && !dotted) {
         const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy)
         const r = radius(edge.to, view) + 1
         if (d < r + 13) continue
@@ -136,7 +150,7 @@ export function drawGraph(canvas: HTMLCanvasElement, graph: Graph, view: Viewpor
     const r = radius(node, view)
     if (x < -r || y < -r || x > width + r || y > height + r) continue
     context.fillStyle = colors[node.color]
-    if (node === focus || r >= 7 || node.radius >= 14) {
+    if (node === focus || r >= 7 || node.radius >= HUB) {
       context.globalAlpha = focus === node ? 0.24 : 0.11
       context.beginPath()
       context.arc(x, y, r + (focus === node ? 7 : 4), 0, Math.PI * 2)

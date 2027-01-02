@@ -253,8 +253,11 @@ const SENTENCE = /[^]+?(?:(?:[!?…]|\D\.(?!\s+[\p{Ll}\d])|\d\.(?=\s+\p{Lu}|\s*$
 const MARKER = /^\s*(?:>\s*)*(?:(?:•|\d+\.)\s+)?(?:[☐☑]\s+)?/
 const withNames = (source:string) => source.replace(LINK,(_,label,page,alias)=>label??alias??page)
 
-/** Some lines of a page as one line of words, without marks and with its links by their names. */
-export const plainLine = (source:string):string => plainMarkdown(withNames(source)).split('\n').map(line=>line.replace(MARKER,'').trim()).filter(Boolean).join(' ')
+/** Some lines of a page as they read, without marks and with their links by the names. */
+export const plainText = (source:string):string => plainMarkdown(withNames(source))
+
+/** The same as one line of words. */
+export const plainLine = (source:string):string => plainText(source).split('\n').map(line=>line.replace(MARKER,'').trim()).filter(Boolean).join(' ')
 
 /** What a text says first, in one line without marks: a sentence, and the next one too where that is only a word or two. */
 export function firstSentence(source:string):string {
