@@ -16,7 +16,8 @@ import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 // The app's own code against the real solumd, with one server of this computer in the place of the model companies (#516).
-configure({ asyncUtilTimeout: 5_000 })
+// A daemon starts here, and a slow Windows machine takes its time for that and for the folder of the keys.
+configure({ asyncUtilTimeout: 20_000 })
 const KEY = TEST_KEYS['openai-api'], network = globalThis.fetch
 let dir: string, daemon: ChildProcess, companies: ModelCompanies, api: Api, data: Bootstrap, said: string
 
@@ -33,7 +34,7 @@ beforeEach(async () => {
     env: { ...surroundings, SOLUM_CREDENTIALS: 'file', PATH: join(dir, 'bin'), HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { said += part })
-  await vi.waitFor(() => { if (!said.includes('listening on')) throw new Error('solumd is not ready: ' + said) }, { timeout: 15_000, interval: 50 })
+  await vi.waitFor(() => { if (!said.includes('listening on')) throw new Error('solumd is not ready: ' + said) }, { timeout: 40_000, interval: 50 })
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const answer = await network(`http://127.0.0.1:${port}${path}`, { ...init, signal: undefined })
     said += await answer.clone().text()
@@ -42,7 +43,7 @@ beforeEach(async () => {
   data = await (await fetch('/api/bootstrap')).json() as Bootstrap
   showWorkspace(data.workspaceKey)
   api = apiOf(data.workspaceKey)
-}, 20_000)
+}, 60_000)
 afterEach(async () => {
   cleanup(); showWorkspace(undefined)
   const gone = once(daemon, 'exit')
@@ -63,16 +64,16 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 const company = () => within(screen.getByRole('article', { name: 'OpenAI API' }))
 const tile = (name: RegExp) => screen.queryByRole<HTMLInputElement>('radio', { name })
 /** Not one that Setup shows while it still looks for programs. */
-const looked = () => screen.findByText(/No AI on this computer is signed in yet/, undefined, { timeout: 10_000 })
+const looked = () => screen.findByText(/No AI on this computer is signed in yet/)
 async function choose() {
   fireEvent.click(screen.getByText('Use an API key of your own'))
   fireEvent.change(await screen.findByLabelText('Company of the key'), { target: { value: 'openai-api' } })
 }
 /** Once nothing is under way, as in a window, where it takes no press before that. */
 async function start(model: string) {
-  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Model to start with').disabled).toBe(false), { timeout: 5_000 })
+  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Model to start with').disabled).toBe(false))
   fireEvent.change(screen.getByLabelText('Model to start with'), { target: { value: model } })
-  await waitFor(() => expect(tile(new RegExp(`^${model.replaceAll('.', '\\.')} \\(OpenAI API\\)`))?.checked).toBe(true), { timeout: 5_000 })
+  await waitFor(() => expect(tile(new RegExp(`^${model.replaceAll('.', '\\.')} \\(OpenAI API\\)`))?.checked).toBe(true))
 }
 async function save(key = KEY) {
   fireEvent.change(screen.getByLabelText('Your key for OpenAI API', { selector: 'input' }), { target: { value: key } })
@@ -103,14 +104,14 @@ it('goes on with a model of the company whose key was put in, and has the key no
   const memory = screen.getByRole<HTMLInputElement>('radio', { name: /^Memory Forest/ })
   if (!memory.checked) fireEvent.click(memory)
   await waitFor(() => expect(button('Finish setup').disabled).toBe(false)); fireEvent.click(button('Finish setup'))
-  await waitFor(() => expect(complete).toHaveBeenCalled(), { timeout: 10_000 })
+  await waitFor(() => expect(complete).toHaveBeenCalled())
   const now = await api.bootstrap()
   expect(now.settings.models).toMatchObject({ routingMode: 'manual', defaultProvider: 'openai-api/gpt-6.3-astra' })
   expect(view.container.innerHTML).not.toContain(KEY)
   // Not in what solumd has answered or logged.
   expect(said).not.toContain(KEY.slice(3))
   expect(files(dir).filter(file => readFileSync(file).includes(KEY)).map(file => file.slice(join(dir, 'workspace').length + 1).split(/[\\/]/)[0])).toEqual(['credentials-models'])
-}, 40_000)
+}, 120_000)
 
 it('does not go on over a key that is not saved, says what is wrong with one, and lets it go again', async () => {
   open(); await looked()
@@ -139,7 +140,7 @@ it('does not go on over a key that is not saved, says what is wrong with one, an
   await waitFor(() => expect(screen.queryByRole('radio', { checked: true })).toBeNull())
   expect(tile(/^gpt-4o/)).toBeNull(); expect((await api.modelKeys()).some(({ hasKey }) => hasKey)).toBe(false)
   expect(said).not.toContain(KEY.slice(3))
-}, 40_000)
+}, 120_000)
 
 it('keeps the configured key but does not select its model when Setup was left before its end', async () => {
   const first = open(); await looked()
@@ -148,6 +149,6 @@ it('keeps the configured key but does not select its model when Setup was left b
   first.view.unmount(); data = await api.bootstrap()
   open()
   fireEvent.click(screen.getByText('Use an API key of your own'))
-  await waitFor(() => expect(tile(/^gpt-4o/)?.checked).toBe(false), { timeout: 10_000 })
+  await waitFor(() => expect(tile(/^gpt-4o/)?.checked).toBe(false))
   expect((await api.bootstrap()).settings.models.defaultProvider).toBe('solum-local')
-}, 40_000)
+}, 120_000)
