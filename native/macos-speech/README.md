@@ -217,8 +217,9 @@ because macOS reads them only from a file.
   most so many pages without a text of their own are looked at instead (`"looked":true`).
 - `pages`: a JPEG of each of these pages.
 - `document`: the text of a `.doc` or `.rtf`, with its tables as lines with tabs.
-- `sound`: how long it is, whether it is a film, and its first seconds as 16 kHz, one
-  channel, 16 bits, as speech recognition wants it.
+- `sound`: how long it is, whether it is a film, when it was recorded if the file says so
+  (`"made"`, ISO 8601), and its first seconds as 16 kHz, one channel, 16 bits, as speech
+  recognition wants it.
 - `film`: a JPEG of each of these seconds.
 
 The answer comes in parts: one letter for what it is, its length as four bytes, the lowest

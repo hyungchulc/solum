@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import { AUDIO, UnreadFile } from "@solum/core";
 
 /** First how long a sound is, then what is heard as 16 kHz, one channel, 16 bits. */
-export type SoundPart = { facts: { seconds?: number; film?: boolean } } | { bytes: Buffer };
+export type SoundPart = { facts: { seconds?: number; film?: boolean; /** When it was recorded, as the file says. */ made?: string } } | { bytes: Buffer };
 
 const BLOCK = 1024 * 1024;
 /** How one sample is read, by the format that the file names and its bits. */
@@ -30,6 +30,7 @@ export async function* soundOfWav(path: string, most: number): AsyncGenerator<So
   const file = await open(path);
   const take = async (at: number, length: number) => { const room = Buffer.alloc(length); return room.subarray(0, (await file.read(room, 0, length, at)).bytesRead); };
   try {
+    if (!/^RIFF[^]{4}WAVE$/.test((await take(0, 12)).toString("latin1"))) throw new UnreadFile("unknown");
     let at = 12, length = 0, format: Buffer | undefined;
     for (;;) {
       const head = await take(at, 8);

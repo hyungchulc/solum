@@ -1159,7 +1159,11 @@ export const api = {
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
   /** `discarded` for an incognito one. */
   deleteConversation: (key:string) => request<{deleted:boolean;discarded?:Discarded}>('conversations/'+id(key),'DELETE'),
-  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string, incognito?:boolean) =>
+  /** A file that is larger than a request. Its pieces follow, and then something is made of it by this id. */
+  beginFile: (name:string,bytes:number,incognito?:boolean,signal?:AbortSignal) => request<{id:string}>('upload/pieces','POST',{name,bytes,...(incognito&&{incognito})},signal),
+  addToFile: (file:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<unknown>('upload/pieces/'+id(file),'POST',{offset,contentBase64},signal),
+  dropFile: (file:string) => request<unknown>('upload/pieces/'+id(file),'DELETE'),
+  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64?:string;/** What is called so has come in pieces. */pieces?:string}, recordId?:string, incognito?:boolean) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId,...(incognito&&{incognito})}),
   /** One that was attached for an incognito chat and not sent. */
   dropUpload: (key:string) => request<{removed:boolean}>('upload/'+id(key),'DELETE'),
@@ -1224,6 +1228,8 @@ export const api = {
   addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal,mixed?:{others:true;behind:number;resumed?:boolean}) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number;others?:OthersState}>('recording/audio','POST',{lease,offset,contentBase64,...mixed},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
+  /** A meeting of a sound or film that was recorded elsewhere. `changedAt` is when its file was changed last. */
+  addRecordedFile: (file:{pieces:string;title:string;changedAt:number;language?:string},signal?:AbortSignal) => request<{record:OneDbRecord}>('recording/file','POST',file,signal,ASKED),
   /** What was said around a moment, or on one side of a line. */
   timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
     const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined

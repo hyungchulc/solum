@@ -1844,7 +1844,7 @@ describe('redesign regression cases', () => {
     expect(upload).toHaveBeenCalledTimes(2)
     const manifest = upload.mock.calls[1][0]
     expect(manifest.kind).toBe('folder')
-    expect(JSON.parse(atob(manifest.contentBase64))).toEqual([{ path: 'sub/notes.txt', id: 'notes.txt' }])
+    expect(JSON.parse(atob(manifest.contentBase64!))).toEqual([{ path: 'sub/notes.txt', id: 'notes.txt' }])
   })
 
   it('preserves approval actions and disables stale memory proposals', async () => {

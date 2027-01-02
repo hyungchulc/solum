@@ -12,7 +12,7 @@ const LONGEST = 2000, FILM_LONGEST = 1000, FILM_BYTES = 400_000;
 /** More of a long PDF is read by nobody, and a page that is only a picture takes about a second. */
 const MOST_PAGES = 2000, MOST_LOOKED = 100;
 
-interface Facts { page?: number; pages?: number; text?: string; looked?: boolean; seconds?: number; film?: boolean; end?: string }
+interface Facts { page?: number; pages?: number; text?: string; looked?: boolean; seconds?: number; film?: boolean; made?: string; end?: string }
 type Part = { facts: Facts } | { bytes: Buffer };
 
 /** What the program of the Mac app reads in files, each in a process of its own that is ended when it takes too long. */

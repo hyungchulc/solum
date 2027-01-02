@@ -526,7 +526,9 @@ describe("what this list goes by", () => {
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       // The download of an update, in the folder `updates` of the workspace, and what is known of updates there (#134).
       "packages/core/src/updates/updateFetch.ts",
-      "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
+      // A recording from elsewhere, and a large file that comes from a window in pieces, in the folder incoming of the workspace.
+      "packages/daemon/src/addedMeeting.ts",
+      "packages/daemon/src/app.ts", "packages/daemon/src/comingFiles.ts", "packages/daemon/src/daemonOwnership.ts",
       // Opens what somebody has attached for its start; writes nothing.
       "packages/daemon/src/fileReading.ts",
       // Puts the model for speech into the folder speech-models of the workspace after a yes, and takes it away again (#828).

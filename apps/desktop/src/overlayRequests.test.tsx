@@ -53,6 +53,7 @@ function answer({path,method,body}:Request):unknown {
   if(path.startsWith('/api/timeline'))return {frames:[],older:false,newer:false}
   if(path==='/api/home/draft'){home={...home,draft:{...home.draft,...sent,modelId:sent.modelId??undefined,effort:sent.effort??undefined,privateMode:sent.privateMode||undefined,attachments:sent.attachmentIds?.includes(RECEIPT.id)?[RECEIPT]:[],revision:sent.expectedRevision+1}};return {draft:home.draft}}
   if(path==='/api/upload')return {attachment:{...RECEIPT,name:sent.name}}
+  if(path.startsWith('/api/upload/pieces'))return {id:TURN}
   if(path.endsWith('/reading'))return {kind:'sound',why:'empty'}
   if(path.endsWith('/text'))return {kind:'sound',text:'Milk 2.40'}
   if(path.endsWith('/image'))return {dataUrl:'data:image/jpeg;base64,/9j/'}
@@ -154,6 +155,19 @@ it('attaches a file in Quick Ask, shows what was read in it and reads it again',
   expect(asked.filter(({path})=>/upload|attachments/.test(path)).map(({method,path,body})=>[method,path.replace('/api/attachments/'+TURN,'')].concat(body?[JSON.stringify(body)]:[]))).toEqual(expect.arrayContaining([
     ['POST','/api/upload','{"name":"Receipt.pdf","mimeType":"application/pdf","kind":"file","contentBase64":"JVBERg=="}'],['GET','/reading'],['GET','/text'],['POST','/reading','{"language":"ko-KR"}'],['GET','/image'],['POST','/reading','{}'],['DELETE','/reading']]))
   expect(refused).toEqual([]);expect(closed()).toBe(false)
+})
+it('sends a file that is larger than a request in pieces from Quick Ask, and keeps nothing of one that does not come whole',async()=>{
+  window.history.replaceState({},'','/?timeline=window&quickAsk=1');const {container}=render(<DesktopRoot/>);await field()
+  const film=Object.defineProperty(new File(['frames'],'Trip.mov',{type:'video/quicktime'}),'size',{value:80_000_000}),pick=()=>fireEvent.change(container.querySelector('input[type=file]')!,{target:{files:[film]}})
+  const sent=()=>asked.filter(({path})=>path.startsWith('/api/upload')).map(({method,path,body})=>[method,path.replace(TURN,'ID'),(body as {offset?:number}|undefined)?.offset].filter(part=>part!==undefined))
+  pick();await screen.findByRole('button',{name:'Trip.mov'})
+  expect(sent()).toEqual([['POST','/api/upload/pieces'],...Array.from({length:10},(_,index)=>['POST','/api/upload/pieces/ID',index*8_388_608]),['POST','/api/upload']])
+  expect(asked.find(({path})=>path==='/api/upload')?.body).toEqual({name:'Trip.mov',mimeType:'video/quicktime',kind:'file',pieces:TURN})
+  asked=[];const normal=invoke.getMockImplementation()!
+  invoke.mockImplementation(async(command,args)=>{const reply=await normal(command,args);return (args?.request?.body??'').includes('"offset":16777216')?{status:507,contentType:'application/json',body:JSON.stringify({error:'Not enough space.'})}:reply})
+  pick();await screen.findByText(/Not enough space/)
+  await waitFor(()=>expect(sent().at(-1)).toEqual(['DELETE','/api/upload/pieces/ID']));expect(sent()).toHaveLength(5)
+  expect(refused).toEqual([])
 })
 it.each([['Always to ana@example.invalid','recipients'],['Always, to anybody','any']])('takes “%s” for a tool in Quick Ask',async(button,covers)=>{
   await ask('Tell Ana')

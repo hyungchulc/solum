@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { beginIncognito } from "../incognito/session.js";
 import { updateSettings } from "../settings/settings.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { Notices } from "../notices.js";
-import { Recordings } from "./recordings.js";
+import { addRecording,Recordings,wavHeader } from "./recordings.js";
 import { MeetingCompletion } from "./meetingCompletion.js";
 import { makeMeetingTasks,undoMeetingTasks } from "./meetingTasks.js";
 import { leftOpen,tickItems,todosOf } from "./todos.js";
@@ -46,6 +47,20 @@ it("defaults on only for an explicitly completed recording, preserves an explici
   expect(await service.claim(completed.id,"not-a-digest",true)).toBeNull();
   expect(await service.claim(completed.id,"a".repeat(64),true)).toBeNull();
   expect(service.notices()).toEqual([]);
+});
+
+it("makes the same meeting of a sound from elsewhere as of its own recording, and nothing of it while Solum is incognito",async()=>{
+  const sound=join(dir,"from elsewhere.wav"),bytes=64_000,made=new Date("2026-12-30T09:00:00.000Z"),put=()=>writeFileSync(sound,Buffer.concat([wavHeader(bytes),Buffer.alloc(bytes,1)]));put();
+  const meeting=addRecording(db,sound,{title:"Interview 1/2",startAt:made,bytes,language:"ko-KR"}),own=stopOwned(),shape=({type,provenance,properties,attachments}:typeof own)=>({type,provenance,properties,files:attachments.map(({name,mimeType,kind,relativePath,id})=>[name.slice(-4),mimeType,kind,relativePath.replace(id,"ID")])});
+  expect(shape(meeting)).toEqual(shape(own));
+  expect(meeting).toMatchObject({title:"Interview 1/2",startAt:made.toISOString(),endAt:"2026-12-30T09:00:02.000Z",attachments:[{name:"Interview 1-2.wav",sizeBytes:bytes+44}]});
+  // The file has moved there, and is kept.
+  expect(existsSync(sound)).toBe(false);db.removeDeletedFiles();expect(readFileSync(join(dir,meeting.attachments[0]!.relativePath))).toHaveLength(bytes+44);
+  expect(new MeetingCompletion(db).status(meeting.id)).toMatchObject({state:"waiting_transcript",language:"ko-KR"});
+  const service=new MeetingCompletion(db);expect(service.complete(await claim(meeting.id),terminal,true)?.state).toBe("done");
+  put();beginIncognito(db,false);const before=readdirSync(join(dir,"uploads"));
+  expect(()=>addRecording(db,sound,{title:"Later",startAt:made,bytes})).toThrow("incognito");
+  expect(existsSync(sound)).toBe(true);expect(readdirSync(join(dir,"uploads"))).toEqual(before);expect(db.listRecords().filter(({title})=>title==="Later")).toEqual([]);
 });
 
 it("publishes an actual local transcript, summary and durable one-time notice receipt once across database restart",async()=>{

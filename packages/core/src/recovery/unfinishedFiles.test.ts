@@ -21,11 +21,13 @@ it("removes what a stop in the middle of writing has left, once it is old enough
   const gone = [
     old(`model-updates.json.${ID}.tmp`, 2), old(`.workspace-identity.${ID}.tmp`, 2), old(`.recovery-journal.json.${ID}.tmp`, 2), old(`.backup-folder.${ID}.tmp`, 2),
     old("recovery/.run.json.4711.0a1b2c3d.new", 2), old(`recordings/${ID}.wav`, 2, 44),
+    old(`incoming/${ID}.mp4`, 2, 5000), old(`incoming/${ID.replace("0", "1")}`, 2),
     old(`memory-forest/04-stm/노트.md.${ID}.tmp`, 31), old(`llm-wiki/.solum-meta/state.json.${ID}.tmp`, 31),
   ];
   const kept = [
     // Another program may be writing it now, and a page can hold words that are nowhere else.
     old(`.workspace-identity.${ID.replace("0", "1")}.tmp`, 0), old(`memory-forest/04-stm/new.md.${ID}.tmp`, 29),
+    old(`incoming/${ID.replace("0", "2")}.wav`, 0), old(`incoming/${"0a".repeat(16)}.part`, 90),
     old("mine.tmp", 90), old(`notes.md.${ID}.tmp`, 90), old("memory-forest/04-stm/page.md", 90), old("memory-forest/04-stm/page.tmp", 90),
     // A recording with sound in it is somebody's meeting, also when nothing knows it.
     old(`recordings/${ID.replace("0", "1")}.wav`, 90, 46), old("recordings/mine.wav", 90, 44),

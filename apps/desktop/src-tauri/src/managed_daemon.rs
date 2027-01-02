@@ -1476,8 +1476,27 @@ fn attached_file(request: &NativeRequest) -> bool {
                     && text(&fields, "name", &name)
                     && text(&fields, "mimeType", &name)
                     && text(&fields, "kind", &|kind| matches!(kind, "file" | "image" | "folder"))
-                    && text(&fields, "contentBase64", &base64)
+                    && (text(&fields, "contentBase64", &base64) || text(&fields, "pieces", &transport::valid_request_id))
             });
+    }
+    // One that is larger than a request comes in pieces first.
+    if request.path == "/api/upload/pieces" {
+        return request.method == "POST"
+            && fields(8192).is_some_and(|fields| {
+                fields.len() == 2 && text(&fields, "name", &name) && fields.get("bytes").is_some_and(|v| v.is_u64())
+            });
+    }
+    if let Some(id) = request.path.strip_prefix("/api/upload/pieces/") {
+        return transport::valid_request_id(id)
+            && match request.method.as_str() {
+                "DELETE" => request.body.is_none(),
+                "POST" => fields(transport::BODY_LIMIT).is_some_and(|fields| {
+                    fields.len() == 2
+                        && fields.get("offset").is_some_and(|v| v.is_u64())
+                        && text(&fields, "contentBase64", &base64)
+                }),
+                _ => false,
+            };
     }
     let Some((id, what)) = request
         .path
@@ -1524,7 +1543,7 @@ fn timeline_request(request: &NativeRequest) -> bool {
     if request.path == "/api/speech" {
         return speech_sound(request);
     }
-    if request.path == "/api/upload" || request.path.starts_with("/api/attachments/") {
+    if request.path == "/api/upload" || request.path.starts_with("/api/upload/pieces") || request.path.starts_with("/api/attachments/") {
         return attached_file(request);
     }
     if request.method != "GET"
@@ -3117,6 +3136,29 @@ mod timeline_scope_tests {
         assert!(!ask("POST", "/api/upload", Some(file), Some(true), ws));
         assert!(!ask("POST", "/api/upload", Some(file), None, None));
         assert!(!ask("DELETE", &format!("/api/upload/{ID}"), None, None, ws));
+
+        // A large one comes in pieces, and the id of those stands in place of its bytes.
+        let (begin, piece, whole) = (r#"{"name":"A.mov","bytes":90000000}"#, r#"{"offset":8388608,"contentBase64":"AA=="}"#, format!("/api/upload/pieces/{ID}"));
+        assert!(ask("POST", "/api/upload/pieces", Some(begin), None, ws));
+        assert!(ask("POST", &whole, Some(piece), None, ws));
+        assert!(ask("DELETE", &whole, None, None, ws));
+        assert!(ask("POST", "/api/upload", Some(&file.replace(r#""contentBase64":"JVBERg==""#, &format!(r#""pieces":"{ID}""#))), None, ws));
+        for (path, bad) in [
+            ("/api/upload/pieces", r#"{"name":"A.mov","bytes":-1}"#),
+            ("/api/upload/pieces", r#"{"name":"A.mov","bytes":"9"}"#),
+            ("/api/upload/pieces", r#"{"name":"A.mov","bytes":9,"incognito":"fixture"}"#),
+            (whole.as_str(), r#"{"offset":0.5,"contentBase64":"AA=="}"#),
+            (whole.as_str(), r#"{"offset":0,"contentBase64":"A A="}"#),
+            (whole.as_str(), r#"{"offset":0}"#),
+            ("/api/upload/pieces/other", piece),
+            ("/api/upload/pieces-of", begin),
+            ("/api/upload", r#"{"name":"A.mov","mimeType":"","kind":"file","pieces":"../A.mov"}"#),
+        ] {
+            assert!(!ask("POST", path, Some(bad), None, ws), "{path} {bad}");
+        }
+        assert!(!ask("GET", &whole, None, None, ws));
+        assert!(!ask("POST", "/api/upload/pieces", Some(begin), Some(true), ws));
+        assert!(!ask("POST", "/api/upload/pieces", Some(begin), None, None));
 
         let of = |what: &str| format!("/api/attachments/{ID}/{what}");
         for what in ["reading", "text", "image"] {

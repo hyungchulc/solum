@@ -33,9 +33,23 @@ export function encode(blob:Blob) {
   })
 }
 
+/** As one request a file becomes a third larger, and solumd takes 100 MB. */
+const WHOLE_BYTES=70_000_000, PIECE_BYTES=8*1024*1024
+/** Gives what solumd calls the file until something is made of it. Nothing of one that does not come whole stays there. */
+export async function sendInPieces(api:Api,file:File,signal?:AbortSignal,incognito?:boolean) {
+  const {id}=await api.beginFile(file.name,file.size,incognito,signal)
+  try {
+    for(let at=0;at<file.size;at+=PIECE_BYTES) await api.addToFile(id,at,await encode(file.slice(at,at+PIECE_BYTES)),signal)
+    return id
+  } catch(error) {
+    void api.dropFile(id).catch(()=>{})
+    throw error
+  }
+}
 async function upload(api:Api,file:File,recordId?:string,incognito?:boolean) {
+  const content=file.size>WHOLE_BYTES?{pieces:await sendInPieces(api,file,undefined,incognito)}:{contentBase64:await encode(file)}
   return (await api.upload({name:file.name,mimeType:file.type||'application/octet-stream',
-    kind:file.type.startsWith('image/')?'image':'file',contentBase64:await encode(file)},recordId,...(incognito?[true]:[]))).attachment
+    kind:file.type.startsWith('image/')?'image':'file',...content},recordId,...(incognito?[true]:[]))).attachment
 }
 
 // The upload API takes a single blob. Store relative paths and attachment IDs

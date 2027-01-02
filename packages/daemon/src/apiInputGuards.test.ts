@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { UsageLog } from "@solum/core";
+import { UsageLog, wavHeader } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -23,9 +23,9 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown) {
+async function call(method: string, route: string, body?: unknown, headers?: Record<string, string>) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
-    method, headers: { "Content-Type": "application/json" },
+    method, headers: { "Content-Type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -73,6 +73,44 @@ describe("attachment Base64 input", () => {
       expect(uploaded.status, contentBase64).toBe(200);
       expect(await readFile(path.join(workspaceDir, uploaded.data.attachment.relativePath))).toEqual(Buffer.from(expected));
     }
+  });
+});
+
+describe("files that are larger than a request", () => {
+  const send = async (name: string, bytes: Buffer) => {
+    const { data: { id } } = await call("POST", "/api/upload/pieces", { name, bytes: bytes.length }) as { data: { id: string } };
+    for (let offset = 0; offset < bytes.length; offset += 20_000) {
+      expect(await call("POST", `/api/upload/pieces/${id}`, { offset, contentBase64: bytes.subarray(offset, offset + 20_000).toString("base64") })).toEqual({ status: 200, data: {} });
+    }
+    return id;
+  };
+  const left = () => readdir(path.join(workspaceDir, "incoming"));
+
+  it("come in pieces, and then are attached or become a meeting", async () => {
+    const film = Buffer.alloc(50_000, 7), sound = Buffer.concat([wavHeader(64_000), Buffer.alloc(64_000, 1)]), asked = { "X-Solum-Request": "1" };
+    const { data: { attachment } } = await call("POST", "/api/upload", { name: "Trip.mp4", mimeType: "video/mp4", kind: "file", pieces: await send("Trip.mp4", film) });
+    expect(attachment).toMatchObject({ name: "Trip.mp4", mimeType: "video/mp4", sizeBytes: 50_000 });
+    expect(await readFile(path.join(workspaceDir, attachment.relativePath))).toEqual(film);
+    const meeting = { pieces: await send("Call.wav", sound), title: " Call ", changedAt: Date.parse("2026-12-30T10:00:02Z") };
+    expect((await call("POST", "/api/recording/file", meeting)).status).toBe(403);
+    const { status, data: { record } } = await call("POST", "/api/recording/file", meeting, asked);
+    expect(status).toBe(200); expect(record).toMatchObject({ title: "Call", startAt: "2026-12-30T10:00:00.000Z", endAt: "2026-12-30T10:00:02.000Z", properties: { kind: "meeting" } });
+    expect(await readFile(path.join(workspaceDir, record.attachments[0].relativePath))).toEqual(sound);
+    // What is no sound makes no meeting, and is not kept.
+    const text = { key: "Only the Solum app on a Mac can read this kind of file." };
+    expect(await call("POST", "/api/recording/file", { pieces: await send("a.pdf", film), title: "A" }, asked)).toMatchObject({ status: 400, data: { text } });
+    expect(await left()).toEqual([]);
+  });
+
+  it("are not attached before all of it is there, and go when they are not wanted", async () => {
+    const { data: { id } } = await call("POST", "/api/upload/pieces", { name: "a.mov", bytes: 10 });
+    const early = await call("POST", "/api/upload", { name: "a.mov", pieces: id });
+    expect(early).toMatchObject({ status: 400, data: { text: { key: "The file did not come whole. Add it again." } } });
+    expect((await call("DELETE", `/api/upload/pieces/${id}`)).status).toBe(200);
+    expect(await left()).toEqual([]);
+    expect((await call("POST", `/api/upload/pieces/${id}`, { offset: 0, contentBase64: "AQ==" })).status).toBe(400);
+    expect((await call("POST", "/api/upload/pieces", { name: "a.mov", bytes: "10" })).status).toBe(400);
+    expect(ctx.db.listAttachments()).toEqual([]);
   });
 });
 

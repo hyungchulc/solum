@@ -15,12 +15,12 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, pictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, annotationWholePicture, annotationWholeName, decideAnnotationCropDelivery, annotationCropDeliveryNote, pictureSupport, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, budgetStatus, chatModel, connectedPrograms, defaultModelOf, EFFORTS, programOrder, programRooms, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, noteSignIn, withSignIns, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, needsNoAccount, jobModel, withAccounts, withoutAccount, programIn, DEVICE_LIMITS, ApiKeys, apiChoice, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, needsNoAccount, jobModel, withAccounts, withoutAccount, programIn, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, grokCompatibilityText, Harness, grokLoginOffer, inEnglish, isChoosing, isLanguageModel, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, moveOldChoices, moveFirstDayDefaults, firstDayDefaultsNotice, answerFirstDayDefaults, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, TASK_STARTED, TASK_NOT_STARTED, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -43,6 +43,8 @@ import { makeChange, type HomeChange } from "./homeChanges.js";
 import { homeWidgetOffer, localWidgetAnswer, localWidgetPlan, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
 import { attachedFiles, type AttachedFiles, type SeenFile } from "./attachedText.js";
+import { addMeeting } from "./addedMeeting.js";
+import { ComingFiles } from "./comingFiles.js";
 import { FileReading, type AttachedFile, type Waits } from "./fileReading.js";
 import { noteAsked } from "./noteAsked.js";
 import { momentFacts, sourceRules, type SourceFilter } from "./homeSources.js";
@@ -229,6 +231,8 @@ export interface SolumContext {
   incognito: IncognitoChats;
   /** What is in the files that the user has attached. */
   fileReading: FileReading;
+  /** Large files on their way from a window. */
+  comingFiles: ComingFiles;
   /** What the bell counts, for the icon of the app. */
   waiting: WaitingNotices;
   /** The user's own phones and other devices. */
@@ -479,7 +483,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, meaning, disk, scheduler, nativeCaptureRuntime, pendingFreezes: new PendingFreezes(), nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito, fileReading: new FileReading(db, (id) => attachedFile({ db, incognito }, id), () => ctx.nativeSpeech), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, meaning, disk, scheduler, nativeCaptureRuntime, pendingFreezes: new PendingFreezes(), nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito, fileReading: new FileReading(db, (id) => attachedFile({ db, incognito }, id), () => ctx.nativeSpeech), comingFiles: new ComingFiles(db), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -624,7 +628,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
-    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(), fileReading: new FileReading(db, () => undefined), waiting: unavailable("waiting") as WaitingNotices,
+    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(), fileReading: new FileReading(db, () => undefined), comingFiles: new ComingFiles(db), waiting: unavailable("waiting") as WaitingNotices,
     chatQueue,
     skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
@@ -1491,6 +1495,19 @@ function endRecording(call: RouteCall) {
   return {record};
 }
 
+/** A sound or a film that was recorded elsewhere. The window has sent it before this. */
+async function addRecordedFile(call: RouteCall) {
+  const { ctx, body, signal } = call, { changedAt } = body, title = reqString(body, "title").trim().slice(0, 200), language = optSpoken(body);
+  const source = ctx.comingFiles.take(reqString(body, "pieces"));
+  try {
+    const record = await addMeeting(ctx.db, ctx.fileReading.helper, source, { title, language, ...(typeof changedAt === "number" && { changedAt }) }, signal);
+    if (mayTranscribe(call)) ctx.nativeSpeech?.offer(record.id);
+    return { record };
+  } finally {
+    await rm(source, { force: true });
+  }
+}
+
 function rowId(value: string | undefined, name: string): number {
   if (!/^\d{1,15}$/.test(value ?? "")) throw new InputError(`${name} must be a whole number.`);
   return Number(value);
@@ -1562,21 +1579,15 @@ function decodeBase64(value: unknown): Buffer {
   return Buffer.from(data, "base64");
 }
 
-function upload({ ctx, body }: RouteCall) {
-  const recordId = optString(body, "recordId");
-  if (recordId === undefined && (optBoolean(body, "incognito") || isIncognito(ctx.db))) {
-    return { attachment: attachHere(ctx, { name: reqString(body, "name"), mimeType: optString(body, "mimeType"), kind: optEnum(body, "kind", ATTACHMENT_KINDS), bytes: decodeBase64(body.contentBase64) }) };
-  }
+/** `pieces` names a large file that has come before this. */
+async function upload({ ctx, body }: RouteCall) {
+  const recordId = optString(body, "recordId"), pieces = optString(body, "pieces");
+  const file = { name: reqString(body, "name"), mimeType: optString(body, "mimeType"), kind: optEnum(body, "kind", ATTACHMENT_KINDS) };
+  if (pieces === undefined && recordId === undefined && (optBoolean(body, "incognito") || isIncognito(ctx.db))) return { attachment: attachHere(ctx, { ...file, bytes: decodeBase64(body.contentBase64) }) };
   if (recordId !== undefined) found(ctx.db.getRecord(recordId), "Record");
-  return {
-    attachment: ctx.db.addAttachment({
-      name: reqString(body, "name"),
-      mimeType: optString(body, "mimeType"),
-      kind: optEnum(body, "kind", ATTACHMENT_KINDS),
-      bytes: decodeBase64(body.contentBase64),
-      recordId,
-    }),
-  };
+  if (pieces === undefined) return { attachment: ctx.db.addAttachment({ ...file, bytes: decodeBase64(body.contentBase64), recordId }) };
+  const from = ctx.comingFiles.take(pieces);
+  try { return { attachment: ctx.db.addAttachment({ ...file, bytes: { from }, recordId }) }; } finally { await rm(from, { force: true }); }
 }
 
 function createDashboard({ ctx, body }: RouteCall) {
@@ -4347,6 +4358,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/recording", startRecording),
   route("POST", "/api/recording/audio", addSound),
   route("POST", "/api/recording/end", endRecording),
+  route("POST", "/api/recording/file", startsPrograms(addRecordedFile)),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
   route("PATCH", "/api/views/:id", ({ ctx, params, body }) => ({
     view: found(new SavedViews(ctx.db).update(params[0]!, { name: optString(body, "name"), view: body.view, pinned: optBoolean(body, "pinned") }), "View"),
@@ -4406,6 +4418,9 @@ const ROUTES: Route[] = [
     forgotten: found(new RecordSearch(ctx.db).forget(params[0]!) || null, "Search"),
   })),
   route("POST", "/api/upload", upload),
+  route("POST", "/api/upload/pieces", ({ ctx, body }) => ctx.comingFiles.begin(reqString(body, "name"), body.bytes, optBoolean(body, "incognito"))),
+  route("POST", "/api/upload/pieces/:id", async ({ ctx, params, body }) => { await ctx.comingFiles.add(params[0]!, body.offset, decodeBase64(body.contentBase64)); return {}; }),
+  route("DELETE", "/api/upload/pieces/:id", async ({ ctx, params }) => { await ctx.comingFiles.drop(params[0]!); return {}; }),
   // Only one that an incognito chat has not used yet. Any other upload belongs to the workspace.
   route("DELETE", "/api/upload/:id", ({ ctx, params }) => ({ removed: ctx.incognito.detach(params[0]!) > 0 })),
   route("GET", "/api/incognito", ({ ctx }) => ({ incognito: incognitoState(ctx) })),

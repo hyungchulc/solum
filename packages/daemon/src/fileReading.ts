@@ -28,8 +28,8 @@ interface Job {
   at?: { doneMs: number; totalMs: number };
 }
 
-/** More of a file that is text itself goes to nobody. */
-const TEXT_BYTES = 8 * 1024 * 1024, START_BYTES = 64 * 1024;
+/** More of a file that is text itself goes to nobody. One that is read as a whole is in memory for that. */
+const TEXT_BYTES = 8 * 1024 * 1024, START_BYTES = 64 * 1024, WHOLE_BYTES = 256 * 1024 * 1024;
 /** Of a folder: so many of its files are read, and so much of each. Of an archive, so many that are no text themselves. */
 const MOST_IN_FOLDER = 200, LETTERS_IN_FOLDER = 400_000, MOST_IN_ARCHIVE = 20;
 /** So many pictures stay as they go to a model, for the next question about them. */
@@ -69,7 +69,7 @@ function until<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T>
  * was attached, or else the message that it goes with.
  */
 export class FileReading {
-  private helper?: FileHelper;
+  helper?: FileHelper;
   private readonly jobs = new Map<string, Job>();
   private readonly kinds = new Map<string, Promise<FileKind>>();
   /** What was read of a file that is only in memory, for as long as that is there. */
@@ -212,7 +212,10 @@ export class FileReading {
   private pathOf({ relativePath }: AttachmentMeta): string { return path.join(this.db.workspaceDir, relativePath); }
   private async bytesOf({ meta, bytes }: AttachedFile, most?: number): Promise<Buffer> {
     if (bytes) return bytes.subarray(0, most);
-    if (most === undefined) return readFile(this.pathOf(meta));
+    if (most === undefined) {
+      if (meta.sizeBytes > WHOLE_BYTES) throw new UnreadFile("tooLarge");
+      return readFile(this.pathOf(meta));
+    }
     const file = await open(this.pathOf(meta));
     try {
       const room = Buffer.alloc(Math.min(most, (await file.stat()).size)), { bytesRead } = await file.read(room, 0, room.length, 0);

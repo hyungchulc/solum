@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { enrollMeetingCompletion } from "./meetingCompletion.js";
 import { assertRoomToStart, isLastRoom, NoSpaceError } from "../db/diskSpace.js";
 import type { OneDb } from "../db/oneDb.js";
-import { IncognitoError, isIncognito } from "../incognito/session.js";
+import { assertNotIncognito, IncognitoError, isIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 import { replaceFileSync } from "../replaceFile.js";
@@ -62,6 +62,8 @@ export function wavHeader(bytes: number): Buffer {
   header.writeUInt32LE(bytes, 40);
   return header;
 }
+
+const soundName = (title: string) => `${title.replace(/[/\\]/g, "-").slice(0, 120)}.wav`;
 
 /** A write can take less than it was given, and then the rest is still to do. */
 function writeFully(file: number, bytes: Uint8Array, position: number): void {
@@ -245,8 +247,7 @@ export class Recordings {
     if (!row.bytes && !before.body.trim() && !before.attachments.length) this.db.deleteRecord(row.recordId);
     else {
       if (found) {
-        const name = `${before.title.replace(/[/\\]/g, "-").slice(0, 120)}.wav`;
-        this.db.listFile({ id: row.attachmentId, name, mimeType: AUDIO.type, sizeBytes: HEADER + found, relativePath, kind: "file", uploadedAt: endAt }, row.recordId);
+        this.db.listFile({ id: row.attachmentId, name: soundName(before.title), mimeType: AUDIO.type, sizeBytes: HEADER + found, relativePath, kind: "file", uploadedAt: endAt }, row.recordId);
       }
       const missingMs = Math.round((row.bytes - found) / AUDIO.bytesPerSecond * 1000);
       record = this.db.updateOwnRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
@@ -254,5 +255,31 @@ export class Recordings {
     if(ownedStop&&record&&found===row.bytes&&found>0) enrollMeetingCompletion(this.db,record,row.attachmentId,endAt,language);
     rmSync(live, { force: true });
     return record;
+  }
+}
+
+/**
+ * Makes a meeting of a sound that was recorded elsewhere, as if it had been recorded here. `sound` begins with `wavHeader`, and `bytes` come
+ * after that. It moves to where the recordings are.
+ */
+export function addRecording(db: OneDb, sound: string, { title, startAt, bytes, language }: { title: string; startAt: Date; bytes: number; language?: string }, now = new Date()): OneDbRecord {
+  assertNotIncognito(db);
+  const id = randomUUID(), { kept: relativePath } = recordingPaths(id), kept = join(db.workspaceDir, relativePath), at = now.toISOString();
+  mkdirSync(dirname(kept), { recursive: true });
+  // Until it is listed, it counts as one to be removed. So nothing stays when Solum stops in between.
+  db.sqlite.prepare("INSERT INTO deleted_files VALUES (?)").run(relativePath);
+  try {
+    replaceFileSync(sound, kept);
+    return db.transaction(() => {
+      const endAt = new Date(startAt.getTime() + bytes / AUDIO.bytesPerSecond * 1000).toISOString();
+      const made = db.createRecord({ type: "event", title, startAt: startAt.toISOString(), endAt, provenance: "user_direct", properties: { kind: "meeting" } });
+      db.listFile({ id, name: soundName(title), mimeType: AUDIO.type, sizeBytes: HEADER + bytes, relativePath, kind: "file", uploadedAt: at }, made.id);
+      const record = db.getRecord(made.id)!;
+      enrollMeetingCompletion(db, record, id, at, language);
+      return record;
+    });
+  } catch (error) {
+    db.dropFile({ relativePath });
+    throw error;
   }
 }

@@ -26,12 +26,14 @@ const api = {
   audio: vi.fn(async (_id: string, _signal?: AbortSignal) => '/api/attachments/wav/audio?workspace=key'), update: vi.fn(async (..._: unknown[]) => ({ record: meeting('1') })), summarize: vi.fn(),
   makeMeetingTasks: vi.fn(), undoMeetingTasks: vi.fn(),
   autoSummary: vi.fn(async () => ({ completion: null, speech: { here: false, canAsk: false } })),
+  beginFile: vi.fn(async (..._: unknown[]) => ({ id: 'pieces' })), addToFile: vi.fn(async (..._: unknown[]) => ({})), dropFile: vi.fn(async (..._: unknown[]) => ({})),
+  addRecordedFile: vi.fn(async ({ title }: { title: string }, _signal?: AbortSignal) => ({ record: meeting('9', { title }) })),
 }
 const models = [{ id: 'auto', name: 'Solum chooses', available: true, kind: 'builtin', provider: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', available: true, kind: 'cloud', provider: 'anthropic' }]
 const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
 const play = vi.fn(async () => {})
-const show = async (records: OneDbRecord[], opened?: string) => {
-  const data = { records, models, settings: DEFAULT_SOLUM_SETTINGS } as unknown as Bootstrap
+const show = async (records: OneDbRecord[], opened?: string, more: Partial<Bootstrap> = {}) => {
+  const data = { records, models, settings: DEFAULT_SOLUM_SETTINGS, ...more } as unknown as Bootstrap
   const page = (visible: boolean, records: OneDbRecord[], opened?: string) => <WorkspaceApi value={api as unknown as Api}><MeetingsView data={{ ...data, records }} visible={visible} defaultModel="claude" refresh={refresh} opened={opened} open={open} start={start}/></WorkspaceApi>
   const { rerender } = render(page(true, records, opened))
   await act(async () => {})
@@ -265,6 +267,47 @@ it('says what is recorded and where calls can be noticed, and begins nothing by 
   expect(screen.queryByRole('switch')).toBeNull()
   expect(start).not.toHaveBeenCalled()
   fireEvent.click(button('Record a meeting'));expect(start).toHaveBeenCalledOnce()
+})
+
+describe('a recording from elsewhere', () => {
+  const memo = new File(['first'], 'Voice memo.m4a', { type: 'audio/mp4', lastModified: 1_798_880_400_000 }), film = new File(['second'], 'Trip.mov', { type: 'video/quicktime', lastModified: 5 })
+  const chooser = () => document.querySelector<HTMLInputElement>('input[type=file]')!
+  const name = () => screen.getByRole('textbox', { name: 'Name of the meeting' }) as HTMLInputElement
+  const drop = (files: File[]) => fireEvent.drop(document.querySelector('.page')!, { dataTransfer: { types: ['Files'], items: [], files } })
+  const made = () => api.addRecordedFile.mock.calls.map(([file]) => file)
+
+  it('becomes a meeting with the name that stands in the field, and is shown', async () => {
+    await show([meeting('1')], undefined, { settings: { ...DEFAULT_SOLUM_SETTINGS, general: { ...DEFAULT_SOLUM_SETTINGS.general, voiceLanguage: 'ko-KR' } } })
+    const click = vi.spyOn(chooser(), 'click'); fireEvent.click(button('Add a recording')); expect(click).toHaveBeenCalledOnce()
+    let here = (_: object) => {}
+    api.addToFile.mockReturnValueOnce(new Promise(resolve => { here = resolve }))
+    fireEvent.change(name(), { target: { value: ' Interview ' } }); fireEvent.change(chooser(), { target: { files: [memo] } })
+    expect((await screen.findByRole('status')).textContent).toBe('Adding “Voice memo.m4a”…Cancel'); expect([name().value, button('Add a recording').disabled, button('Record a meeting').disabled]).toEqual(['', true, false])
+    here({}); await waitFor(() => expect(open).toHaveBeenCalledWith('9')); await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(api.beginFile.mock.calls[0]!.slice(0, 2)).toEqual(['Voice memo.m4a', 5]); expect(api.addToFile.mock.calls[0]!.slice(0, 3)).toEqual(['pieces', 0, btoa('first')])
+    expect(made()).toEqual([{ pieces: 'pieces', title: 'Interview', changedAt: 1_798_880_400_000, language: 'ko-KR' }]); expect([refresh.mock.calls.length, api.dropFile.mock.calls.length]).toEqual([1, 0])
+  })
+
+  it('is taken where it is dropped, one after the other, and one that is none says so', async () => {
+    await show([]); api.addRecordedFile.mockRejectedValueOnce(new Error('There is no sound in this file.'))
+    fireEvent.change(name(), { target: { value: 'Mine' } }); drop([film, memo])
+    await waitFor(() => expect(made().map(({ title }) => title)).toEqual(['Trip', 'Voice memo'])); await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect([screen.getByRole('alert').textContent, name().value, open.mock.calls.length]).toEqual(['Trip.mov: There is no sound in this file.', 'Mine', 1])
+    drop([memo]); await waitFor(() => expect(made().at(-1)!.title).toBe('Mine')); expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('can be cancelled, and then nothing of it is kept or said', async () => {
+    await show([]); api.addToFile.mockImplementationOnce(async (_id, _at, _piece, signal) => new Promise((_, no) => (signal as AbortSignal).addEventListener('abort', () => no(new DOMException('Aborted', 'AbortError')))))
+    drop([film, memo]); fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect([api.dropFile.mock.calls, made(), screen.queryByRole('alert')]).toEqual([[['pieces']], [], null])
+    drop([memo]); await waitFor(() => expect(made()).toHaveLength(1))
+  })
+
+  it('waits while Solum is incognito, and sends nothing', async () => {
+    await show([], undefined, { incognito: { session: { id: 's', startedAt: '', allowCloud: false } } } as unknown as Partial<Bootstrap>); drop([memo])
+    expect(screen.getByRole('alert').textContent).toBe('Solum is incognito, so this waits until you leave that. Nothing was saved.'); expect(api.beginFile).not.toHaveBeenCalled()
+  })
 })
 
 it('discloses default local completion and clearly marks a missed speech segment while retaining playback',async()=>{

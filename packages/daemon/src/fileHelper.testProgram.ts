@@ -25,7 +25,7 @@ else {
   if (kind === "pages") for (const number of more[2]) if (pages[number - 1] === undefined) part("J"); else jpeg("Page " + number);
   if (kind === "document") facts({ text: said.text ?? "" });
   if (kind === "sound") {
-    facts({ seconds: said.seconds, film: !!said.film });
+    facts({ seconds: said.seconds, film: !!said.film, made: said.made });
     if (said.silent) { facts({ end: "silent" }); return; }
     for (let left = Math.min(said.seconds, more[1]) * 32000; left > 0; left -= 256000) part("S", Buffer.alloc(Math.min(left, 256000), 1));
   }
@@ -55,7 +55,7 @@ interface Said { end?: string; hangs?: true; waits?: string; dies?: true }
 export const madePicture = (said: Said & { shows?: string; words?: string }) => Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from(JSON.stringify(said))]);
 export const madePdf = (pages: (string | { looked: string })[], said: Said & { count?: number } = {}) => Buffer.from(`%PDF-1.7\n${JSON.stringify({ pages, ...said })}`);
 /** `film`: it also has something to look at. `silent`: nothing to hear at all. */
-export const madeSound = (seconds: number, { film, ...said }: Said & { film?: true; silent?: true } = {}) => Buffer.concat([Buffer.from(film ? "\0\0\0\x18ftypisom\0\0\0\0" : "ID3\x03\0\0\0\0", "latin1"), Buffer.from(JSON.stringify({ seconds, ...(film && { film }), ...said }))]);
+export const madeSound = (seconds: number, { film, ...said }: Said & { film?: true; silent?: true; made?: string } = {}) => Buffer.concat([Buffer.from(film ? "\0\0\0\x18ftypisom\0\0\0\0" : "ID3\x03\0\0\0\0", "latin1"), Buffer.from(JSON.stringify({ seconds, ...(film && { film }), ...said }))]);
 export const madeRtf = (text: string) => Buffer.from(`{\\rtf1 ${JSON.stringify({ text })}`);
 
 /** A small real PNG of one color, that says where it was taken. */
