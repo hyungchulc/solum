@@ -1426,6 +1426,9 @@ export function withText<E extends Error>(error: E, text: SolumText): E {
   return error;
 }
 
+/** The same error in other words. */
+export const reword = <E extends Error>(error: E, text: SolumText): E => withText(Object.assign(error, { message: inEnglish(text) }), text);
+
 /** An error whose message is one of the texts, in English. */
 export const told = <E extends Error, R extends unknown[]>(
   Kind: new (message: string, ...rest: R) => E, key: SolumText["key"], params?: SolumText["params"], ...rest: R

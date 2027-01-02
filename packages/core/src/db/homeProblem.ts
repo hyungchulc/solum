@@ -1,3 +1,4 @@
+import { limitText, saysLimit } from "../models/limits.js";
 import { SOLUM_TEXTS, type SolumText } from "../texts.js";
 
 const known: ReadonlySet<string> = new Set(SOLUM_TEXTS);
@@ -9,7 +10,7 @@ const signedOut: SolumText = { key: "It is not signed in." };
 export function homeProblem(problem: string | SolumText): SolumText {
   if (typeof problem === "string") {
     if (known.has(problem) && !problem.includes("{")) return { key: problem as SolumText["key"] };
-    return /\b(?:not (?:logged|signed) in|login required|please (?:log|sign) in|authentication required|unauthorized)\b/i.test(problem) ? signedOut : noAnswer;
+    return /\b(?:not (?:logged|signed) in|login required|please (?:log|sign) in|authentication required|unauthorized)\b/i.test(problem) ? signedOut : saysLimit(problem) ? limitText({}) : noAnswer;
   }
   if (!known.has(problem.key)) return noAnswer;
   const params: NonNullable<SolumText["params"]> = {};
