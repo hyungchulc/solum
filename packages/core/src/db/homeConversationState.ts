@@ -44,7 +44,7 @@ export interface HomeLive {turn:string;at:number;partial:string;doing?:HomeDoing
 export interface HomeConversationState {
  /** Private mode is on without a word of the draft: in the settings, or else for all of the conversation. */
  privateMode?:"settings"|"conversation";
- workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">;/** The paired device that asked it, by its name. */device?:string})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
+ workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">;/** The paired device that asked it, by its name. */device?:string;/** Why it got no answer. Solum knows it until it ends. */problem?:SolumText})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
  /** Turns that began before `active` and go on beside it, or ended without an answer. In the order in which they began. */
  beside?:HomeActive[];
  /** Only the end of the conversation was asked for: how many turns there are before `turns`, and whether one of them stays on this computer. */

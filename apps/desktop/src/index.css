@@ -472,6 +472,7 @@
   .beside-what > svg { flex: none; width: 14px; height: 14px; color: var(--label-secondary); }
   .beside-what > .status-dot { flex: none; margin-inline: 3px; }
   .beside-what[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+  .beside-what[aria-expanded="true"] .beside-title { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
   .beside-copy { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; align-items: baseline; column-gap: 10px; }
   .beside-title { flex: 1 1 14em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-headline); }
   .beside-now { min-width: 0; font: var(--type-caption); color: var(--label-secondary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

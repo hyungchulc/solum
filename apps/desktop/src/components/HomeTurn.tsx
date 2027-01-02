@@ -106,9 +106,9 @@ function BesideTurn({turn,decision,stop,stopping=false,next,...answer}:BesidePro
   const leave=(does:()=>unknown)=>(event:{currentTarget:Element})=>{const from=event.currentTarget;toField(from);void does()}
   return <li>
     <div className="beside-line">
-      <button type="button" className="beside-what" aria-expanded={shown} aria-controls={shown?body:undefined} title={message} onClick={()=>choose({call:call?.id,open:!shown})}>
+      <button type="button" className="beside-what" aria-expanded={shown} aria-controls={shown?body:undefined} title={shown?undefined:message} onClick={()=>choose({call:call?.id,open:!shown})}>
         {isOn(turn)?<LoaderCircle className="animate-spin" aria-hidden="true"/>:<StatusDot tone={failed?'destructive':'warning'}/>}
-        <span className="beside-copy"><span className="beside-title" dir="auto">{[message,...additions.map(item=>item.message)].join(' ').trim().replace(/\s+/g,' ')}</span>
+        <span className="beside-copy"><span className="beside-title" dir="auto">{shown?message:[message,...additions.map(item=>item.message)].join(' ').trim().replace(/\s+/g,' ')}</span>
           <span className="beside-now" role={isOn(turn)?undefined:'status'}>{now}</span></span>
         <ChevronRight aria-hidden="true"/>
       </button>
@@ -117,7 +117,7 @@ function BesideTurn({turn,decision,stop,stopping=false,next,...answer}:BesidePro
         :<button type="button" className="btn" disabled={stopping||phase==='cancelling'} aria-label={t('Stop: {request}',{request:short(message)})} onClick={leave(()=>stop(turn))}>{t('Stop')}</button>}
     </div>
     {shown&&<div id={body} className="beside-body">
-      <p className="whitespace-pre-wrap" dir="auto">{message}</p>{turn.privateMode&&<div className="muted">{t('Private mode')}</div>}<AskedOn device={turn.device}/>
+      {turn.privateMode&&<div className="muted">{t('Private mode')}</div>}<AskedOn device={turn.device}/>
       {additions.map(item=><div key={item.id}><p className="whitespace-pre-wrap" dir="auto">{item.message}</p><AskedOn device={item.device}/></div>)}
       <TurnAnswer {...answer} turn={turn} partial={partial} model={turn.modelId?answer.nameOf(turn.modelId):answer.model} deciding={decision.deciding(turn)} decide={chosen=>void decision.decide(turn,chosen)}/>
       {failed&&partial&&<p className="muted">{t('This answer is not complete.')}</p>}

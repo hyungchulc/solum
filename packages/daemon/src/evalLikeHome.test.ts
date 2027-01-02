@@ -86,11 +86,11 @@ describe("a saved case", () => {
     // Word for word what Home has sent, also what each search has brought. Only offers that belong to a chat are missing.
     expect(again).toHaveLength(3);
     expect(again.map(of)).toEqual(onHome.map(of));
-    // Home tells the live turn what Home is running, waiting and just ended; a saved case is no chat and has none of that.
-    const withoutWork = (system: string) => system.replace(/\n\nHome work at [^\n]*(?:\n- [^\n]*)*$/u, "");
-    expect(onHome[0]!.system).toMatch(/\n\nHome work at /);
-    expect(again[0]!.system).not.toContain("Home work");
-    expect(again.map(({ system }) => withoutWork(system))).toEqual(onHome.map(({ system }) => withoutWork(system)));
+    // Home tells the live turn what else Home is running, waiting and just ended; a saved case is no chat and has none of that.
+    const nothing = "\n\nNothing is running, waiting or just ended on Home.", withoutWork = (system: string) => system.replace(nothing, "");
+    expect(onHome[0]!.system).toContain(nothing);
+    expect(again[0]!.system).not.toContain(nothing);
+    expect(again.map(({ system }) => system)).toEqual(onHome.map(({ system }) => withoutWork(system)));
     expect(JSON.parse(again[0]!.prompt).capabilities).toMatchObject({ considerTask: false, considerJob: false, saveNote: false, changeRecords: false });
     expect(again[0]!.prompt).not.toContain('"location"');
     expect(again[2]!.prompt).toContain("It was Jiyoung who wanted it.");

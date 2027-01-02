@@ -7,12 +7,13 @@ import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {languageOfMessage} from '../../../../packages/core/src/languages'
 import {TASK_AUTHORIZED,TASK_PROPOSED} from '../../../../packages/core/src/models/taskMessages'
-import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
+import {LOCAL_TEXTS,type SolumText} from '../../../../packages/core/src/texts'
 import {HOME_CHANGE_TEXTS} from '../../../../packages/core/src/models/homeChanges'
 import {HOME_WIDGET_TEXTS} from '../../../../packages/core/src/models/homeWidgets'
 import {MODE_NAMES,modelName as nameOfModel} from '../modelChoice'
 import {accountIn} from '../../../../packages/core/src/models/accountIds'
 import {insteadText} from '../limits'
+import {homeReason} from '../homeError'
 import {closeMarkdown} from '../markdown/partial'
 import {CopyButton,Markdown} from './Markdown'
 import {CONNECTED_PLACES,ConnectedSources} from './ConnectedSources'
@@ -89,7 +90,7 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:Where[];failed:Where[];w
   return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
-type Answer = AnswerWords&Pick<ConversationTurn,'web'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
+type Answer = AnswerWords&Pick<ConversationTurn,'web'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>&{/** Why it is not complete. */problem?:SolumText}
 export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays,menu}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
@@ -135,7 +136,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     <AnswerHeader identity={identity} model={localCard?t('Dashboard'):nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
     {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
-    {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}
+    {answer.unfinished&&<p className="muted">{[t('This answer is not complete.'),homeReason(answer.problem,locale)].filter(Boolean).join(' ')}</p>}
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {stays&&answer.tools?.some(step=>step.savedNote)&&<p className="muted">{t('This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.')}</p>}
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>

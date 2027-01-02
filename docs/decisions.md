@@ -157,6 +157,19 @@ The last page of Setup and Settings → Privacy & Security use the same native p
 - **A message that went out by itself and failed waits again** with the reason, because nobody was there to be told, and it says when it may have arrived.
 - **At most 20 wait.** With one Ollama that answers one request at a time, the short question comes after the running answer, so there an addition is answered next.
 
+## Several answers side by side (2027-01-02, issue 906)
+
+This changes one rule of the section above: a message that is sent during an answer does not wait for its end any more. What is said there about messages that wait holds for those that still do.
+
+- **The newest question is in front.** It stands at the end of the conversation with its answer, and everything that began before it goes on in a line of its own above the field (`active` and `beside` in the state of the conversation). Chat apps give each long job a chat of its own. Solum has one conversation for everything, so what is long moves aside there.
+- **Nothing decides in advance whether something is long.** Everything is answered at once, as long as there is room: as many answers at a time as programs run at a time for jobs (`programsAtOnce`, 4, or 2 below 12 GB of memory), and one at a time by a model on this computer. What has no room waits and says for what.
+- **An answer comes when it is done, as a turn of its own with its question.** It is put above an answer that is being written, never into it, and what the user reads stays where it is.
+- **The model of the new message knows what runs** and says in its first step whether the message adds to one of these, wants one of these stopped, or is something new (`RUNNING_RULES` in `homeWorks.ts`). That is no request of its own, and no list of words. It gets the running ones with a number, and what it says counts only for a number that it was given. With tools of a server the first step is not one of Solum's, so there `addsToWhich` asks before it. Other choices, such as another model, never go into a running request. Such a message goes out right after the one that it belongs to.
+- **A stopped one goes into the conversation at once, and one that failed stays in its line.** The reason would otherwise be gone from view while something else is read. It goes into the conversation when something else is asked or when the user puts it away, and it is never written back into the field by itself, because there can be other words in it.
+- **A failure holds only what belongs to it.** The others go on, because they were not written with that answer in mind.
+- **Each turn has a row of its own**, the newest in `home_conversation` and the others in `home_aside`, with the same columns. The transaction that puts an answer into the conversation writes its number into that row (`active_answer`). So after a crash each is settled by itself, and none is asked again. An older Solum does not know the other rows and leaves them alone.
+- **An answer is refused only when what it had read was changed or taken away meanwhile**, not when another turn has added something to the conversation.
+
 ## Keeping a Mac awake for a Task (2026-12-31, issue 748)
 
 - **Off at first**, `general.awakeForTasks`, and off stays off after a restore from a backup that had it on.

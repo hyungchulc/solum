@@ -153,6 +153,8 @@ describe("answers that are made side by side", () => {
     expect((await desk.state()).draft.value).toBe("");
     await ask("What is 2 + 2?");
     expect(await turns()).toEqual([["Plan a trip", "", "interrupted"], ["What is 2 + 2?", "Fine."]]);
+    // Its reason goes with it, and to no other.
+    expect((await desk.state()).turns.map(({ problem }) => problem)).toEqual([left!.problem, undefined]);
     expect((await running()).map(({ id }) => id)).toEqual([tents.id]);
   });
 

@@ -132,6 +132,11 @@ it('does not push an answer away that is read while it is written, when another 
   expect(log().scrollTop).toBe(100)
 })
 
+it('says in the conversation why there is no answer',async()=>{
+  mockHomeNext({turns:[{...homeTurnFixture('Look for venues',{reply:'',unfinished:'interrupted'}),problem:{key:'{name}: {reason}',params:{name:'Claude',reason:'It is overloaded.'}} as never}]});render(view('Home'))
+  expect((await screen.findByText(/^This answer is not complete\. ./,undefined,soon)).textContent).toContain('Claude')
+})
+
 it('says under an answer what was stopped for it, and not as a tool',async()=>{
   const tools=[{server:'Solum',tool:'stop_work',input:{title:'Look for venues'},outcome:'answered',text:'It was stopped.'}] as never
   mockHomeNext({turns:[homeTurnFixture('Forget the venues',{reply:'Done.',tools})]});render(view('Home'))

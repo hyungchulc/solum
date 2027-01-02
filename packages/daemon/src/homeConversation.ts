@@ -32,6 +32,9 @@ export class HomeConversationStore {
  readonly next:NextMessages;
  /** Which messages came from a paired device. */
  private readonly questions:DeviceQuestions;
+ /** Why a turn got no answer, and the same once it stands in the conversation. Only as long as Solum runs. */
+ private readonly failed=new Map<string,SolumText>();
+ private readonly reasons=new Map<number,SolumText>();
  /** So many answers are made at one time. */
  most=programsAtOnce();
  /** `sole`: this is the solumd with the lock of the workspace, so there is no other one that still answers. */
@@ -103,8 +106,9 @@ export class HomeConversationStore {
  }
  private turns(conversationId:string,turns:ConversationTurn[],devices:Map<number,string>):HomeConversationState["turns"]{
   const rated=new Map(this.ratings.list({conversationId}).map(({turnId,id,rating,reason})=>[turnId,{id,rating,...(reason&&{reason})}]));
-  return turns.map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!}),...(devices.has(turn.id!)&&{device:devices.get(turn.id!)!})}));
+  return turns.map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!}),...(devices.has(turn.id!)&&{device:devices.get(turn.id!)!}),...(turn.unfinished&&this.reasons.has(turn.id!)&&{problem:this.reasons.get(turn.id!)!})}));
  }
+ because(id:string,why:SolumText):void{this.failed.set(id,why);}
  state(queue:(id:string)=>QueuedMessage[],attempt:(id:string)=>Pick<HomeAttempt,"waiting"|"tools"|"live">|undefined=()=>undefined,part?:ChatPart):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const from=this.questions.from(),device=(id:string)=>from.ids.has(id)?{device:from.ids.get(id)!}:{};
@@ -112,7 +116,7 @@ export class HomeConversationStore {
    const id=String(row.active_id),{waiting,tools,live}=attempt(id)??{},interrupted=row.active_phase==="interrupted";
    return {id,message:String(row.active_message),onDevice:row.active_private===1,
     phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),...(row.active_private_mode===1&&{privateMode:true as const}),...device(id),...(additionsOf(row).length&&{additions:additionsOf(row).map(item=>({...item,...device(item.id)}))}),
-    ...(live?live.state():interrupted&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(interrupted&&row.active_end==="stopped"&&{end:"stopped" as const}),...(interrupted&&this.filesOf(row))};
+    ...(live?live.state():interrupted&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(interrupted&&row.active_end==="stopped"&&{end:"stopped" as const}),...(interrupted&&this.filesOf(row)),...(interrupted&&this.failed.has(id)&&{problem:this.failed.get(id)!})};
   };
   const active=typeof row.active_id==="string"?shown(row):undefined,beside=this.asides().map(shown);
   const covered=getSettings(this.db).privacy.privateMode?"settings" as const:this.private(row)?"conversation" as const:undefined;
@@ -282,7 +286,10 @@ export class HomeConversationStore {
   const names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]),model=typeof row.active_model==="string"?row.active_model:undefined;
   const kept=this.conversations.addInTransaction(conversationId,{message:saidIn(row),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
    files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted",...(row.active_private_mode===1&&{privateMode:true as const})});
-  if(kept)this.questions.became(idsOf(row),this.conversations.lastTurn(conversationId));
+  if(!kept)return;
+  const turn=this.conversations.lastTurn(conversationId),why=this.failed.get(String(row.active_id));
+  this.questions.became(idsOf(row),turn);
+  if(why&&turn!==undefined)this.reasons.set(turn,why);
  }
  /** What is left of the files of a message. */
  private filesOf(row:Row):{files:string[]}|undefined {
@@ -377,8 +384,6 @@ export class HomeConversationController {
  readonly store:HomeConversationStore;
  /** The turns that are answered now, each on its own, in the order in which they began. */
  readonly attempts=new Map<string,HomeAttempt>();
- /** Why one that is left has no answer. */
- private readonly failed=new Map<string,SolumText>();
  private preview?:{token:string;digest:string;until:number};
  constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey,ctx.holdsWorkspace);
   // Solum has just started. The message before it may be over or not, and time has passed, so nothing goes out before the user says so.
@@ -386,9 +391,7 @@ export class HomeConversationController {
  }
  state(part?:ChatPart){
   this.settle();
-  const state=this.store.state(id=>this.ctx.chatQueue.of(id),id=>this.attempts.get(id),part);
-  for(const turn of [...state.beside??[],...state.active?[state.active]:[]])if(turn.phase==="interrupted"&&this.failed.has(turn.id))turn.problem=this.failed.get(turn.id);
-  return state;
+  return this.store.state(id=>this.ctx.chatQueue.of(id),id=>this.attempts.get(id),part);
  }
  /** The one that has asked the user this. */
  asking(call:string):HomeAttempt|undefined{return [...this.attempts.values()].find(({waiting})=>waiting?.id===call);}
@@ -407,7 +410,7 @@ export class HomeConversationController {
   const stopped=attempt.controller.signal.aborted,broke=error instanceof ModelError&&(error.kind==="timeout"||!!error.uncertain);
   const partial=stopped||broke?attempt.live.partial:"";
   if(success||stopped||partial||!attempt.next||!this.store.giveBack(attempt.id,attempt.next,{reason:whyBack(error)}))this.store.finish(attempt.id,success,{partial,end:stopped?"stopped":"interrupted"});
-  if(!success&&!stopped&&error instanceof ModelError)this.failed.set(attempt.id,homeProblem(whyBack(error)));
+  if(!success&&!stopped&&error instanceof ModelError)this.store.because(attempt.id,homeProblem(whyBack(error)));
   // When the user stops one, what comes after it goes on.
   if(!success&&!stopped)this.holdBehind(attempt.id,attempt.next);
   this.over(attempt);
