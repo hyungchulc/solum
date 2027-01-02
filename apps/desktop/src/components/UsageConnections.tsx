@@ -23,7 +23,7 @@ type Props = {
   error: string
 }
 
-function LimitWindow({ limit, name, now, brief }: { limit: ModelLimit; name: string; now: number; brief?: boolean }) {
+function LimitWindow({ limit, name, only, now, brief }: { limit: ModelLimit; name: string; /** The one model that this limit is for. */ only?: string; now: number; brief?: boolean }) {
   const { t, locale } = useI18n()
   const label = limit.window ? windowName(locale, limit.window) : t('Limit')
   const quota = compactQuotaState(limit, now)
@@ -37,7 +37,7 @@ function LimitWindow({ limit, name, now, brief }: { limit: ModelLimit; name: str
   const reset = limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) && t('Resets {time}.', { time: formatMoment(locale, limit.resetsAt) })
   const reported = Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.', { ago: ago(locale, limit.at, now) })
   return <div className="limit-window">
-    <div className="usage-panel-heading"><span className="limit-name">{label}</span><strong title={amount?.text}>{state}</strong></div>
+    <div className="usage-panel-heading"><span className="limit-name">{only ? `${label} · ${only}` : label}</span><strong title={amount?.text}>{state}</strong></div>
     {share !== undefined && <progress max={100} value={share} aria-label={`${name}, ${label}`} aria-valuetext={amount?.text ?? state}/>}
     <p>{[quota.kind === 'reset' ? t('How much is used now comes with the next answer.') : reset,
       quota.kind === 'reached' && reset && t('That is a forecast: it can start over sooner.'), reported].filter(Boolean).join(' ')}</p>
@@ -146,7 +146,7 @@ export function UsageConnections(props: Props) {
               <summary><ChevronRight aria-hidden="true"/><strong dir="auto">{name}</strong>
                 <span className="quota-snapshot">
                   {groups.map(group => <span className="quota-stats" key={group.name ?? ''}>
-                    {group.name && <span className="quota-family" title={groupLabel(group.name).full}>{groupLabel(group.name).short}</span>}
+                    {group.name && <span className="quota-family" title={group.title ? quotaGroupName(locale, group.name, group.title) : groupLabel(group.name).full}>{groupLabel(group.name, group.title).short}</span>}
                     {group.windows.map(limit => <LimitWindow key={limit.window ?? ''} brief limit={limit} name={name} now={now}/>)}
                   </span>)}
                   {(!own.length || status?.failed) && <span>{t(withoutQuota(status))}</span>}
@@ -154,13 +154,17 @@ export function UsageConnections(props: Props) {
               </summary>
               <div className="usage-breakdown">
                 {data.settings.usage.showEstimatedBadges && measured && <span className="usage-provenance">{t('Measured')}</span>}
-                {groups.map(group => <div className="subscription-quota-group" key={group.name ?? ''}>
-                  {group.name && groupLabel(group.name).full !== groupLabel(group.name).short && <h4>{groupLabel(group.name).full}</h4>}
-                  <div className="quota-windows">{group.windows.map(limit => <LimitWindow key={limit.window ?? ''} limit={limit}
-                    name={group.name ? `${name}, ${quotaGroupName(locale, group.name)}` : name} now={now}/>)}</div>
-                </div>)}
+                {groups.map(group => {
+                  const { full, short } = groupLabel(group.name ?? ''), heading = group.title ?? (full !== short ? full : undefined)
+                  return <div className="subscription-quota-group" key={group.name ?? ''}>
+                    {heading && <h4>{heading}</h4>}
+                    {group.title && <p>{full}</p>}
+                    <div className="quota-windows">{group.windows.map(limit => <LimitWindow key={limit.window ?? ''} limit={limit} only={heading ? undefined : full}
+                      name={group.name ? `${name}, ${group.title ?? quotaGroupName(locale, group.name)}` : name} now={now}/>)}</div>
+                  </div>
+                })}
                 {!asks && status && <p>{t('Solum asks it for nothing but its usage.')}</p>}
-                {!own.length && status && Number.isFinite(Date.parse(status.at)) && <p>{t('Reported {ago}.', { ago: ago(locale, status.at, now) })}</p>}
+                {!own.length && status && Number.isFinite(Date.parse(status.at)) && <p>{t('Last checked {time}', { time: ago(locale, status.at, now) })}</p>}
                 {places.map(({ model, reserve, why }, place) => model === id && <p className="subscription-quota-routing" key="quota">
                   <strong>{t('Number {place} for Quota now.', { place: place + 1 })}</strong> {inLocale(why, locale)} {t('Reserve: {reserve}%.', { reserve })}
                 </p>)}

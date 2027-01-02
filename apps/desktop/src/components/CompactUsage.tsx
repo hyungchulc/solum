@@ -78,14 +78,14 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
       <span className="compact-quota-name">{countedName(data.models,model.id,t)}</span>
       {status?.failed && windows.length>0 && <small className="compact-quota-reset">{t('The check failed')} · {t('Reported {ago}.',{ago:ago(locale,status.at,now)})}</small>}
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
-      {groups.map((group,index)=><span className="compact-quota-group" key={group.name??''} data-left-out={index>=shown || undefined}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{groupLabel(group.name).short}</span>}{group.windows.map(limit => {
+      {groups.map((group,index)=><span className="compact-quota-group" key={group.name??''} data-left-out={index>=shown || undefined}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name,group.title)}>{groupLabel(group.name,group.title).short}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
         const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')
         const amount=state.kind==='remaining'?quotaPercent(locale,state.percent):undefined
         const text = amount ? amount.compact
           : state.kind === 'reset' ? t('Started over since') : state.kind === 'stale' ? t('Report is stale')
           : state.kind === 'reached' ? t('Limit reached') : t('Not reported')
-        const detail = [amount?.text, limit.group&&quotaGroupName(locale,limit.group), Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
+        const detail = [amount?.text, limit.group&&quotaGroupName(locale,limit.group,group.title), Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
           limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) && t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})].filter(Boolean).join(' ')
         return <span className="compact-quota-window" key={(limit.group ?? '')+':'+(limit.window ?? '')} title={detail || undefined}>
           <span className="compact-quota-line"><span className="compact-quota-label">{name}</span><strong aria-hidden={amount&&amount.compact!==amount.text?true:undefined}>{text}</strong>{amount&&amount.compact!==amount.text&&<span className="sr-only">{amount.text}</span>}</span>

@@ -11,6 +11,7 @@ import { CompactUsage, compactQuotaState, quotaReadings } from './components/Com
 import { quotaGroups,quotaPercent,quotaGroupName } from './quotaPresentation'
 import type { QuotaRow, QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
+import { UsageConnections } from './components/UsageConnections'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { formatMoment, initializeI18n, translate } from './i18n'
 import { errorText } from './i18n/said'
@@ -252,6 +253,28 @@ describe('limits that programs report',()=>{
     expect(quotaGroups(rows)[0]!.name).toBe(group)
     expect(quotaGroupName('ja',group)).toBe('このグループのモデル: Gemini Ultra, Claude Sonnet')
     expect(quotaGroupName('ko','Provider: Another model')).toBe('Provider: Another model')
+  })
+
+  it('calls a group by the name that its provider has for it, with what is in it below',async()=>{
+    const data=fixture(),now=at(0),group='Models within this group: Example One, Example Two'
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const rows:QuotaRow[]=[{...limit({model:'agy',window:'five_hour',usedPct:25,at:now}),group,groupName:'Example Models'},{...limit({model:'agy',window:'seven_day',usedPct:40,at:now}),group,groupName:'Example Models'}]
+    render(<UsageConnections data={data} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]} busy={false} refresh={vi.fn()} error=""/>)
+    const list=within(screen.getByRole('list',{name:'Limits of your subscriptions'})), head=list.getByText('Example Models',{selector:'.quota-family'}), title=list.getByRole('heading',{name:'Example Models'})
+    expect([head.title,title.nextElementSibling?.textContent]).toEqual(['Example Models: Example One, Example Two','Example One, Example Two'])
+    expect(list.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label'))).toEqual(['Antigravity CLI, Example Models, 5-hour limit','Antigravity CLI, Example Models, weekly limit'])
+    expect(list.queryByText(/\+1/)).toBeNull()
+    cleanup()
+    render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]}/>)
+    expect(screen.getByText('Example Models').title).toBe('Example Models: Example One, Example Two')
+  })
+
+  it('names the limit of a single model beside the one for all',()=>{
+    const data=fixture(),now=at(0)
+    const rows:QuotaRow[]=[limit({window:'seven_day',usedPct:10,at:now}),{...limit({window:'seven_day',usedPct:30,at:now}),group:'Opus'}]
+    render(<UsageConnections data={data} live={[{model:'claude',at:now,signedIn:true,supported:true,readings:rows}]} busy={false} refresh={vi.fn()} error=""/>)
+    expect([...document.querySelectorAll('.limit-name')].map(name=>name.textContent)).toEqual(['weekly limit','weekly limit · Opus'])
+    expect(screen.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label'))).toEqual(['Claude CLI, weekly limit','Claude CLI, Opus, weekly limit'])
   })
 
   it('uses exact edge values and localized compact captions without turning partial quota into zero or full',()=>{

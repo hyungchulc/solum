@@ -793,11 +793,11 @@
 progress::-webkit-progress-bar { background: var(--border-subtle); }
 progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; }
 progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
-.limit-window { margin-block-start: 16px; }
-.limit-window .usage-panel-heading { align-items: baseline; }
+.limit-window { min-inline-size: 0; }
+.limit-window .usage-panel-heading { align-items: baseline; gap: 2px 8px; }
 .limit-window .limit-name { display: inline-block; }
 .limit-window .limit-name::first-letter { text-transform: uppercase; }
-.limit-window progress { block-size: 8px; border: 1px solid var(--label-tertiary); }
+.limit-window progress { block-size: 6px; margin-block: 5px; border: 1px solid var(--label-tertiary); }
 .usage-cli { display: inline-block; margin-block-start: 8px; color: var(--label-tertiary); font: var(--type-caption); }
 .routing-feed { list-style: none; padding: 0; margin: 12px 0 0; }
 .routing-feed > li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
@@ -1418,7 +1418,8 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .sidebar-footer .compact-quota-reset { display:none; }
 .usage-connections { padding:0; margin:8px 0 0; list-style:none; font-variant-numeric:tabular-nums; }
 .usage-connections > li { border-block-end:1px solid var(--separator); min-inline-size:0; }
-.usage-connections summary, .usage-flat-row { display:grid; grid-template-columns:16px minmax(9rem,21%) minmax(0,1fr); align-items:center; gap:12px; padding:14px 6px; }
+/* Measured from the page, so that what is inside an open row stands under the columns of its header. */
+.usage-connections summary, .usage-flat-row { display:grid; grid-template-columns:16px minmax(9rem,21cqi) minmax(0,1fr); align-items:center; gap:12px; padding:14px 6px; }
 .usage-connections summary { cursor:pointer; list-style:none; border-radius:6px; }
 .usage-connections summary::-webkit-details-marker { display:none; }
 .usage-connections summary:is(:hover,:focus-visible) { background:var(--fill-subtle); }
@@ -1432,18 +1433,18 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .quota-stat b { color:var(--label-primary); font-weight:550; }
 .quota-stat small { font:var(--type-caption); }
 .quota-family { flex:0 1 11rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.usage-breakdown { padding:0 6px 16px 34px; }
+/* The same room above the first line in every row: limits, a sentence or the models of a key. */
+.usage-breakdown { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:8px 6px 16px 34px; }
 .usage-breakdown:empty { display:none; }
-.subscription-quota-group { min-inline-size:0; margin-block-start:8px; }
-.subscription-quota-group + .subscription-quota-group { border-block-start:1px solid var(--separator); padding-block-start:12px; margin-block-start:12px; }
-.subscription-quota-group h4 { font:var(--type-callout); overflow-wrap:anywhere; margin:0; }
-.quota-windows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:6px 20px; }
-.subscription-quota-card .limit-window { min-inline-size:0; margin-block-start:6px; }
-.subscription-quota-card .limit-window .usage-panel-heading { gap:2px 8px; }
-.subscription-quota-card .limit-window progress { margin-block:5px; block-size:6px; }
-.subscription-quota-card p { color:var(--label-secondary); font:var(--type-caption); margin-block-start:4px; line-height:1.5; }
-.subscription-quota-card .subscription-quota-routing { margin-block-start:10px; }
-.api-model-row { display:grid; grid-template-columns:minmax(9rem,21%) minmax(0,1fr); gap:12px; padding-block:6px; font:var(--type-callout); }
+.usage-breakdown > .usage-provenance { justify-self:start; }
+.subscription-quota-group { min-inline-size:0; }
+.subscription-quota-group + .subscription-quota-group { border-block-start:1px solid var(--separator); padding-block-start:12px; }
+.subscription-quota-group h4 { font:var(--type-callout); font-weight:550; overflow-wrap:anywhere; margin:0; }
+.quota-windows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:12px 20px; }
+:is(h4,p) + .quota-windows { margin-block-start:8px; }
+.subscription-quota-card p { color:var(--label-secondary); font:var(--type-caption); line-height:1.5; overflow-wrap:anywhere; }
+.subscription-quota-group > p { margin-block-start:2px; }
+.api-model-row { display:grid; grid-template-columns:minmax(9rem,21cqi) minmax(0,1fr); gap:12px; font:var(--type-callout); }
 @container usage (max-width: 740px) {
   .quota-family { flex-basis:100%; }
 }
