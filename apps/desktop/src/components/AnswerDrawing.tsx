@@ -109,11 +109,11 @@ const CARD = { form: 2.6, words: 2, thin: 1.4, letters: 21 }, PICTURE = { form: 
 const EDGE = 4
 const INK = 'var(--label-primary)', ACCENT = 'var(--accent)', GROUND = 'var(--bg-elevated)'
 
-interface Look { form: number; words: number; thin: number; ink: string; onCard: boolean; edge?: boolean }
+interface Look { form: number; words: number; thin: number; ink: string; onCard: boolean; /** Only the edge around what is drawn, this wide. */ edge?: number }
 const pen = { fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 /** One part, or its words, as far as it is drawn. It is made again only while the pen is at it. */
 const Drawn = memo(function Drawn({ plan, color, tint, now, look: { edge, onCard, ...look } }: { plan: Plan; color?: string; tint?: string; now: number; look: Look }) {
-  const line = drawnUntil(plan.line, now), thin = drawnUntil(plan.thin, now), marker = edge ? '' : drawnUntil(plan.marker, now), fill = onCard ? { stroke: tint } : { stroke: color ?? look.ink, opacity: 0.3 }, words = drawnUntil(plan.letter, now), by = edge ? 2 * EDGE : 0
+  const line = drawnUntil(plan.line, now), thin = drawnUntil(plan.thin, now), marker = edge ? '' : drawnUntil(plan.marker, now), fill = onCard ? { stroke: tint } : { stroke: color ?? look.ink, opacity: 0.3 }, words = drawnUntil(plan.letter, now), by = 2 * (edge ?? 0)
   const ink = color ?? look.ink, around = ink === ACCENT ? 'var(--accent-contrast)' : GROUND, edgeOf = (outline: Plan['within'][number]) => outline.map(points => path(points) + 'Z').join(''), within = useId()
   return <>
     {onCard && plan.grounds.map(({ outline, colored, from }, index) => {
@@ -127,7 +127,7 @@ const Drawn = memo(function Drawn({ plan, color, tint, now, look: { edge, onCard
     {thin && <path className="drawn-pointer" d={thin} style={{ ...pen, stroke: edge ? around : ink, strokeWidth: look.thin + by }}/>}
     {words && <path className="drawn-words" d={words} style={{ ...pen, stroke: edge ? around : ink, strokeWidth: look.words + by }}/>}
     {plan.signs.map((sign, index) => now > sign.from && <text key={index} x={sign.x} y={sign.y + sign.size * 0.86} style={{ fontFamily: BY_FONT, fontSize: sign.size, fontWeight: 500, fill: ink,
-      ...(edge && { fill: around, stroke: around, strokeWidth: 2 * EDGE, strokeLinejoin: 'round' }) }}>{sign.text}</text>)}
+      ...(edge && { fill: around, stroke: around, strokeWidth: 2 * edge, strokeLinejoin: 'round' }) }}>{sign.text}</text>)}
   </>
 })
 
@@ -138,19 +138,26 @@ const textScale = () => Number(getComputedStyle(document.documentElement).getPro
 const colorsOf = ({ form, color }: Part): { color?: string; tint?: string } => color === 'black' ? { color: INK, tint: 'var(--tint-black)' } : color ? { color: `var(--pen-${color})`, tint: `var(--tint-${color})` }
   : form?.is === 'circle' || form?.is === 'lines' ? { ...(form.is === 'circle' && { color: ACCENT }), tint: 'var(--accent-soft)' } : form?.is === 'area' ? { tint: 'var(--tint-gray)' } : form?.is === 'line' && form.head ? { color: ACCENT } : {}
 
-/** What the pen draws in this area, and how far it is. All names are over all parts. */
+/** What the pen draws in this area and how far it is, and where there is something in the end. All names are over all parts. */
 function useDrawn(drawing: Drawing, { width, height }: Area, letters: number, live: boolean, covered?: readonly Rect[]) {
   const all = JSON.stringify(drawing), onCard = drawing.place === 'card'
   // The same text comes again with each new piece of the answer, mostly without a new part.
-  const { parts, plans, order } = useMemo(() => {
+  const { parts, plans, order, ink } = useMemo(() => {
     const parts = arrange(JSON.parse(all) as Drawing, { width, height }, letters, covered)
-    return { parts, plans: planOf([...parts.map((part, index) => handOf(part, index, onCard)), ...parts.map((part, index) => wordsOf(part, index))]), order: [...layersOf(parts), ...parts.map((_, index) => parts.length + index)] }
+    const plans = planOf([...parts.map((part, index) => handOf(part, index, onCard)), ...parts.map((part, index) => wordsOf(part, index))])
+    return { parts, plans, order: [...layersOf(parts), ...parts.map((_, index) => parts.length + index)], ink: inkOf(plans) }
   }, [all, width, height, letters, onCard, covered])
   const now = usePen(plans.at(-1)?.end ?? 0, live, JSON.stringify([drawing.place, drawing.height, drawing.shapes[0]]))
-  return (look: Look) => order.map(index => {
+  return { ink, drawn: (look: Look) => order.map(index => {
     const plan = plans[index]!, part = parts[index % parts.length]!, { color, tint } = index < parts.length ? colorsOf(part) : colorsOf({ color: part.words?.color ?? (onCard ? undefined : part.color) })
     return <Drawn key={index < parts.length ? index : `words ${index - parts.length}`} plan={plan} color={color} tint={tint} look={look} now={Math.min(Math.max(now, plan.start), plan.end)}/>
-  })
+  }) }
+}
+function inkOf(plans: readonly Plan[]): Rect | undefined {
+  const all = plans.flatMap(({ line, thin, marker, letter, signs }) => [...[line, thin, marker, letter].flat().flatMap(({ stroke }) => stroke.points), ...signs.flatMap(({ x, y, size }) => [[x, y], [x + size, y + size]] as const)])
+  if (!all.length) return
+  const [xs, ys] = [all.map(([x]) => x), all.map(([, y]) => y)], [x, y] = [Math.min(...xs), Math.min(...ys)]
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
 }
 
 /** The parts of a drawing in words, hidden on screen: what VoiceOver reads and what a copied answer carries. */
@@ -161,13 +168,16 @@ export function AnswerDrawingParts({ drawing }: { drawing: Drawing }) {
   </ol>
 }
 
-const ON_CARD: Look = { ...CARD, ink: INK, onCard: true }
-/** A drawn answer as a figure: the shapes on a card, and an ordered list of its parts for screen readers. `live` draws it in front of the user. */
+const ON_CARD: Look = { ...CARD, ink: INK, onCard: true }, MARGIN = 20
+/**
+ * A drawn answer as a figure: the shapes on a card, and an ordered list of its parts for screen readers. `live` draws it in front of the user.
+ * Of one that stood on a picture that is gone now, the card holds only what was drawn there, and not the empty rest of the picture.
+ */
 export function AnswerDrawing({ drawing, live = false }: { drawing: Drawing; live?: boolean }) {
-  const { width, height } = cardOf(drawing, ANSWER_DRAWING_BOX.width), [scale] = useState(textScale)
-  const drawn = useDrawn(drawing, { width, height }, CARD.letters * scale, live)
-  return <figure className="answer-drawing" data-place={drawing.place} style={{ margin: '8px 0', maxWidth: 560 }}>
-    <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true" focusable="false"
+  const card = cardOf(drawing, ANSWER_DRAWING_BOX.width), [scale] = useState(textScale), { drawn, ink } = useDrawn(drawing, card, CARD.letters * scale, live)
+  const { x, y, width, height } = drawing.place === 'picture' && ink ? { x: ink.x - MARGIN, y: ink.y - MARGIN, width: ink.width + 2 * MARGIN, height: ink.height + 2 * MARGIN } : { x: 0, y: 0, ...card }
+  return <figure className="answer-drawing" data-place={drawing.place} style={{ margin: '8px 0', maxWidth: Math.min(560, width) }}>
+    <svg viewBox={[x, y, width, height].map(value => Math.round(value * 10) / 10).join(' ')} aria-hidden="true" focusable="false"
       style={{ display: 'block', width: '100%', height: 'auto', borderRadius: 'var(--radius-card)', border: '1px solid var(--separator)', background: GROUND }}>
       {drawn(ON_CARD)}
     </svg>
@@ -208,7 +218,8 @@ function coveredBy(over: readonly RefObject<Element | null>[], picture: Element,
   return over.flatMap(({ current }) => { const at = current?.getBoundingClientRect(); return at?.width && all.width ? [{ x: (at.left - all.left) * by, y: (at.top - all.top - MORE) * by, width: at.width * by, height: (at.height + 2 * MORE) * by }] : [] })
 }
 
-const ON_PICTURE: Look = { ...PICTURE, ink: ACCENT, onCard: false }, ITS_EDGE: Look = { ...ON_PICTURE, edge: true }
+/** On a small picture of the screen, as in a chat, the pen and the words are finer, or they would cover what they are about. */
+const fineness = ({ width }: PictureBox) => Math.min(1, Math.max(0.6, width / 1200)), LEAST_LETTERS = 0.8
 /**
  * A drawn answer placed on the picture itself (`place: "picture"`): the shapes lie over the whole shown
  * picture (the full capture as it is displayed, not the cropped part sent to the model), in the picture's own
@@ -220,13 +231,14 @@ export function PictureAnswerDrawing({ drawing, live = false, over }: { drawing:
   const overlay = useRef<HTMLDivElement>(null), box = usePictureBox(overlay), [scale] = useState(textScale), [covered, setCovered] = useState<Rect[]>(), { open } = drawing
   // Once, when the names come: a name that has its place keeps it.
   useLayoutEffect(() => { if (!open && over) setCovered(coveredBy(over, overlay.current!, box)) }, [open, over, box])
-  const drawn = useDrawn(drawing, box, PICTURE.letters * scale, live, covered)
+  const fine = fineness(box), { drawn } = useDrawn(drawing, box, PICTURE.letters * Math.max(LEAST_LETTERS, fine) * scale, live, covered)
+  const look: Look = { form: PICTURE.form * fine, words: PICTURE.words * fine, thin: PICTURE.thin * fine, edge: EDGE * fine, ink: ACCENT, onCard: false }
   return <div ref={overlay} className="answer-on-picture" data-answer-on-picture="" aria-hidden="true"
     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1, pointerEvents: 'none' }}>
     <svg viewBox={`0 0 ${box.width} ${box.height}`} preserveAspectRatio="none" aria-hidden="true" focusable="false"
       style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', overflow: 'visible' }}>
-      <g>{drawn(ITS_EDGE)}</g>
-      <g>{drawn(ON_PICTURE)}</g>
+      <g>{drawn(look)}</g>
+      <g>{drawn({ ...look, edge: undefined })}</g>
     </svg>
   </div>
 }

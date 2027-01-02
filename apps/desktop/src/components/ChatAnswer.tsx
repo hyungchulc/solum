@@ -31,7 +31,8 @@ import {RulesUsed} from './RulesUsed'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {Disclosure,StatusPill} from './ui'
 import {parseDrawnAnswer} from '../../../../packages/core/src/capture/answerDrawing'
-import {AnswerDrawing,answerDrawingParts} from './AnswerDrawing'
+import {answerDrawingParts} from './AnswerDrawing'
+import {DrawnAnswer,type Attached} from './AttachedFiles'
 import {useContextMenu,type ContextMenuItem} from '../contextMenu'
 
 /** Older chats hold this text. */
@@ -68,13 +69,13 @@ function AnswerHeader({identity,model,children}:{identity?:Identity;model?:strin
 }
 
 /** What there is of an answer that is not complete. A screen reader gets the answer once, when it is there, and not each piece. */
-export function PartialAnswer({text,identity,model,writing}:{text:string;identity?:Identity;model?:string;writing:boolean}) {
+export function PartialAnswer({text,files,identity,model,writing}:{text:string;/** Those of the question. */files?:readonly Attached[];identity?:Identity;model?:string;writing:boolean}) {
   // While a drawn answer streams, the solum-drawing block stays out of the text, and each part of it is drawn under the sentences as it comes.
   const drawn=parseDrawnAnswer(text),shown=drawn.hasDrawingBlock?drawn.sentences:text
   return <article className="message-assistant chat-answer" aria-live="off" aria-busy={writing}>
     <AnswerHeader identity={identity} model={model}/>
     {shown&&<Markdown text={closeMarkdown(shown)}/>}
-    {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing} live/>}
+    {drawn.drawing&&<DrawnAnswer drawing={drawn.drawing} files={files} live/>}
   </article>
 }
 const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory',...CONNECTED_PLACES} as const satisfies Record<LookPlace,MessageKey>
@@ -90,7 +91,7 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:Where[];failed:Where[];w
   return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
-type Answer = AnswerWords&Pick<ConversationTurn,'web'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>&{/** Why it is not complete. */problem?:SolumText}
+type Answer = AnswerWords&Pick<ConversationTurn,'web'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>&{/** Those of the question. */files?:readonly Attached[];/** Why it is not complete. */problem?:SolumText}
 export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating,stays,menu}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
@@ -135,7 +136,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   return <article ref={contextMenu.ref} onContextMenu={contextMenu.onContextMenu} className="message-assistant chat-answer">
     <AnswerHeader identity={identity} model={localCard?t('Dashboard'):nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     {shownText&&<Markdown text={answer.unfinished?closeMarkdown(shownText):shownText} citations={citationActions}/>}
-    {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
+    {drawn.drawing&&<DrawnAnswer drawing={drawn.drawing} files={answer.files}/>}
     {answer.unfinished&&<p className="muted">{answer.unfinished==='stopped'?t('Stopped'):[t('This answer is not complete.'),homeReason(answer.problem,locale)].filter(Boolean).join(' ')}</p>}
     <MessageLanguage value={said}>
       <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>

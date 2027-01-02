@@ -438,6 +438,14 @@
   .sent-files button.chip:enabled:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .file-look { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
   .file-look img { max-width: 100%; max-height: 65dvh; margin-inline: auto; border-radius: var(--radius-control); }
+  /* What an answer has drawn lies exactly on its picture, so the box is as large as that. */
+  .drawn-picture { position: relative; display: block; width: fit-content; max-width: 100%; margin-inline: auto; }
+  .drawn-picture > img { display: block; max-width: 100%; }
+  .answer-drawing > .drawn-picture { width: 100%; overflow: hidden; border-radius: var(--radius-card); border: 1px solid var(--separator); }
+  .answer-drawing > .drawn-picture > img { width: 100%; }
+  /* The part of the screen that a question is about, small, in place of the files that carry it. */
+  .sent-mark { display: block; min-width: 44px; max-width: 100%; overflow: hidden; border-radius: var(--radius-control); background: color-mix(in srgb, currentColor 12%, transparent); }
+  .sent-mark > img { display: block; max-width: 100%; max-height: calc(132px * var(--text-scale)); }
   .markdown-code .file-text { max-block-size: 60dvh; white-space: pre-wrap; font: var(--type-body); }
   .file-below { flex: none; max-block-size: min(320px, 55%); overflow: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
   .file-below :is(img, .file-text) { max-block-size: none; }
@@ -489,6 +497,9 @@
   dialog.window[open] { display: flex; flex-direction: column; }
   dialog.window[data-size="list"] { width: min(calc(540px * var(--text-scale)), 90vw); min-height: 0; }
   dialog.window[data-size="page"] { width: min(calc(1120px * var(--text-scale)), 90vw); height: 85dvh; background: var(--bg-canvas); }
+  dialog.window[data-size="picture"] { width: fit-content; min-height: 0; max-width: 90vw; --room: calc(85dvh - 17px * var(--text-scale) - 35px); }
+  dialog.window[data-size="picture"] > .file-look { align-content: center; width: min(90vw, calc(var(--room) * var(--screen-ratio))); min-height: 120px; overflow-y: auto; }
+  dialog.window[data-size="picture"] .drawn-picture > img { max-height: var(--room); border-radius: 0; }
   dialog.window:focus-visible { outline: none; }
   dialog.window::backdrop { backdrop-filter: none; }
   .window-header { display: flex; flex: none; align-items: center; gap: 4px; min-height: calc(17px * var(--text-scale) + 33px); padding-block: 10px; padding-inline: 24px 12px; border-block-end: 1px solid var(--separator); }

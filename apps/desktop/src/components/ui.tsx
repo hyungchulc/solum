@@ -119,8 +119,8 @@ export function Mark({width=24}:{width?:number}) {
 
 interface ModalProps {
   title:string; children:ReactNode; close:()=>void; busy?:boolean
-  /** What was pressed on a page opens over that page in one of these: a list, a record with its two columns, or a whole other page. A press beside it closes it too. */
-  size?:'list'|'record'|'page'
+  /** What was pressed on a page opens over that page in one of these: a list, a record with its two columns, a picture of the screen, or a whole other page. A press beside it closes it too. */
+  size?:'list'|'record'|'picture'|'page'
   /** What its header shows in place of the title, and the buttons there. */
   heading?:ReactNode; actions?:ReactNode
   /** It is opened to read what is there, so no text field takes the focus. */

@@ -4,7 +4,7 @@ import {nativeQuickAsk} from '../nativeQuickAsk'
 import {useOverlaySearch} from './TimelineSearch'
 import {useUploads} from './uploads'
 import {ArrowUp,ArrowUpRight,Paperclip,Pencil,ScanText,X} from 'lucide-react'
-import {DraftFiles,FileBelow,FilesBelow,screenPictures,SentFiles,type Attached} from './AttachedFiles'
+import {DraftFiles,FileBelow,FilesBelow,screenPictures,SentFiles,type Attached,type Opened} from './AttachedFiles'
 import {useApi} from '../workspace'
 import type {AttachmentMeta,Bootstrap,Api,RecordSearchHit} from '../api'
 import type {Mark} from '../timelineDraw'
@@ -173,7 +173,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   useEffect(()=>{setBeside(undefined);setBesideClosed(false)},[moment?.id])
   const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]?.[0]??'')
   const field=useRef<HTMLTextAreaElement>(null),fileInput=useRef<HTMLInputElement>(null),drawButton=useRef<HTMLButtonElement>(null),marked=useRef(false)
-  const [options,setOptions]=useState(false),[look,setLook]=useState<Attached>()
+  const [options,setOptions]=useState(false),[look,setLook]=useState<Opened>()
   const launching=useRef(false)
   const leaveFor=(open:(id:string)=>void|Promise<void>)=>async(id:string,signal:AbortSignal)=>{
     if(launching.current||sending||pending||canonical.composing.current)return
