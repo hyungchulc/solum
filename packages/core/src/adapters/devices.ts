@@ -4,7 +4,7 @@ import { buildQuickCaptureRecord } from "../capture/quickCapture.js";
 import { Outages } from "../connectors/outages.js";
 import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
-import { applyView, beginsAt, DEFAULT_VIEW, isWithinDays } from "../db/recordViews.js";
+import { applyView, beginsAt, dayOf, dayStartOf, DEFAULT_VIEW, isWithinDays } from "../db/recordViews.js";
 import { Credentials } from "../security/credentials.js";
 import { DueReminders } from "../reminders/due.js";
 import { PermissionStore } from "../security/permissions.js";
@@ -393,11 +393,11 @@ export class Devices {
     return this.records.change(device, wanted);
   }
 
-  /** Open tasks and events up to the end of this day, by the clock of this computer. Titles and times only. */
-  dueToday(device: Pick<Device, "id" | "name">): { day: string; timeZone: string; items: DueItem[]; more: boolean } {
-    const now = new Date(this.now());
+  /** Open tasks and events up to the end of this day, by the clock of the phone that asked or else of this computer. Titles and times only. */
+  dueToday(device: Pick<Device, "id" | "name">, timeZone?: string): { day: string; timeZone: string; items: DueItem[]; more: boolean } {
+    const zone = timeZone !== undefined && isZone(timeZone) ? timeZone : undefined, now = new Date(this.now());
     const records = (["task", "event"] as const).flatMap((type) => this.db.listRecords({ type }));
-    const all = (["overdue", "today"] as const).flatMap((due) => applyView(records, { ...DEFAULT_VIEW, due, sort: { field: "dueAt", direction: 1 } }, now)
+    const all = (["overdue", "today"] as const).flatMap((due) => applyView(records, { ...DEFAULT_VIEW, due, sort: { field: "dueAt", direction: 1 } }, now, zone)
       .filter(({ status }) => status !== "done" && status !== "archived")
       .map(({ id, type, title, dueAt, startAt }): DueItem => ({ id, type: type as DueItem["type"], title, ...(dueAt && { dueAt }), ...(startAt && { startAt }), overdue: due === "overdue" })));
     const items = all.slice(0, DEVICE_LIMITS.due), lastReads = new Outages(this.db, this.now).lastReads(items.map(({ id }) => id));
@@ -407,27 +407,29 @@ export class Devices {
       if (tells.has(item.id)) item.tell = tells.get(item.id)!;
     }
     this.used(device);
-    return { ...clockOf(now), items, more: all.length > DEVICE_LIMITS.due };
+    return { ...clockOf(now, zone), items, more: all.length > DEVICE_LIMITS.due };
   }
 
   /**
-   * Tasks and events of today and the thirteen days after it, done or not, by the clock of this computer. Each time of a row that repeats is
-   * a record of its own, up to half a year ahead, so it is here as the app shows it. Nothing of a text, a place or a person is even read.
+   * Tasks and events of today and the thirteen days after it, done or not, by the clock of the phone that asked or else of this computer. Each time
+   * of a row that repeats is a record of its own, up to half a year ahead, so it is here as the app shows it. Nothing of a text, a place or a person is even read.
    */
-  ahead(device: Pick<Device, "id" | "name">): Ahead {
-    const now = new Date(this.now()), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + DEVICE_LIMITS.days), around = (at: Date, days: number) => new Date(at.getTime() + days * 24 * 60 * MINUTE).toISOString().slice(0, 10);
+  ahead(device: Pick<Device, "id" | "name">, timeZone?: string): Ahead {
+    const zone = timeZone !== undefined && isZone(timeZone) ? timeZone : undefined, now = new Date(this.now()), end = new Date(dayStartOf(now, DEVICE_LIMITS.days, zone));
+    const dayPlus = (day: string, days: number) => new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+    const around = (at: Date, days: number) => zone ? dayPlus(dayOf(at, zone), days) : new Date(at.getTime() + days * 24 * 60 * MINUTE).toISOString().slice(0, 10);
     // Two days more on both sides, because a time can be written in any zone. What is exactly in it is decided below.
     const rows = this.db.sqlite.prepare(`SELECT id, type, title, status, due_at AS dueAt, start_at AS startAt, end_at AS endAt, json_extract(properties, '$.timeZone') AS timeZone FROM records
       WHERE type IN ('task', 'event') AND status <> 'archived' AND substr(COALESCE(due_at, start_at), 1, 10) <= ? AND substr(COALESCE(due_at, MAX(start_at, COALESCE(end_at, start_at))), 1, 10) >= ?`)
       .all(around(end, 2), around(now, -2)) as { [name: string]: string | null }[];
     const all = rows.map((row) => ({ ...row, dueAt: row.dueAt ?? undefined, startAt: row.startAt ?? undefined, endAt: row.endAt ?? undefined }) as Partial<OneDbRecord> & { timeZone: unknown })
-      .filter((row) => isWithinDays(row, DEVICE_LIMITS.days, now)).map((row) => ({ at: beginsAt(row), row })).sort((a, b) => a.at - b.at || (a.row.id! < b.row.id! ? -1 : 1));
+      .filter((row) => isWithinDays(row, DEVICE_LIMITS.days, now, zone)).map((row) => ({ at: beginsAt(row, zone), row })).sort((a, b) => a.at - b.at || (a.row.id! < b.row.id! ? -1 : 1));
     // Of those that begin at the same moment, all are there or none, so that `until` is true.
     const next = all[DEVICE_LIMITS.ahead], shown = next ? all.slice(0, DEVICE_LIMITS.ahead).filter(({ at }) => at < next.at) : all;
     const ids = shown.map(({ row }) => row.id!), lastReads = new Outages(this.db, this.now).lastReads(ids), tells = new DueReminders(this.db).moments(ids, now);
     this.used(device);
     return {
-      ...clockOf(now), until: iso(next ? next.at : end.getTime()),
+      ...clockOf(now, zone), until: iso(next ? next.at : end.getTime()),
       items: shown.map(({ row: { id, type, title, status, dueAt, startAt, endAt, timeZone } }) => ({
         id: id!, type: type as AheadItem["type"], title: title!, allDay: (dueAt ?? startAt)!.length === 10, ...(dueAt && { dueAt }), ...(startAt && { startAt }), ...(endAt && { endAt }),
         ...(isZone(timeZone) && { timeZone }), done: status === "done", ...(lastReads.has(id!) && { lastRead: lastReads.get(id!)! }), ...(tells.has(id!) && { tell: tells.get(id!)! }),
@@ -519,8 +521,9 @@ function checkKey(key: string) {
   if (!key.trim() || key.length > DEVICE_LIMITS.key) throw new TypeError(`key must have 1 to ${DEVICE_LIMITS.key} characters.`);
 }
 
-/** This day and the zone of this computer. */
-function clockOf(now: Date): { day: string; timeZone: string } {
+/** This day and the zone of the phone that asked, or of this computer when it named none. */
+function clockOf(now: Date, timeZone?: string): { day: string; timeZone: string } {
+  if (timeZone) return { day: dayOf(now, timeZone), timeZone };
   const two = (part: number) => String(part).padStart(2, "0");
   return { day: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }

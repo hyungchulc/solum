@@ -113,10 +113,11 @@ POST /v1/rights  {"may": ["done"]}
               -> {"state": "allowed", …, "may": ["note", "today"], "asks": ["done"], "until": "…"}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
-GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead", "tell"}], "more": false}
+GET  /v1/today?timeZone=America/New_York
+              -> {"day": "2030-01-02", "timeZone": "America/New_York", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead", "tell"}], "more": false}
                // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
-GET  /v1/ahead   If-None-Match: <the ETag of the last answer>
-              -> 304, or {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "until": "2030-01-15T23:00:00.000Z", "more": false,
+GET  /v1/ahead?timeZone=America/New_York   If-None-Match: <the ETag of the last answer>
+              -> 304, or {"day": "2030-01-02", "timeZone": "America/New_York", "until": "2030-01-15T23:00:00.000Z", "more": false,
                   "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done", "lastRead", "tell"}]}
 POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one for each change>"}
               -> {"id": "…", "state": "done"}
@@ -166,7 +167,7 @@ POST /v1/chat/asks/<id>             {"allow": true, "shown": "<from the answer b
 | `trash` | It was deleted, and is still in the trash |
 | `missing` | There is no task with this id: deleted for good, or a note, an event or nothing at all |
 
-- The day and what is overdue go by the clock of the computer.
+- The day and what is overdue go by the clock of the phone when `timeZone` in the request names its IANA zone, such as `America/New_York`: `day` and `timeZone` of the answer are that zone's, and the next two weeks begin on its day. Without `timeZone` they go by the clock of the computer, as before. A zone that Solum does not know is refused with 400. The app on the phone sends its own zone with both lists.
 - **The next two weeks:** `items` has everything from the start of `day` on that begins before `until`, sorted by its beginning, with what goes on from before. After `until` nothing is said, so a phone that has only this list must not say "nothing" there. Usually `until` is the end of the 14th day. With more than 500 items the list ends earlier, `more` is true, and `until` says where.
   - `allDay` says that the times are days, `YYYY-MM-DD`: the same day wherever the phone is, and `endAt` is the last one. Otherwise they are moments in UTC, or with their offset. Show them in the zone of the phone. `timeZone` of an item is the one that its calendar has for it, when it has one.
   - A task has `dueAt`, or only `startAt`. An event has `startAt`, and `endAt` when it lasts. Every time of an event that repeats is an item of its own, with its own `id`.
@@ -255,7 +256,7 @@ Everywhere else, and when something of it does not work, the line stays. **Nothi
 There is one Home chat. What a phone asks is in it on the computer, with "Asked on" and the name of the device, and what is asked on the computer is on the phone. A question from a phone waits with the messages that you send during an answer, goes out in its turn, and knows what was said before. Which model answers, and how long it thinks, is what is chosen in Home at that moment.
 
 - **Two requests.** `POST /v1/chat` gives a number at once. The answer is written on the computer, whether the phone is there or not. So the app can be closed, or the phone can move to another network.
-- **The phone's clock.** `timeZone` in `POST /v1/chat` is the IANA zone of the phone, such as `America/New_York`. "Now", "today" and "tomorrow" in the question are read on that clock, at the moment the question was written, and a question that waits keeps that moment and zone. When the phone is in another zone than the computer, the model is told both clocks and names both in the answer ("15:00 in New York (21:00 at home)"). Without `timeZone` the computer's clock is used as before. A zone that Solum does not know is refused with 400, and nothing is asked.
+- **The phone's clock.** `timeZone` in `POST /v1/chat` is the IANA zone of the phone, such as `America/New_York`. "Now", "today" and "tomorrow" in the question are read on that clock, at the moment the question was written, and a question that waits keeps that moment and zone. When the phone is in another zone than the computer, the model is told both clocks and names both in the answer ("15:00 in New York (21:00 at home)"). Without `timeZone` the computer's clock is used as before. A zone that Solum does not know is refused with 400, and nothing is asked. The app on the phone sends its own zone with each question.
 - **Sent twice, asked once.** Make the `key` when the question is written, and send exactly the same again until there is an answer. Another text under the same key is another question.
 - **Who answers** is in `who`. Show it before the first message, and send its `id` as `to`. When somebody else would answer by then, nothing is asked, and `why` is `who`. With Auto, `may` has the names of those who can be asked. Each answer has its own `who`.
 - **Something new.** With `after`, the request waits until something is different, for 20 seconds at most and for 1 second at least. Send the `at` of the last answer. Then ask again with the new one. A device has one such request at a time; the next one ends it. Without `after` the answer comes at once. `since` is the number of the last turn that the phone has, and leaves out all before it. When `conversation` is another one, what the phone has is gone here.

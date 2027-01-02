@@ -154,6 +154,19 @@ describe("views", () => {
     expect([sorted("today"), sorted("week"), sorted("overdue")]).toEqual(["abcf", "abcf", "e"]);
   });
 
+  it("reads days in the time zone that is given, and as the computer's without one", () => {
+    const at = new Date("2030-01-10T12:00:00Z"), computer = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const inZone = (due: RecordViewSpec["due"], timeZone?: string) => applyView(db.listRecords(), { ...DEFAULT_VIEW, due }, at, timeZone).map(({ id }) => id).sort().join("");
+    add("a", { dueAt: "2030-01-10" });
+    add("b", { dueAt: "2030-01-11" });
+    add("c", { type: "event", startAt: "2030-01-11T05:00:00.000Z" });
+    // It is already 11 January in Kiritimati (UTC+14) while the computer is on the 10th.
+    expect([inZone("today", "Pacific/Kiritimati"), inZone("overdue", "Pacific/Kiritimati")]).toEqual(["bc", "a"]);
+    // Without a zone, and with one that Solum does not know, the days are the computer's as before.
+    expect([inZone("today", computer), inZone("today", "Mars/Olympus")]).toEqual([inZone("today"), inZone("today")]);
+    expect([inZone("today"), inZone("overdue")]).toEqual(["a", ""]);
+  });
+
   it("sorts, with what has no value last in both directions", () => {
     add("a", { properties: { n: -5 }, priority: "high", dueAt: "2030-02-01" });
     add("b", { properties: { n: 3 }, priority: "low", dueAt: "2030-01-31T23:00:00.000Z" });

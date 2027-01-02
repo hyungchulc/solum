@@ -11,12 +11,13 @@ import { Handset } from "./world";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`, SLOW: Part = { when: "heron", say: ["Herons ", "are grey."], holdAt: 1 };
-let desk: HomeDesk, handset: Handset, folder: string, port: number, way: "open" | "closed" | "lost", asked: string[];
+let desk: HomeDesk, handset: Handset, folder: string, port: number, way: "open" | "closed" | "lost", asked: string[], bodies: string[];
 
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 const over: Fetch = (url, { method, headers, body, signal }) => new Promise((resolve, reject) => {
   const { pathname, search } = new URL(url), now = way;
   asked.push(`${method} ${pathname}`);
+  if (typeof body === "string") bodies.push(body);
   if (now === "closed") { reject(new TypeError("Network request failed")); return; }
   const req = http.request({ host: "127.0.0.1", port, method, path: pathname + search, agent: false, signal, headers: { ...headers, Host: `${NAME}:9443`, ...(body !== undefined && { "Content-Length": String(Buffer.byteLength(body)) }) } }, (res) => {
     let raw = "";
@@ -37,7 +38,7 @@ async function pair() {
 }
 
 beforeEach(async () => {
-  asked = []; way = "open";
+  asked = []; bodies = []; way = "open";
   desk = new HomeDesk(); vi.stubEnv("PATH", desk.env.PATH); vi.stubEnv("OLLAMA_HOST", desk.env.OLLAMA_HOST);
   port = await freePort();
   await desk.open();
@@ -57,6 +58,8 @@ describe("the chat on the phone", () => {
     await sees(() => expect(state()).toMatchObject({ known: true, who: { id: "claude", name: "Claude" }, turns: [], trouble: undefined }));
     expect(chat().ask("What is a heron?")).toBe(true);
     await sees(() => expect(state()).toMatchObject({ mine: [], now: { text: "What is a heron?", answer: "Herons ", state: "running" } }));
+    // The question goes with the time zone of the phone, so that the computer reads "today" there (#902).
+    expect(bodies.map((raw) => JSON.parse(raw))).toContainEqual(expect.objectContaining({ text: "What is a heron?", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
     desk.go();
     await sees(() => expect(state()).toMatchObject({ now: undefined, turns: [{ text: "What is a heron?", answer: "Herons are grey.", from: "Phone", state: "done" }] }));
     await (await desk.ask("And a stork?")).reply;

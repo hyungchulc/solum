@@ -1,22 +1,22 @@
 import { StyleSheet, View } from "react-native";
 import { dayIn, daysAhead, isOfToday, timeOf } from "../phone/due";
 import type { PhoneState } from "../phone/phone";
+import { phoneZone } from "../phone/shared";
 import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
 import { Box, Button, Check, Row, useColors, Words } from "../ui";
 import { Missing, TROUBLE } from "./Notes";
 
 type Shown = { state: PhoneState; /** So that midnight changes what is shown. */ now: number; texts: Texts };
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** What is due today or overdue, by the day of the computer. A list of another day never stands under "Today". */
+/** What is due today or overdue, by the day of the phone. A list of another day never stands under "Today". */
 export function Due({ state: { due, dueTrouble, looking, checked, checkTrouble, computer }, now, texts }: Shown) {
   const { t, day, time, moment } = texts, colors = useColors(), today = !!due && isOfToday(due, now), checks = !!computer?.may.includes("done");
   return (
     <Box>
       <Words look="head">{!due || today ? t("Today") : day(due.day)}</Words>
       {due && !today && <Words look="warning">{t("This is the list of {day}. The one of today is not here yet.", { day: day(due.day) })}</Words>}
-      {due && today && dayIn(zone(), now) !== due.day && <Words look="small">{t("Today is {day} on your computer.", { day: day(due.day) })}</Words>}
+      {due && today && dayIn(phoneZone(), now) !== due.day && <Words look="small">{t("Today is {day} on your computer.", { day: day(due.day) })}</Words>}
       {dueTrouble === "not_allowed" ? <Missing right="today" texts={texts} /> : (dueTrouble === "unreachable" || dueTrouble === "later") && <Words look="small" live>{t(TROUBLE[dueTrouble])}</Words>}
       {!due && !dueTrouble && !looking && <Words look="small">{t("Nothing from your computer yet.")}</Words>}
       {due && today && !due.items.length && <Words>{t("Nothing is due today.")}</Words>}
@@ -44,7 +44,7 @@ export function Due({ state: { due, dueTrouble, looking, checked, checkTrouble, 
 export function Ahead({ state: { ahead }, now, texts }: Shown) {
   const { t, day, time, moment } = texts, colors = useColors();
   if (!ahead) return null;
-  const days = daysAhead(ahead, zone(), now);
+  const days = daysAhead(ahead, phoneZone(), now);
   return (
     <Box>
       <Words look="head">{t("The next two weeks")}</Words>
