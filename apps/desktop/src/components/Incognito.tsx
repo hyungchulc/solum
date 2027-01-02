@@ -94,7 +94,7 @@ export function IncognitoSettings({ state, enter, leave }: { state: IncognitoSta
     {error && <p role="alert">{error}</p>}
     <div className="settings-disclosures"><Disclosure title={t('What is kept and what waits')}>
       <div className="space-y-3">
-        {groups.map(([name, ...lines]) => <div key={name}><h4>{t(name)}</h4>{lines.map(line => <p key={line} className="muted">{t(line)}</p>)}</div>)}
+        {groups.map(([name, ...lines]) => <div key={name} className="space-y-1"><h4>{t(name)}</h4>{lines.map(line => <p key={line} className="muted">{t(line)}</p>)}</div>)}
         <p className="muted">{t('Of the AI programs, only Claude Code and Codex answer in incognito. The others can keep a history of their own that Solum cannot switch off.')}</p>
         <p className="muted">{t('Incognito hides nothing from the provider of a model. What it keeps is its own matter.')}</p>
       </div>
