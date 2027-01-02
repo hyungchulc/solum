@@ -169,7 +169,7 @@ describe('Quick Ask compact presentation',()=>{
     await waitFor(()=>expect(nativeQuickAsk.apps).toHaveBeenCalledExactlyOnceWith('No match'))
     await act(async()=>{})
     expect(askInput().closest('section')!.hasAttribute('data-has-results')).toBe(false)
-    expect(await screen.findByRole('combobox',{name:'Chat model'})).toBeTruthy()
+    expect(await screen.findByRole('group',{name:'Answer model'})).toBeTruthy()
     fireEvent.keyDown(askInput(),{key:'Escape'})
     expect(screen.queryByRole('group',{name:'Answer model'})).toBeNull()
     expect(close).not.toHaveBeenCalled()

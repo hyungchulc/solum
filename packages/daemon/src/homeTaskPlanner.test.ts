@@ -104,7 +104,7 @@ beforeEach(async()=>{
   const codexHome=join(dir,"codex-home");mkdirSync(codexHome);vi.stubEnv("CODEX_HOME",codexHome);
   writeFileSync(join(codexHome,"models_cache.json"),JSON.stringify({models:[{slug:"fixture-codex",visibility:"list",supported_reasoning_levels:[{effort:"low"}],service_tiers:[{id:"fast"}]}]}));
   ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0});
-  updateSettings(ctx.db,{models:{providerPriority:["claude","codex"],monthlyBudgetUsd:1},general:{language:"ko"}});
+  updateSettings(ctx.db,{models:{providerPriority:["claude","codex"],providersOff:[],monthlyBudgetUsd:1},general:{language:"ko"}});
   const challenge=randomBytes(32).toString("hex");
   token=createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
   server=createSolumServer(ctx,http.createServer(),managedHttpVerifier(Buffer.from(challenge)));await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -177,7 +177,7 @@ it("tells the planner the time and whether workers can look things up, and keeps
 },15000);
 it("names who could work on a Task, and nobody while nothing may leave this computer",async()=>{
   const access=async()=>(await call("GET","/api/task-runs/access")).data;
-  expect(await access()).toMatchObject({available:true,maxWorkers:4,recipients:["Claude","Codex"]});
+  expect(await access()).toMatchObject({available:true,maxWorkers:4,recipients:["Claude Code","Codex"]});
   updateSettings(ctx.db,{privacy:{homeLocalOnly:true}});expect(await access()).toEqual({available:false});
 });
 it("keeps the pick of a model and its thinking from the plan to the program, in the language of the message",async()=>{
@@ -187,7 +187,7 @@ it("keeps the pick of a model and its thinking from the plan to the program, in 
   const result=await ask(splitQuestion);
   expect(result.status,JSON.stringify(result.data)).toBe(200);
   expect(decisions()[0].offer.recipients).toEqual(expect.arrayContaining([
-    {id:"claude",name:"Claude (Anthropic)"},{id:"claude/opus",name:expect.any(String)},{id:"codex",name:"Codex (OpenAI, GPT)"},{id:"codex/gpt-6-mini",name:expect.any(String)},
+    {id:"claude",name:"Claude Code (Anthropic)"},{id:"claude/opus",name:expect.any(String)},{id:"codex",name:"Codex (OpenAI, GPT)"},{id:"codex/gpt-6-mini",name:expect.any(String)},
   ]));
   const done=await over(result.data.taskProposal.runId);
   expect(done.workerSummary.succeeded).toBe(2);
@@ -261,7 +261,7 @@ it("starts nothing over a used-up budget and says so, and starts it on a press o
   updateSettings(ctx.db,{models:{monthlyBudgetUsd:0.01},general:{language:"en"}});used({costUsd:0.01});
   const limited=await ask("Explicit real work"),{runId}=limited.data.taskProposal;
   expect(limited.data.taskProposal).toMatchObject({start:"not_started"});expect(limited.data.reply).toBe("This could not start yet. The reason is below.");
-  expect((await task(runId)).startBlocker).toEqual({key:"{name}: {reason}",params:{name:"Claude",reason:{key:"This month's budget of ${limit} is used up.",params:{limit:0.01}}}});
+  expect((await task(runId)).startBlocker).toEqual({key:"{name}: {reason}",params:{name:"Claude Code",reason:{key:"This month's budget of ${limit} is used up.",params:{limit:0.01}}}});
   expect((await call("POST","/api/task-runs/"+runId+"/start",{})).status).toBe(409);
   expect(ctx.db.sqlite.prepare("SELECT * FROM task_api_starts").all()).toHaveLength(0);expect(workers()).toEqual([]);
   updateSettings(ctx.db,{models:{monthlyBudgetUsd:1}});
@@ -304,7 +304,7 @@ it("gives the work of a project only to the programs that it allows, whoever hol
   expect(await plan()).toEqual({models:["codex","codex"]});
   // With nobody left, the Task is there and says why it cannot start.
   setProjectRules(ctx.db,project.id,{privateMode:false,programs:["grok"]});
-  expect(await plan()).toMatchObject({blocked:{params:{names:"Claude, Codex"}}});
+  expect(await plan()).toMatchObject({blocked:{params:{names:"Claude Code, Codex"}}});
 },15000);
 it("starts nobody when the turn of the chat fails to commit",async()=>{
   const sent=await draft("Explicit real work");
@@ -447,14 +447,14 @@ it("a Task goes on without the one who asked for it, and every client sees it at
 it("starts no named worker of a program whose limit is reached, whether the user or the plan has set it",async()=>{
   updateSettings(ctx.db,{models:{monthlyBudgetUsd:0,tokenLimits:{codex:99}}});used({model:"codex",inputTokens:99});
   const {id,shown}=await named(),press=()=>call("POST","/api/task-runs/"+id+"/start",{});
-  expect(shown.startBlocker).toMatchObject({params:{name:"Codex",reason:{key:"Your limit for Auto of {limit} tokens a month for it is reached."}}});
+  expect(shown.startBlocker).toMatchObject({params:{name:"Codex",reason:{key:"Your limit of {limit} tokens a month for it is reached."}}});
   expect((await press()).status).toBe(409);
   updateSettings(ctx.db,{models:{tokenLimits:{codex:0}}});
   expect((await task(id)).startBlocker).toBeUndefined();
   const now=new Date();new LimitLog(ctx.db).save("claude",[{window:"seven_day",usedPct:100,reached:true,resetsAt:new Date(now.getTime()+86_400_000).toISOString()}],{now,answered:false});
-  expect((await task(id)).startBlocker).toMatchObject({params:{name:"Claude",reason:{key:"Its {window} limit is used up. It resets on {resetsAt}."}}});
+  expect((await task(id)).startBlocker).toMatchObject({params:{name:"Claude Code",reason:{key:"Its {window} limit is used up. It resets on {resetsAt}."}}});
   const refused=await press();
-  expect([refused.status,refused.data.error]).toEqual([409,expect.stringContaining("Claude: Its weekly limit is used up.")]);
+  expect([refused.status,refused.data.error]).toEqual([409,expect.stringContaining("Claude Code: Its weekly limit is used up.")]);
   expect(workers()).toEqual([]);
   expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM task_api_starts").get()?.n).toBe(0);
 });

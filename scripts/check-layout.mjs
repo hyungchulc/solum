@@ -224,17 +224,15 @@ try {
         await scan({ ...meta, scene: "page:" + label + ":answer-details-open" });
         await shot("home-answer", meta);
         const edge = await cdp.evaluate(`(() => {
-          const actions = document.querySelector('.chat-answer-actions');
-          const details = actions && actions.querySelector('.chat-answer-details');
-          const body = details && details.querySelector('.chat-answer-detail-body');
-          if (!actions || !details || !details.open) return { present: false };
-          const a = actions.getBoundingClientRect(), d = details.getBoundingClientRect(), b = body?.getBoundingClientRect();
-          return { present: true, left: d.left, boxLeft: a.left, width: d.width, boxWidth: a.width, bodyLeft: b?.left ?? d.left };
+          const actions = document.querySelector('.chat-answer-actions'), answer = actions?.closest('.chat-answer');
+          const details = actions?.querySelector('.chat-answer-details'), body = details?.querySelector('.chat-answer-detail-body');
+          if (!answer || !details?.open || !body) return { present: false };
+          const all = answer.getBoundingClientRect(), part = body.getBoundingClientRect();
+          return { present: true, left: all.left, right: all.right, summaryLeft: details.querySelector('summary').getBoundingClientRect().left, bodyLeft: part.left, bodyRight: part.right };
         })()`);
-        if (edge.present) {
-          if (Math.abs(edge.left - edge.boxLeft) > 1 || Math.abs(edge.bodyLeft - edge.boxLeft) > 1 || Math.abs(edge.width - edge.boxWidth) > 1.5) {
-            addFinding({ rule: "answer-details-edge", el: ".chat-answer-details", text: "Answer details", message: `opened answer details start at ${Math.round(edge.left)} with the actions at ${Math.round(edge.boxLeft)} and width ${Math.round(edge.width)} of ${Math.round(edge.boxWidth)}` }, { ...meta, scene: "page:" + label + ":answer-details-open" });
-          }
+        // The words of an answer begin at one edge, and so does what opens below it.
+        if (edge.present && (Math.abs(edge.summaryLeft - edge.left) > 1 || Math.abs(edge.bodyLeft - edge.left) > 1 || Math.abs(edge.bodyRight - edge.right) > 1.5)) {
+          addFinding({ rule: "answer-details-edge", el: ".chat-answer-details", text: "Answer details", message: `the answer goes from ${Math.round(edge.left)} to ${Math.round(edge.right)}, and what is open below it from ${Math.round(edge.bodyLeft)} to ${Math.round(edge.bodyRight)}` }, { ...meta, scene: "page:" + label + ":answer-details-open" });
         }
       }
     }

@@ -173,7 +173,7 @@ describe("the accounts of AI programs", () => {
     const run = admit("one", to!), other = admit("two", { model: "claude", place: { at: "provider", name: "Claude Code" } });
     // The limit of the user for the login of this computer is not one for this account, and the other way round.
     expect((await start(run.id)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "From work@example.com" }]);
-    expect(() => tasks.start(other.id)).toThrow("Claude: Your limit for Auto of 1 tokens a month for it is reached.");
+    expect(() => tasks.start(other.id)).toThrow("Claude Code: Your limit of 1 tokens a month for it is reached.");
     updateSettings(ctx.db, { models: { tokenLimits: { claude: 0 } } });
     const late = admit("three", { model: "claude", place: { at: "provider", name: "Claude Code" } }), before = starts().length;
     expect((await start(late.id)).dispatch.workers[0]!.state).not.toBe("succeeded");
