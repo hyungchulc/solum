@@ -18,8 +18,8 @@ export const SMALLEST_CARD = { width: 150, height: 44 } as const;
 const USEFUL_WIDTH = { arranged: 110, untouched: 190 } as const;
 /** The least width of a column when the cards go below each other, and from which share of the row a card is a wide one there. */
 const COLUMN = { width: 260, wide: 0.6 } as const;
-/** As much as rounding can leave between two shares that meet. */
-const MEET = 0.0001;
+/** As much as whole pixels can leave between two shares that meet: one pixel in a row of a thousand. */
+const MEET = 0.001;
 
 export interface ArrangedCard {
   id: string;
@@ -63,7 +63,7 @@ function rest(card: CardToPlace & { x: number }, above: readonly PlacedCard[]): 
 
 /** The highest room that it fits in, also between others. */
 function findRoom(card: CardToPlace, others: readonly PlacedCard[]): PlacedCard {
-  const across = ascending([0, ...others.map(({ x, width }) => roundShare(x + width))]).filter((x) => x + card.width <= 1 + MEET);
+  const last = roundShare(1 - card.width), across = ascending([0, ...others.map(({ x, width }) => roundShare(x + width)).filter((x) => x <= last + MEET).map((x) => Math.min(x, last))]);
   for (const top of ascending([0, ...others.map(endOf)])) {
     for (const x of across) {
       const placed = { ...card, x, top };
@@ -73,31 +73,50 @@ function findRoom(card: CardToPlace, others: readonly PlacedCard[]): PlacedCard 
   return { ...card, x: 0, top: Math.max(0, ...others.map(endOf)) };
 }
 
-const place = (cards: readonly CardToPlace[]): PlacedCard[] =>
+/** Where each card stands, in the order that puts it there. */
+export const placeCards = (cards: readonly CardToPlace[]): PlacedCard[] =>
   cards.reduce<PlacedCard[]>((placed, card) => [...placed, card.x === undefined ? findRoom(card, placed) : rest({ ...card, x: card.x }, placed)], []);
-
-/**
- * Where each card stands, in the order that puts it there.
- *
- * `moved` is the one that somebody moves or resizes now, with how far down they want it. It comes first: it takes the place in the order
- * that brings it nearest to there, and the others make room below it and close up behind it. What comes out depends only on what goes in,
- * so nothing moves while the pointer rests.
- */
-export function placeCards(cards: readonly CardToPlace[], moved?: { id: string; top: number }): PlacedCard[] {
-  const card = moved && cards.find(({ id }) => id === moved.id);
-  if (!card) return place(cards);
-  const others = cards.filter((other) => other !== card);
-  let best: PlacedCard[] = [], least = Infinity;
-  for (let at = 0; at <= others.length; at++) {
-    const placed = place([...others.slice(0, at), card, ...others.slice(at)]), away = Math.abs(placed[at]!.top - moved.top);
-    // As late as it can be, so that it pushes away no card that fits above it.
-    if (away <= least) { best = placed; least = away; }
-  }
-  return best;
-}
 
 /** From the top, and then across. Placed again in this order, each card stands where it stood. */
 export const inReadingOrder = (cards: readonly PlacedCard[]): PlacedCard[] => [...cards].sort((a, b) => a.top - b.top || a.x - b.x);
+
+/**
+ * The same cards while somebody moves or resizes one of them. `card` is that one, as large as it is now and where they want it. It takes the
+ * place nearest to there, or with `held` exactly that one, as while it is resized.
+ *
+ * What ends above its place stays as it is. The others make room below it and close up behind it. What comes out depends only on what goes
+ * in, so nothing moves while the pointer rests, and a card that is put back leaves everything as it was.
+ */
+export function makeRoom(placed: readonly PlacedCard[], card: PlacedCard, held = false): PlacedCard[] {
+  const before = placed.find(({ id }) => id === card.id), others = inReadingOrder(placed.filter((other) => other !== before));
+  const alone = placeCards(others), room = before ? before.height + CARD_GAP : 0;
+  // Where the others end without the card. One that was below it comes up by the height of the card here, also where it finds more room.
+  const ends = others.map((other, at) => endOf(other) - Math.min(room, other.top - alone[at]!.top));
+  const top = held ? card.top : ends.reduce((best, end, at) => !areBeside(others[at]!, card) && Math.abs(end - card.top) < Math.abs(best - card.top) ? end : best, 0);
+  const done = placeCards(others.filter((_, at) => ends[at]! <= top));
+  done.push(held ? card : rest(card, done));
+  for (const [at, other] of others.entries()) if (ends[at]! > top) done.push(rest(other, done));
+  return done;
+}
+
+/** Two cards in each other's place: one above the other changes the order, one beside the other the side. */
+function exchanged(cards: readonly PlacedCard[], from: number, to: number): PlacedCard[] {
+  const next = [...cards], one = cards[from]!, other = cards[to]!, [left, right] = one.x < other.x ? [one, other] : [other, one];
+  const turned = (card: PlacedCard): PlacedCard => !areBeside(one, other) ? card : { ...card, x: card === left ? roundShare(right.x + right.width - card.width) : left.x };
+  next[to] = turned(one);
+  next[from] = turned(other);
+  return placeCards(next);
+}
+
+/** The cards with one of them further up or down in reading order, for somebody who moves it without a pointer. Undefined when it is at the end. */
+export function exchangeCards(placed: readonly PlacedCard[], id: string, way: -1 | 1): PlacedCard[] | undefined {
+  const cards = inReadingOrder(placed), from = cards.findIndex((card) => card.id === id);
+  for (let to = from + way; cards[from] && cards[to]; to += way) {
+    const next = exchanged(cards, from, to), now = inReadingOrder(next).findIndex((card) => card.id === id);
+    if (way * (now - from) > 0) return next;
+  }
+  return undefined;
+}
 
 /** Whether no card becomes too narrow to be of use in a row of this many CSS pixels. */
 export function fitRow(cards: readonly ArrangedCard[], row: number): boolean {

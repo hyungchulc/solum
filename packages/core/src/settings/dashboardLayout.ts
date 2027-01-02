@@ -773,8 +773,8 @@ export function placeDashboardCards(layout: DashboardLayout, places: readonly ({
   const byId = new Map(current.cards.map((card) => [card.id, card])), placed = places.filter(({ id }) => byId.has(id));
   const ids = new Set(placed.map(({ id }) => id)), next = placed.map(({ id }) => id);
   const order = orderedDashboardCards(current, width).map(({ id }) => ids.has(id) ? next.shift()! : id);
-  for (const { id, ...place } of placed) {
-    const card = byId.get(id)!;
+  for (const { id, ...wanted } of placed) {
+    const card = byId.get(id)!, share = roundShare(wanted.width), place = { ...wanted, x: Math.min(roundShare(wanted.x), roundShare(1 - share)), width: share };
     if (width === "narrow") { card.narrowPlace = place; continue; }
     card.place = place;
     card.span = Math.max(DASHBOARD_LIMITS.spanMin, Math.round(place.width * DASHBOARD_LIMITS.columns));
