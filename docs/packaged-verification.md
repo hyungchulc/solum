@@ -123,6 +123,9 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] The quick-capture shortcut opens the window over other apps; Enter saves to One DB.
 - [ ] With **Captions over other apps on this device** on, open captions show above another app, on every Space and
   above a full-screen app, without taking its keys; see the list in [native-captions.md](native-captions.md).
+- [ ] After the shortcut of the Timeline the first picture comes without a black moment and fills the display below the menu bar,
+  the picture goes through the layer at the bottom and is blurred towards the edge, the rail shows the icons of macOS, and
+  VoiceOver reads it as a slider; see [native-timeline.md](native-timeline.md).
 - [ ] Timeline opens (full-screen where implemented); meeting recording, live captions and playback work
   where the platform supports them, and unsupported platforms say so instead of crashing.
 - [ ] A workspace backup is written and restore lists it; the logged-in keychain items work after a restart.

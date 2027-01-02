@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TimelineFrame, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
+import type { TimelineFrame, TimelineLines, TimelineOverview, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
 import type { Api } from './api'
 import { CurrentFramePicture, joinHistory, Timeline } from './components/Timeline'
 import { noteTimelineMoment, OVERLAY_PLACE_MS } from './overlayPlace'
+import { entryOfCapture, TimelineAxis } from './repriseTimelineMath'
 import { WorkspaceApi } from './workspace'
 import { ContextMenuLayer, installContextMenu } from './contextMenu'
 
@@ -26,17 +27,29 @@ const timeline = vi.fn(async (place: Parameters<Api['timeline']>[0]) => {
     : place.around === undefined ? [all.length - 200, all.length] : [middle - 100, middle + 100]
   return { frames: all.slice(Math.max(0, from), to), older: from > 0, newer: to < all.length, ...(pauses && { pauses }) }
 })
+/** The light list behind the rail: everything up to that much of it on both sides of a moment. */
+const overview = async ({ around, span }: { around: number; span: number }): Promise<TimelineOverview> => {
+  const axis = new TimelineAxis(all.map(entryOfCapture)), middle = axis.positionOf(around)
+  const here = all.filter((_, i) => Math.abs(axis.positions[i]! - middle) <= span)
+  return { captures: here.map(({ id, at, app }) => ({ id, at, app })), older: here[0]?.id !== all[0]?.id, newer: here.at(-1)?.id !== all.at(-1)?.id }
+}
+const timelineOverview = vi.fn(overview)
 const capture = vi.fn(async (): Promise<CaptureStatus> => ({ supported: false, state: 'off', permission: 'unknown' }))
 const timelineLines = vi.fn(async (_place: Parameters<Api['timelineLines']>[0]): Promise<TimelineLines> => ({ lines: [] }))
 const picture = vi.fn(async () => ({ dataUrl: 'data:image/png;base64,eA==' }))
 const close = vi.fn(), openRecord = vi.fn()
-const strip = () => screen.getByRole('slider')
+const api = { timeline, timelineLines, timelineOverview, picture, capture } as unknown as Api
+const rail = () => screen.getByRole('slider')
 const title = () => screen.getByRole('figure').querySelector('.timeline-title')!.textContent
-const key = (name: string, shiftKey = false) => fireEvent.keyDown(strip(), { key: name, shiftKey })
-/** That many captures to the left, at once. */
-const back = (count: number) => fireEvent.wheel(strip(), { deltaY: -136 * count })
+const key = (name: string, shiftKey = false) => fireEvent.keyDown(rail(), { key: name, shiftKey })
+/** That many captures back, at once: they are ten seconds apart, and a point is four. */
+const back = (count: number, surface: Element = rail()) => fireEvent.wheel(surface, { deltaY: 2.5 * count })
+/** What the marks of the silences on the rail say. */
+const gaps = () => [...rail().querySelectorAll<HTMLElement>('.timeline-rail-gap')].map(({ title }) => title)
+/** What was asked for has come, and is on the page. */
+const settle = () => act(async () => {})
 const show = async () => {
-  render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
+  render(<WorkspaceApi value={api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
   await waitFor(() => expect(document.querySelector('.timeline-image-stage')?.getAttribute('aria-busy')).toBe('false'))
 }
 
@@ -54,23 +67,20 @@ describe('Timeline', () => {
     const between = all[17]!.at
     pauses = [{ from: between + 2000, until: between + 8000, reason }]
     await show()
-    const gap = strip().querySelector('.timeline-gap')!
-    expect(gap.textContent).toBe(label)
-    expect(gap.getAttribute('title')).toMatch(/^No captures from Dec 1.* to Dec 1/)
-    expect(gap.getAttribute('title')).toContain(label)
+    expect(gaps()).toHaveLength(1)
+    expect(gaps()[0]).toMatch(/^No captures from Dec 1.* to Dec 1/)
+    expect(gaps()[0]).toContain(label)
   })
   it('names the disk where it was almost full, also for a short while, and says that it still is', async () => {
     all = history(20)
     const between = all[17]!.at
     pauses = [{ from: between + 2000, until: between + 8000 }]
     await show()
-    const gap = strip().querySelector('.timeline-gap')!
-    expect(gap.textContent).toBe('Disk almost full')
-    expect(gap.getAttribute('title')).toMatch(/^The disk was almost full from Dec 1.* until Dec 1.*, so Solum captured nothing then\.$/)
+    expect(gaps()).toEqual([expect.stringMatching(/^The disk was almost full from Dec 1.* until Dec 1.*, so Solum captured nothing then\.$/)])
     cleanup()
     pauses = [{ from: all[19]!.at + 1000 }]
     await show()
-    expect(strip().querySelector('.timeline-gap')).toBeNull()
+    expect(gaps()).toEqual([])
     expect(screen.getByText(/^The disk has been almost full since Dec 1.*, so Solum captures nothing until there is room\.$/)).toBeTruthy()
     key('ArrowLeft'); expect(screen.queryByText(/almost full since/)).toBeNull()
   })
@@ -81,18 +91,17 @@ describe('Timeline', () => {
     key('ArrowLeft', true); expect(title()).toBe('Window 495')
     key('ArrowRight', true); expect(title()).toBe('Window 498')
     key('ArrowRight'); key('ArrowRight'); key('ArrowRight'); expect(title()).toBe('Window 499')
-    expect(strip().getAttribute('aria-valuetext')).toContain('Safari, Window 499')
+    expect(rail().getAttribute('aria-valuetext')).toContain('Safari, Window 499')
+    expect(rail().getAttribute('aria-valuenow')).toBe(String(all[499]!.at))
     expect(asked).toEqual(['newest'])
-    // Only what is on the screen.
-    expect(strip().querySelectorAll('.timeline-frame').length).toBeLessThan(10)
-    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
-    expect(openRecord).toHaveBeenCalledWith('c499')
+    // A capture is no record of One DB: no button leads away from it to come back to the same picture.
+    expect(screen.queryByRole('button', { name: 'Open the record' })).toBeNull()
     key('Escape'); expect(close).toHaveBeenCalledOnce()
   })
 
   it('opens again at the capture the user had gone back to, and at the newest one otherwise', async () => {
     const open = async (workspaceKey = 'key') => {
-      const page = render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} workspaceKey={workspaceKey}/></WorkspaceApi>)
+      const page = render(<WorkspaceApi value={api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} workspaceKey={workspaceKey}/></WorkspaceApi>)
       await waitFor(() => expect(document.querySelector('.timeline-image-stage')?.getAttribute('aria-busy')).toBe('false'))
       return page
     }
@@ -102,7 +111,7 @@ describe('Timeline', () => {
     // Nothing was chosen, so what is captured since then is what it opens with.
     all = history(501); page = await open()
     expect(title()).toBe('Window 500')
-    back(20); expect(title()).toBe('Window 480')
+    back(20); await settle(); expect(title()).toBe('Window 480')
     page.unmount()
     all = history(520); page = await open()
     expect(title()).toBe('Window 480')
@@ -122,40 +131,68 @@ describe('Timeline', () => {
   })
 
   it('loads what comes next before it is reached, and nothing moves by that', async () => {
-    await show()
-    back(139)
-    expect(asked).toEqual(['newest'])
+    await show(); await settle()
+    back(139); await settle()
+    expect([title(), asked]).toEqual(['Window 360', ['newest']])
     key('ArrowLeft')
-    const before = strip().innerHTML
-    await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
-    expect([title(), asked, strip().innerHTML === before]).toEqual(['Window 359', ['newest', 'before c300'], true])
+    const before = rail().innerHTML
+    await settle()
+    expect([title(), asked, rail().innerHTML === before]).toEqual(['Window 359', ['newest', 'before c300'], true])
     back(59)
+    expect(title()).toBe('Window 300')
     // Why there is nothing, without naming what is left out.
-    expect(screen.getByText('1 day without captures').title).toContain('was left out by your privacy rules')
+    expect(gaps()).toEqual([expect.stringMatching(/^1 day without captures\nNothing was captured here.* was left out by your privacy rules\.$/)])
     // Over a gap it goes on, although it is longer than 30 seconds.
     key('ArrowLeft'); key('ArrowRight'); key('ArrowRight', true); expect(title()).toBe('Window 301')
     key('ArrowLeft', true); expect(title()).toBe('Window 300')
     key('ArrowLeft', true); expect(title()).toBe('Window 297')
   })
 
+  it('reads an overview for the rail, and goes to a moment that is further away than what is loaded', async () => {
+    all = history(5000)
+    await show()
+    // The rail is 1400 points wide, and it is asked for before its end comes near.
+    await waitFor(() => expect(timelineOverview).toHaveBeenCalledWith({ around: all[4999]!.at, span: 1400 * 4000 / 2 + 1_600_000 }))
+    await settle()
+    expect(Number(rail().getAttribute('aria-valuemin'))).toBe(all[4999 - 440]!.at)
+    back(420)
+    // What is loaded ends at 4800: the nearest of it stays until the part around the moment is here.
+    expect([title(), rail().getAttribute('aria-valuenow')]).toEqual(['Window 4800', String(all[4579]!.at)])
+    await waitFor(() => expect(title()).toBe('Window 4579'))
+    expect([asked, rail().getAttribute('aria-valuenow')]).toEqual([['newest', 'around'], String(all[4579]!.at)])
+    // The next overview is asked for around the new moment, one at a time.
+    expect(timelineOverview).toHaveBeenCalledTimes(2)
+    expect(timelineOverview.mock.lastCall![0].around).toBe(all[4579]!.at)
+  })
+
+  it('shows what is loaded on the rail when the overview cannot be read', async () => {
+    timelineOverview.mockRejectedValue(new Error('No connection'))
+    try {
+      await show(); await settle()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(Number(rail().getAttribute('aria-valuemin'))).toBe(all[300]!.at)
+      key('ArrowLeft'); expect(title()).toBe('Window 498')
+    } finally { timelineOverview.mockReset().mockImplementation(overview) }
+  })
+
   it('goes to a day from the calendar, or says that it has nothing of it', async () => {
     await show()
-    const opener = () => screen.getByRole('button', { name: 'Go to a day' })
-    // The day button names the day of the capture in the middle and opens the calendar over it.
-    expect(opener().textContent).toBe('2026-12-02')
+    const opener = () => screen.getByRole('button', { name: /^Go to a day/ })
+    // The button names the day and the time in the middle of the rail, and opens the calendar over it.
+    expect(opener().textContent).toMatch(/^Dec 2, 10:23\sAM$/)
     fireEvent.click(opener())
     expect(screen.getByRole('dialog', { name: 'Calendar' })).toBeTruthy()
     // The days and hours that hold a capture carry a mark in the calendar.
     expect(screen.getByRole('button', { name: 'Wednesday, December 2, 2026' }).hasAttribute('data-recorded')).toBe(true)
     expect(screen.getByRole('button', { name: 'Wednesday, December 9, 2026' }).hasAttribute('data-recorded')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Tuesday, December 1, 2026' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Open Memory' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Go to this moment' }))
     await waitFor(() => expect(title()).toBe('Window 300'))
     expect(screen.queryByRole('dialog', { name: 'Calendar' })).toBeNull()
     // A day on which nothing was captured goes to the nearest moment and says so.
     fireEvent.click(opener())
     fireEvent.click(screen.getByRole('button', { name: 'Wednesday, December 9, 2026' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Open Memory' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Go to this moment' }))
     await screen.findByText('Nothing was captured on that day. This is the nearest moment.')
     expect(title()).toBe('Window 499')
     key('Home'); await waitFor(() => expect(title()).toBe('Window 0'))
@@ -164,7 +201,7 @@ describe('Timeline', () => {
 
   it('closes the calendar on Escape or a press outside, before closing the Timeline', async () => {
     await show()
-    const opener = () => screen.getByRole('button', { name: 'Go to a day' })
+    const opener = () => screen.getByRole('button', { name: /^Go to a day/ })
     const calendar = () => screen.queryByRole('dialog', { name: 'Calendar' })
     fireEvent.click(opener())
     expect(calendar()).toBeTruthy()
@@ -187,26 +224,28 @@ describe('Timeline', () => {
     expect(screen.getByRole('dialog', { name: 'Calendar' }).textContent).toContain('Tuesday, December 1')
   })
 
-  it('draws the continuous rail over the strip and scrubs the loaded captures with it', async () => {
+  it('is moved by dragging the rail, and a tap goes to the capture that is there', async () => {
+    // jsdom has none, and events without a place would be made.
     vi.stubGlobal('PointerEvent', MouseEvent)
-    await show()
-    const rail = document.querySelector<HTMLElement>('[data-timeline-rail]')!
-    expect(rail).not.toBeNull()
-    // The strip stays the one slider of the Timeline; the rail is a group beside it.
-    expect([rail.getAttribute('role'), screen.getAllByRole('slider')]).toEqual(['group', [strip()]])
-    expect(rail.querySelectorAll('[data-rail-segment]').length).toBeGreaterThan(0)
-    expect(rail.querySelector('[data-rail-center]')).not.toBeNull()
-    // A tap on the rail goes to the capture nearest to the moment tapped: ten points is forty seconds.
-    rail.getBoundingClientRect = () => ({ left: 0, right: 1400, top: 0, bottom: 96, width: 1400, height: 96, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
-    fireEvent.pointerDown(rail, { button: 0, clientX: 700, pointerId: 1 })
-    fireEvent.pointerUp(rail, { clientX: 690, pointerId: 1 })
-    expect(title()).toBe('Window 495')
+    await show(); await settle()
+    expect(screen.getAllByRole('slider')).toHaveLength(1)
+    expect(rail().querySelectorAll('[data-rail-segment]').length).toBeGreaterThan(0)
+    const pointer = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', clientX: number) => fireEvent[type](rail(), { clientX, button: 0 })
+    // It follows the pointer: twenty points to the right are eighty seconds back.
+    pointer('pointerDown', 500); pointer('pointerMove', 510); pointer('pointerMove', 520)
+    expect(title()).toBe('Window 491')
+    pointer('pointerUp', 520); expect(title()).toBe('Window 491')
+    // Ten points to the left of the middle are forty seconds before it.
+    pointer('pointerDown', 690); pointer('pointerUp', 690); expect(title()).toBe('Window 487')
+    // Next to all captures.
+    key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
+    pointer('pointerDown', 900); pointer('pointerUp', 900); expect(title()).toBe('Window 499')
   })
 
   it('glows around the edge for the first 1.8 seconds after it opens', async () => {
     vi.useFakeTimers()
     try {
-      render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+      render(<WorkspaceApi value={api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
       await act(async () => {})
       expect(document.querySelector('.memory-edge-glow')).not.toBeNull()
       await act(async () => { await vi.advanceTimersByTimeAsync(1799) })
@@ -226,27 +265,11 @@ describe('Timeline', () => {
     expect(title()).toBe('Window 499')
   })
 
-  it('is moved by dragging, and a click takes the capture that is there', async () => {
-    await show()
-    // jsdom has none, and events without a place would be made.
-    vi.stubGlobal('PointerEvent', MouseEvent)
-    strip().getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect
-    const pointer = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', clientX: number) => fireEvent[type](strip(), { clientX, button: 0 })
-    pointer('pointerDown', 500); pointer('pointerMove', 640); pointer('pointerMove', 780)
-    expect([title(), strip().dataset.moving]).toEqual(['Window 497', 'true'])
-    pointer('pointerUp', 780); expect(strip().dataset.moving).toBeUndefined()
-    pointer('pointerDown', 364); pointer('pointerUp', 364); expect(title()).toBe('Window 496')
-    // Next to all captures.
-    key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
-    pointer('pointerDown', 900); pointer('pointerUp', 900); expect(title()).toBe('Window 499')
-    fireEvent.wheel(strip(), { deltaY: -272 }); expect(title()).toBe('Window 497')
-  })
-
   it('keeps the preview available during a continuous seek, without waiting for a pause', async () => {
     vi.useFakeTimers()
     try {
       all=all.slice(0,30).map(frame=>({...frame,picture:'p-'+frame.id}))
-      render(<WorkspaceApi value={{timeline,timelineLines,picture,capture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+      render(<WorkspaceApi value={api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
       await act(async()=>{})
       for(let i=0;i<8;i++){
         await act(async()=>vi.advanceTimersByTimeAsync(40))
@@ -301,7 +324,7 @@ describe('Timeline', () => {
     const said = all[30]!.at + 4000
     const searchWords = vi.fn<Api['searchWords']>().mockResolvedValue({ hits: [hit('c42', all[42]!.at), hit('line', said, { spoken: true }), hit('nowhere', 0, { at: 'some day' })] })
     timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: place.from.id, at: place.from.at, app: '', text: 'We take the train' }] } : { lines: [] })
-    render(<WorkspaceApi value={{ timeline, timelineLines, picture, searchWords } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+    render(<WorkspaceApi value={{ ...api, capture: undefined, searchWords } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
     await waitFor(() => expect(title()).toBe('Window 499'))
     fireEvent.click(screen.getByRole('button', { name: 'What was said' }))
     fireEvent.click(screen.getByRole('button', { name: 'Find a moment' }))
@@ -343,7 +366,7 @@ describe('Timeline', () => {
   it('shows what was said also when nothing was ever captured', async () => {
     all = []
     timelineLines.mockImplementation(async place => 'from' in place ? { lines: [{ id: 'line', at: start, app: '', text: 'We take the train' }] } : { lines: [] })
-    render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} start={{ id: 'line', at: start, spoken: true }}/></WorkspaceApi>)
+    render(<WorkspaceApi value={api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} start={{ id: 'line', at: start, spoken: true }}/></WorkspaceApi>)
     fireEvent.click(await screen.findByRole('button', { name: 'What was said' }))
     await screen.findByText('We take the train')
     expect(screen.queryByRole('button', { name: 'Back to this capture' })).toBeNull()
@@ -352,17 +375,19 @@ describe('Timeline', () => {
     await show()
     const late: { resolve: (part: TimelineWindow) => void; reject: (error: Error) => void }[] = []
     const hold = () => timeline.mockImplementationOnce(() => new Promise((resolve, reject) => { late.push({ resolve, reject }) }))
-    hold(); back(150)
+    await settle(); hold(); back(150)
     key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
     await act(async () => late[0]!.reject(new Error('Too late')))
     expect(screen.queryByRole('alert')).toBeNull()
     hold(); back(150)
     key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
     await act(async () => late[1]!.resolve({ frames: all.slice(100, 300), older: true, newer: true }))
-    expect([title(), strip().getAttribute('aria-valuemax')]).toEqual(['Window 499', '199'])
-    // The next one is still loaded.
-    back(150)
-    await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
+    expect(title()).toBe('Window 499')
+    // The next one is still loaded, and it is the one before what is here.
+    asked.length = 0
+    back(150); await settle()
+    expect([title(), asked]).toEqual(['Window 349', ['before c300']])
+    back(40); expect(title()).toBe('Window 309')
   })
 
   it('says why it cannot load and tries again only when it is asked to', async () => {
@@ -376,25 +401,32 @@ describe('Timeline', () => {
     await screen.findByRole('alert'); key('ArrowLeft'); key('ArrowLeft')
     expect(asked.filter(ask => ask === 'before c300')).toHaveLength(1)
     fail = false; fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
+    await waitFor(() => expect(asked.filter(ask => ask === 'before c300')).toHaveLength(2))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    back(40); expect(title()).toBe('Window 307')
   })
 
-  it('scrubs the native explorer surface but leaves its transcript, controls and zoom alone', async () => {
-    render(<WorkspaceApi value={{timeline,timelineLines,picture,capture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} nativeOverlay/></WorkspaceApi>)
-    await waitFor(()=>expect(title()).toBe('Window 499'))
-    fireEvent.click(screen.getByRole('button',{name:'What was said'}))
-    const stage=document.querySelector('.timeline-stage')!
-    fireEvent.wheel(stage,{deltaY:-136});expect(title()).toBe('Window 498')
-    fireEvent.wheel(screen.getByRole('region',{name:'What was said'}),{deltaY:-136});expect(title()).toBe('Window 498')
-    fireEvent.wheel(screen.getByRole('button',{name:'Newest'}),{deltaY:-136});expect(title()).toBe('Window 498')
-    fireEvent.wheel(stage,{deltaY:-136,ctrlKey:true});expect(title()).toBe('Window 498')
+  it.each([['the window of the app', false], ['the overlay', true]])('is moved by the wheel over the whole picture in %s, but not over its panels, controls and zoom', async (_, nativeOverlay) => {
+    render(<WorkspaceApi value={api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} nativeOverlay={nativeOverlay}/></WorkspaceApi>)
+    await waitFor(() => expect(title()).toBe('Window 499'))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'What was said' }))
+    const stage = document.querySelector('.timeline-stage')!
+    back(1, stage); expect(title()).toBe('Window 498')
+    for (const still of [screen.getByRole('region', { name: 'What was said' }), screen.getByRole('button', { name: 'Newest' }), screen.getByRole('button', { name: 'Close' })]) back(1, still)
+    fireEvent.wheel(stage, { deltaY: 2.5, ctrlKey: true })
+    expect(title()).toBe('Window 498')
+    // To the side as well, and a wheel that counts lines goes ten times as far.
+    fireEvent.wheel(stage, { deltaX: -2.5 }); expect(title()).toBe('Window 497')
+    fireEvent.wheel(stage, { deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_LINE }); expect(title()).toBe('Window 493')
+    back(-2, stage); expect(title()).toBe('Window 495')
   })
 
   it('is empty without captures', async () => {
     all = []; await show()
     expect(screen.getByRole('heading', { name: 'No captures yet' })).toBeTruthy()
     expect(screen.queryByRole('slider')).toBeNull()
-    expect(screen.queryByRole('button', { name: '30 s' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '30 seconds back' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Zoom in' })).toBeNull()
     const close = screen.getByRole('button', { name: 'Close' })
     expect(document.activeElement).toBe(close)
@@ -406,9 +438,9 @@ describe('Timeline', () => {
 
   it('holds only a part of a long history', () => {
     const frames = history(900), part = (from: number, to: number): TimelineWindow => ({ frames: frames.slice(from, to), older: from > 0, newer: to < 900 })
-    const older = joinHistory({ history: part(200, 500), index: 20, shift: 7 }, part(0, 200), 'older', 400)
-    expect([older.history.frames.length, older.history.frames[older.index]!.id, older.history.older, older.history.newer, older.shift]).toEqual([400, 'c220', false, true, 7])
-    const newer = joinHistory({ history: part(200, 500), index: 280, shift: 0 }, part(500, 700), 'newer', 400)
+    const older = joinHistory({ history: part(200, 500), index: 20, at: 7 }, part(0, 200), 'older', 400)
+    expect([older.history.frames.length, older.history.frames[older.index]!.id, older.history.older, older.history.newer, older.at]).toEqual([400, 'c220', false, true, 7])
+    const newer = joinHistory({ history: part(200, 500), index: 280, at: 0 }, part(500, 700), 'newer', 400)
     expect([newer.history.frames.length, newer.history.frames[newer.index]!.id, newer.history.older, newer.history.newer]).toEqual([400, 'c480', true, true])
   })
 })
@@ -454,31 +486,33 @@ describe('the picture over the whole window (#956)', () => {
     expect(screen.getByRole('region', { name: 'Text on this screen' }).textContent).toContain('No text')
   })
 
-  it('makes the picture larger, smaller and back to its actual size, with the buttons and the keys', async () => {
+  it('makes the picture larger, smaller and whole again, with the buttons and the keys', async () => {
     await withPictures()
-    expect([button('Zoom out').disabled, button('Actual size').disabled, button('Zoom in').disabled]).toEqual([true, true, false])
-    expect(preview().style.getPropertyValue('--view-zoom')).toBe('1')
+    const zoom = () => preview().style.getPropertyValue('--view-zoom'), level = () => screen.queryByRole('button', { name: /Show the whole picture$/ })
+    // The whole picture is the size that needs no word.
+    expect([zoom(), level(), button('Zoom out').disabled, button('Zoom in').disabled]).toEqual(['1', null, true, false])
     fireEvent.click(button('Zoom in'))
-    expect(preview().style.getPropertyValue('--view-zoom')).toBe('1.25')
-    expect(document.querySelector('.timeline-zoom-level')!.textContent).toBe('125%')
-    expect([button('Zoom out').disabled, button('Actual size').disabled]).toEqual([false, false])
-    fireEvent.click(button('Zoom in'))
-    expect(preview().style.getPropertyValue('--view-zoom')).toBe('1.5')
+    expect([zoom(), level()!.textContent, button('Zoom out').disabled]).toEqual(['1.25', '125%', false])
+    fireEvent.click(level()!)
+    expect([zoom(), level()]).toEqual(['1', null])
+    fireEvent.click(button('Zoom in')); fireEvent.click(button('Zoom in')); expect(zoom()).toBe('1.5')
     // The keys do the same while no field has the focus.
-    key('+'); expect(preview().style.getPropertyValue('--view-zoom')).toBe('2')
-    key('-'); expect(preview().style.getPropertyValue('--view-zoom')).toBe('1.5')
-    key('0'); expect(preview().style.getPropertyValue('--view-zoom')).toBe('1')
-    expect(button('Zoom out').disabled).toBe(true)
-    // Another capture lies at its actual size again.
-    key('+'); expect(preview().style.getPropertyValue('--view-zoom')).toBe('1.25')
+    key('+'); expect(zoom()).toBe('2')
+    key('-'); expect(zoom()).toBe('1.5')
+    // With Command or Control they belong to the window.
+    for (const held of [{ metaKey: true }, { ctrlKey: true }]) for (const name of ['+', '-', '0']) expect(fireEvent.keyDown(rail(), { key: name, ...held })).toBe(true)
+    expect(zoom()).toBe('1.5')
+    key('0'); expect([zoom(), button('Zoom out').disabled]).toEqual(['1', true])
+    // Another capture is shown whole again.
+    key('+'); expect(zoom()).toBe('1.25')
     key('ArrowLeft'); await waitFor(() => expect(title()).toBe('Window 1'))
-    expect(preview().style.getPropertyValue('--view-zoom')).toBe('1')
+    expect(zoom()).toBe('1')
   })
 
   it('cannot be made larger when the capture has only its text', async () => {
     await show()
-    expect([button('Zoom in').disabled, button('Actual size').disabled]).toEqual([true, true])
-    key('+'); expect(document.querySelector('.timeline-zoom-level')!.textContent).toBe('100%')
+    expect(button('Zoom in').disabled).toBe(true)
+    key('+'); expect(screen.queryByRole('button', { name: /Show the whole picture$/ })).toBeNull()
   })
 
   it('moves a zoomed picture with the pointer and with the arrow keys while the picture has the focus', async () => {
@@ -490,7 +524,7 @@ describe('the picture over the whole window (#956)', () => {
     try {
       await withPictures()
       const stage = document.querySelector<HTMLElement>('.timeline-stage')!
-      // At its actual size the picture is not moved.
+      // The whole picture is not moved.
       expect(stage.getAttribute('role')).toBeNull()
       fireEvent.pointerDown(stage, { clientX: 300, clientY: 200, button: 0 })
       fireEvent.pointerMove(stage, { clientX: 360, clientY: 200 })
@@ -509,8 +543,8 @@ describe('the picture over the whole window (#956)', () => {
       fireEvent.pointerMove(stage, { clientX: 340, clientY: 200 })
       fireEvent.pointerUp(stage, { clientX: 340, clientY: 200 })
       expect(preview().style.getPropertyValue('--view-x')).toBe('-20px')
-      // The strip still goes to another capture, which lies at its actual size again.
-      fireEvent.keyDown(strip(), { key: 'ArrowLeft' })
+      // The rail still goes to another capture, which is shown whole again.
+      key('ArrowLeft')
       await waitFor(() => expect(title()).toBe('Window 1'))
       expect(preview().style.getPropertyValue('--view-x')).toBe('0px')
     } finally {
@@ -542,35 +576,34 @@ describe('latest pending large timeline picture',()=>{
     return {requests,api:{picture:read} as unknown as Api}
   }
   const preview=(api:Api,frame:TimelineFrame)=><WorkspaceApi value={api}><CurrentFramePicture frame={frame}/></WorkspaceApi>
-  it('keeps pixels, capture time and record actions together through a deferred decode', async () => {
+  it('keeps the pixels, the time and the title together while the next picture is decoded, and shows the very element that was decoded', async () => {
     all = captures
     let finish!: () => void
-    const decode = new Promise<void>(resolve => { finish = resolve })
-    vi.stubGlobal('Image', class {
-      src = ''
-      decode() { return this.src === url('B') ? decode : Promise.resolve() }
+    const wait = new Promise<void>(resolve => { finish = resolve }), decoded: HTMLImageElement[] = []
+    const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
+      if (this.src === url('B')) await wait
+      decoded.push(this)
     })
     picture.mockImplementationOnce(async () => ({dataUrl: url('C')}))
       .mockImplementationOnce(async () => ({dataUrl: url('B')}))
     try {
       await show()
-      const visible = () => {
-        const figure = screen.getByRole('figure')
-        return [figure.querySelector('img')?.src, figure.querySelector('time')?.dateTime, title()]
-      }
+      const figure = () => screen.getByRole('figure'), image = () => figure().querySelector('img')
+      const visible = () => [image()?.src, figure().querySelector('time')?.dateTime, title()]
       const capture = (i: number) => [url(captures[i]!.picture!), new Date(captures[i]!.at).toISOString(), captures[i]!.title]
       await waitFor(() => expect(visible()).toEqual(capture(2)))
-      key('ArrowLeft')
-      await act(async () => {})
-      expect(visible()).toEqual(capture(2))
+      expect(image()).toBe(decoded[0])
+      key('ArrowLeft'); await settle()
+      // The rail is there already. The picture before it stays, and it is the one that the buttons are about.
+      expect([visible(), image() === decoded[0], figure().getAttribute('aria-busy')]).toEqual([capture(2), true, 'true'])
+      expect(rail().getAttribute('aria-valuetext')).toContain('Window 1')
       expect(screen.queryByText(/Screen [012]|Loading|Previous capture/)).toBeNull()
-      expect(screen.getByRole('button', {name:'Zoom in'}).hasAttribute('disabled')).toBe(true)
-      fireEvent.click(screen.getByRole('button', {name:'Open the record'}))
-      expect(openRecord).toHaveBeenLastCalledWith('c2')
+      fireEvent.click(screen.getByRole('button', {name:'Zoom in'}))
+      expect(document.querySelector<HTMLElement>('.timeline-preview')!.style.getPropertyValue('--view-zoom')).toBe('1.25')
       await act(async () => finish())
-      expect(visible()).toEqual(capture(1))
-      expect(screen.getByRole('button', {name:'Zoom in'}).hasAttribute('disabled')).toBe(false)
-    } finally { vi.unstubAllGlobals() }
+      expect([visible(), image() === decoded[1], figure().getAttribute('aria-busy')]).toEqual([capture(1), true, 'false'])
+      expect(document.querySelector<HTMLElement>('.timeline-preview')!.style.getPropertyValue('--view-zoom')).toBe('1')
+    } finally { decode.mockRestore() }
   })
   it('finishes A, skips pending B, keeps the picture without a loading label and clears it if C fails',async()=>{
     const reader=pendingReader()
@@ -586,16 +619,16 @@ describe('latest pending large timeline picture',()=>{
     expect(container.querySelector('img')).toBeNull();expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByText('Screen 2')).toBeTruthy()
   })
-  it('clears prior picture after a selected decoder/browser failure',async()=>{
-    const reader=pendingReader();const {container,rerender}=render(preview(reader.api,captures[0]!))
-    await act(async()=>reader.requests[0]!.resolve({dataUrl:url('A')}))
-    rerender(preview(reader.api,captures[2]!))
-    expect(screen.queryByRole('status')).toBeNull()
-    await act(async()=>reader.requests[1]!.resolve({dataUrl:url('C')}))
-    expect(container.querySelector('img')?.getAttribute('src')).toBe(url('C'))
-    expect(screen.queryByRole('status')).toBeNull()
-    fireEvent.error(container.querySelector('img')!)
-    expect(container.querySelector('img')).toBeNull();expect(screen.getByText('Screen 2')).toBeTruthy()
+  it('clears prior picture when the selected one cannot be decoded',async()=>{
+    const decode=vi.spyOn(HTMLImageElement.prototype,'decode').mockImplementation(async function(this:HTMLImageElement){if(this.src===url('C'))throw new Error('Synthetic decode failure')})
+    try {
+      const reader=pendingReader();const {container,rerender}=render(preview(reader.api,captures[0]!))
+      await act(async()=>reader.requests[0]!.resolve({dataUrl:url('A')}))
+      rerender(preview(reader.api,captures[2]!))
+      expect(container.querySelector('img')?.getAttribute('src')).toBe(url('A'))
+      await act(async()=>reader.requests[1]!.resolve({dataUrl:url('C')}))
+      expect(container.querySelector('img')).toBeNull();expect(screen.getByText('Screen 2')).toBeTruthy()
+    } finally { decode.mockRestore() }
   })
   it('does not attempt a URL load on a malformed image reply',async()=>{
     const reader=pendingReader();const {container}=render(preview(reader.api,captures[0]!))
@@ -613,28 +646,23 @@ describe('latest pending large timeline picture',()=>{
     await act(async()=>reader.requests[1]!.resolve({dataUrl:url('new')}))
     expect(again.container.querySelector('img')?.getAttribute('src')).toBe(url('new'))
   })
-  it('takes the size of the picture from its own pixels and the screen pixel ratio, and keeps the zoom and the move it was shown with',async()=>{
-    const reader=pendingReader()
-    const ratio=Object.getOwnPropertyDescriptor(window,'devicePixelRatio')
-    Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:2})
+  it('shows the whole picture as large as the area has room for, whatever pixels it has, and keeps the zoom and the move it was shown with',async()=>{
+    const sizes={A:[3456,2234],C:[800,600]} as Record<string,[number,number]>
+    const size=(side:0|1)=>function(this:HTMLImageElement){return sizes[atob(this.src.split(',')[1]!)]![side]}
+    const wide=vi.spyOn(HTMLImageElement.prototype,'naturalWidth','get').mockImplementation(size(0)),high=vi.spyOn(HTMLImageElement.prototype,'naturalHeight','get').mockImplementation(size(1))
     try {
-      const view=render(<WorkspaceApi value={reader.api}><CurrentFramePicture frame={captures[0]!} view={{zoom:2,x:40,y:-30}}/></WorkspaceApi>)
-      await waitFor(()=>expect(reader.requests.map(r=>r.id)).toEqual(['A']))
+      const reader=pendingReader()
+      const view=(frame:TimelineFrame)=><WorkspaceApi value={reader.api}><CurrentFramePicture frame={frame} view={{zoom:2,x:40,y:-30}}/></WorkspaceApi>
+      const page=render(view(captures[0]!))
       await act(async()=>reader.requests[0]!.resolve({dataUrl:url('A')}))
-      const image=view.container.querySelector('img')!
-      // 3456 × 2234 pixels at 2x are the 1728 × 1117 points of the display: its real size, in the place the screen had.
-      Object.defineProperty(image,'naturalWidth',{value:3456,configurable:true})
-      Object.defineProperty(image,'naturalHeight',{value:2234,configurable:true})
-      fireEvent.load(image)
-      const preview=view.container.querySelector<HTMLElement>('.timeline-preview')!
-      expect(preview.hasAttribute('data-sized')).toBe(true)
-      expect(preview.style.getPropertyValue('--picture-width')).toBe('1728px')
-      expect(preview.style.getPropertyValue('--picture-aspect')).toBe('1728 / 1117')
-      expect([preview.style.getPropertyValue('--view-zoom'),preview.style.getPropertyValue('--view-x'),preview.style.getPropertyValue('--view-y')]).toEqual(['2','40px','-30px'])
-    } finally {
-      if(ratio)Object.defineProperty(window,'devicePixelRatio',ratio)
-      else delete (window as unknown as {devicePixelRatio?:number}).devicePixelRatio
-    }
+      const shown=()=>page.container.querySelector<HTMLElement>('.timeline-preview')!,value=(name:string)=>shown().style.getPropertyValue(name)
+      // Only the shape counts: the pixels of a picture say nothing about how large it is shown.
+      expect([shown().hasAttribute('data-sized'),Number(value('--picture-ratio'))]).toEqual([true,3456/2234])
+      expect(['--view-zoom','--view-x','--view-y'].map(value)).toEqual(['2','40px','-30px'])
+      page.rerender(view(captures[2]!))
+      await act(async()=>reader.requests[1]!.resolve({dataUrl:url('C')}))
+      expect(Number(value('--picture-ratio'))).toBe(800/600)
+    } finally { wide.mockRestore();high.mockRestore() }
   })
   it('never carries a visible or unfinished image into another workspace reader',async()=>{
     const old=pendingReader(),next=pendingReader()
@@ -656,7 +684,7 @@ it('gives the picture on the timeline Copy text, Ask about this and Delete on a 
   all = history(20)
   const writeText = vi.fn(async () => undefined), remove = vi.fn(async () => ({ deleted: true }))
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-  render(<WorkspaceApi value={{ timeline, timelineLines, picture, capture, remove } as unknown as Api}><ContextMenuLayer/><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
+  render(<WorkspaceApi value={{ ...api, remove } as unknown as Api}><ContextMenuLayer/><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
   await waitFor(() => expect(document.querySelector('.timeline-image-stage')?.getAttribute('aria-busy')).toBe('false'))
   const screenArea = screen.getByRole('figure').querySelector('.timeline-screen')!
   const event = createEvent.contextMenu(screenArea, { clientX: 5, clientY: 6 })

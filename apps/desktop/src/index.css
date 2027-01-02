@@ -164,7 +164,8 @@
   :root, [data-theme="light"] { --surface-sidebar: #F3F2ED; --surface-toolbar: #FAF9F6; --surface-inspector: #F7F6F2; --scrim: rgba(26, 25, 24, 0.5); }
   [data-theme="dark"] { --surface-sidebar: #131314; --surface-toolbar: #18181A; --surface-inspector: #151517; --scrim: rgba(0, 0, 0, 0.8); }
   .sidebar, .unified-toolbar, .inspector, dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .timeline :is(.timeline-header, .timeline-caption, .timeline-dock, .timeline-said, .timeline-text-panel, .timeline-draw-tools, .timeline-conversation-panel .timeline-conversation) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .timeline :is(.timeline-glass, .timeline-shade, .timeline-note, .timeline-panel, .timeline-more-menu, .timeline-draw-tools, .timeline-conversation-panel .timeline-conversation) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .timeline .timeline-shade { --shade: linear-gradient(transparent, #000 40%); }
 }
 
 @theme inline {
@@ -894,10 +895,10 @@ dialog.quick-capture { width: 560px; margin: 12vh auto auto; padding: 0; }
 .native-quick-capture-window dialog.quick-capture { width: 100%; max-width: 100%; max-height: 100dvh; margin: 0; border-radius: 0; box-shadow: none; overflow: auto; }
 .native-quick-capture-window dialog.quick-capture::backdrop { background: var(--bg-elevated); }
 
-/* Timeline (#12, #956): the capture lies over the whole window in the place and the size the screen had. The time, the
-   controls, the strip and the panels lie over the picture and take no room from it. */
+/* Timeline (#12, #956), laid out as in Reprise: the capture fills the whole window, and everything else lies over it and takes
+   no room from it. */
 dialog.timeline[open] { display: block; }
-dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: var(--bg-canvas); color: var(--label-primary); box-shadow: none; --timeline-chrome: var(--surface-toolbar); --timeline-panel-bottom: calc(var(--timeline-bottom, 0px) + 236px); }
+dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: var(--bg-canvas); color: var(--label-primary); box-shadow: none; --timeline-chrome: var(--surface-toolbar); --timeline-controls: 144px; }
 [data-contrast="more"] dialog.timeline { --timeline-chrome: var(--bg-elevated); }
 .timeline-stage { position: absolute; inset: 0; display: block; overflow: hidden; background: var(--bg-canvas); }
 .timeline-stage[data-has-picture] { background: #000; }
@@ -905,35 +906,39 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .timeline-stage[data-timeline-pan]:active { cursor: grabbing; }
 .timeline-stage:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -3px; }
 .timeline-image-stage { position: absolute; inset: 0; display: grid; place-items: center; }
-.timeline-figure { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; padding: 12px calc(var(--timeline-right, 0px) + 16px) 12px calc(var(--timeline-left, 0px) + 16px); pointer-events: none; }
+.timeline-figure { position: absolute; inset: 0; margin: 0; padding: 12px 18px; pointer-events: none; }
 .timeline-figure > * { pointer-events: auto; }
 .timeline-screen { position: absolute; inset: 0; display: block; overflow: hidden; }
-.timeline-screen img { width: 100%; height: 100%; object-fit: contain; }
-.timeline-screen .timeline-text { display: block; width: 100%; height: 100%; overflow: auto; overscroll-behavior: none; padding: 18px 22px; border: 1px solid var(--separator); border-radius: var(--radius-card); background: var(--bg-elevated); }
+.timeline-screen > .timeline-text { display: block; width: 100%; height: 100%; overflow: auto; overscroll-behavior: none; padding: 68px max(24px, 50% - 46ch) calc(var(--timeline-controls) + 66px); background: var(--bg-elevated); }
 .timeline-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.timeline-caption { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; max-width: min(100%, 760px); padding: 6px 12px; border: 1px solid var(--separator); border-radius: 14px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); color: var(--label-primary); font: var(--type-caption); }
-[data-macos-overlay="true"] .timeline-caption { margin-left: 74px; }
-.timeline-caption > time { color: var(--label-secondary); font-variant-numeric: tabular-nums; }
-.timeline-caption > svg { flex: none; width: 14px; height: 14px; }
-.timeline-caption .timeline-title { flex: 1 1 80px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-secondary); }
-.timeline-caption .btn { min-height: 24px; padding: 2px 8px; font: var(--type-caption); }
-.timeline > .timeline-header { position: absolute; z-index: 4; top: 12px; right: calc(var(--timeline-right, 0px) + 16px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; max-width: calc(100% - 32px); padding: 5px 7px 5px 12px; border: 1px solid var(--separator); border-radius: 14px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); }
+/* What the controls stand on. */
+.timeline-glass { display: flex; align-items: center; border: 1px solid var(--separator); border-radius: 8px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
+.timeline-glass .icon { height: 36px; width: 30px; color: var(--label-primary); }
+.timeline-glass .icon[aria-pressed="true"] { background: var(--fill-active); color: var(--accent); }
+.timeline-caption { position: relative; gap: 8px; width: fit-content; max-width: min(100% - 340px, 640px); min-height: 38px; padding: 6px 10px; font: var(--type-caption); white-space: nowrap; }
 /* In the main window the three buttons of macOS are over the content. */
-[data-macos-overlay="true"] .timeline > .timeline-header { padding-left: 88px; }
-.timeline-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-inline-start: auto; }
-.timeline-tools .field { width: auto; }
-.timeline-capture { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--label-secondary); font: var(--type-caption); }
+[data-macos-overlay="true"] .timeline-caption { margin-left: 74px; max-width: min(100% - 414px, 640px); }
+.timeline-caption > * { flex: none; }
+/* The title gives way first, and the name of the app after it. */
+.timeline-caption > :is(strong, .timeline-title) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.timeline-caption > time { color: var(--label-secondary); font-variant-numeric: tabular-nums; }
+.timeline-caption > svg { width: 14px; height: 14px; }
+.timeline-caption > .timeline-title { flex-shrink: 99; color: var(--label-secondary); }
+/* Never so wide that it meets the caption: the words of the recording give way. */
+.timeline-header { position: absolute; z-index: 4; top: 12px; right: 18px; max-width: max(328px, 100% - 764px); padding-inline: 7px; }
+.timeline-header > :not(.timeline-capture) { flex: none; }
+.timeline-capture { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 5px; white-space: nowrap; color: var(--label-secondary); font: var(--type-caption); }
+.timeline-capture > :last-child { overflow: hidden; text-overflow: ellipsis; }
 .timeline-capture .recording-dot { flex: none; width: 8px; height: 8px; background: var(--label-tertiary); }
 .timeline-capture[data-state="recording"] .recording-dot { background: var(--destructive); }
-.timeline-recording[data-active] { color: var(--destructive); }
+.timeline-header .timeline-recording[data-active] { color: var(--destructive); }
+.timeline-zoom-level { min-width: 44px; height: 36px; padding-inline: 5px; border-radius: var(--radius-control); font: var(--type-caption); font-variant-numeric: tabular-nums; }
+.timeline-zoom-level:hover { background: var(--fill-subtle); }
 .timeline-more { position: relative; display: inline-flex; }
 .timeline-more-menu { position: absolute; z-index: 6; top: calc(100% + 6px); right: 0; display: grid; min-width: 180px; padding: 4px; border: 1px solid var(--separator); border-radius: 10px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); box-shadow: 0 12px 32px rgb(0 0 0 / 0.22); }
 .timeline-more-menu .btn { justify-content: flex-start; width: 100%; border-color: transparent; background: transparent; text-align: start; }
 .timeline-more-menu .btn:hover:enabled { background: var(--fill-active); }
 .timeline-more-menu .btn svg { width: 14px; height: 14px; }
-.timeline-playback[aria-pressed="true"] { background: var(--fill-active); color: var(--label-primary); box-shadow: inset 0 0 0 1px var(--accent); }
-.timeline-text-panel .btn { margin-top: 10px; }
-.timeline-zoom-level { min-width: 44px; text-align: center; color: var(--label-secondary); font: var(--type-caption); font-variant-numeric: tabular-nums; }
 .timeline-note { position: absolute; z-index: 4; top: 64px; left: 50%; transform: translateX(-50%); max-width: min(720px, calc(100% - 48px)); margin: 0; padding: 0; color: var(--label-secondary); }
 .timeline-note:not(:empty) { padding: 5px 12px; border: 1px solid var(--separator); border-radius: 12px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); text-align: center; }
 .timeline > .refresh-error { position: absolute; z-index: 5; top: 64px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 48px)); margin: 0; }
@@ -946,52 +951,60 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .timeline-empty p { margin: 0; line-height: 1.55; text-wrap: balance; }
 .timeline-empty > * { flex: none; }
 .timeline-empty .recording-disclosure { text-align: start; text-wrap: pretty; }
-.timeline-dock[hidden] { display: none; }
-.timeline-app { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 3px; border-radius: 5px; background: var(--app); color: #fff; font: 600 calc(10px * var(--text-scale))/1 var(--font-sans); }
-/* What was said and the text of the screen stand on the left, the conversation on the right: panels over the picture that
-   open when they are wanted and close again with Esc. */
-.timeline-said { position: absolute; z-index: 3; left: calc(var(--timeline-left, 0px) + 16px); top: 72px; bottom: var(--timeline-panel-bottom); width: min(360px, calc(100% - 32px)); overflow: auto; overscroll-behavior: none; padding: 12px 14px; border: 1px solid var(--separator); border-radius: 14px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); color: var(--label-primary); }
-.timeline-text-panel { position: absolute; z-index: 3; left: calc(var(--timeline-left, 0px) + 16px); top: 72px; bottom: var(--timeline-panel-bottom); width: min(360px, calc(100% - 32px)); overflow: auto; overscroll-behavior: none; padding: 12px 14px; border: 1px solid var(--separator); border-radius: 14px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); color: var(--label-primary); }
-.timeline-said h3, .timeline-text-panel h3 { margin: 0 0 8px; font: var(--type-headline); color: var(--label-secondary); }
-.timeline-said ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.timeline-said li { display: flex; align-items: baseline; gap: 10px; }
-.timeline-said li > :not(p) { flex: none; font: var(--type-caption); color: var(--label-secondary); }
-.timeline-said p { margin: 0; overflow-wrap: anywhere; }
+.timeline-app { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; }
+span.timeline-app { border-radius: 5px; background: var(--app); color: #fff; font: 600 calc(10px * var(--text-scale))/1 var(--font-sans); }
+/* What was said and the text of the screen: over the picture at the side of their buttons, as high as what is in them. */
+.timeline-panel { position: absolute; z-index: 3; right: 20px; top: calc((100% - var(--timeline-controls)) / 2 + 24px); transform: translateY(-50%); width: min(360px, calc(100% - 40px)); max-height: min(500px, 100% - var(--timeline-controls) - 76px); overflow: auto; overscroll-behavior: none; padding: 18px; border: 1px solid var(--separator); border-radius: 14px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); }
+.timeline-panel h3 { margin: 0 0 8px; font: var(--type-headline); color: var(--label-secondary); }
+.timeline-panel > .btn { margin-top: 10px; }
+.timeline-panel ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.timeline-panel li { display: flex; align-items: baseline; gap: 10px; }
+.timeline-panel li > :not(p) { flex: none; font: var(--type-caption); color: var(--label-secondary); }
+.timeline-panel p { margin: 0; overflow-wrap: anywhere; }
 .timeline-conversation-panel { --overlay-limit: min(580px, max(min(66vh, 300px), 100vh - 340px)); position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(540px, calc(100% - 48px)); }
 .timeline-conversation-panel:has([data-has-results], [data-has-exchange]) { width: min(680px, calc(100% - 48px)); }
 .timeline-conversation-panel:has([data-drawing]) { top: 12px; transform: translateX(-50%); --overlay-limit: 30vh; }
 .timeline-conversation-panel[hidden] { display: none; }
 .timeline-conversation-panel .timeline-conversation { background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); box-shadow: 0 18px 48px rgb(0 0 0 / 0.25); }
-/* At the bottom the strip, with a soft blur behind it, and the keys under it. */
-.timeline-dock { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; display: grid; gap: 6px; padding: 8px calc(var(--timeline-right, 0px) + 14px) calc(var(--timeline-bottom, 0px) + 6px) calc(var(--timeline-left, 0px) + 14px); border-top: 1px solid var(--separator); background: var(--timeline-chrome); -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); }
-.timeline-dock-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.timeline-panels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.timeline-dock-bar .btn { min-height: 28px; padding: 4px 9px; font: var(--type-caption); }
-/* The day button opens the calendar popover above the dock; the dock rises over the header while it is open. */
+/* Below, no panel: the picture goes through at the top of this layer, and to the edge of the window it becomes calm enough to
+   read the rail on any picture (Reprise MemoryExplorerView.swift:205-214). */
+.timeline-shade { position: absolute; z-index: 1; inset: auto 0 0; height: 210px; pointer-events: none; background: linear-gradient(transparent, rgb(0 0 0 / 0.1)), var(--timeline-chrome); -webkit-backdrop-filter: blur(30px) saturate(1.5); backdrop-filter: blur(30px) saturate(1.5); -webkit-mask-image: var(--shade); mask-image: var(--shade); --shade: linear-gradient(transparent, rgb(0 0 0 / 0.45) 40%, #000); }
+[data-contrast="more"] .timeline-shade { --shade: linear-gradient(transparent, #000 40%); }
+.timeline-dock { position: absolute; z-index: 3; inset: auto 0 0; }
+.timeline-dock[hidden] { display: none; }
+/* The calendar opens over everything else. */
 .timeline-dock:has(.timeline-calendar) { z-index: 6; }
-.timeline-day-anchor { position: relative; display: inline-flex; }
-.timeline-day-anchor .btn { gap: 5px; font-variant-numeric: tabular-nums; }
-.timeline-day-anchor .btn svg { width: 14px; height: 14px; }
-.timeline-day-anchor .timeline-calendar { position: absolute; z-index: 7; bottom: calc(100% + 8px); inset-inline-end: 0; }
-/* The rail of the continuous timeline sits between the dock bar and the strip. */
-.timeline-dock > .timeline-rail { border-top: 1px solid var(--separator); }
+.timeline-row { display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 12px; height: 48px; padding-inline: 18px; }
+/* Without a rail under it, as far from the edge as what is at the top. */
+.timeline-row:last-child { margin-bottom: 8px; }
+.timeline-row > * { padding-inline: 8px; }
+.timeline-row .icon { height: 40px; }
+.timeline-play { justify-self: start; }
+.timeline-play .icon { width: 34px; }
+.timeline-look { grid-column: 3; justify-self: end; }
+.timeline-day { position: relative; }
+.timeline-day > button { gap: 8px; height: 32px; padding-inline: 13px; border-radius: 16px; font: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timeline-day > button > svg { width: 11px; height: 11px; stroke-width: 3; color: var(--label-secondary); }
+.timeline-day > .timeline-calendar { position: absolute; z-index: 7; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); }
+/* The color of an app without an icon is dark enough for its white letters. Its bar has to be seen on the layer, so it gets this much black or white. */
+.timeline-rail { --letter-bar: #000 30%; position: relative; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+[data-theme="dark"] .timeline-rail { --letter-bar: #fff 60%; }
+.timeline-rail:active { cursor: grabbing; }
+.timeline-rail > :is(svg, img, .timeline-app, .timeline-rail-now) { position: absolute; pointer-events: none; }
+.timeline-rail > svg { inset: 0; }
+.timeline-rail > .timeline-app { top: 17px; }
+/* Large enough to be pointed at: the line itself is one point wide. */
+.timeline-rail-gap { position: absolute; top: 17px; width: 12px; height: 22px; }
+/* White as in Reprise, with an edge that is seen on a light picture too. */
+.timeline-rail-now { inset-block: 0; left: calc(50% - 1px); width: 2px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3), 0 0 4px rgb(0 0 0 / 0.16); }
+/* The rail is as wide as the window, so its line says that it has the keys. */
+.timeline-rail:focus-visible { outline: none; }
+.timeline-rail:focus-visible > .timeline-rail-now { background: var(--focus-ring); }
+.timeline-rail > button { position: absolute; top: 42px; display: flex; align-items: center; justify-content: center; gap: 4px; height: 22px; padding: 0; border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent); border-radius: 5px; overflow: hidden; background: var(--accent-soft); color: var(--accent); font: var(--type-caption); white-space: nowrap; cursor: pointer; }
+.timeline-rail > button[data-open] { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.timeline-rail > button > svg { flex: none; width: 12px; height: 12px; }
 /* The edge glow lies over the whole Timeline window and takes no clicks. */
 .timeline > .timeline-edge-glow { z-index: 6; }
-.timeline-panels .btn svg { width: 14px; height: 14px; }
-.timeline-panels .btn[aria-pressed="true"] { background: var(--fill-active); color: var(--label-primary); box-shadow: inset 0 0 0 1px var(--accent); }
-.timeline-strip { position: relative; height: 124px; overflow: hidden; border-top: 1px solid var(--separator); cursor: grab; touch-action: none; user-select: none; }
-.timeline-strip:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
-.timeline-strip[data-moving] { cursor: grabbing; }
-.timeline-frame, .timeline-gap { position: absolute; left: 50%; transform: translateX(calc(var(--x) - 50%)); transition: transform var(--motion-duration) var(--motion-ease); }
-.timeline-strip[data-moving] > * { transition: none; }
-.timeline-frame { top: 10px; width: 124px; }
-.timeline-frame > span { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 5px; font: var(--type-caption); color: var(--label-secondary); font-variant-numeric: tabular-nums; }
-.timeline-small { height: 74px; overflow: hidden; border: 1px solid var(--separator); border-bottom: 3px solid var(--app); border-radius: 8px; background: var(--bg-elevated); }
-.timeline-small img { width: 100%; height: 100%; object-fit: cover; }
-.timeline-small .timeline-text { display: block; padding: 6px; font: var(--type-caption); font-size: calc(8px * var(--text-scale)); line-height: 1.3; color: var(--label-secondary); }
-.timeline-frame[data-current] .timeline-small { outline: 2px solid var(--label-primary); }
-.timeline-gap { top: 34px; width: 104px; font: var(--type-caption); text-align: center; color: var(--label-secondary); }
-.timeline-dock > footer { display: flex; flex-wrap: wrap; gap: 4px 18px; font: var(--type-caption); color: var(--label-secondary); }
 
 /* The screen frozen for a moment to draw on it (#954): the whole overlay window, the picture at its own shape in
    the middle, the tools under it, and the shared question and answer over the picture when the mark is taken. */
@@ -1309,15 +1322,16 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
   .setup-identity .assistant-identity-fields .assistant-icon-picker { grid-column:2; grid-row:1 / span 4; width:100%; justify-self:end; }
 }
 /* Reprise-style native display overlay (#12, #956): the borderless window covers the pointer's monitor, and the capture
-   fills the display below the live top edge, edge to edge. Only the controls and the panels keep the Dock's room. */
+   fills the display below the live top edge, edge to edge. */
 .native-timeline-window { height: 100%; background: var(--bg-canvas); }
 .native-timeline-window dialog.timeline { position: fixed; inset: var(--timeline-top) 0 0 0; width: auto; height: auto; max-width: none; max-height: none; }
-/* The picture at its real size in the middle of the stage: one picture pixel on one screen pixel. A capture of the display
-   fills the stage; a window from before, or a display of another shape, stands in the middle on black, never stretched. */
-.timeline-preview { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
+/* The whole picture, as large as the area has room for whatever pixels it has, in its own shape. The box is exactly as large as
+   the picture, so what is drawn on it has the same places. */
+.timeline-preview { position: relative; width: 100%; height: 100%; display: grid; place-items: center; container-type: size; }
 .timeline-picture { position: relative; width: 100%; height: 100%; transform: translate(var(--view-x, 0px), var(--view-y, 0px)) scale(var(--view-zoom, 1)); transform-origin: center; }
-.timeline-preview[data-sized] .timeline-picture { width: min(100%, var(--picture-width)); height: auto; max-height: 100%; aspect-ratio: var(--picture-aspect); }
-.timeline-screen .timeline-preview img, .timeline-draw { position: absolute; inset: 0; width: 100%; height: 100%; }
+.timeline-preview[data-sized] .timeline-picture { width: min(100cqw, 100cqh * var(--picture-ratio)); height: auto; aspect-ratio: var(--picture-ratio); }
+.timeline-pixels { display: contents; }
+.timeline-picture > img, .timeline-pixels > img, .timeline-draw { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* It lies over the picture and is centered in the same box in the same way, so both have the same places, zoomed or not. */
 .timeline-draw { cursor: crosshair; touch-action: none; user-select: none; }
 .timeline-draw:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
@@ -1326,7 +1340,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 /* Seen on a picture of any color. */
 .timeline-draw-edge { stroke: var(--accent-contrast); stroke-width: 7px; }
 .timeline-draw rect { stroke: var(--accent); stroke-width: 2px; stroke-dasharray: 6 5; }
-.timeline-draw-tools { position: absolute; z-index: 4; left: 50%; bottom: var(--timeline-panel-bottom); transform: translateX(-50%); display: grid; gap: 6px; width: min(560px, calc(100% - 32px)); padding: 8px 10px; border: 1px solid var(--separator); border-radius: 12px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); }
+.timeline-draw-tools { position: absolute; z-index: 4; left: 50%; bottom: 16px; transform: translateX(-50%); display: grid; gap: 6px; width: min(560px, calc(100% - 32px)); padding: 8px 10px; border: 1px solid var(--separator); border-radius: 12px; background: var(--timeline-chrome); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); }
 .timeline-draw-tools p { margin: 0; }
 /* Finds a moment: the field sits with the controls at the bottom, and what it finds unfolds above it. */
 /* The native panel gets its limit from the current display's work area.

@@ -25,7 +25,7 @@ let html = """
 <div id="composer" class="composer"><textarea id="compose"></textarea><button id="composer-button" class="icon">Tool</button></div>
 <div id="palette" class="command-palette-input"><input id="command" aria-label="Search commands"></div>
 <textarea class="quick-capture-text" id="quick"></textarea>
-<div class="timeline-strip" id="timeline" tabindex="0"></div>
+<div class="timeline-rail" id="timeline" tabindex="0"><span class="timeline-rail-now" id="timeline-now"></span></div>
 <button class="source-row" id="home-nav" aria-current="page">Home</button>
 <div class="settings-sidebar"><button role="tab" aria-selected="true" id="settings-nav">Appearance</button></div>
 <div class="help-nav"><button aria-current="page" id="help-nav">Help</button></div>
@@ -75,7 +75,7 @@ for (const theme of ['light','dark']) for(const accent of ['blue','purple','cust
   focus('composer-button');visible('composer-button',color,width,'2px');hidden('composer');
   focus('command');visible('command',color,width,'-1px');hidden('palette');
   focus('quick');visible('quick',color,width,'-1px');
-  focus('timeline');visible('timeline',color,width,'-2px');
+  focus('timeline');hidden('timeline');eq(style('timeline-now').backgroundColor,color,'timeline line');passed++;
   const selectedBackground=style('home-nav').backgroundColor, selectedColor=style('home-nav').color;
   for (const id of ['settings-nav','help-nav','memory-nav','meeting-nav','chat-row','command-row','notes-option']) {
     eq(style(id).backgroundColor,selectedBackground,id+' selected fill');eq(style(id).color,selectedColor,id+' selected text');passed++;

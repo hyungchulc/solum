@@ -71,7 +71,7 @@ import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
 import type { MeetingChange, MeetingWatchStatus, OthersState } from '../../../packages/core/src/meetings/meetingWatch'
-import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
+import type { LinePlace, TimelineLines, TimelineOverview, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { ProgramView } from '../../../packages/core/src/models/programs'
@@ -1191,11 +1191,14 @@ export const api = {
   taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
   saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
-  /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */  timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {
+  /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
+  timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {
     const near = place.before ?? place.after
     const query = new URLSearchParams(near ? {[place.before?'before':'after']:new Date(near.at).toISOString(),id:near.id} : place.around===undefined ? {} : {around:new Date(place.around).toISOString()})
     return request<TimelineWindow>('timeline'+(query.size?'?'+query:''))
   },
+  /** What the rail shows `span` milliseconds to either side of a moment, without texts and pictures. */
+  timelineOverview: ({around,span}:{around:number;span:number}) => request<TimelineOverview>('timeline/overview?'+new URLSearchParams({around:new Date(around).toISOString(),span:String(Math.round(span))})),
   /** Of the transcript in exactly this text. The model has to be named, so nobody else gets it. */
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),

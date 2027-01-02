@@ -295,8 +295,8 @@ export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDef
     return () => window.removeEventListener('keydown', listener, true)
   }, [])
 
-  const natural = size, ratio = size
-  const style = { '--picture-width': natural.width + 'px', '--picture-aspect': natural.width + ' / ' + natural.height } as CSSProperties
+  const ratio = size
+  const style = { '--picture-ratio': size.width / size.height } as CSSProperties
   const percent = (value: number) => Math.round(value * 100)
   const outline = box ?? (!drawn ? region : undefined)
 

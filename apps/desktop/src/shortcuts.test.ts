@@ -64,6 +64,12 @@ describe('a shortcut', () => {
     expect(pressed(press({key:'f',ctrlKey:true}),'timelineSearch',undefined,false)).toBe(true)
     expect(pressed(press({key:'f',ctrlKey:true,shiftKey:true}),'timelineSearch',undefined,false)).toBe(false)
   })
+  it('makes the picture of the Timeline larger with the plus of every keyboard, also where it needs Shift',()=>{
+    for(const keys of [{key:'+',code:'Equal',shiftKey:true},{key:'=',code:'Equal'},{key:'+',code:'BracketRight'},{key:'+',code:'NumpadAdd'}])expect(pressed(press(keys),'zoomIn'),JSON.stringify(keys)).toBe(true)
+    for(const keys of [{key:'-',code:'Minus'},{key:'-',code:'Slash'},{key:'-',code:'NumpadSubtract'}])expect(pressed(press(keys),'zoomOut'),JSON.stringify(keys)).toBe(true)
+    expect(pressed(press({key:'0',code:'Digit0'}),'wholePicture')).toBe(true)
+    expect(shownKeys('zoomIn',general,true)).toEqual(['+','='])
+  })
   it('inventories the Timeline-to-Home shortcut and matches only its exact modifiers',()=>{
     for(const mac of [true,false])for(const held of ['metaKey','ctrlKey']){
       expect(pressed(press({key:'Enter',[held]:true}),'timelineHome',undefined,mac)).toBe(true)

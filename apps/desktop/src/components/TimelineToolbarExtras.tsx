@@ -68,8 +68,8 @@ export function CopyTextButton({ text, copy = copyText, className = 'btn' }: {
 /** Reprise's play button of the memories: the Timeline moves on by itself while it is pressed. */
 export function PlaybackButton({ playing, disabled = false, onToggle }: { playing: boolean; disabled?: boolean; onToggle: () => void }) {
   const { t } = useI18n()
-  const label = playing ? t('Pause') : t('Continue')
-  return <button type="button" className="btn timeline-playback" aria-label={label} aria-pressed={playing} title={label} disabled={disabled} onClick={onToggle}>
+  const label = playing ? t('Pause') : t('Play the captures')
+  return <button type="button" className="icon" aria-label={label} title={label} disabled={disabled} onClick={onToggle}>
     {playing ? <Pause aria-hidden="true"/> : <Play aria-hidden="true"/>}
   </button>
 }
@@ -90,7 +90,7 @@ export interface RecordingControlsProps {
   onToggleMeeting?: () => void
 }
 
-/** Reprise's recording controls at the top of the Timeline: the screen recording chip and toggle, and the microphone. */
+/** Reprise's recording controls at the top of the Timeline: the state and the toggle of the screen recording, and the microphone. */
 export function RecordingControls({ capture, busy = false, onChangeCapture, meeting, onToggleMeeting }: RecordingControlsProps) {
   const { t } = useI18n()
   const shown = capture?.supported ? capture : undefined
@@ -109,8 +109,10 @@ export function RecordingControls({ capture, busy = false, onChangeCapture, meet
   const meetingLabel = meetingBusy ? t(step === 'ending' ? 'Keeping the recording…' : 'Starting the recording…') : meetingOn ? t('End the recording') : t('Record a meeting')
   const MeetingIcon = meetingOn ? CircleStop : Mic
   if (!shown && !onToggleMeeting) return null
+  // While it records as it should, one red sign says so. Anything else is said in words.
+  const quiet = shown?.state === 'recording'
   return <>
-    {shown && <span className="timeline-capture" data-state={shown.state} title={chip}><span className="recording-dot" aria-hidden="true"/>{chip}</span>}
+    {shown && <span className="timeline-capture" data-state={shown.state} title={chip}>{!(quiet && onChangeCapture) && <span className="recording-dot" aria-hidden="true"/>}<span className={quiet ? 'sr-only' : undefined}>{chip}</span></span>}
     {shown && onChangeCapture && <button type="button" className="icon timeline-recording" data-active={shown.state === 'recording' ? '' : undefined} aria-label={captureLabel} title={captureLabel} disabled={busy || !action} onClick={() => { if (action) onChangeCapture(action) }}><CaptureIcon aria-hidden="true"/></button>}
     {onToggleMeeting && <button type="button" className="icon timeline-recording" data-active={meetingOn ? '' : undefined} aria-label={meetingLabel} title={meetingLabel} disabled={busy || meetingBusy} onClick={onToggleMeeting}><MeetingIcon aria-hidden="true"/></button>}
   </>

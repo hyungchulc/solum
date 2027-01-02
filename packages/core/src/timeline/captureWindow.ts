@@ -1,6 +1,6 @@
 import { spacePauses } from "../db/diskSpace.js";
 import type { OneDb } from "../db/oneDb.js";
-import type { LinePlace, TimelineFrame, TimelineLine, TimelineLines, TimelineWindow } from "./timeline.js";
+import { displayDuration, thinned, type LinePlace, type RailCapture, type TimelineFrame, type TimelineLine, type TimelineLines, type TimelineOverview, type TimelineWindow } from "./timeline.js";
 
 const FORM = "'%Y-%m-%dT%H:%M:%fZ'";
 /** As one form, so that times sort as texts. Nothing for one that is no time. */
@@ -22,7 +22,9 @@ const FRAMES = `moments INDEXED BY idx_moments_frames WHERE ${OF_FRAMES}`, LINES
 
 /** With a condition of its own, so many frames are looked at for one part. What is behind them comes with the next part. */
 const LOOKED_AT = 5000;
-const MOST = { frames: 400, frameText: 1200, lines: 60, lineText: 2000 };
+const MOST = { frames: 400, frameText: 1200, lines: 60, lineText: 2000, overview: 8192 };
+/** How far the rail reaches to either side, at least and at most (Reprise `timelineOverview`). */
+const REACH_MS = { least: 600_000, most: 28_800_000 };
 /** What was said this long before or after a frame is shown with it. */
 const NEAR_MS = 30_000;
 /** Nothing is said for longer than this, so no search for what goes on until a moment has to look further back. */
@@ -83,6 +85,33 @@ export function captureWindow(db: OneDb, place: TimelinePlace = {}, limit = 200,
   const at = iso(place.around), half = Math.floor(most / 2);
   const left = read(`${TIME} < ?`, [at], true, half), right = read(`${TIME} >= ?`, [at], false, most - half);
   return all({ frames: [...left.frames, ...right.frames], older: left.more, newer: right.more });
+}
+
+/**
+ * The captures that fill the rail for `span` to either side of a moment, where a long silence takes little room. It reads neither
+ * texts nor pictures and leaves out what changes nothing on the rail, so it can go over hours of captures (Reprise `timelineOverview`).
+ */
+export function captureOverview(db: OneDb, around: number, span: number): TimelineOverview {
+  const reach = Math.max(REACH_MS.least, Math.min(REACH_MS.most, span));
+  const side = (newestFirst: boolean) => {
+    const order = newestFirst ? "DESC" : "ASC", captures: RailCapture[] = [];
+    const query = db.sqlite.prepare(
+      `SELECT id, ${TIME} AS at, app_name AS app, bundle_id AS bundle FROM ${FRAMES} AND ${TIME} ${newestFirst ? "<=" : ">"} ? ORDER BY ${TIME} ${order}, id ${order} LIMIT ?`,
+    );
+    let way = 0, last = around, more = false;
+    for (const row of query.iterate(iso(around), MOST.overview + 1)) {
+      if (way >= reach || captures.length === MOST.overview) { more = true; break; }
+      const at = Date.parse(row.at as string);
+      way += displayDuration(Math.abs(at - last));
+      last = at;
+      captures.push({ id: row.id as string, at, app: text(row.app), ...(text(row.bundle) && { bundleId: text(row.bundle) }) });
+    }
+    return { captures, more };
+  };
+  const before = side(true), after = side(false), captures = thinned([...before.captures.reverse(), ...after.captures]);
+  const from = captures[0]?.at ?? Infinity, until = after.more ? captures.at(-1)!.at : Date.now();
+  const pauses = from <= until ? spacePauses(db, from, until) : [];
+  return { captures, older: before.more, newer: after.more, ...(pauses.length && { pauses }) };
 }
 
 /** A moment, or a line up to which or from which on it goes. */

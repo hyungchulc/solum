@@ -136,6 +136,27 @@ it.each([['Always to ana@example.invalid','recipients'],['Always, to anybody','a
   expect(refused).toEqual([]);expect(closed()).toBe(false)
 })
 
+it('draws the rail of the Timeline from a light overview and with the icons of the apps, which that window may ask for', async () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+  const capture = {id:'newest', at:Date.parse('2027-01-02T01:30:00Z'), app:'Invented', bundleId:'example.invented'}
+  const overview = {captures:[{...capture, id:'older', at:capture.at-280_000, app:'Other', bundleId:'example.other'}, capture], older:false, newer:false}
+  const normal = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (command, args) => {
+    const path = args?.request?.path?.split('?')[0]
+    const reply = path === '/api/timeline' ? {frames:[{...capture, title:'A page', text:'', bookmarked:false}], older:true, newer:false} : path === '/api/timeline/overview' ? overview : undefined
+    const usual = await normal(command, args)
+    return reply ? json(reply) : usual
+  })
+  window.history.replaceState({}, '', '/?timeline=window')
+  render(<DesktopRoot/>)
+  const rail = await screen.findByRole('slider', {name:'Captured moments'})
+  await waitFor(() => expect([...rail.querySelectorAll('[data-app-mark]')].map(mark => mark.getAttribute('data-app-mark'))).toEqual(['Other', 'Invented']))
+  await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === 'app_icon').map(([, args]) => args).sort((a, b) => a.bundleId < b.bundleId ? -1 : 1)).toEqual([{bundleId:'example.invented'}, {bundleId:'example.other'}]))
+  expect(asked.filter(({path}) => path.startsWith('/api/timeline/overview'))).toHaveLength(1)
+  expect(refused).toEqual([]); expect(closed()).toBe(false)
+  vi.restoreAllMocks()
+})
+
 const lifecycle = (event: 'open' | 'park' | 'failed', detail: unknown) =>
   act(() => { window.dispatchEvent(new CustomEvent('solum:timeline-' + event, {detail})) })
 

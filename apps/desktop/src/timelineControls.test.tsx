@@ -27,7 +27,7 @@ const remove = vi.fn(async () => ({ deleted: true }))
 const timelineLines = vi.fn(async (_place: Parameters<Api['timelineLines']>[0]): Promise<TimelineLines> => ({ lines: [] }))
 const picture = vi.fn(async () => ({ dataUrl: 'data:image/png;base64,eA==' }))
 const close = vi.fn()
-const strip = () => screen.getByRole('slider')
+const rail = () => screen.getByRole('slider')
 const title = () => screen.getByRole('figure').querySelector('.timeline-title')!.textContent
 
 const api = () => ({ timeline, timelineLines, picture, capture, changeCapture, remove }) as unknown as Api
@@ -51,85 +51,76 @@ afterEach(() => {
 })
 
 describe('Timeline auto-play', () => {
-  it('moves one capture back every 0.65 s when Continue is pressed and can be paused again', async () => {
+  const play = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Play the captures' })
+  /** The Timeline at its oldest capture, with a clock that only moves when it is told to. */
+  const atTheOldest = async () => {
     vi.useFakeTimers()
     render(<WorkspaceApi value={api()}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
     await act(async () => {})
-    expect(title()).toBe('Window 9')
-    const play = screen.getByRole('button', { name: 'Continue' })
-    fireEvent.click(play)
-    expect(screen.getByRole('button', { name: 'Pause' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(rail(), { key: 'Home' })
+    await act(async () => {})
+    expect(title()).toBe('Window 0')
+  }
+
+  it('moves one capture on every 0.65 s and can be paused again', async () => {
+    await atTheOldest()
+    fireEvent.click(play())
     await tick(649)
-    expect(title()).toBe('Window 9')
+    expect(title()).toBe('Window 0')
     await tick(1)
-    expect(title()).toBe('Window 8')
+    expect(title()).toBe('Window 1')
     await tick(650)
-    expect(title()).toBe('Window 7')
+    expect(title()).toBe('Window 2')
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-    expect(screen.getByRole('button', { name: 'Continue' }).getAttribute('aria-pressed')).toBe('false')
     await tick(1950)
-    expect(title()).toBe('Window 7')
+    expect([title(), play().disabled]).toEqual(['Window 2', false])
   })
 
-  it('stops at the oldest capture that is loaded', async () => {
-    vi.useFakeTimers()
-    render(<WorkspaceApi value={api()}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
-    await act(async () => {})
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  it('stops at the newest capture, where there is nothing to play', async () => {
+    await atTheOldest()
+    fireEvent.click(play())
     await tick(650 * 9)
-    expect(title()).toBe('Window 0')
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
+    expect(title()).toBe('Window 9')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Pause' }).disabled).toBe(false)
     await tick(650)
-    expect(title()).toBe('Window 0')
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
-    // At the end it does not start again by itself.
-    await tick(650 * 3)
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
+    expect([title(), play().disabled]).toEqual(['Window 9', true])
   })
 
-  it('pauses at once when the user scrolls, drags the strip, or opens a panel', async () => {
-    vi.useFakeTimers()
+  it('pauses at once when the user scrolls, drags the rail, or opens a panel', async () => {
     vi.stubGlobal('PointerEvent', MouseEvent)
     try {
-      render(<WorkspaceApi value={api()}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
-      await act(async () => {})
+      await atTheOldest()
       // A scroll takes over.
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      await tick(650)
-      expect(title()).toBe('Window 8')
-      fireEvent.wheel(strip(), { deltaY: -136 })
-      expect(title()).toBe('Window 7')
-      expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
+      fireEvent.click(play())
       await tick(1300)
-      expect(title()).toBe('Window 7')
-      // A drag takes over.
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      fireEvent.pointerDown(strip(), { clientX: 400, button: 0 })
-      fireEvent.pointerUp(strip(), { clientX: 400, button: 0 })
-      expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
-      const held = title()
+      expect(title()).toBe('Window 2')
+      fireEvent.wheel(rail(), { deltaY: 2.5 })
+      expect([title(), play().disabled]).toEqual(['Window 1', false])
       await tick(1300)
-      expect(title()).toBe(held)
+      expect(title()).toBe('Window 1')
+      // A tap on the rail takes over.
+      fireEvent.click(play())
+      fireEvent.pointerDown(rail(), { clientX: 705, button: 0 })
+      fireEvent.pointerUp(rail(), { clientX: 705, button: 0 })
+      expect([title(), play().disabled]).toEqual(['Window 3', false])
+      await tick(1300)
+      expect(title()).toBe('Window 3')
       // A panel over the picture takes over.
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      fireEvent.click(play())
       fireEvent.click(screen.getByRole('button', { name: 'Text on this screen' }))
-      expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
-      const shown = title()
+      expect(play()).toBeTruthy()
       await tick(1300)
-      expect(title()).toBe(shown)
+      expect(title()).toBe('Window 3')
     } finally { vi.unstubAllGlobals() }
   })
 
   it('does not play by itself while motion is reduced', async () => {
-    vi.useFakeTimers()
+    await atTheOldest()
     document.documentElement.dataset.reducedMotion = 'on'
-    render(<WorkspaceApi value={api()}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
-    await act(async () => {})
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
+    fireEvent.click(play())
+    expect(play()).toBeTruthy()
     await tick(1950)
-    expect(title()).toBe('Window 9')
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
+    expect(title()).toBe('Window 0')
   })
 })
 

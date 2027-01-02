@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod app_icon;
 // Its texts and entries are tested on every system.
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -380,6 +382,8 @@ pub fn run() {
             quick_ask_apps::quick_ask_apps,
             #[cfg(target_os = "macos")]
             quick_ask_apps::launch_quick_ask_app,
+            #[cfg(target_os = "macos")]
+            app_icon::app_icon,
             #[cfg(target_os = "macos")]
             native_timeline::close_timeline_overlay,
             #[cfg(target_os = "macos")]

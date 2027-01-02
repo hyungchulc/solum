@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { nearestFrame } from '../../../packages/core/src/timeline/timeline'
 import {
   GAP_THRESHOLD_MS, GAP_WIDTH_MS, MS_PER_POINT, RAIL_ICON_SPACING_PX, SECONDS_PER_POINT, TICK_MS, TimelineAxis, buildTimelineSegments,
-  clampTimelineDate, displayDuration, entryOfFrame, halfSpanForWidth, nearestCapture, railGaps, railIcons, railRecordings, railSegments, railTicks,
+  clampTimelineDate, displayDuration, entryOfCapture, halfSpanForWidth, needsTimelineOverview, railGaps, railIcons, railRecordings, railSegments, railTicks,
   scrollOffset, timelineEntry, type TimelineEntry,
 } from './repriseTimelineMath'
 
@@ -113,7 +114,7 @@ describe('the continuous axis (Reprise MemoryTimeline)', () => {
     const move = (pixels: number) => {
       const axisResult = sparse.moving(date, scrollOffset(0, pixels, true))
       date = clampTimelineDate(axisResult, seconds(0), seconds(200))
-      chosen = nearestCapture(sparse.entries, date)!.id
+      chosen = sparse.entries[nearestFrame(sparse.entries.map(({ timestamp }) => ({ at: timestamp })), date)]!.id
     }
     for (let i = 0; i < 6; i++) move(-5)
     expect(date).toBe(seconds(80))
@@ -137,11 +138,11 @@ describe('the continuous axis (Reprise MemoryTimeline)', () => {
     expect(big.dateAt(100_000 * 10_000)).toBe(100_000 * 10_000)
   })
 
-  it('turns a Timeline frame into a screen entry', () => {
-    expect(entryOfFrame({ id: 'f1', at: 1_000, app: 'Safari', bundleId: 'com.apple.Safari' })).toEqual({
+  it('turns a capture into a screen entry', () => {
+    expect(entryOfCapture({ id: 'f1', at: 1_000, app: 'Safari', bundleId: 'com.apple.Safari' })).toEqual({
       id: 'f1', timestamp: 1_000, appName: 'Safari', bundleID: 'com.apple.Safari', kind: 'screen',
     })
-    expect(entryOfFrame({ id: 'f2', at: 2_000, app: 'Notes' }).bundleID).toBe('')
+    expect(entryOfCapture({ id: 'f2', at: 2_000, app: 'Notes' }).bundleID).toBe('')
     expect(timelineEntry({ id: 'm', timestamp: 0, kind: 'meeting', audioDurationMs: 0 }).audioDurationMs).toBeUndefined()
     expect(timelineEntry({ id: 'm', timestamp: 0, kind: 'meeting', audioDurationMs: Number.NaN }).audioDurationMs).toBeUndefined()
     expect(timelineEntry({ id: 'm', timestamp: 0, kind: 'meeting', audioDurationMs: -5 }).audioDurationMs).toBeUndefined()
@@ -231,10 +232,31 @@ describe('the rail layout (Reprise MemoryTimeRail)', () => {
 
   it('marks the middle of every folded silence that the rail shows', () => {
     const axis = new TimelineAxis([screen('a', 0), screen('b', seconds(30)), screen('c', seconds(1830)), screen('d', seconds(1860))])
-    expect(railGaps(axis, seconds(1830), 600)).toEqual([{ index: 2, position: 46_000, x: 296 }])
-    expect(railGaps(axis, 0, 600)).toEqual([{ index: 2, position: 46_000, x: 311.5 }])
+    expect(railGaps(axis, seconds(1830), 600)).toEqual([{ position: 46_000, x: 296, ms: seconds(1800) }])
+    expect(railGaps(axis, 0, 600)).toEqual([{ position: 46_000, x: 311.5, ms: seconds(1800) }])
     // Out of sight, out of the rail.
     expect(railGaps(axis, seconds(1860), 20)).toEqual([])
+  })
+
+  it('marks every pause that has a reason, also one too short to be folded', () => {
+    const axis = new TimelineAxis([screen('a', 0), screen('b', seconds(30)), screen('c', seconds(90)), screen('d', seconds(1890)), screen('e', seconds(1920))])
+    const short = { from: seconds(40), until: seconds(80), reason: 'paused' as const }, long = { from: seconds(100), until: seconds(1880), reason: 'incognito' as const }
+    expect(railGaps(axis, seconds(60), 600, [short, long])).toEqual([
+      // The long one is folded, and is one mark.
+      { position: 106_000, x: 311.5, ms: seconds(1800), pause: long },
+      { position: 60_000, x: 300, ms: seconds(40), pause: short },
+    ])
+    // One that goes on, or that was before the oldest capture, has nothing on its other side.
+    expect(railGaps(axis, seconds(60), 600, [{ from: seconds(1930) }, { from: -5_000, until: -1_000 }])).toHaveLength(1)
+  })
+
+  it('needs a wider overview only where there is more, as soon as the rail comes near to the end of what it knows', () => {
+    // Six captures five minutes apart, and a rail that shows ten minutes to either side.
+    const axis = new TimelineAxis([0, 300, 600, 900, 1200, 1500].map(at)), halfSpan = seconds(600)
+    const wants = (moment: number, ends: { older: boolean; newer: boolean }) => needsTimelineOverview(axis, seconds(moment), halfSpan, ends)
+    expect([wants(900, { older: true, newer: false }), wants(950, { older: true, newer: false })]).toEqual([true, false])
+    expect([wants(600, { older: false, newer: true }), wants(550, { older: false, newer: true })]).toEqual([true, false])
+    expect([0, 750, 1500].some((moment) => wants(moment, { older: false, newer: false }))).toBe(false)
   })
 
   it('places app badges in the middle of a bar, inside the rail and at least 28 points apart', () => {

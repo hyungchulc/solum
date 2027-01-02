@@ -1,5 +1,6 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/app_icon.m");
         println!("cargo:rerun-if-changed=src/apple_calendar.m");
         println!("cargo:rerun-if-changed=src/apple_connections.m");
         println!("cargo:rerun-if-changed=src/apple_location.m");
@@ -15,6 +16,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/desktop_download.c");
         cc::Build::new().file("src/desktop_download.c").compile("solum_desktop_download");
         cc::Build::new()
+            .file("src/app_icon.m")
             .file("src/apple_calendar.m")
             .file("src/apple_connections.m")
             .file("src/apple_location.m")

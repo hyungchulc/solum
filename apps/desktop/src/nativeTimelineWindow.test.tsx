@@ -4,7 +4,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {api} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
 import {NativeTimelineWindow} from './components/NativeTimelineWindow'
-import {nativeTimelineWindow,timelineInsets} from './nativeTimelineWindow'
+import {nativeTimelineWindow,timelineTop} from './nativeTimelineWindow'
 
 const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
@@ -94,7 +94,7 @@ describe('protected native timeline window',()=>{
     await waitFor(()=>expect(screen.queryByRole('button',{name:/^Ask about this moment/})).toBeNull())
   })
   describe('drawing on the picture of a moment',()=>{
-    const frame=(id:string,text:string,picture?:string)=>({id,at:Date.parse('2026-12-30T05:00:00Z'),app:'Browser',title:'Page '+id,text,bookmarked:false,...(picture&&{picture})})
+    const frame=(id:string,text:string,picture?:string,before=0)=>({id,at:Date.parse('2026-12-30T05:00:00Z')-before,app:'Browser',title:'Page '+id,text,bookmarked:false,...(picture&&{picture})})
     const files=(n:number)=>({attachment:{id:'text-'+n,name:'2026-12-30 14.00 Browser.txt',kind:'file'},picture:{id:'part-'+n,name:'2026-12-30 14.00 Browser.jpg',kind:'image'}}) as never
     const surface=()=>screen.getByRole('application',{name:'Picture of the screen to draw on'}),question=()=>screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Message Solum'})
     const pointer=(type:'pointerDown'|'pointerMove'|'pointerUp'|'pointerCancel',clientX=0,clientY=0)=>fireEvent[type](surface(),{clientX,clientY,button:0,pointerId:1})
@@ -102,7 +102,7 @@ describe('protected native timeline window',()=>{
     const draw=async()=>{await openChat();const button=await screen.findByRole<HTMLButtonElement>('button',{name:'Draw to ask'});await waitFor(()=>expect(button.disabled).toBe(false));fireEvent.click(button);return surface()}
     const button=(name:string|RegExp)=>screen.getByRole<HTMLButtonElement>('button',{name})
     beforeEach(()=>{
-      vi.mocked(api.timeline).mockResolvedValue({frames:[frame('bare','Words'),frame('silent','','p-silent'),frame('moment','Invented words','p-moment')],older:false,newer:false})
+      vi.mocked(api.timeline).mockResolvedValue({frames:[frame('bare','Words',undefined,20_000),frame('silent','','p-silent',10_000),frame('moment','Invented words','p-moment')],older:false,newer:false})
       vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,eA=='})
       // jsdom has no pointer events with a place of their own.
       Object.assign(document.defaultView!,{PointerEvent:class extends MouseEvent{pointerId=1}})
@@ -186,7 +186,11 @@ describe('protected native timeline window',()=>{
     it('is there only for a moment with a picture and text, and ends when another one is shown',async()=>{
       render(<NativeTimelineWindow/>)
       await draw();circle()
-      fireEvent.keyDown(screen.getByRole('slider'),{key:'ArrowLeft'})
+      // The controls would lie over the part that is marked.
+      expect(screen.queryByRole('slider')).toBeNull()
+      fireEvent.click(button('Cancel'));expect(screen.getByRole('slider')).toBeTruthy()
+      await draw();circle()
+      fireEvent.wheel(document.querySelector('.timeline-stage')!,{deltaY:2.5})
       await screen.findByText('Page silent')
       await waitFor(()=>expect(screen.queryByRole('application')).toBeNull())
       expect(screen.queryByRole('button',{name:'Draw to ask'})).toBeNull()
@@ -380,7 +384,7 @@ describe('protected native timeline window',()=>{
     expect(document.querySelector('.screen-freeze')!.getAttribute('data-stage')).toBe('ask')
     expect(screen.getByText('Marked: 20% to 60% from the left, 20% to 60% from the top.')).toBeTruthy()
   })
-  it('restricts monitor inset values to finite nonnegative display padding',()=>{
-    expect(timelineInsets('?top=24&right=-5&bottom=99999&left=NaN')).toEqual({top:24,right:0,bottom:300,left:0})
+  it('takes only a height of the menu bar that can be one',()=>{
+    expect(['?top=24','?top=-5','?top=99999','?top=NaN',''].map(search=>timelineTop(search))).toEqual([24,0,300,0,0])
   })
 })

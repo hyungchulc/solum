@@ -6,7 +6,7 @@ Solum is a native macOS-first Agent OS workspace. Its visual language follows **
 
 ## 1. Core Principles
 
-1. **Content over chrome:** Keep toolbars thin, sidebars calm, and cards crisp. Remove decorative borders, gradients, and debug clutter.
+1. **Content over chrome:** Keep toolbars thin, sidebars calm, and cards crisp. Remove decorative borders, gradients, and debug clutter. What lies over a picture of the screen, as in the Timeline, takes no room from it and has no panel: small groups stand on a layer that goes from clear to calm, so that they are readable on any picture.
 2. **Glanceable widgets over dense lists:** Favor macOS-style summary widgets (large tabular metric + concise label + semantic status dot) over iOS inset-grouped hairline tables.
 3. **Progressive disclosure:** Hide internal logs, raw provenance metadata, MCP JSON payloads, and low-level diagnostics inside collapsible `Disclosure` groups by default. Two things always stay in view: what the user approves (the whole path, whether it overwrites, and where it came from), and what went wrong (a failed job, an overlap, a folder that is away).
 4. **Adaptive & semantic:** Never hardcode light-only or dark-only hex colors in components. Every surface, label, separator, and accent resolves through semantic CSS custom properties that adapt seamlessly between **Light** and **Dark** appearances and user-selected macOS accent colors.
