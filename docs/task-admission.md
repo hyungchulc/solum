@@ -110,7 +110,8 @@ the title and in the instructions, and `due` becomes the due time of the record.
 ## The card
 
 Title, one line for each worker with its role, its program and how it stands, and the time. While it works: "Working · 2 of 3 done · 0:24"
-and **Cancel**. What a worker returned is behind its line, as formatted text. The card writes in the language of the message.
+and **Cancel**. What a worker returned is behind its line, as formatted text. A task that the user had before has one worker, so all of it is in the
+line below the title: "Claude · Working · 0:24". The card writes in the language of the message.
 
 | The card says | Because | What can be done |
 | --- | --- | --- |
@@ -278,4 +279,6 @@ Every database of an older version opens. Columns and rows stay and are read lik
 - A run that was `uncertain` is interrupted, or cancelled when the user had stopped it. Nothing has to be reviewed.
 - A Task that waited for a yes waits for **Start**, also one that had been held because a setting or its record had changed since.
 - `properties.taskMissing`, which once said what was missing, is not shown and goes with the next result. The notes say it now.
+- After a restore, and in a copy of the workspace, a Task from before is shown as it ended. It does not start or run again there, because it can
+  have gone on since the backup or in the other place.
 - A reply in the chat that says that a Task waits for a review stays as it was said. It is only shown in the language of its message.

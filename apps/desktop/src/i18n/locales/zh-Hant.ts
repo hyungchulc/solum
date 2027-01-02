@@ -5820,7 +5820,7 @@ export const zhHant: LoadedTexts = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "大約在 {time}。以下內容被中斷，沒有重新傳送或啟動：",
   "A question in Home": "首頁中的一個問題",
   "It was not sent again. You find it in Home.": "它沒有重新傳送。你可以在首頁找到它。",
-  "Look how far it came before you start it again.": "重新啟動之前，請先查看它進行到哪裡。",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "打開任務並按「重新執行」，只會補做剩下的部分。先前的結果會保留。",
   "What was recorded until then is kept.": "在此之前錄下的內容已保留。",
   "Start it again if you still want it. What is there already is not taken twice.": "如果仍然需要，請重新啟動。已有的內容不會重複匯入。",
   "It runs again at its next time, or when you start it.": "它會在下次時間到或你啟動時再次執行。",

@@ -1444,6 +1444,9 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 }
 /* Task receipt is a durable card in the same assistant answer, never a new conversation. */
 .task-receipt { border:1px solid var(--separator); border-radius:12px; padding:12px; margin-block:10px; background:var(--bg-canvas); min-width:0; font-size:var(--text-body); overflow-wrap:anywhere; }
+/* "Do this" in a task has its frame already. */
+.card > .task-receipt { border:0; padding:0; margin-block:0; background:none; }
+.card > .task-receipt:not(:last-child) { margin-block-end:12px; }
 .task-receipt .actions .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .task-receipt header { display:grid; gap:2px; }
 .task-parts { margin-block:8px; }

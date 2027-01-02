@@ -28,7 +28,7 @@ describe('after a crash',()=>{
   it('names what was cut off, each with its way on, tells solumd that it is told, and closes for good',async()=>{
     answer(state({stop:stop()}));await show()
     const items=within(screen.getByRole('status',{name:'After a crash'})).getAllByRole('listitem').map(item=>item.textContent)
-    expect(items).toEqual([expect.stringMatching(/^What is due\?It was not sent again/),expect.stringMatching(/^Compare the offersLook how far/),expect.stringMatching(/^BankWhat was recorded/),
+    expect(items).toEqual([expect.stringMatching(/^What is due\?It was not sent again/),expect.stringMatching(/^Compare the offersOpen the task and press “Run again”/),expect.stringMatching(/^BankWhat was recorded/),
       expect.stringMatching(/^Import from RepriseStart it again/),expect.stringMatching(/^Nightly Memory MaintenanceIt runs again/)])
     expect(see).toHaveBeenCalledExactlyOnceWith(at,'told')
     for (const name of [/^Open Home: /,/^Open the record: /,/^Open Meetings: /,/^Open Settings: /,/^Open Scheduler: /]) fireEvent.click(button(name))

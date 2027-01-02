@@ -260,6 +260,22 @@ it("runs again what has not come back, as it was ordered, and who has returned a
   // Each end of it is news of its own.
   const bell=(await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices;expect(bell.map(({id})=>id)).toEqual([`task:${run.id}:1`]);
 });
+it("shows what was there before a restore as it ended, and goes on with nothing of it",async()=>{
+  await api.close();let asked=0;
+  api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);asked++;return {text:"Answer "+worker.id,status:"succeeded"};}}));
+  const [done,cut,waits]=["done","cut","waits"].map(id=>api.admit(fixture(id)));
+  await startAndWait(api,done!.id);
+  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at,answer_state) VALUES(?,?,'running',0,?,'due')").run(cut!.id,cut!.workspace,new Date().toISOString());
+  // Each restore sets another one.
+  db.setSetting("workspace.generation","another");
+  expect(api.inspect(done!.id)).toMatchObject({start:"finished",workerSummary:{succeeded:2},dispatch:{workers:[{result:"Answer 0"},{result:"Answer 1"}]}});
+  expect(api.inspect(cut!.id)).toMatchObject({start:"finished",interrupted:true});expect(api.inspect(waits!.id)).toMatchObject({start:"finished",workerSummary:{succeeded:0}});
+  for(const {id} of [done!,cut!,waits!]){
+    const seen=api.inspect(id);expect(seen).not.toHaveProperty("again");expect(seen).not.toHaveProperty("startBlocker");expect(seen.answer?.state??"none").toBe("none");
+    expect(()=>api.start(id)).toThrow("cannot start any more");expect(()=>api.again(id)).toThrow("nothing in this task to run again");expect(api.cancel(id)).toEqual(seen);
+  }
+  expect(asked).toBe(2);expect(()=>api.inspect("nobody")).toThrow("Task not found.");
+});
 it("starts a part again with somebody who has something left, and not at all when nobody who can do it has",async()=>{
   const asked:string[]=[],full=(model:string)=>new LimitLog(db).save(model,[{window:"seven_day",usedPct:100,reached:true,resetsAt:new Date(Date.now()+86_400_000).toISOString()}],{now:new Date(),answered:false});
   await api.close();api=new TaskLifecycle(db,()=>({run:async({destination},{check})=>{check(destination);asked.push(destination.model);return {text:"",status:"failed"};}}));

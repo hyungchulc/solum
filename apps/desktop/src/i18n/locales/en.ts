@@ -6134,7 +6134,7 @@ export const en = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "About {time}. This was cut off, and nothing of it was sent or started again:",
   "A question in Home": "A question in Home",
   "It was not sent again. You find it in Home.": "It was not sent again. You find it in Home.",
-  "Look how far it came before you start it again.": "Look how far it came before you start it again.",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "Open the task and press “Run again” for the rest. What came until then is kept.",
   "What was recorded until then is kept.": "What was recorded until then is kept.",
   "Start it again if you still want it. What is there already is not taken twice.": "Start it again if you still want it. What is there already is not taken twice.",
   "It runs again at its next time, or when you start it.": "It runs again at its next time, or when you start it.",

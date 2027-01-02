@@ -6136,7 +6136,7 @@ export const ja = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "{time} ごろです。次のものが途中で切れました。送り直したり、始め直したりしたものはありません。",
   "A question in Home": "ホームでの質問",
   "It was not sent again. You find it in Home.": "送り直していません。ホームにあります。",
-  "Look how far it came before you start it again.": "もう一度始める前に、どこまで進んだか確かめてください。",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "タスクを開いて「もう一度実行」を押すと、残りだけを続けます。それまでの結果は残っています。",
   "What was recorded until then is kept.": "それまでの録音は残っています。",
   "Start it again if you still want it. What is there already is not taken twice.": "まだ必要なら、もう一度始めてください。すでにあるものは二重に取り込まれません。",
   "It runs again at its next time, or when you start it.": "次の予定の時刻か、自分で始めたときに動きます。",

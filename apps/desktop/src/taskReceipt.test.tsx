@@ -102,8 +102,8 @@ describe('the card of a Task',()=>{
     const ended=state('finished',[{state:'succeeded',result:'Line\n\n'.repeat(40)+'The end'}]);ended.run.ownTask=true;ended.run.conversationId=undefined;ended.run.plan!.workers.length=1
     const {container}=setup(apiFixture(ended))
     const more=await screen.findByRole('button',{name:'Show all of it'});expect(container.querySelector('.task-result-short')).toBeTruthy()
-    // A task of One DB has one who does it, and the result stands below it.
-    expect(rows()).toEqual(['ClaudeDone'])
+    // A task of One DB has one who does it, so this is said once, and the result stands below it.
+    expect(screen.getByRole('region',{name:'Task'}).querySelector('header')!.textContent).toBe('Compare two bikesClaude · Done');expect(container.querySelector('.task-parts')).toBeNull()
     fireEvent.click(more);expect(container.querySelector('.task-result-short')).toBeNull();expect(button('Show less')).toBeTruthy()
   })
 })
@@ -138,7 +138,8 @@ describe('a run that did not go to its end',()=>{
     ['Interrupted',{interrupted:true},'held','interrupted','Interrupted',''],['Partly done',{},'failed','no_answer','Failed',''],
     ['Partly done',{},'failed','lease_expired','Failed','It took too long.'],['Partly done',{},'held','dependency_failed','Did not run','It needs another part that did not come.'],
   ] as const)('is %s, says what came of each part, and runs again on a press',async(said,more,how,reason,word,why)=>{
-    const api=apiFixture(state('finished',[{state:'succeeded'},{state:how,reason}],{again:true,...more}));setup(api)
+    // Solum found the one that was cut off an hour later, which is not how long it worked.
+    const api=apiFixture(state('finished',[{state:'succeeded'},{state:how,reason,...('interrupted' in more&&{sentAt:0,finishedAt:3_600_000})}],{again:true,...more}));setup(api)
     const press=await screen.findByRole('button',{name:'Run again'});expect(screen.getByRole('status').textContent).toBe(said)
     expect(rows()).toEqual(['Weight ClaudeDone','Price Codex'+word+why])
     api.taskRun.mockResolvedValue(state('running',[{state:'succeeded'},{state:'sending'}]))

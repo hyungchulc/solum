@@ -5819,7 +5819,7 @@ export const fr: LoadedTexts = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "Vers ce moment : {time}. Ceci a été interrompu, et rien n’en a été renvoyé ni relancé :",
   "A question in Home": "Une question dans Accueil",
   "It was not sent again. You find it in Home.": "Elle n’a pas été renvoyée. Vous la trouverez dans Accueil.",
-  "Look how far it came before you start it again.": "Regardez où cela en était avant de relancer.",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "Ouvrez la tâche et cliquez sur « Relancer » pour faire ce qui manque. Ce qui était déjà arrivé est conservé.",
   "What was recorded until then is kept.": "Ce qui a été enregistré jusque-là est conservé.",
   "Start it again if you still want it. What is there already is not taken twice.": "Relancez-la si vous la voulez encore. Ce qui est déjà là n’est pas repris deux fois.",
   "It runs again at its next time, or when you start it.": "Elle s’exécute à nouveau à la prochaine heure prévue, ou quand vous la lancez.",

@@ -5819,7 +5819,7 @@ export const es: LoadedTexts = {
   "About {time}. This was cut off, and nothing of it was sent or started again:": "Hora aproximada: {time}. Esto se interrumpió, y no se envió ni se inició de nuevo nada de ello:",
   "A question in Home": "Una pregunta en Inicio",
   "It was not sent again. You find it in Home.": "No se envió de nuevo. La encuentras en Inicio.",
-  "Look how far it came before you start it again.": "Mira hasta dónde llegó antes de iniciarlo de nuevo.",
+  "Open the task and press “Run again” for the rest. What came until then is kept.": "Abre la tarea y pulsa «Volver a ejecutar» para hacer lo que falta. Lo que ya había llegado se conserva.",
   "What was recorded until then is kept.": "Se conserva lo grabado hasta entonces.",
   "Start it again if you still want it. What is there already is not taken twice.": "Iníciala de nuevo si aún la quieres. Lo que ya está no se incorpora dos veces.",
   "It runs again at its next time, or when you start it.": "Se ejecuta de nuevo la próxima vez que le toque o cuando lo inicies.",
