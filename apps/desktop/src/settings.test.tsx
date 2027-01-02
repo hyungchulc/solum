@@ -561,12 +561,19 @@ describe('Settings window integration',()=>{
     for(const path of STAGED_SETTINGS)expect(document.getElementById('settings-'+path.replace('.','-')),path).toBeNull()
   })
   it('keeps a refused draft visible while retaining the saved value and stays usable',async()=>{
-    modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement
-    fireEvent.change(zone,{target:{value:'Nowhere'}});fireEvent.blur(zone)
-    expect((await screen.findByRole('alert')).textContent).toContain('time zone')
-    await waitFor(()=>expect(zone.value).toBe('Nowhere'));expect(stored.scheduler.timeZone).toBe('');expect(api.updateSettings).not.toHaveBeenCalled()
-    fireEvent.change(zone,{target:{value:'Asia/Seoul'}});fireEvent.blur(zone);await saved()
-    expect(stored.scheduler.timeZone).toBe('Asia/Seoul')
+    modal('advanced');const folder=screen.getByRole('textbox',{name:'Folder for backups'}) as HTMLInputElement
+    vi.mocked(api.updateSettings).mockRejectedValueOnce(Error('Solum may not write there.'))
+    fireEvent.change(folder,{target:{value:'/nowhere'}});fireEvent.blur(folder)
+    await waitFor(()=>expect(document.querySelector('.settings-footer [role="alert"]')?.textContent).toContain('may not write there'))
+    await waitFor(()=>expect(folder.value).toBe('/nowhere'));expect(stored.advanced.backupDir).toBe('')
+    fireEvent.change(folder,{target:{value:'/Users/me/Backups'}});fireEvent.blur(folder);await saved()
+    expect(stored.advanced.backupDir).toBe('/Users/me/Backups')
+  })
+  it('offers the time zones as a list that says which one counts while none is chosen',async()=>{
+    modal('scheduler');const zone=screen.getByRole('combobox',{name:'Time zone'}) as HTMLSelectElement
+    expect([zone.value,zone.selectedOptions[0]!.textContent]).toEqual(['',fixture().schedulerTimeZone+' · Automatic'])
+    select('Time zone','Asia/Seoul');await saved()
+    expect([stored.scheduler.timeZone,zone.selectedOptions[0]!.textContent]).toEqual(['Asia/Seoul','Asia/Seoul'])
   })
   describe('the model of a chat',()=>{
     const picker=()=>screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
@@ -751,7 +758,7 @@ describe('Settings window integration',()=>{
     expect(screen.queryByText(/Reprise/)).toBeNull()
     tab('Advanced')
     expect(screen.getByRole('heading',{name:'Import from Reprise'})).toBeTruthy()
-    expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
+    expect(screen.getByRole('textbox',{name:'Reprise export path'})).toBeTruthy()
     expect(screen.queryByRole('switch',{name:/Record the screen|Reprise/i})).toBeNull()
   })
   it('keeps a Mac awake for a Task only after a yes, and offers it nowhere else',async()=>{

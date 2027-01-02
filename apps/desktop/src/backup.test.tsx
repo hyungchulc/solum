@@ -25,7 +25,7 @@ it('asks for a folder first, then makes and checks backups',async()=>{
   const get=vi.spyOn(api,'backups').mockResolvedValue(list({folder:'',backups:[]}))
   const {rerender}=render(<BackupPanel folder="" jobs={[job]} changed={changed}/>)
   await waitFor(()=>expect(get).toHaveBeenCalledOnce())
-  expect(screen.getByText(/Choose a folder for backups above/)).toBeTruthy()
+  expect(screen.getByText('Choose a folder above to make a backup.')).toBeTruthy()
   expect(screen.queryByRole('button',{name:'Back up now'})).toBeNull()
   get.mockResolvedValue(list())
   rerender(<BackupPanel folder="/b" jobs={[job]} changed={changed}/>)

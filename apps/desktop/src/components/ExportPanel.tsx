@@ -73,7 +73,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
     void run('start',async()=>{try{setWork(await api.startExport(request))}finally{setRecheck(value=>value+1)}})
   }
 
-  return <form className="space-y-3 p-3" onKeyDown={event=>{if(event.key==="Enter"&&isImeEvent(event))event.preventDefault()}} onSubmit={event=>{ event.preventDefault(); start() }}>
+  return <form className="space-y-3 p-4" onKeyDown={event=>{if(event.key==="Enter"&&isImeEvent(event))event.preventDefault()}} onSubmit={event=>{ event.preventDefault(); start() }}>
     <p className="muted">{t('Everything that you have in Solum, to read without it or to take elsewhere: notes, chats, memory pages and meetings as Markdown, all records, settings, rules, jobs, usage and logs as JSON, and your files and recordings as they are.')}</p>
     <p>{t('The export is not encrypted. Anyone who can open the folder can read all of it. Passwords, tokens and keys of messengers and tool servers are not in it. What you have written yourself is, also a password in a note.')}</p>
     {plan && <p>{t('About {size}. Records: {records}. Captures: {captures}. In the trash: {trash}. Chats: {chats}. Meetings: {meetings}. Files: {files}.',

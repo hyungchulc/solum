@@ -87,9 +87,9 @@ export function MemoryManagement({data,refresh}:ViewProps) {
     return {key:'Connected {name}.',params:{name:status.name??memoryNames[kind]}}
   }))
 
-  return <div className="space-y-3">
+  return <div className="settings-disclosures">
       <Disclosure title={t('Memory folders, plugins and migration')}>
-        <p className="muted">{t('Only the connected memory receives new notes and searches.')}</p>
+        <p className="muted mb-3">{t('Only the connected memory receives new notes and searches.')}</p>
         {review}
         <fieldset disabled={!!review} className="space-y-3">
         <MemoryServices memoryStatuses={memoryStatuses} busy={!!busy} register={(job,name,place)=>request(name,place,replace=>act('plugin',async()=>{await job(replace)}))}/>

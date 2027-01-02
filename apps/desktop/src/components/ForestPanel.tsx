@@ -4,6 +4,7 @@ import { type ForestAnswers, type ForestPreview, type ForestReport, type ForestS
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
+import { timeZones } from './Repeats'
 import { CopyText, Disclosure, StatusPill, errorMessage, useAction } from './ui'
 
 const FOREST = '"agent-memory-forest==1.0.0b6"', PLACE = '~/.local/share/agent-memory-forest-program'
@@ -42,7 +43,7 @@ function Setup({current,from,done,cancel}:{current?:Status;from?:ForestStatus['a
     <Question<ForestAnswers['keeper']> question="Who keeps the forest growing?" why="The keeper writes the daily record and files it, every day and with your model budget. You can let Solum do that once it is set up there." value={keeper} disabled={!!busy}
       options={[['other','Another agent'],['nobody','Nobody yet']]} change={keeper=>change({keeper})}/>
     {from?.keeper==='this' && <p className="muted">{t('Solum keeps it now. With either answer it stops doing that, and after this you can let it begin again.')}</p>}
-    <label className="block space-y-1"><span>{t('Time zone of a new forest')}</span><input className="field" value={timezone} disabled={!!busy} spellCheck={false} onChange={e=>change({timezone:e.target.value})}/></label>
+    <label className="block space-y-1"><span>{t('Time zone of a new forest')}</span><select className="field" value={timezone} disabled={!!busy} onChange={e=>change({timezone:e.target.value})}>{timeZones(timezone).map(zone=><option key={zone}>{zone}</option>)}</select></label>
     <div className="actions">{cancel && <button type="button" className="btn" disabled={!!busy} onClick={cancel}>{t('Cancel')}</button>}
       <button className="btn" disabled={!!busy||!answers}>{t(busy==='look'?'Looking…':'Show what would be written')}</button></div>
     {shown && <div role="group" aria-label={t('What would be written')} className="card space-y-2">

@@ -7,6 +7,8 @@ import { dateOf, dayKey, Disclosure, shortDate } from './ui'
 
 type T=ReturnType<typeof useI18n>['t']
 export const zoneHere=()=>Intl.DateTimeFormat().resolvedOptions().timeZone
+/** All that can be chosen. One that is chosen already is among them, also when this system does not know it. */
+export const timeZones=(chosen:string)=>[...new Set([...(chosen?[chosen]:[]),...Intl.supportedValuesOf('timeZone')])]
 const EVERY={day:['Every day','Every {count} days'],week:['Every week','Every {count} weeks'],month:['Every month','Every {count} months'],year:['Every year','Every {count} years']} as const satisfies Record<RepeatPlan['unit'],[MessageKey,MessageKey]>
 const HOW_MANY={day:'Every how many days',week:'Every how many weeks',month:'Every how many months',year:'Every how many years'} as const satisfies Record<RepeatPlan['unit'],MessageKey>
 const PLACES:Record<number,MessageKey>={1:'The first {weekday}',2:'The second {weekday}',3:'The third {weekday}',4:'The fourth {weekday}',[-1]:'The last {weekday}'}

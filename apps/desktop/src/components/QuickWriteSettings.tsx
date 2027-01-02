@@ -107,7 +107,7 @@ function History({ on }: { on: boolean }) {
   const [entries, setEntries] = useState<QuickWriteEntry[]>([]), [problem, setProblem] = useState('')
   useEffect(() => { let live = true; api.quickWrites().then(found => { if (live) setEntries(found.entries) }, failure => { if (live) setProblem(errorMessage(failure)) }); return () => { live = false } }, [api, on])
   if (!entries.length && !problem) return null
-  return <div className="p-3 space-y-2">
+  return <div className="p-4 space-y-2">
     {problem && <p role="alert">{problem}</p>}
     {entries.length > 0 && <details><summary>{t('The last texts ({count})', { count: entries.length })}</summary>
       <ul className="space-y-2" aria-label={t('The last texts ({count})', { count: entries.length })}>{entries.map(({ id, at, app, kind, request, result }) => <li key={id} className="border-b py-2">

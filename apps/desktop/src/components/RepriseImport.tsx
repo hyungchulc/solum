@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpFromLine, Monitor, Search } from 'lucide-react'
+import { ArrowUpFromLine, Search } from 'lucide-react'
 import type { RepriseFramesSize, RepriseImportState, RepriseMigrationReport, RepriseSize } from '../../../../packages/core/src/types'
 import { useI18n } from '../i18n'
 import { errorText } from '../i18n/said'
@@ -155,10 +155,7 @@ export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
     })))
   })
 
-  return <section className="card space-y-4">
-    <div className="flex gap-2 items-center flex-wrap">
-      <Monitor className="text-accent"/><h2>{t('Reprise Import')}</h2>
-    </div>
+  return <div className="space-y-4 p-4">
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); measure() }}>
       <div className="flex gap-2"><input className="field" required aria-label={t('Reprise export path')} value={path} disabled={!!busy || running} onChange={event => { setPath(event.target.value); setSize(undefined) }}
         placeholder={t('Path of the Reprise folder, a SQLite database or a JSONL export')}/>
@@ -190,5 +187,5 @@ export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
     </div>
     {(error || lost) && <p role="alert">{error || lost}</p>}
     {sample && <div role="status" className="rounded-lg p-3 bg-canvas"><Counts report={sample} problems={sample.errors.length}/></div>}
-  </section>
+  </div>
 }

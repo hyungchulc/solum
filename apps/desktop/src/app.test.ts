@@ -889,7 +889,7 @@ describe('desktop workflow preservation', () => {
     expect(screen.getByRole('searchbox',{name:'Search connections'})).toBeTruthy()
     expect(screen.getByRole('button',{name:'Calendar'})).toBeTruthy()
     expect(screen.queryByRole('heading',{name:'Installed Models'})).toBeNull()
-    expect(screen.queryByRole('heading',{name:'Reprise Import'})).toBeNull()
+    expect(screen.queryByRole('textbox',{name:'Reprise export path'})).toBeNull()
     expect(screen.getByRole('heading',{name:'Memory'})).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:'External Agents'}))
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)

@@ -120,7 +120,7 @@ export function SidebarEditor({ sidebar, data, refresh }: { sidebar: SidebarPres
       </li>
     })}</ol>
     <AddItem layout={layout} data={data} save={save} making={making} refresh={refresh}/>
-    <div className="settings-list-add"><input aria-label={t('Name of a new section')} placeholder={t('Name of a new section')} maxLength={SIDEBAR_LIMITS.label} value={section} onChange={event => setSection(event.target.value)}
+    <div className="settings-list-add"><input className="field" aria-label={t('Name of a new section')} placeholder={t('Name of a new section')} maxLength={SIDEBAR_LIMITS.label} value={section} onChange={event => setSection(event.target.value)}
       onKeyDown={event => { if (event.key === 'Enter' && !isImeEvent(event)) { event.preventDefault(); addSection() } }}/><button type="button" className="btn" disabled={!section.trim() || layout.sections.length >= SIDEBAR_LIMITS.sections} onClick={addSection}>{t('Add a section')}</button></div>
   </fieldset>
 }

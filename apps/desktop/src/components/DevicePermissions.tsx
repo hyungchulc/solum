@@ -27,7 +27,7 @@ function UnsupportedStatus() {
     void readDevicePermissions().then(next => { if (live) setState(next.find(item => item.id === 'microphone')?.state ?? 'unknown') })
     return () => { live = false }
   }, [check])
-  return <div className="flex flex-wrap items-center gap-3 p-3">
+  return <div className="flex flex-wrap items-center gap-3 p-4">
     {mac && <div className="basis-full"><strong>{t('Screen Recording')}</strong><p className="muted">{t('System Settings links are for the Mac app.')}</p></div>}
     <strong>{t('Microphone')}</strong><span role="status">{t(fallbackStatus[state])}</span>
     <button type="button" className="btn" onClick={() => setCheck(value => value + 1)}>{t('Check again')}</button>
@@ -92,7 +92,7 @@ function MacPermissions({ disabled = false, reopen, restartSelected, feature, se
       {!selection && granted && feature?.(row.id)}
     </article>
   })
-  return <div className={selection ? "setup-permissions" : "space-y-3 p-3"}>
+  return <div className={selection ? "setup-permissions" : "space-y-3 p-4"}>
     <p className="muted">{t('Allow all asks for the selected permissions one at a time. You can skip any of them. Recording stays off until you turn it on.')}</p>
     <div className={selection ? 'setup-permission-tools' : 'flex flex-wrap gap-2 items-center'}>
       {selection && connections.length > 0 && <div className="setup-permission-groups" role="group" aria-label={t('Permissions of this computer')}>

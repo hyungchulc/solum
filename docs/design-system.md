@@ -133,6 +133,8 @@ The `data-accent` attribute on the root selects one of 6 accents. Each has a lig
   - **Primary button:** `28–32px` height, `rounded-[7px]`, accent fill with crisp contrast.
   - **Focus:** The blue ring is for the keyboard. What is clicked never gets one, and neither does what a script gives the focus to after a click, such as the first control of a dialog (`data-pointer` on the root, `focusRing.ts`). Only a field for text shows its edge at all times. A dialog gives the focus to the first field of its form, when that is one for text. What is chosen has a fill, not a blue line.
   - **Secondary button:** Elevated surface with hairline border and subtle hover fill.
+  - **Field:** What can be typed in or chosen from a list has an edge at all times (`.field`, and every list in Settings), and shows the value that counts now.
+  - **Group in Settings:** Everything in the card begins `16px` from its edge, rows and panels alike.
   - **Segmented control:** macOS-style pill track (`--fill-subtle`) with elevated active segment and subtle shadow.
   - **Disclosure:** Collapsible macOS disclosure triangle + label hiding technical details (raw logs, provenance metadata, MCP JSON config).
   - **Details of an answer:** One left edge, which is that of the answer, one gap between the parts and one size of text. No boxes and no lines, and the arrow of what opens stands behind its words.
