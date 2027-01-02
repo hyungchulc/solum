@@ -14,6 +14,37 @@ export function validTimeZone(value: string): boolean {
   try { new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0); return true; } catch { return false; }
 }
 
+/** The IANA name of one zone, as `Intl` writes it (`europe/berlin` is `Europe/Berlin`). Undefined when it is not one known zone. */
+export function knownTimeZone(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const zone = value.trim();
+  if (!zone || !validTimeZone(zone)) return undefined;
+  try { return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone || zone; } catch { return zone; }
+}
+
+/** What a change decision wrote in "zone" (#902): the IANA zone of a place that the message named, or a place whose zone is not one Solum knows. */
+export type ChangeZone = { zone: string } | { unknown: string };
+
+/**
+ * Reads the "zone" of a change decision (#902). A clear place that the message names, such as "15:00 Berlin time" or
+ * "오후 3시 뉴욕 시간", comes as its IANA zone and is used. Anything else ("?", "CET or EST", "Springfield", an
+ * offset) is never guessed at: the caller keeps the clock of the question instead and can say by which clock the time
+ * went. Undefined when the message named no place.
+ */
+export function changeZone(value: unknown): ChangeZone | undefined {
+  if (value === undefined || value === null) return undefined;
+  const zone = knownTimeZone(value);
+  if (zone) return { zone };
+  const said = typeof value === "string" ? value.trim() : JSON.stringify(value) ?? "";
+  return said ? { unknown: said.slice(0, 80) } : undefined;
+}
+
+/** What is noted when a place named for a time has no single zone Solum knows: no zone was guessed, and the time was read on the question's own clock. */
+export function zoneFallbackNote(asked: string, used: string): string {
+  const place = /^[?？]+$/.test(asked) ? "the place named in the question" : `the place "${asked}"`;
+  return `No single time zone is known for ${place}, so none was guessed. The time was read on the clock of ${used} instead.`;
+}
+
 /** The zone that the computer is in now. */
 export function computerZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -102,7 +133,7 @@ export function phoneQuestionFacts(question: string, at: Date | number, timeZone
   const instant = typeof at === "number" ? at : at.getTime(), phone = wallClock(instant, timeZone), home = wallClock(instant, computer);
   const dates = questionDates(question, wallDate(phone)).map(({ said, since, until }) => `${JSON.stringify(said)} is ${since === until ? since : `${since} to ${until}`}`);
   const phoneName = zoneLabel(timeZone), homeName = zoneLabel(computer);
-  return `On the user's phone it is ${phone.weekday}, ${phone.date}, ${phone.time} (${zoneWithOffset(instant, timeZone)}). On the user's computer at the same moment it is ${home.weekday}, ${home.date}, ${home.time} (${zoneWithOffset(instant, computer)}). "Today", "tomorrow" and every time without a place in the question are read on the phone's clock, in ${timeZone}. When the answer gives such a time, name both clocks: the phone's time in ${phoneName} and the computer's time in parentheses, as "${phone.time} in ${phoneName} (${home.time} at home)".${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
+  return `On the user's phone it is ${phone.weekday}, ${phone.date}, ${phone.time} (${zoneWithOffset(instant, timeZone)}). On the user's computer at the same moment it is ${home.weekday}, ${home.date}, ${home.time} (${zoneWithOffset(instant, computer)}). "Today", "tomorrow" and every time without a place in the question are read on the phone's clock, in ${timeZone}. When the answer gives such a time, name both clocks: the phone's time in ${phoneName} and the computer's time in parentheses, as "${phone.time} in ${phoneName} (${home.time} at home)". A time named for a place is read on its clock; an unknown or ambiguous zone is not guessed: use the phone's clock and say so.${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
 }
 
 /** The `now` and weekday of the change_record question, on the phone's clock when it named a zone. */
