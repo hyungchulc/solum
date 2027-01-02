@@ -14,6 +14,7 @@ const FROZEN = {
 }
 let home: HomeSnapshot, close: () => void
 const file = (n: number) => ({ attachment: { id: 'text-' + n, name: 'A projector page.txt', kind: 'file' } as never, picture: { id: 'part-' + n, name: 'A projector page.jpg', kind: 'image' } as never })
+const domRect = (left: number, top: number, width: number, height: number): DOMRect => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
@@ -23,7 +24,7 @@ beforeEach(() => {
   Object.assign(document.defaultView!, { PointerEvent: class extends MouseEvent { pointerId = 1 } })
   vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1000)
   vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(500)
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(domRect(0, 0, 1000, 500))
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as never)
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,/9j/')
   home = { workspaceKey: 'fixture', conversation: null, turns: [], queue: [], draft: { value: '', onDevice: false, attachmentIds: [], attachments: [], revision: 0 } } as unknown as HomeSnapshot
@@ -35,6 +36,7 @@ beforeEach(() => {
     return { draft: home.draft } as never
   })
   vi.spyOn(api, 'askHome').mockResolvedValue({} as never)
+  vi.spyOn(api, 'homeMoment').mockResolvedValue(file(1) as never)
   vi.spyOn(api, 'releaseFreeze').mockResolvedValue({ released: true })
   vi.spyOn(api, 'freezeScreen').mockResolvedValue({ freeze: FROZEN })
   close = vi.fn()
@@ -49,22 +51,23 @@ const opened = async () => { const svg = await surface(); fireEvent.load(svg.par
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const pointer = (type: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel', x: number, y: number) => fireEvent[type](surfaceSync(), { clientX: x, clientY: y, button: 0, pointerId: 1 })
 const surfaceSync = () => screen.getByRole('application', { name: 'Frozen screen to draw on' })
-const drag = (tool: string, from: [number, number], to: [number, number]) => {
-  fireEvent.click(button(tool))
+/** One free-pen stroke from a point to another, lifted at the end. */
+const stroke = (from: [number, number], to: [number, number]) => {
   pointer('pointerDown', from[0], from[1]); pointer('pointerMove', to[0], to[1]); pointer('pointerUp', to[0], to[1])
 }
 
 describe('freezing the screen to draw on it', () => {
-  it('takes one picture while recording is off and offers a pen, a circle, an arrow and a highlighter', async () => {
+  it('takes one picture while recording is off and offers the free pen alone, with undo, clear and ask', async () => {
     show()
     await opened()
     expect(api.freezeScreen).toHaveBeenCalledExactlyOnceWith(false)
-    for (const name of ['Pen', 'Circle', 'Arrow', 'Highlighter']) expect(button(name).getAttribute('aria-pressed')).toBe(name === 'Pen' ? 'true' : 'false')
-    fireEvent.click(button('Arrow'))
-    expect(button('Arrow').getAttribute('aria-pressed')).toBe('true')
-    expect(button('Pen').getAttribute('aria-pressed')).toBe('false')
-    // Nothing to take back yet.
+    // The owner's decision (2027-01-02): the pen is the one tool — no circle, arrow or highlighter to switch to.
+    for (const name of ['Pen', 'Circle', 'Arrow', 'Highlighter']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.queryByRole('toolbar')).toBeNull()
+    expect(screen.getByText(/By keyboard: the arrow keys move a box/)).toBeTruthy()
+    // Nothing to take back or clear yet.
     expect(button('Undo').disabled).toBe(true)
+    expect(button('Clear the drawing').disabled).toBe(true)
     expect(button('Ask about this part').disabled).toBe(true)
   })
 
@@ -99,61 +102,122 @@ describe('freezing the screen to draw on it', () => {
     expect(api.releaseFreeze).not.toHaveBeenCalled()
   })
 
-  it('draws a circle, tells where it is, takes back the last mark with ⌘Z, and keeps Escape staged', async () => {
+  it('draws with the free pen: lifting it opens the question at once with the field focused, and Escape stays staged', async () => {
+    const take = vi.spyOn(api, 'homeMoment').mockResolvedValue(file(1) as never)
     show()
     await opened()
-    drag('Circle', [200, 100], [600, 300])
+    stroke([200, 100], [600, 300])
     expect(await screen.findByText('Marked: 20% to 60% from the left, 20% to 60% from the top.')).toBeTruthy()
     expect(button('Undo').disabled).toBe(false)
+    expect(button('Clear the drawing').disabled).toBe(false)
     expect(button('Ask about this part').disabled).toBe(false)
-    // ⌘Z takes the mark back, a second one has nothing to take.
-    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
-    await waitFor(() => expect(button('Undo').disabled).toBe(true))
-    expect(screen.queryByText(/^Marked:/)).toBeNull()
-    drag('Arrow', [100, 100], [500, 300])
-    expect(await screen.findByText('Marked: 10% to 50% from the left, 20% to 60% from the top.')).toBeTruthy()
-    // A stroke that is being drawn is cancelled first, and the arrow stays.
-    fireEvent.click(button('Pen'))
-    pointer('pointerDown', 100, 100); pointer('pointerMove', 200, 150)
+    // Lifting the pen (pointerup) already took the marked part along and went straight to the question.
+    await waitFor(() => expect(take).toHaveBeenCalledExactlyOnceWith(FROZEN.id, { region: { x: 0.2, y: 0.2, width: 0.4, height: 0.4 }, picture: '/9j/' }))
+    const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message Solum' })
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    await waitFor(() => expect(home.draft.value).toBe('Explain the part that I marked.'))
+    await waitFor(() => expect(home.draft.attachmentIds).toEqual(['text-1', 'part-1']))
+    expect(api.askHome).not.toHaveBeenCalled()
+    expect(document.querySelector('.screen-freeze')!.getAttribute('data-stage')).toBe('ask')
+    // Escape leaves the question first, keeps the mark, and only the next Escape closes the overlay.
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.getByText('Marked: 10% to 50% from the left, 20% to 60% from the top.')).toBeTruthy()
     expect(close).not.toHaveBeenCalled()
-    // A second Escape closes the overlay and lets go of the frozen picture.
+    expect(document.querySelector('.screen-freeze')!.getAttribute('data-stage')).toBe('draw')
+    expect(screen.getByRole('application', { name: 'Frozen screen to draw on' })).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(api.releaseFreeze).toHaveBeenCalledWith(FROZEN.id)
   })
 
-  it('hands the marked box and the cut-out part to the same home/moment path and moves on to the question', async () => {
+  it('takes back the last stroke with ⌘Z, clears the whole drawing, and keeps a stroke being drawn out of a mark', async () => {
     const take = vi.spyOn(api, 'homeMoment').mockResolvedValue(file(1) as never)
     show()
     await opened()
-    drag('Circle', [200, 100], [600, 300])
-    fireEvent.click(button('Ask about this part'))
-    await waitFor(() => expect(take).toHaveBeenCalledExactlyOnceWith(FROZEN.id, { region: { x: 0.2, y: 0.2, width: 0.4, height: 0.4 }, picture: '/9j/' }))
-    // The shared draft gets the two files and the default question, and the question field has the focus.
+    // A stroke that starts and is taken away (pointercancel) marks nothing and opens nothing.
+    pointer('pointerDown', 100, 100); pointer('pointerMove', 200, 200); pointer('pointerCancel', 200, 200)
+    expect(button('Undo').disabled).toBe(true)
+    expect(take).not.toHaveBeenCalled()
+    // A click alone marks nothing either.
+    pointer('pointerDown', 100, 100); pointer('pointerUp', 100, 100)
+    expect(take).not.toHaveBeenCalled()
+    // Two pen strokes make one box around both.
+    stroke([100, 100], [300, 200])
+    await waitFor(() => expect(take).toHaveBeenCalledTimes(1))
+    // Leave the question so the drawing has the focus again, then draw a second stroke.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    stroke([400, 300], [500, 400])
+    expect(await screen.findByText('Marked: 10% to 50% from the left, 20% to 80% from the top.')).toBeTruthy()
+    await waitFor(() => expect(take).toHaveBeenCalledTimes(2))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    // A stroke still under the pointer is taken back first, and the marks stay.
+    pointer('pointerDown', 100, 100); pointer('pointerMove', 200, 150)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.getByText('Marked: 10% to 50% from the left, 20% to 80% from the top.')).toBeTruthy()
+    expect(close).not.toHaveBeenCalled()
+    // ⌘Z takes the last stroke back; the first one still marks its own box.
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(await screen.findByText('Marked: 10% to 30% from the left, 20% to 40% from the top.')).toBeTruthy()
+    // Clear takes all of it, and there is nothing left to take back or ask about.
+    fireEvent.click(button('Clear the drawing'))
+    await waitFor(() => expect(button('Clear the drawing').disabled).toBe(true))
+    expect(button('Undo').disabled).toBe(true)
+    expect(button('Ask about this part').disabled).toBe(true)
+    expect(screen.queryByText(/^Marked:/)).toBeNull()
+  })
+
+  it('still asks through the button after the question was left, and restores the default question only when none was typed', async () => {
+    const take = vi.spyOn(api, 'homeMoment').mockResolvedValue(file(1) as never)
+    show()
+    await opened()
+    stroke([200, 100], [600, 300])
     const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message Solum' })
     await waitFor(() => expect(home.draft.value).toBe('Explain the part that I marked.'))
-    await waitFor(() => expect(home.draft.attachmentIds).toEqual(['text-1', 'part-1']))
+    fireEvent.change(field, { target: { value: 'How does this work?' } })
+    // Escape leaves the question and keeps the mark; the button opens it again with the user's own question.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(document.querySelector('.screen-freeze')!.getAttribute('data-stage')).toBe('draw')
+    fireEvent.click(button('Ask about this part'))
+    await waitFor(() => expect(take).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(document.activeElement).toBe(field))
+    expect(document.querySelector('.screen-freeze')!.getAttribute('data-stage')).toBe('ask')
+    expect(field.value).toBe('How does this work?')
     expect(api.askHome).not.toHaveBeenCalled()
-    // Escape leaves the question first, keeps the mark, and then closes.
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(close).not.toHaveBeenCalled()
-    expect(screen.getByRole('application', { name: 'Frozen screen to draw on' })).toBeTruthy()
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  })
+
+  it('puts the question right beside the box around the mark, inside the stage, not over the picture', async () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('screen-freeze')) return domRect(0, 0, 1440, 800)
+      if (this.classList.contains('screen-freeze-stage')) return domRect(0, 0, 1440, 720)
+      if (this.classList.contains('screen-freeze-draw')) return domRect(0, 0, 1440, 720)
+      if (this.classList.contains('screen-freeze-ask')) return domRect(0, 0, 540, 120)
+      return domRect(0, 0, 1000, 500)
+    })
+    show()
+    await opened()
+    // On the 1440×720 stage the 1000×500 picture fills it: a stroke from 20% to 40% both ways marks x 288–576, y 144–288.
+    stroke([288, 144], [576, 288])
+    const panel = document.querySelector('.screen-freeze-ask') as HTMLElement
+    await waitFor(() => expect(panel.style.left).toBe('588px'))
+    expect(panel.style.top).toBe('156px')
+    expect(panel.style.transform).toBe('none')
+    // 588 is 12px right of the box's right edge (576), and the panel is centered on the box's middle (216).
+    expect(panel.style.left).toBe(String(576 + 12) + 'px')
+    expect(panel.style.top).toBe(String(216 - 60) + 'px')
   })
 
   it('can mark a part with the keyboard: arrows move the box, Shift resizes it and Enter marks it', async () => {
+    const take = vi.spyOn(api, 'homeMoment').mockResolvedValue(file(1) as never)
     show()
     const drawing = await opened()
     drawing.focus()
-    fireEvent.click(button('Circle'))
     fireEvent.keyDown(drawing, { key: 'ArrowRight' })
     fireEvent.keyDown(drawing, { key: 'ArrowDown', shiftKey: true })
     fireEvent.keyDown(drawing, { key: 'Enter' })
     // 35% + one step and 30% + one step: a box from 37% to 67% wide and 35% to 67% tall.
     expect(await screen.findByText('Marked: 37% to 67% from the left, 35% to 67% from the top.')).toBeTruthy()
+    // Enter marks the box and opens the question for it at once, with the whole box as the marked part.
+    await waitFor(() => expect(take).toHaveBeenCalledExactlyOnceWith(FROZEN.id, expect.objectContaining({ region: { x: 0.37, y: 0.35, width: 0.3, height: 0.32 } })))
+    const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message Solum' })
+    await waitFor(() => expect(document.activeElement).toBe(field))
   })
 })

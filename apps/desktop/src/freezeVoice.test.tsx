@@ -50,24 +50,21 @@ function view(voice: Partial<ScreenFreezeVoice> | undefined = VOICE, workspaceKe
   return <WorkspaceApi value={api}><ScreenFreeze workspaceKey={workspaceKey} voice={voice && { ...VOICE, ...voice }} onExpandHome={vi.fn()} close={close}/></WorkspaceApi>
 }
 const show = (voice?: Partial<ScreenFreezeVoice>) => render(view(voice))
-/** Renders the frozen screen, tells the picture its own size, and draws a circle on it to ask about. */
+/** Renders the frozen screen, tells the picture its own size, and draws a free-pen stroke on it; lifting the pen opens the question. */
 async function drawn(page: ReturnType<typeof render>) {
   void page
   await flush()
   const svg = screen.getByRole('application', { name: 'Frozen screen to draw on' })
   fireEvent.load(svg.parentElement!.querySelector('img')!)
   await flush()
-  fireEvent.click(button('Circle'))
   const pointer = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', x: number, y: number) => fireEvent[type](svg, { clientX: x, clientY: y, button: 0, pointerId: 1 })
   pointer('pointerDown', 200, 100); pointer('pointerMove', 600, 300); pointer('pointerUp', 600, 300)
-  await flush()
+  await flush(8)
   return svg
 }
 /** Asks about the marked part, which puts the default question in the field. */
 async function asking(page: ReturnType<typeof render> = show()) {
   await drawn(page)
-  fireEvent.click(button('Ask about this part'))
-  await flush(8)
   expect(field().value).toBe('Explain the part that I marked.')
   expect(field().disabled).toBe(false)
   return field()
