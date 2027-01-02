@@ -112,6 +112,19 @@ describe("records on a paired device", () => {
     for (const { id: which } of (await list(token)).data.items) { const record = (await one(token, which)).data; expect([record.title, record.canChange.length > 0]).toEqual([record.title, record.title === "Mine"]); }
   });
 
+  it("treats a moment as a capture and never as a meeting, whatever its properties say (#957)", async () => {
+    await open(); empty();
+    const { id, token } = await pair();
+    const moment = add("capture", "Said and seen", { properties: { kind: "meeting" } });
+    expect(ctx.db.sqlite.prepare("SELECT 1 FROM moments WHERE id = ?").get(moment.id)).toBeDefined();
+    await reads(id, ["meeting"]);
+    expect(titles(await list(token))).toEqual([]);
+    await reads(id, ["capture"]);
+    const seen = await list(token);
+    expect(titles(seen)).toEqual(["Said and seen"]);
+    expect(seen.data.items[0].kind).toBe("capture");
+  });
+
   it("gives the same answer for what it may not see as for what is not there: by id, by words, by a link and in a count", async () => {
     await open(); empty();
     const { id, token } = await pair(), secret = add("note", "Zanzibar surprise", { body: "Tell nobody about the elephant", tags: ["secret"] }), thrown = add("task", "Thrown away"), alone = add("task", "Alone"), nowhere = crypto.randomUUID();

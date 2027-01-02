@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link2, X } from 'lucide-react'
+import { History, Link2, X } from 'lucide-react'
 import { type OneDbRecord } from '../api'
 import { useApi } from '../workspace'
 import { partsOf, rollup, type Rollup } from '../../../../packages/core/src/db/recordViews'
@@ -27,18 +27,21 @@ export function RecordLinks({record,records,busy,run,open}:{
   const [query,setQuery]=useState('')
   // One DB links records to records (issue 957): a capture is a moment, and is not chosen here.
   const linked=records.filter(({type})=>type!=='capture')
-  const wholes=(linked.find(({id})=>id===record.id)?.partOf??[]).flatMap(id=>linked.find(other=>other.id===id)??[])
+  // A record made from a moment is part of it; the moment comes with the records the app holds (newest, starred and linked ones).
+  const byId=new Map(records.map(other=>[other.id,other]))
+  const wholes=(linked.find(({id})=>id===record.id)?.partOf??[]).flatMap(id=>byId.get(id)??[])
   const parts=partsOf(linked).get(record.id)??[]
   const taken=new Set([record.id,...wholes.map(({id})=>id),...parts.map(({id})=>id)])
   const text=query.trim().normalize('NFC').toLowerCase()
   const found=linked.filter(other=>!taken.has(other.id)&&other.title.normalize('NFC').toLowerCase().includes(text))
   const link=(other:OneDbRecord,included:boolean,on:boolean)=>run('link',()=>included?api.linkRecord(other.id,record.id,on):api.linkRecord(record.id,other.id,on))
-  const list=(items:OneDbRecord[],included:boolean)=><ul className="space-y-1">{items.map(other=><li key={other.id} className="flex items-center gap-2">
-    <span className="size-2 rounded-full shrink-0" style={{background:colors[other.status]}} role="img" aria-label={t(statuses[other.status])}/>
-    <button type="button" className="text-left break-words min-w-0 mr-auto hover:text-accent" disabled={busy||!open} title={open?undefined:t('Save your changes before you open it.')} onClick={()=>open?.(other)}>{other.title}{isExample(other)&&<ExampleBadge/>}</button>
-    <span className="muted">{t(recordTypes[other.type])}</span>
+  const list=(items:OneDbRecord[],included:boolean)=><ul className="space-y-1">{items.map(other=>{const moment=other.type==='capture';return <li key={other.id} className="flex items-center gap-2">
+    {moment?<History className="size-4 shrink-0 text-tertiary" aria-hidden="true"/>
+      :<span className="size-2 rounded-full shrink-0" style={{background:colors[other.status]}} role="img" aria-label={t(statuses[other.status])}/>}
+    <button type="button" className="text-left break-words min-w-0 mr-auto hover:text-accent" disabled={busy||!open} title={open?(moment?t('Show on the timeline'):undefined):t('Save your changes before you open it.')} onClick={()=>open?.(other)}>{other.title}{!moment&&isExample(other)&&<ExampleBadge/>}</button>
+    <span className="muted">{moment?t('Moments'):t(recordTypes[other.type])}</span>
     <button type="button" className="icon" disabled={busy} aria-label={t('Remove the link to {title}',{title:other.title})} onClick={()=>void link(other,included,false)}><X/></button>
-  </li>)}</ul>
+  </li>})}</ul>
   return <section className="space-y-3" aria-label={t('Linked records')}>
     {!!wholes.length&&<div><h3 className="!text-sm mb-1">{t('Part of')}</h3>{list(wholes,false)}</div>}
     {!!parts.length&&<div><h3 className="!text-sm mb-1">{t('Includes')} <span className="muted font-normal"><RollupText value={rollup(parts)}/></span></h3>{list(parts,true)}</div>}

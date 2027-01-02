@@ -412,3 +412,17 @@ it('gives a record on a right click Open, Copy link, Rename and Move to trash', 
     expect(refresh).toHaveBeenCalled()
   } finally { stop() }
 })
+
+it('opens a moment that a record was made from in the Timeline from the record form (#957)', async()=>{
+  const moment=record('m',{type:'capture',title:'Window 9',status:'inbox',provenance:'ocr',startAt:'2026-12-01T09:00:00Z'})
+  data={...data,records:[record('n',{type:'note',title:'Title n',partOf:['m']}),moment]}
+  vi.spyOn(api,'calendarEvent').mockRejectedValue(new Error('not a calendar event'))
+  const openMoment=vi.fn()
+  render(<OneDbView data={data} refresh={refresh} openMoment={openMoment} setSavedId={()=>{}}/>)
+  fireEvent.click(button('Title n'))
+  const dialog=await screen.findByRole('dialog',{name:'Edit record'})
+  // The moment the note was made from is a row of the links, and opens the Timeline at its place.
+  fireEvent.click(within(dialog).getByRole('button',{name:'Window 9'}))
+  expect(openMoment).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:'m',type:'capture'}))
+  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Edit record'})).toBeNull())
+})
