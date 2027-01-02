@@ -36,6 +36,11 @@ describe('Live activity', () => {
     expect(screen.getByRole('heading', { name: 'Not in a project' })).toBeTruthy()
   })
 
+  it('says of a job for which Solum chooses the program that it does', () => {
+    render(<LiveActivity models={models} activity={assembleLiveActivity([{ id: '1', kind: 'job', agent: 'Solum', model: 'auto', task: 'Synthetic summary', status: 'running', startedAt: '2026-12-29T00:00:00Z' }], [], [])}/>)
+    expect(screen.getByText('Solum chooses · Running')).toBeTruthy()
+  })
+
   it('says of an incognito chat only that it is one', () => {
     render(<LiveActivity models={models} activity={assembleLiveActivity([{ id: '1', kind: 'chat', agent: 'claude', model: 'claude', task: '', incognito: true, status: 'running', startedAt: '2026-12-29T00:00:00Z' }], [], [{ id: 'p1', title: 'Website refresh' }])}/>)
     expect(screen.getByText('Incognito').parentElement!.textContent).toBe('IncognitoClaude · Running')
