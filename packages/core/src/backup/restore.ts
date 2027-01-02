@@ -138,7 +138,7 @@ const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
   ["models.providerPriority", []], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
   ["models.roles", Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...DEFAULT_SOLUM_SETTINGS.models.roles[role], max: "light", order: ["solum-local"] }]))],
   ["models.tierModels", {}], ["models.autoDifficulty", false], ["models.quotaTurns", false],
-  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0], ["advanced.versionRetentionDays", 0],
+  ["advanced.dataRetentionDays", 0], ["advanced.captureStorageLimitGB", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0], ["advanced.versionRetentionDays", 0],
 ];
 
 /** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */

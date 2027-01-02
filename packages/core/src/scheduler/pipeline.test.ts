@@ -665,6 +665,25 @@ describe("a restore", () => {
     expect(view().isDefault).toBe(true);
   });
 
+  it("counts a storage cap that only the backup has, or a smaller one, as reaching further than here, and keeps the larger cap of now", async () => {
+    const cap = (captureStorageLimitGB: number) => updateSettings(db, { advanced: { captureStorageLimitGB } });
+    const oldCapturesOn = () => view().steps.find(({ kind }) => kind === "old_captures")?.enabled;
+    // A cap that only the backup has: a restore does not bring it in, so old captures stays on with no cap here.
+    cap(10);
+    expect(await restoreAfter(() => cap(0))).toEqual({ wide: ["Remove old captures"], off: [] });
+    expect(getSettings(db).advanced.captureStorageLimitGB).toBe(0);
+    expect(oldCapturesOn()).toBe(true);
+    // A larger cap in the backup than here deletes no more: it comes back and the step stays on.
+    cap(50);
+    expect(await restoreAfter(() => cap(10))).toEqual({ wide: [], off: [] });
+    expect(getSettings(db).advanced.captureStorageLimitGB).toBe(50);
+    // A smaller cap in the backup than here reaches further: it is not brought back, and the larger cap of now stays.
+    cap(10);
+    expect(await restoreAfter(() => cap(50))).toEqual({ wide: ["Remove old captures"], off: [] });
+    expect(getSettings(db).advanced.captureStorageLimitGB).toBe(50);
+    expect(oldCapturesOn()).toBe(true);
+  });
+
   it("goes by each step alone, and takes no change that was made for the steps from before", async () => {
     installClaude(); models(allows);
     const { steps: [kept] } = save([auto()]);

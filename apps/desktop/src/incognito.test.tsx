@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { freePort } from '../../../scripts/testing/free-port.mjs'
-import { showWorkspace, type Bootstrap } from './api'
+import { api, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { CHAT_DRAFT_KEY } from './chatDraft'
 import { initializeI18n } from './i18n'
@@ -282,8 +282,14 @@ it('is switched from the menu bar as from the palette, and leaving asks first', 
   await press('Discard and leave')
   await waitFor(() => expect(bar()).toBeNull())
   expect(await session()).toBeUndefined()
-  // One more click on the old menu asks nothing.
+  // One more click on the old menu asks nothing. It looks at what is on first; wait for that answer before another window begins.
+  const lookups: Promise<unknown>[] = []
+  const lookup = api.incognito
+  const looked = vi.spyOn(api, 'incognito').mockImplementation(() => { const answer = lookup(); lookups.push(answer); return answer })
   await tray(false)
+  await waitFor(() => expect(lookups).toHaveLength(1))
+  await act(async () => { await lookups[0] })
+  looked.mockRestore()
   expect(screen.queryByText('Leave incognito and discard what is in it?')).toBeNull()
 
   // The menu saw first that it began elsewhere, and wakes this window. A hidden one does not look by itself, so nothing else can have told it.
