@@ -1,7 +1,7 @@
 import { accountPlace, atAccount, homePolicy, privateMode, providerOfChoice, taskWorkerProvider, told, type Destination, type OwnJob, type OwnJobReach } from "@solum/core";
 import type { SolumContext } from "./app.js";
 
-const COMPANIES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex" };
+const COMPANIES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex" };
 /** Only one that the user has named, as it would answer now. A choice by Solum is no worker. */
 function workerOf(modelId: string): Destination | undefined {
   const company = COMPANIES[providerOfChoice(modelId)];

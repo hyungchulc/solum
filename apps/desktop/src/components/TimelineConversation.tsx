@@ -335,7 +335,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   }} {...(!ready||pending||sending||conflict?{}:uploads.dropProps())} onPaste={uploads.onPaste} className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(turns.length||currentExchange||queue.length||next.items.length)||undefined} aria-label={t('Home')}>
     {compose}
     {look&&<FileBelow file={look} close={()=>{setLook(undefined);field.current?.focus()}}/>}
-    <BesideTurns turns={others} decision={decision} stop={stop} stopping={pending} next={next} identity={identity} nameOf={friendly} model={friendly('auto')} onReviewHome={expand}/>
+    <BesideTurns turns={others} decision={decision} stop={stop} stopping={pending} next={next} identity={identity} nameOf={friendly} model={friendly('quota')} onReviewHome={expand}/>
     {search.results}
     {exchange}
     {besideCard&&pictureHost&&createPortal(besideCard,pictureHost)}

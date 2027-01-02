@@ -257,7 +257,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       <div className={'compose-area '+(empty?'welcome':'')}>
         {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
         {canonical.conflict&&<div className="refresh-notice" role="status"><span>{t('The draft changed in another window. Choose which version to keep.')}</span><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.retryLocal()}>{t('Keep this draft')}</button><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.useRemote()}>{t('Use shared draft')}</button></div>}
-        <BesideTurns turns={canonical.snapshot?.beside} decision={decision} stop={cancel} next={next} identity={identity} nameOf={nameOf} model={nameOf('auto')} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>
+        <BesideTurns turns={canonical.snapshot?.beside} decision={decision} stop={cancel} next={next} identity={identity} nameOf={nameOf} model={nameOf('quota')} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>
         <KeptMessages next={next}/>
         <form className="composer" {...(preparing?{}:uploads.dropProps())} onPaste={uploads.onPaste} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
