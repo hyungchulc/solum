@@ -126,7 +126,7 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
     <header><strong>{title}</strong>{run&&<span className="muted"><span role="status">{status()}</span>{working&&run.startedAt&&<> · <span className="tabular-nums">{clockText(now-Date.parse(run.startedAt))}</span></>}</span>}</header>
     {!waits&&!!workers.length&&<ul className="task-parts">{workers.map(row)}</ul>}
     {result&&<Result text={result} t={t}/>}
-    {blocker&&<p>{inLocale(blocker,locale)} {blocker.key==='{name}: {reason}'&&onOpenModelSettings&&<button className="underline" type="button" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>}</p>}
+    {blocker&&<p className="my-2">{inLocale(blocker,locale)} {blocker.key==='{name}: {reason}'&&onOpenModelSettings&&<button className="underline" type="button" onClick={onOpenModelSettings}>{t('Open model routing settings')}</button>}</p>}
     <div className="actions">
       {waits&&!blocker&&<button type="button" className="btn primary" disabled={!!busy||blocked} onClick={()=>void act('start',()=>api.startTaskRun(runId))}>{t('Start')}</button>}
       {run?.again&&<button type="button" className="btn" disabled={!!busy} onClick={()=>void act('start',()=>api.runTaskAgain(runId))}>{t('Run again')}</button>}
@@ -135,6 +135,6 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
       {lost&&<button type="button" className="btn" onClick={()=>void look()}>{t('Try again')}</button>}
     </div>
     {!waits&&run?.run.plan&&<Details run={run} modelName={modelName} t={t}/>}
-    {(failure||lost)&&<p role="alert">{failure||lost}</p>}
+    {(failure||lost)&&<p role="alert" className="mt-2">{failure||lost}</p>}
   </section>
 }
