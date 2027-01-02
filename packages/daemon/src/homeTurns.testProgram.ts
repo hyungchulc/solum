@@ -5,7 +5,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HomeActive, HomeConversationState, HomeLive } from "@solum/core";
-import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { ending, removeProgram, runnable } from "../../../scripts/testing/stand-in.mjs";
 import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -127,6 +127,8 @@ const held = async (index) => {
 })();`);
     runnable(file);
   }
+
+  without(name: string) { removeProgram(path.join(this.dir, "bin", name + ending)); }
 
   play(parts: Part[]) { writeFileSync(path.join(this.dir, "play.json"), JSON.stringify(parts)); }
   /** Lets everything that waits go on, now and from now on, or only the part with these words. */
