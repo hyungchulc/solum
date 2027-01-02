@@ -111,9 +111,9 @@ Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
 - **Chat messages that wait for a connection** are not sent. They stay in their chats, also when both this workspace and the backup let them wait, and you can take them back and send them again. One that was sent since the backup is there again too, so look before you send it.
-- **What you have switched off here stays off**, also when the backup has it on: access for agents, HTTP for them, capture, the strict gate, and a default model or Auto.
+- **What you have switched off here stays off**, also when the backup has it on: access for agents, HTTP for them, capture, the strict gate, and a default model or Quota.
 - **When the earlier database is missing or too damaged to read, an old backup is not current consent.** Records and history are restored, but access for agents, capture, scheduled and automatic work, external model routing, Home web access and automatic Task proposals, telemetry and automatic deletion remain off or local-only until the owner chooses again. The restore receipt records `consentReset: true`; no unknown prior exclusion list or revocation is claimed recovered.
-- **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt for Auto when its list or the choice for that kind of message names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. A run that was going on when the backup was made is shown as stopped. A pass that keeps a Memory Forest is always off, because Solum is an agent there only after a new yes. The Backups panel names the steps that are off.
+- **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt that Solum chooses a model for when the order or the choice for that kind of work names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. A run that was going on when the backup was made is shown as stopped. A pass that keeps a Memory Forest is always off, because Solum is an agent there only after a new yes. The Backups panel names the steps that are off.
 - **No agent on this computer is let in**, because it may have been taken back since. The entry of Solum in its settings stays and lets nobody in. Add it again under Connections. The keys and the launcher in `agents` are in no backup.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
 - **On a server with a team**, somebody reads only what both the backup and the workspace of before let them read, or everybody is switched off when that cannot be told: [team access](team-access.md#export-removal-and-restore).
@@ -150,13 +150,14 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 | Access for agents (MCP, also over HTTP), the bridge for Tailscale, capture, captures into memory, the exact words of what was sent, the scheduler, going on with the next model after a limit | On only if it is on in both |
 | Execution Gate, flags for suspicious directives, skipping password fields, removing keys and passwords from captures | Strict, or on, if it is in one of them |
 | Excluded apps, notification apps and keywords | Those of both |
-| One model, Auto or Quota | One model if one of them has that, or else the choice of now |
+| One model or Quota | One model if one of them has that, or else the choice of now. Auto and Auto + Quota of an earlier version are Quota |
 | What happens to a message when there is no connection | The choice that is in both, or else "Only tell me" |
 | The default model and the ones for a kind of task | The one of now, unless the backup had one that stays on this computer (Solum Local, or Ollama as a whole) |
-| The list for Auto and Quota | Models that are in both, in your order of now |
-| Lists for a kind of message | The same. When only the backup has one, what is left of it is what that kind could reach here. Solum Local if nothing is left |
-| The weakest and the strongest model for a kind of message | The weaker one |
-| The names of the models of a program, going by how hard a message is | As here, because neither is less |
+| The order of the programs that Solum may choose | Those that are in both, in your order of now |
+| Programs that are switched off for that | Those of both |
+| Lists for a kind of work | Models that are in both, in your order of now. When only the backup has one, what is left of it is what that kind could reach here. Solum Local if nothing is left |
+| The weakest and the strongest model for a kind of work | The weaker one |
+| The names of the models of a program | As here, because neither is less |
 | What Quota keeps of a subscription | The larger part |
 | Budget and limits of tokens, for a month and for a day | The smaller one. 0 is no limit, so the other one counts |
 | The memory in use | As in the backup, but a plugin only if it is in use here too, or else the one of now |
@@ -165,7 +166,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 
 A value that cannot be read counts as the narrowest one, and a budget that cannot be read as one cent. What a newer or another version of Solum has stored among the settings, and this one does not know, stays as it is here.
 
-**On a new computer** nobody has chosen anything yet, so what Solum starts with counts as the settings of now, like the jobs, which are on only where Solum starts with them on. Your budget, your limits and your excluded words come back, and access for agents is off again if it was off in the backup. Capture, the Tailscale bridge, Auto, your model and automatic deletion do not turn themselves on. The names that you had given to the models of a program do not come back either. The question before the restore says so, and the list after it names them, so you can set them again. If you choose your model on the new computer before you restore, it stays.
+**On a new computer** nobody has chosen anything yet, so what Solum starts with counts as the settings of now, like the jobs, which are on only where Solum starts with them on. Your budget, your limits and your excluded words come back, and access for agents is off again if it was off in the backup. Capture, the Tailscale bridge, Quota, your model and automatic deletion do not turn themselves on. The names that you had given to the models of a program do not come back either. The question before the restore says so, and the list after it names them, so you can set them again. If you choose your model on the new computer before you restore, it stays.
 
 ## If the database is damaged at start
 

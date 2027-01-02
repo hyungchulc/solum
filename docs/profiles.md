@@ -14,7 +14,7 @@ That page also says how those two go into a file, and from a file or another pro
 
 `ProfileOverrides` — anything left out is inherited:
 
-- `models`: `routingMode` (`auto` / `manual`), `defaultProvider`, `reasoningEffort`, `taskOverrides` (per task
+- `models`: `routingMode` (`quota` / `manual`; `auto` of an earlier version is `quota`), `defaultProvider`, `reasoningEffort`, `taskOverrides` (per task
   category: `chat`, `coding`, `analysis`, `quick_lookup`, `local_private`) and `monthlyBudgetUsd`. Task routes merge
   per task, so a child can change only `coding`.
 - `allowedProviders`: provider ids this project may use (the whole list is replaced when set).

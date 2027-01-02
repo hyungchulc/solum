@@ -131,6 +131,8 @@ The `data-accent` attribute on the root selects one of 6 accents. Each has a lig
   - **Primary button:** `28–32px` height, `rounded-[7px]`, accent fill with crisp contrast and focus ring.
   - **Secondary button:** Elevated surface with hairline border and subtle hover fill.
   - **Segmented control:** macOS-style pill track (`--fill-subtle`) with elevated active segment and subtle shadow.
+  - **Menu button** (`MenuButton`): One choice out of several, made right there and never in a dialog. The button shows what is chosen and keeps its place in the row; the menu opens beside it and nothing behind it changes. A row has a name, at most one quiet line, and at its end what somebody wants to know before they choose. Letters go to the best match and Return takes it, the arrows, Home, End and Escape work, and the focus is back on the button afterwards. A choice with only one answer has no button.
+  - **Three menus of a message** (`HomeModelControls`): Provider, model and thinking, side by side. Where the row is too narrow for them, the name of the program goes and its logo stays, before anything goes to a second line. No name is cut.
   - **Disclosure:** Collapsible macOS disclosure triangle + label hiding technical details (raw logs, provenance metadata, MCP JSON config).
   - **Empty states:** Centered tinted icon well, calm headline, one-line guidance, single primary CTA.
   - **Glanceable Metric Widget:** Rounded `11px` (`--radius-card`) elevated card with `caption` label, `largeTitle` tabular figure, and optional status dot.
