@@ -110,7 +110,7 @@ export class NativeMeetingOwner implements NativeMeetingPort {
   }
 }
 
-/** The same file of the app as for the screen, looked at again before each start, in its other role. */
+/** The same program as for the screen in a file of its own, looked at again before each start. */
 export const startMeetingHelper = (helper: TrustedHelper) => (): CaptureChild => {
   if (!helper.current()) throw new Error("Native helper unavailable");
   return spawn(helper.path, ["--meeting-v1"], { stdio: ["pipe", "pipe", "ignore"], shell: false, env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" } });

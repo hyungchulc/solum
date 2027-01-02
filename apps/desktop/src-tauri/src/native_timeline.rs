@@ -3,7 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_char, c_void},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -119,6 +119,15 @@ impl Presentation {
             _ => None,
         }
     }
+    /// A shell of its own for a window that nobody has asked for yet. None while there is a window, or an opening makes one.
+    fn ahead(&self, window: bool) -> Option<u64> {
+        if window || self.current.load(Ordering::Acquire) != 0 {
+            return None;
+        }
+        let shell = self.next.fetch_add(1, Ordering::AcqRel) + 1;
+        self.shell.store(shell, Ordering::Release);
+        Some(shell)
+    }
     fn discard_shell(&self) {
         self.invalidate();
         self.shell.store(0, Ordering::Release);
@@ -137,8 +146,14 @@ impl Presentation {
 enum Mode {
     Timeline = 1,
     QuickAsk = 2,
-    /// The same overlay, straight into the frozen screen of #954.
+    /// The same overlay, to draw on a picture of the screen and ask (#954).
     Freeze = 3,
+}
+impl Mode {
+    /// The screen stays in sight, as it is, until there is a picture of exactly that.
+    fn over_the_screen(self) -> bool {
+        self == Mode::Freeze
+    }
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Toggle {
@@ -170,9 +185,9 @@ pub fn owns(window: &WebviewWindow) -> bool {
 pub fn presented(window: &WebviewWindow) -> bool {
     owns(window) && !preparing(window) && !closing(window) && window.is_visible().unwrap_or(false)
 }
-/// Main thread, right before a native question about something in this window.
-/// The question takes the focus, and losing it would close the window behind
-/// it. Whatever takes the focus after the question closes it as usual.
+/// Main thread, as a native question about something in this window is put: one of Solum, or of macOS about the
+/// microphone. The question takes the focus, and losing it would close the window behind it. Whatever takes the focus
+/// after the question closes it as usual.
 pub fn keep_open_for_review(window: &WebviewWindow) {
     if window.label() == LABEL {
         FOCUSED.with(|v| v.set(false));
@@ -189,6 +204,10 @@ pub fn quick_ask_generation(window: &WebviewWindow) -> Option<u64> {
 }
 pub fn preparing(window: &WebviewWindow) -> bool {
     window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.preparing(g))
+}
+/// Whether this opening needs a picture of the screen before it can be shown.
+pub fn over_the_screen() -> bool {
+    PRESENTATION.mode().over_the_screen()
 }
 pub fn closing(window: &WebviewWindow) -> bool {
     window.label() == LABEL
@@ -208,6 +227,7 @@ fn background(theme: OverlayTheme) -> tauri::window::Color {
         OverlayTheme::Dark => tauri::window::Color(24, 24, 26, 255),
     }
 }
+const CLEAR: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
 
 thread_local! {
     static FOCUSED: Cell<bool> = const { Cell::new(false) };
@@ -241,7 +261,7 @@ impl Drop for DockOnMain {
     }
 }
 extern "C" {
-    fn solum_cover_timeline(window: *mut c_void, cover: bool) -> bool;
+    fn solum_timeline_page(window: *mut c_void, page: i32) -> bool;
     fn solum_watch_timeline_privacy(clear: extern "C" fn());
     fn solum_presentation_options() -> u64;
     fn solum_set_presentation_options(options: u64) -> bool;
@@ -249,9 +269,19 @@ extern "C" {
     fn solum_watch_timeline_activation(changed: extern "C" fn(bool));
 }
 
-fn cover(window: &WebviewWindow, on: bool) -> Result<(), String> {
+/// How much of the page can be seen, and pressed.
+#[derive(Clone, Copy)]
+#[repr(i32)]
+enum Page {
+    Covered,
+    /// Nor is there anything in its place.
+    Unseen,
+    Seen,
+}
+/// Goes by the background of the window, so that is set first.
+fn page(window: &WebviewWindow, page: Page) -> Result<(), String> {
     let ns = window.ns_window().map_err(|_| "Timeline unavailable")?;
-    if unsafe { solum_cover_timeline(ns, on) } {
+    if unsafe { solum_timeline_page(ns, page as i32) } {
         Ok(())
     } else {
         Err("Timeline unavailable".into())
@@ -432,15 +462,40 @@ pub(crate) fn front_without_focus(window: &WebviewWindow) -> Result<(), String> 
     Ok(())
 }
 
-/// The height of the menu bar in points of the page. The Dock needs no room: it
-/// is hidden while the Timeline is on the screen.
-fn top_inset(
-    position: PhysicalPosition<i32>,
-    work_area: PhysicalPosition<i32>,
+/// What the menu bar and the Dock take of a display at each edge, in points of the page. The Timeline needs only the
+/// menu bar: the Dock is hidden while it is on the screen.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Edges {
+    top: u32,
+    right: u32,
+    bottom: u32,
+    left: u32,
+}
+fn edges(
+    (position, size): (PhysicalPosition<i32>, PhysicalSize<u32>),
+    (area, room): (PhysicalPosition<i32>, PhysicalSize<u32>),
     scale: f64,
-) -> u32 {
-    let above = (i64::from(work_area.y) - i64::from(position.y)).max(0);
-    ((above as f64 / scale.max(1.0)).ceil() as u32).min(300)
+) -> Edges {
+    let points =
+        |pixels: i64| ((pixels.max(0) as f64 / scale.max(1.0)).ceil() as u32).min(300);
+    let (left, top) = (
+        i64::from(area.x) - i64::from(position.x),
+        i64::from(area.y) - i64::from(position.y),
+    );
+    Edges {
+        top: points(top),
+        right: points(i64::from(size.width) - left - i64::from(room.width)),
+        bottom: points(i64::from(size.height) - top - i64::from(room.height)),
+        left: points(left),
+    }
+}
+/// The middle of a display in points, which is how the helper for pictures of the screen names one.
+fn middle(position: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> (f64, f64) {
+    let scale = scale.max(1.0);
+    (
+        (f64::from(position.x) + f64::from(size.width) / 2.0) / scale,
+        (f64::from(position.y) + f64::from(size.height) / 2.0) / scale,
+    )
 }
 /// The canonical conversation lives in the daemon, not in a window mailbox.
 /// Expanding only changes presentation/focus; it carries no prompt, session,
@@ -509,6 +564,9 @@ fn notice(app: &tauri::AppHandle, mode: Mode, timeout: bool) {
 pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     show_mode(app, Mode::Timeline)
 }
+pub fn show_freeze(app: &tauri::AppHandle) -> Result<(), String> {
+    show_mode(app, Mode::Freeze)
+}
 
 fn show_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
     let result = open(app, mode, Instant::now());
@@ -553,39 +611,27 @@ fn open(app: &tauri::AppHandle, mode: Mode, started: Instant) -> Result<(), Stri
         }
     }
     STARTED.with(|slot| slot.set(Some(started)));
-    let cursor = app.cursor_position().map_err(|_| "Timeline unavailable")?;
-    let monitor = app
-        .monitor_from_point(cursor.x, cursor.y)
-        .map_err(|_| "Timeline unavailable")?
-        .or_else(|| app.primary_monitor().ok().flatten())
-        .ok_or("Timeline unavailable")?;
-    let top = if mode == Mode::QuickAsk {
-        0
+    let monitor = crate::displays::under_pointer(app).ok_or("Timeline unavailable")?;
+    let (display, area) = ((*monitor.position(), *monitor.size()), monitor.work_area());
+    let scale = monitor.scale_factor();
+    let edges = if mode == Mode::QuickAsk {
+        Edges::default()
     } else {
-        top_inset(
-            *monitor.position(),
-            monitor.work_area().position,
-            monitor.scale_factor(),
-        )
+        edges(display, (area.position, area.size), scale)
     };
+    let (x, y) = middle(display.0, display.1, scale);
     let opening = PRESENTATION.begin_mode(mode);
     let query = format!(
-        "timeline=window&quickAsk={}&freeze={}&top={}&global={}&generation={}",
+        "timeline=window&quickAsk={}&freeze={}&top={}&right={}&bottom={}&left={}&at={x},{y}&global={}&generation={}",
         u8::from(mode == Mode::QuickAsk),
         u8::from(mode == Mode::Freeze),
-        top,
+        edges.top,
+        edges.right,
+        edges.bottom,
+        edges.left,
         u8::from(crate::native_shortcuts::timeline_registered(app)),
         opening
     );
-    let initial = if app
-        .get_webview_window("main")
-        .and_then(|window| window.theme().ok())
-        == Some(tauri::Theme::Dark)
-    {
-        OverlayTheme::Dark
-    } else {
-        OverlayTheme::Light
-    };
     FOCUSED.with(|v| v.set(false));
     let result = (|| -> Result<(), String> {
         let title = if mode == Mode::QuickAsk {
@@ -601,46 +647,32 @@ fn open(app: &tauri::AppHandle, mode: Mode, started: Instant) -> Result<(), Stri
             window
         } else {
             PRESENTATION.shell.store(opening, Ordering::Release);
-            WebviewWindowBuilder::new(
-                app,
-                LABEL,
-                WebviewUrl::App(format!("index.html?{query}").into()),
-            )
-            .title(title)
-            .decorations(false)
-            .resizable(false)
-            .always_on_top(true)
-            .visible_on_all_workspaces(true)
-            .skip_taskbar(true)
-            .content_protected(true)
-            .background_color(background(initial))
-            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-            .visible(false)
-            .focused(false)
-            .build()
-            .map_err(|_| "Timeline unavailable")?
+            build(app, title, &query)?
         };
-        overlay_spaces(&window)?;
-        let (position, size) = if mode == Mode::QuickAsk {
-            compact_geometry(
-                monitor.work_area().position,
-                monitor.work_area().size,
-                monitor.scale_factor(),
-            )
-        } else {
-            (*monitor.position(), *monitor.size())
-        };
-        cover(&window, true)?;
-        window.set_size(size).map_err(|_| "Timeline unavailable")?;
+        let over = mode.over_the_screen();
         window
-            .set_position(position)
+            .set_background_color(Some(if over { CLEAR } else { background(theme(app)) }))
+            .map_err(|_| "Timeline unavailable")?;
+        page(&window, if over { Page::Unseen } else { Page::Covered })?;
+        let (position, size) = if mode == Mode::QuickAsk {
+            compact_geometry(area.position, area.size, scale)
+        } else {
+            display
+        };
+        crate::displays::place(&window, scale, position, size)
             .map_err(|_| "Timeline unavailable")?;
         remember_previous();
-        window.show().map_err(|_| "Timeline unavailable")?;
-        window.set_focus().map_err(|_| "Timeline unavailable")?;
+        if over {
+            // The app that is asked about keeps the keyboard until then, so that its picture shows it in front.
+            front_without_focus(&window)?;
+        } else {
+            window.show().map_err(|_| "Timeline unavailable")?;
+            window.set_focus().map_err(|_| "Timeline unavailable")?;
+        }
         if warm {
-            // Only numeric geometry and flags assembled above enter this event.
-            window.eval(format!("window.dispatchEvent(new CustomEvent('solum:timeline-open',{{detail:'{query}'}}))"))
+            // Only numeric geometry and flags assembled above enter this script. A page that was made a moment ago may
+            // not listen yet, and finds it when it begins.
+            window.eval(format!("window.solumOpening='{query}';window.dispatchEvent(new CustomEvent('solum:timeline-open',{{detail:'{query}'}}))"))
                     .map_err(|_| "Timeline unavailable")?;
         }
         Ok::<(), String>(())
@@ -662,6 +694,69 @@ fn open(app: &tauri::AppHandle, mode: Mode, started: Instant) -> Result<(), Stri
         });
     }
     result
+}
+
+fn theme(app: &tauri::AppHandle) -> OverlayTheme {
+    let main = app.get_webview_window("main");
+    match main.and_then(|window| window.theme().ok()) {
+        Some(tauri::Theme::Dark) => OverlayTheme::Dark,
+        _ => OverlayTheme::Light,
+    }
+}
+fn build(app: &tauri::AppHandle, title: &str, query: &str) -> Result<WebviewWindow, String> {
+    let window = WebviewWindowBuilder::new(
+        app,
+        LABEL,
+        WebviewUrl::App(format!("index.html?{query}").into()),
+    )
+    .title(title)
+    .decorations(false)
+    .resizable(false)
+    .always_on_top(true)
+    .visible_on_all_workspaces(true)
+    .skip_taskbar(true)
+    .content_protected(true)
+    .background_color(background(theme(app)))
+    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+    .visible(false)
+    .focused(false)
+    .build()
+    .map_err(|_| "Timeline unavailable")?;
+    overlay_spaces(&window)?;
+    Ok(window)
+}
+
+/// Long enough after the start, or after the last window went, that nothing else is being opened.
+const AHEAD: Duration = Duration::from_secs(5);
+static PLANNED: AtomicBool = AtomicBool::new(false);
+/// Makes the hidden window some seconds from now, so that the first opening finds it as warm as every later one does (#940).
+/// Its page asks for nothing until then. Only while there is a key for one of its openings, and Setup gives none.
+pub fn plan_ahead(app: &tauri::AppHandle) {
+    if tauri::is_dev() || PLANNED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(AHEAD).await;
+        let target = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            PLANNED.store(false, Ordering::Release);
+            if !crate::native_shortcuts::opens_overlay(&target) {
+                return;
+            }
+            if !crate::managed_daemon::timeline_ready(&target) {
+                return plan_ahead(&target);
+            }
+            let Some(shell) = PRESENTATION.ahead(target.get_webview_window(LABEL).is_some()) else {
+                return;
+            };
+            let query = format!("timeline=window&ahead=1&generation={shell}");
+            if build(&target, "Solum", &query).is_err() {
+                eprintln!("overlay could not be made ahead");
+                invalidate(&target, "ahead-error");
+            }
+        });
+    });
 }
 
 fn log_close(reason: &str, max_gap_ms: u32) {
@@ -689,6 +784,7 @@ pub fn invalidate(app: &tauri::AppHandle, reason: &str) {
         let _ = window.destroy();
     }
     forget_previous(false);
+    plan_ahead(app);
 }
 
 fn park(
@@ -712,7 +808,10 @@ fn park(
         let park = format!(
             "window.dispatchEvent(new CustomEvent('solum:timeline-park',{{detail:{{opening:{opening},keepDraft:{keep_draft}}}}}))"
         );
-        if window.hide().is_err() || cover(&window, true).is_err() || window.eval(park).is_err() {
+        if window.hide().is_err()
+            || page(&window, Page::Covered).is_err()
+            || window.eval(park).is_err()
+        {
             invalidate(app, "park-error");
             return Err("Timeline unavailable".into());
         }
@@ -850,7 +949,7 @@ pub fn toggle(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
 pub fn toggle_quick_ask(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
     toggle_mode(app, Mode::QuickAsk, pressed)
 }
-/// The frozen screen of #954: a press opens the overlay into it, and a second press closes it like the Timeline.
+/// To draw on the screen and ask (#954). A second press closes it, as it does the Timeline.
 pub fn toggle_freeze(app: &tauri::AppHandle, pressed: Instant) -> Result<(), String> {
     toggle_mode(app, Mode::Freeze, pressed)
 }
@@ -909,14 +1008,20 @@ pub async fn ready_timeline_overlay(
                     Err("Timeline unavailable".into())
                 };
             }
-            window
-                .set_background_color(Some(background(theme)))
-                .map_err(|_| "Timeline unavailable")?;
+            let over = over_the_screen();
+            if !over {
+                window
+                    .set_background_color(Some(background(theme)))
+                    .map_err(|_| "Timeline unavailable")?;
+            }
             if let Some(mode) = PRESENTATION.take_switch() {
                 park(&handle, false, false, "switch", 0)?;
                 return show_mode(&handle, mode);
             }
-            cover(&window, false)?;
+            page(&window, Page::Seen)?;
+            if over {
+                window.set_focus().map_err(|_| "Timeline unavailable")?;
+            }
             engage_dock(&window);
             SHOWN.with(|slot| slot.set(Some(Instant::now())));
             if let Some(at) = STARTED.with(|slot| slot.get()) {
@@ -981,22 +1086,22 @@ pub async fn open_quick_ask_overlay(
     .map_err(|_| "Quick Ask unavailable")?;
     rx.recv().map_err(|_| "Quick Ask unavailable")?
 }
-/// Opens the frozen screen of #954 from the main window, as the shortcut does from any app.
+/// Draw and ask (#954) from the main window, as the shortcut does from any app.
 #[tauri::command]
 pub async fn open_freeze_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
 ) -> Result<(), String> {
     if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
-        return Err("Freeze unavailable".into());
+        return Err("Draw and ask unavailable".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(show_mode(&handle, Mode::Freeze));
+        let _ = tx.send(show_freeze(&handle));
     })
-    .map_err(|_| "Freeze unavailable")?;
-    rx.recv().map_err(|_| "Freeze unavailable")?
+    .map_err(|_| "Draw and ask unavailable")?;
+    rx.recv().map_err(|_| "Draw and ask unavailable")?
 }
 
 fn compact_geometry(
@@ -1213,21 +1318,63 @@ mod tests {
         assert!(!state.closing(old, ticket));
     }
     #[test]
-    fn the_menu_bar_is_measured_on_its_own_display_in_points_of_the_page() {
-        assert_eq!(top_inset((-1920, -1080).into(), (-1920, -1032).into(), 2.0), 24);
-        assert_eq!(top_inset((0, 0).into(), (0, 75).into(), 2.0), 38);
-        // A display without a menu bar, and one that says something odd.
-        assert_eq!(top_inset((0, 0).into(), (0, 0).into(), 1.0), 0);
-        assert_eq!(top_inset((0, 100).into(), (0, 0).into(), 0.0), 0);
+    fn the_menu_bar_and_the_dock_are_measured_on_their_own_display_in_points_of_the_page() {
+        let of = |display: ((i32, i32), (u32, u32)), area: ((i32, i32), (u32, u32)), scale| {
+            let edges = edges(
+                (display.0.into(), display.1.into()),
+                (area.0.into(), area.1.into()),
+                scale,
+            );
+            [edges.top, edges.right, edges.bottom, edges.left]
+        };
+        let display = ((-3840, -2160), (3840, 2160));
+        assert_eq!(of(display, ((-3840, -2112), (3840, 1960)), 2.0), [24, 0, 76, 0]);
+        // The Dock on the left, and on the right.
+        assert_eq!(of(display, ((-3700, -2085), (3700, 2085)), 2.0), [38, 0, 0, 70]);
+        assert_eq!(of(display, ((-3840, -2085), (3700, 2085)), 2.0), [38, 70, 0, 0]);
+        // A display without either, and one that says something odd.
+        assert_eq!(of(((0, 0), (1920, 1080)), ((0, 0), (1920, 1080)), 1.0), [0; 4]);
+        assert_eq!(of(((0, 100), (800, 600)), ((0, 0), (900, 900)), 0.0), [0; 4]);
     }
     #[test]
-    fn freeze_is_a_third_mode_that_switches_from_the_timeline_like_quick_ask() {
+    fn a_display_is_named_by_its_middle_in_points() {
+        assert_eq!(middle((0, 0).into(), (3456, 2234).into(), 2.0), (864.0, 558.5));
+        assert_eq!(middle((1728, -360).into(), (2560, 1440).into(), 1.0), (3008.0, 360.0));
+        assert_eq!(middle((-3840, 0).into(), (3840, 2160).into(), 2.0), (-960.0, 540.0));
+    }
+    #[test]
+    fn a_window_made_ahead_belongs_to_nobody_until_the_first_press_which_finds_it_warm() {
+        let state = Presentation::new();
+        let pressed = Instant::now();
+        let shell = state.ahead(false).unwrap();
+        assert_eq!(state.opening(shell), None);
+        assert!(!state.owns(shell) && !state.preparing(shell) && !state.show(shell));
+        assert!(state.start_close(shell).is_none());
+        // One is enough.
+        assert_eq!(state.ahead(true), None);
+        assert_eq!(state.toggle(Mode::Freeze, pressed, None), Toggle::Open);
+        let first = state.begin_mode(Mode::Freeze);
+        assert_eq!(state.opening(shell), Some(first));
+        assert!(first > shell && state.preparing(first));
+        // None is made while an opening makes its own.
+        assert_eq!(state.ahead(false), None);
+        assert!(state.show(first));
+        // It went with an error, a lock of the screen or another workspace, and comes back in the same way.
+        state.discard_shell();
+        let next = state.ahead(false).unwrap();
+        assert_eq!(state.opening(shell), None);
+        assert_eq!(state.opening(next), None);
+        let second = state.begin();
+        assert_eq!(state.opening(next), Some(second));
+    }
+    #[test]
+    fn draw_and_ask_is_a_third_mode_that_switches_from_the_timeline_like_quick_ask() {
         let state = Presentation::new();
         let shown = Instant::now();
         let old = state.begin_mode(Mode::Timeline);
         assert!(state.show(old));
         let later = shown + Duration::from_millis(50);
-        // A press of the freeze shortcut opens it, not closes the Timeline.
+        // A press of its own key opens it, and does not close the Timeline.
         assert_eq!(state.toggle(Mode::Freeze, later, Some(shown)), Toggle::Open);
         state.switch(Mode::Freeze);
         let ticket = state.start_close(old).unwrap();
@@ -1237,7 +1384,7 @@ mod tests {
         let freeze = state.begin_mode(Mode::Freeze);
         assert!(state.show(freeze));
         assert_eq!(state.mode(), Mode::Freeze);
-        // A second press closes the frozen screen; a press of the Timeline switches back.
+        // A second press closes it; a press of the Timeline switches back.
         assert_eq!(state.toggle(Mode::Freeze, later, Some(later - Duration::from_millis(10))), Toggle::Close);
         assert_eq!(state.toggle(Mode::Timeline, later, Some(later - Duration::from_millis(10))), Toggle::Open);
         state.invalidate();

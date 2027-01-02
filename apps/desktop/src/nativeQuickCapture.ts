@@ -48,9 +48,5 @@ export const nativeTimelinePreference=createNativeCapturePreference(
   isNativeQuickCapture,'solum.native-timeline.enabled')
 const timelineController=createNativeCaptureController(call,'set_timeline_shortcut')
 export const nativeTimeline={register:timelineController.register}
-/** Device consent for the freeze shortcut (#954): off until this device turns it on, in the same native shortcut owner. */
-export const nativeFreezePreference=createNativeCapturePreference(
-  {getItem:key=>window.localStorage.getItem(key),setItem:(key,value)=>window.localStorage.setItem(key,value)},
-  isNativeQuickCapture,'solum.native-freeze.enabled')
-const freezeController=createNativeCaptureController(call,'set_freeze_shortcut')
-export const freezeDevice={preference:nativeFreezePreference,register:freezeController.register}
+/** Draw and ask (#954), in every app for as long as it has a key. */
+export const registerDrawShortcut=createNativeCaptureController(call,'set_freeze_shortcut').register

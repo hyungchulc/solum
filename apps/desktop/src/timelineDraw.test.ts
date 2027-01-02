@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cutOut, nudge, pointInPicture, regionOf, smoothPath, wholePicture } from './timelineDraw'
+import { cutOut, nudge, pointInPicture, regionOf, roundTheBox, smoothPath, wholePicture } from './timelineDraw'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const rounded = (value: object) => JSON.parse(JSON.stringify(value, (_, part) => typeof part === 'number' ? Math.round(part * 1000) / 1000 : part))
 
 describe('drawing on a picture of the timeline', () => {
@@ -34,6 +34,12 @@ describe('drawing on a picture of the timeline', () => {
     expect(rounded(far)).toEqual({ x: 0.7, y: 0.35, width: 0.02, height: 0.02 })
   })
 
+  it('draws around the box of the arrow keys, so that it marks exactly that box', () => {
+    const line = roundTheBox({ x: 0.25, y: 0.5, width: 0.5, height: 0.25 }), region = regionOf([line])!
+    expect(line[0]!.x).toBeCloseTo(line.at(-1)!.x)
+    for (const [side, value] of Object.entries({ x: 0.25, y: 0.5, width: 0.5, height: 0.25 })) expect(region[side as keyof typeof region]).toBeCloseTo(value)
+  })
+
   it('draws a line without corners', () => {
     expect(smoothPath([{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 1, y: 1 }], { width: 100, height: 100 })).toBe('M0 0Q50 0 75 50L100 100')
   })
@@ -50,20 +56,23 @@ describe('drawing on a picture of the timeline', () => {
     expect(cutOut(document.createElement('img'), { x: 0, y: 0, width: 1, height: 1 })).toBeUndefined()
   })
 
-  it('takes the whole picture with the mark in it, small enough to go beside the marked part, and leaves it out when that fails (#954)', () => {
-    const image = Object.defineProperties(document.createElement('img'), { naturalWidth: { value: 4000 }, naturalHeight: { value: 2000 } }), drawImage = vi.fn()
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as never)
+  it('takes the whole picture with the lines on it, small enough to go beside the marked part, and leaves it out when that fails (#954)', () => {
+    const image = Object.defineProperties(document.createElement('img'), { naturalWidth: { value: 4000 }, naturalHeight: { value: 2000 } }), drawn: unknown[] = []
+    image.style.setProperty('--accent', '#2563EB'); image.style.setProperty('--accent-contrast', '#FFFFFF')
+    const context = { drawImage: (...of: unknown[]) => { drawn.push(of) }, stroke: (path: { d: string }) => { drawn.push([context.strokeStyle, context.lineWidth, path.d]) }, strokeStyle: '', lineWidth: 0 }
+    vi.stubGlobal('Path2D', class { constructor(readonly d: string) {} })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never)
     const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,/9j/')
-    expect(wholePicture(image)).toBe('/9j/')
-    // The whole picture from its own top-left corner, at most 1280 pixels long.
-    expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 4000, 2000, 0, 0, 1280, 640)
+    expect(wholePicture(image, [[{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }]])).toBe('/9j/')
+    // The whole picture from its own top-left corner, at most 1280 pixels long, and on it the line as it was seen.
+    expect(drawn).toEqual([[image, 0, 0, 4000, 2000, 0, 0, 1280, 640], ['#FFFFFF', 7, 'M0 320L1280 320'], ['#2563EB', 4, 'M0 320L1280 320']])
     // A web view that has no JPEG gives a PNG instead: no whole picture goes.
     url.mockReturnValue('data:image/png;base64,AAAA')
-    expect(wholePicture(image)).toBeUndefined()
+    expect(wholePicture(image, [])).toBeUndefined()
     // Over the bound that the daemon and the models accept: no whole picture goes.
     url.mockReturnValue(`data:image/jpeg;base64,${'A'.repeat(2_000_004)}`)
-    expect(wholePicture(image)).toBeUndefined()
+    expect(wholePicture(image, [])).toBeUndefined()
     // A picture without its own size cannot be cut.
-    expect(wholePicture(document.createElement('img'))).toBeUndefined()
+    expect(wholePicture(document.createElement('img'), [])).toBeUndefined()
   })
 })

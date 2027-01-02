@@ -44,8 +44,11 @@ public enum NativeSecureFieldProbe {
         if secureInput() { return .secure }
         let scope = trust(nil)
         if scope == .none { return classify(secureInput: secureInput(), focus: nil) }
-        guard scope == .allowed || scope == .some, let app = front(), app.pid > 0,
-              trust(app.bundleID) == .allowed else { return .unknown }
+        guard scope == .allowed || scope == .some, let app = front(), app.pid > 0 else { return .unknown }
+        // Solum's own windows are web views. They switch on secure event input for a password field and may not answer in time
+        // for any other, so their silence is not a password field.
+        if app.bundleID == DisplayChooser.solumBundleID { return classify(secureInput: secureInput(), focus: nil) }
+        guard trust(app.bundleID) == .allowed else { return .unknown }
         let answer = focus(app.pid)
         if secureInput() { return .secure }
         // A partial grant can leave the focused control invisible. Silence is not a clear field.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerAbilities } from '../../../packages/core/src/onboarding/computer'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
@@ -9,7 +9,6 @@ import App from './App'
 import { mockHome } from './homeTestFixture'
 import { initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
-import { freezeDevice } from './nativeQuickCapture'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
 
 let stored: SolumSettings, computer: ReturnType<typeof computerAbilities>
@@ -43,77 +42,90 @@ beforeEach(() => {
 afterEach(() => { cleanup(); showWorkspace(undefined); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); Reflect.deleteProperty(navigator, 'platform') })
 
 const openApp = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Home' }) }
-const pressFreeze = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: 'F', code: 'KeyF', metaKey: true, shiftKey: true, ...init })
+const press = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: 'X', code: 'KeyX', ctrlKey: true, shiftKey: true, ...init })
 const settings = () => { fireEvent.click(screen.getByRole('button', { name: /^Settings/ })); fireEvent.click(screen.getByRole('tab', { name: 'Shortcuts' })) }
+/** What the system was asked for, in that order. None means that the key was given back. */
+const asked = () => invoke.mock.calls.filter(([command]) => command === 'set_freeze_shortcut').map(([, args]) => (args as { shortcut: string | null }).shortcut)
+const openDraw = () => vi.spyOn(nativeTimelineWindow, 'openFreeze').mockResolvedValue()
+const onMac = () => { vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel'); native() }
 
-describe('the freeze shortcut (#954)', () => {
-  it('opens the frozen screen from the app shortcut once, and is off as a global key on this device until turned on', async () => {
-    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
-    native()
-    const openFreeze = vi.spyOn(nativeTimelineWindow, 'openFreeze').mockResolvedValue()
-    const register = vi.spyOn(freezeDevice, 'register').mockImplementation(async (key, report) => { report(key ? 'active' : 'inactive') })
+describe('the key of Draw and ask (#954)', () => {
+  it('works in every app of a Mac without anything to switch on, and opens once per press', async () => {
+    onMac()
+    const open = openDraw()
     await openApp()
-    // Off by default on this device, so nothing is registered in every app yet.
-    expect(register.mock.calls[0]?.[0]).toBeNull()
-    pressFreeze({ repeat: true }); pressFreeze({ metaKey: false, ctrlKey: true }); pressFreeze({ isComposing: true }); pressFreeze({ altKey: true })
-    expect(openFreeze).not.toHaveBeenCalled()
-    pressFreeze()
-    expect(openFreeze).toHaveBeenCalledOnce()
-    await waitFor(() => expect(nativeTimelineWindow.openFreeze).toHaveBeenCalledTimes(1))
-    // Settings shows the key and the switch of this device.
+    await waitFor(() => expect(asked().at(-1)).toBe('Control+Shift+X'))
+    // The press belongs to the system now, also while Solum is in front.
+    press()
+    expect(open).not.toHaveBeenCalled()
     settings()
-    const toggle = () => screen.getByRole('switch', { name: 'Freeze the screen in every app' }) as HTMLButtonElement
-    expect(toggle().getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText('Keeps the screen as it is, to draw on it and ask about a part of it.')).toBeTruthy()
-    fireEvent.click(toggle())
-    await waitFor(() => expect(register.mock.calls.at(-1)?.[0]).toBe(stored.general.freezeShortcut))
-    expect(toggle().getAttribute('aria-checked')).toBe('true')
-    expect(localStorage.getItem('solum.native-freeze.enabled')).toBe('true')
-    // The device yes is not a workspace setting.
-    expect(api.updateSettings).not.toHaveBeenCalled()
-    fireEvent.keyDown(window, { key: 'Escape' })
-    // With the global key active, the press belongs to the native side and is not opened twice.
-    openFreeze.mockClear()
-    pressFreeze()
-    expect(openFreeze).not.toHaveBeenCalled()
-    // Turned off, the key works in Solum again and the OS reservation is released.
-    settings(); fireEvent.click(toggle())
-    await waitFor(() => expect(register.mock.calls.at(-1)?.[0]).toBeNull())
-    expect(localStorage.getItem('solum.native-freeze.enabled')).toBe('false')
-    fireEvent.keyDown(window, { key: 'Escape' })
-    pressFreeze()
-    expect(openFreeze).toHaveBeenCalledOnce()
+    expect(screen.getByText('Draw around something on the screen and ask about it. It works in every app.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Draw and ask: ⌃⇧X' })).toBeTruthy()
+    expect(document.getElementById('native-freeze')).toBeNull()
   })
 
-  it('lets the user choose another key, and registers it when the global key is on', async () => {
-    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
-    native(); localStorage.setItem('solum.native-freeze.enabled', 'true')
-    const register = vi.spyOn(freezeDevice, 'register').mockImplementation(async (key, report) => { report(key ? 'active' : 'inactive') })
+  it('still works in Solum when another app has the key, and says so in Settings', async () => {
+    onMac()
+    invoke.mockImplementation(async (command: string) => command.endsWith('_shortcut') ? { active: false, reason: 'unavailable' } : undefined)
+    const open = openDraw()
     await openApp()
-    expect(register.mock.calls.at(-1)?.[0]).toBe('CommandOrControl+Shift+F')
+    await waitFor(() => expect(asked().at(-1)).toBe('Control+Shift+X'))
+    press({ repeat: true }); press({ ctrlKey: false, metaKey: true }); press({ isComposing: true }); press({ altKey: true })
+    expect(open).not.toHaveBeenCalled()
+    press()
+    expect(open).toHaveBeenCalledOnce()
     settings()
-    const recorder = screen.getByRole('button', { name: /^Freeze the screen:/ })
+    expect(screen.getByText('The global shortcut is unavailable. The shortcut still works in Solum.')).toBeTruthy()
+  })
+
+  it('takes another key, keeps one that was chosen before, and is off without one', async () => {
+    stored.general.freezeShortcut = 'CommandOrControl+Shift+F'
+    onMac()
+    const open = openDraw()
+    await openApp()
+    await waitFor(() => expect(asked().at(-1)).toBe('CommandOrControl+Shift+F'))
+    settings()
+    const recorder = screen.getByRole('button', { name: 'Draw and ask: ⌘⇧F' })
     fireEvent.click(recorder)
+    expect(screen.queryByRole('button', { name: 'Switch off: Draw and ask' })).toBeNull()
     fireEvent.keyDown(recorder, { key: 'y', code: 'KeyY', metaKey: true, altKey: true })
-    await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ general: { freezeShortcut: 'CommandOrControl+Alt+Y' } }))
-    await waitFor(() => expect(register.mock.calls.at(-1)?.[0]).toBe('CommandOrControl+Alt+Y'))
+    await waitFor(() => expect(asked().at(-1)).toBe('CommandOrControl+Alt+Y'))
     expect(stored.general.freezeShortcut).toBe('CommandOrControl+Alt+Y')
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch off: Draw and ask' }))
+    await waitFor(() => expect(asked().at(-1)).toBeNull())
+    expect(stored.general.freezeShortcut).toBe('')
+    expect(document.activeElement).toBe(await screen.findByRole('button', { name: 'Draw and ask: Off' }))
+    expect(screen.queryByRole('button', { name: 'Switch off: Draw and ask' })).toBeNull()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    fireEvent.keyDown(window, { key: 'y', code: 'KeyY', metaKey: true, altKey: true }); press()
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true })
+    const row = within(screen.getByRole('dialog', { name: 'Solum Help' })).getByRole('rowheader', { name: /^Draw around something on the screen and ask about it/ }).parentElement!
+    expect(row.querySelector('td')!.textContent).toBe('Off')
   })
 
-  it('is offered only in the Mac app, and says so when pressed elsewhere', async () => {
+  it('can be started from the command palette, which is gone before the picture is taken', async () => {
+    onMac()
+    const open = openDraw().mockImplementation(async () => { expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull() })
+    await openApp()
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', metaKey: true })
+    const option = await screen.findByRole('option', { name: /^Draw and ask/ })
+    expect(option.querySelector('kbd')!.textContent).toBe('⌃⇧X')
+    fireEvent.click(option)
+    await waitFor(() => expect(open).toHaveBeenCalledOnce())
+  })
+
+  it('is nowhere on another computer, where its keys do nothing', async () => {
     computer = computerAbilities('win32')
     native()
-    const register = vi.spyOn(freezeDevice, 'register').mockImplementation(async (key, report) => { report(key ? 'active' : 'inactive') })
-    const openFreeze = vi.spyOn(nativeTimelineWindow, 'openFreeze').mockResolvedValue()
+    const open = openDraw()
     await openApp()
-    // Nothing is ever registered for a window that this computer does not have.
-    expect(register.mock.calls.every(([key]) => key === null)).toBe(true)
+    press()
+    expect([asked().filter(Boolean), open.mock.calls.length, screen.queryByRole('alert')]).toEqual([[], 0, null])
     settings()
-    expect(screen.queryByRole('switch', { name: 'Freeze the screen in every app' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Freeze the screen:/ })).toBeNull()
-    fireEvent.keyDown(window, { key: 'Escape' })
-    fireEvent.keyDown(window, { key: 'F', code: 'KeyF', ctrlKey: true, shiftKey: true })
-    expect(openFreeze).not.toHaveBeenCalled()
-    expect(await screen.findByText('Solum can freeze the screen only in the Mac app.')).toBeTruthy()
+    expect(document.getElementById('settings-general-freezeShortcut')).toBeNull()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true })
+    expect(within(screen.getByRole('dialog', { name: 'Solum Help' })).queryByRole('rowheader', { name: /^Draw around/ })).toBeNull()
   })
 })

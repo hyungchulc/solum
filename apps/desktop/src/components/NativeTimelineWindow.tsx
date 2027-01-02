@@ -4,15 +4,17 @@ import { api,apiOf,showWorkspace } from '../api'
 import { WorkspaceApi } from '../workspace'
 import { initializeI18n,useI18n } from '../i18n'
 import { initializeTheme } from '../theme'
-import { nativeTimelineWindow,timelineTop } from '../nativeTimelineWindow'
+import { nativeTimelineWindow,overlayEdge } from '../nativeTimelineWindow'
 import { beginTimelineClose, timelineClosing, timelineGeneration, timelineQuery } from '../timelinePresentation'
 import { Timeline } from './Timeline'
-import { ScreenFreeze } from './ScreenFreeze'
+import { DrawAndAsk } from './DrawAndAsk'
 import {QuickAskOverlay} from './QuickAskOverlay'
 import {isNativeQuickAskWindow} from '../nativeQuickAsk'
 import { Part } from './Part'
 import { isImeEvent } from '../commandPalette'
 import { errorMessage } from './ui'
+
+const LATE_FRAME_MS = 120
 
 /** Native-only history reader. Never bootstrap the full workspace or register shortcuts here. */
 export function NativeTimelineWindow(){
@@ -27,8 +29,8 @@ export function NativeTimelineWindow(){
   const readySent=useRef(false)
   const [failed, setFailed] = useState(false)
   const [firstFrame, setFirstFrame] = useState(false)
-  /** The screen frozen over the Timeline window for a mark, with the same close handshake. A cold opening of the freeze shortcut starts here. */
-  const [freezing, setFreezing] = useState(() => timelineQuery().get('freeze') === '1')
+  const [drawing] = useState(() => timelineQuery().get('freeze') === '1')
+  const [shown, setShown] = useState(false)
   const close=()=>{if(closingNow.current || opening !== timelineGeneration())return;closingNow.current=true;setClosing(true);showWorkspace(undefined);void nativeTimelineWindow.close().catch(()=>{closingNow.current=false;setClosing(false);setError(t(quickAsk?'Quick Ask could not be opened.':'The timeline could not be loaded.'))})}
   useEffect(()=>{
     if(closing)return
@@ -53,22 +55,24 @@ export function NativeTimelineWindow(){
     return()=>{stop.abort();clearTimeout(timer);showWorkspace(undefined)}
   },[tries,closing])
   useEffect(()=>{
-    // Quick Ask and the frozen screen have no picture of the Timeline to wait for.
-    const immediate=quickAsk||freezing
-    if(closing || readySent.current || (!error && (!context || !immediate && !firstFrame && !failed))) return
-    // The visible native cover stays in place through the first fresh WebKit paint.
-    let raf: number | undefined
+    // Quick Ask has no picture to wait for.
+    if(closing || readySent.current || (!error && (!context || !quickAsk && !firstFrame && !failed))) return
+    // Until the first fresh WebKit paint, the native cover stays in place, or the screen itself to draw on it.
+    let raf: number | undefined, late: ReturnType<typeof setTimeout> | undefined
     const send = () => {
-      if (opening !== timelineGeneration()) return
+      clearTimeout(late)
+      if (readySent.current || opening !== timelineGeneration()) return
       readySent.current=true
-      void nativeTimelineWindow.ready(initializeTheme().getSnapshot().resolved).catch(()=>close())
+      void nativeTimelineWindow.ready(initializeTheme().getSnapshot().resolved).then(()=>setShown(true),()=>close())
     }
     if (opening && typeof requestAnimationFrame === 'function') {
       raf = requestAnimationFrame(() => { raf = requestAnimationFrame(send) })
-      return () => { if (raf !== undefined) cancelAnimationFrame(raf) }
+      // macOS can hold back the frames of a window that is not seen yet.
+      if (drawing) late = setTimeout(send, LATE_FRAME_MS)
+      return () => { if (raf !== undefined) cancelAnimationFrame(raf); clearTimeout(late) }
     }
     send()
-  },[context,error,closing,firstFrame,failed,quickAsk,freezing,opening])
+  },[context,error,closing,firstFrame,failed,quickAsk,drawing,opening])
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{if(!context&&event.key==='Escape'&&!isImeEvent(event)){event.preventDefault();close()}}
     window.addEventListener('keydown',key)
@@ -86,9 +90,9 @@ export function NativeTimelineWindow(){
     ).catch(() => undefined)
     return () => { live = false; void listening.then(stop => stop?.()) }
   }, [error, failed, closing])
-  const style={'--timeline-top':timelineTop()+'px'} as CSSProperties
-  return <main className={quickAsk?"native-quick-ask-window":"native-timeline-window"} style={quickAsk?undefined:style}>
-    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Part key={context.workspaceKey} kind="window" close={close} onFailureVisible={setFailed}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} pictureChoice={context.pictureOutside} close={close}/>:freezing?<ScreenFreeze key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} pictureChoice={context.pictureOutside} voice={{...context.voice,captionSpoken:context.captionSpoken}} onExpandHome={()=>opening === timelineGeneration() ? nativeTimelineWindow.expandHome(context.workspaceKey) : undefined} close={close}/>:<Timeline key={context.workspaceKey} onFirstFrame={setFirstFrame} onFreeze={()=>setFreezing(true)} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} pictureChoice={context.pictureOutside} modelDefault={context.defaultModel} onExpandHome={()=>opening === timelineGeneration() ? nativeTimelineWindow.expandHome(context.workspaceKey) : undefined} nativeOverlay localShortcut={timelineQuery().get('global')!=='1'}/>}</Part></WorkspaceApi>:
+  const style={'--timeline-top':overlayEdge('top')+'px'} as CSSProperties
+  return <main className={quickAsk?"native-quick-ask-window":drawing?"draw-ask-window":"native-timeline-window"} style={quickAsk||drawing?undefined:style}>
+    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Part key={context.workspaceKey} kind="window" close={close} onFailureVisible={setFailed}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} pictureChoice={context.pictureOutside} close={close}/>:drawing?<DrawAndAsk key={context.workspaceKey} workspaceKey={context.workspaceKey} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} voice={{...context.voice,captionSpoken:context.captionSpoken}} shown={shown} onShown={()=>setFirstFrame(true)} toHome={()=>opening === timelineGeneration() ? nativeTimelineWindow.expandHome(context.workspaceKey) : undefined} close={close}/>:<Timeline key={context.workspaceKey} onFirstFrame={setFirstFrame} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} pictureChoice={context.pictureOutside} modelDefault={context.defaultModel} onExpandHome={()=>opening === timelineGeneration() ? nativeTimelineWindow.expandHome(context.workspaceKey) : undefined} nativeOverlay localShortcut={timelineQuery().get('global')!=='1'}/>}</Part></WorkspaceApi>:
       !closing && error && <div className="card space-y-3"><p role="alert">{error}</p><button className="btn" onClick={()=>retry(n=>n+1)}>{t('Retry')}</button><button className="btn" onClick={close}>{t('Close')}</button></div>}
   </main>
 }

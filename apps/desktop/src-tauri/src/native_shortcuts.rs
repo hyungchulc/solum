@@ -16,7 +16,7 @@ thread_local! {
 pub struct NativeShortcuts {
     quick: Binding,
     timeline: Binding,
-    // The frozen screen of #954, straight from any app. Only the Mac app has it.
+    // To draw on the screen and ask (#954). Only the Mac app has it.
     freeze: Binding,
     quick_ask: Binding,
     captions: Binding,
@@ -148,11 +148,13 @@ fn hide(app: &tauri::AppHandle) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 pub fn timeline_registered(app: &tauri::AppHandle) -> bool {
-    app.state::<NativeShortcuts>()
-        .timeline
-        .dispatch
-        .lock()
-        .is_ok_and(|binding| binding.active)
+    app.state::<NativeShortcuts>().active(Action::Timeline)
+}
+/// Whether a key of this Mac opens the window of the Timeline, in any of its ways.
+#[cfg(target_os = "macos")]
+pub fn opens_overlay(app: &tauri::AppHandle) -> bool {
+    let state = app.state::<NativeShortcuts>();
+    ACTIONS.into_iter().any(|action| action.overlay() && state.active(action))
 }
 
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -231,12 +233,11 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
-                    // The same overlay as the Timeline, straight into its frozen screen (#954).
-                    // Nothing is captured here: the webview asks solumd once it is there.
+                    // Nothing is captured here: the page asks solumd for the picture.
                     Action::Freeze => {
                         #[cfg(target_os = "macos")]
-                        if !tauri::is_dev() {
-                            if crate::native_timeline::toggle_freeze(&opener, pressed).is_err() { eprintln!("Freeze overlay unavailable"); }
+                        if !tauri::is_dev() && crate::native_timeline::toggle_freeze(&opener, pressed).is_err() {
+                            eprintln!("Draw and ask unavailable");
                         }
                     }
                 }
@@ -276,6 +277,11 @@ impl Action {
     fn held(self) -> bool {
         matches!(self, Action::Dictate | Action::Write)
     }
+    /// The three ways into the one window of the Timeline.
+    #[cfg(any(target_os = "macos", test))]
+    fn overlay(self) -> bool {
+        matches!(self, Action::Timeline | Action::Freeze | Action::QuickAsk)
+    }
     #[cfg(any(target_os = "macos", test))]
     fn quick_write(name: &str) -> Option<Self> {
         match name {
@@ -301,6 +307,13 @@ impl NativeShortcuts {
             Action::Type => &self.type_instead,
             Action::Cancel => &self.cancel,
         }
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn active(&self, action: Action) -> bool {
+        self.binding(action)
+            .dispatch
+            .lock()
+            .is_ok_and(|binding| binding.active)
     }
     fn others(&self, action: Action) -> impl Iterator<Item = &Binding> {
         ACTIONS
@@ -404,7 +417,12 @@ async fn set_shortcut(
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(bind(&handle.state::<NativeShortcuts>(), action, shortcut));
+        let registration = bind(&handle.state::<NativeShortcuts>(), action, shortcut);
+        #[cfg(target_os = "macos")]
+        if registration.active && action.overlay() {
+            crate::native_timeline::plan_ahead(&handle);
+        }
+        let _ = tx.send(registration);
     })
     .map_err(|error| error.to_string())?;
     rx.recv().map_err(|error| error.to_string())
@@ -434,7 +452,7 @@ pub async fn set_timeline_shortcut(
     set_shortcut(app, shortcut, Action::Timeline).await
 }
 
-/// The freeze shortcut (#954). Only the Mac app has the window it opens.
+/// To draw on the screen and ask (#954). Only the Mac app has the window it opens.
 #[tauri::command]
 pub async fn set_freeze_shortcut(
     app: tauri::AppHandle,
@@ -442,7 +460,7 @@ pub async fn set_freeze_shortcut(
     shortcut: Option<String>,
 ) -> Result<Registration, String> {
     if window.label() != "main" {
-        return Err("Freeze registration belongs to the main window".into());
+        return Err("Registration unavailable".into());
     }
     set_shortcut(app, shortcut, Action::Freeze).await
 }
@@ -811,9 +829,9 @@ mod tests {
         assert_eq!(current, Some(new));
     }
     #[test]
-    fn freeze_has_its_own_key_and_never_takes_spotlight() {
+    fn draw_and_ask_has_its_own_key_and_never_takes_spotlight() {
         let owner = NativeShortcuts::default();
-        let key: HotKey = "CommandOrControl+Shift+F".parse().unwrap();
+        let key: HotKey = "Control+Shift+X".parse().unwrap();
         assert!(!system_reserved(key));
         assert!(system_reserved("CommandOrControl+Space".parse().unwrap()));
         *owner.binding(Action::Freeze).key.lock().unwrap() = Some(key);
@@ -838,5 +856,16 @@ mod tests {
         };
         assert_eq!(freeze.change(press), Some((0, true)));
         assert_eq!(freeze.change(press), None);
+        // It is one of the three keys that the window of the Timeline is made ahead for.
+        let keys = |owner: &NativeShortcuts| {
+            ACTIONS
+                .into_iter()
+                .filter(|action| action.overlay() && owner.active(*action))
+                .collect::<Vec<_>>()
+        };
+        owner.binding(Action::Quick).dispatch.lock().unwrap().active = true;
+        assert_eq!(keys(&owner), [Action::Freeze]);
+        owner.binding(Action::Freeze).dispatch.lock().unwrap().deactivate();
+        assert!(keys(&owner).is_empty());
     }
 }

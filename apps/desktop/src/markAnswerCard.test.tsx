@@ -213,11 +213,10 @@ describe('the answer card beside the mark', () => {
     expect(overlay.parentElement).toBe(card.parentElement)
     const svg = overlay.querySelector('svg')!
     expect(svg.getAttribute('viewBox')).toBe('0 0 1000 500')
-    const line = svg.querySelector('line')!
-    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['100', '100', '500', '100'])
-    const circle = svg.querySelector('circle')!
-    expect([circle.getAttribute('cx'), circle.getAttribute('cy'), circle.getAttribute('r')]).toEqual(['500', '250', '100'])
-    expect(svg.querySelector('text')!.textContent).toBe('lens')
+    const drawn = [...svg.querySelectorAll('g')].at(-1)!
+    expect(drawn.querySelectorAll('path.drawn-form')).toHaveLength(2)
+    expect(drawn.querySelector('path.drawn-form')!.getAttribute('d')).toMatch(/^M(99|100|101)(\.\d)? (99|100|101)(\.\d)?L/)
+    expect(drawn.querySelectorAll('path.drawn-words')).toHaveLength(1)
     // VoiceOver still reads the drawing as an ordered list of its parts from the card.
     const parts = within(card).getByRole('list', { name: 'Parts of the drawing' })
     expect(within(parts).getAllByRole('listitem').map(item => item.textContent)).toEqual([
@@ -234,7 +233,7 @@ describe('the answer card beside the mark', () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith('The lamp shines through the panel.\n\nLine from 10%, 20% to 50%, 20%\nCircle at 50%, 50% with radius 20%\nLabel “lens” at 20%, 30%')
   })
 
-  it('adds the picture-placed drawing to the picture once the block is whole, never while it is arriving', () => {
+  it('adds the picture-placed drawing to the picture with its first whole shape, and no raw text before that', () => {
     const partial = 'The lamp shines through the panel.\n\n```solum-drawing\n{"place":"picture","shapes":[{"kind":"line","from":{"x":0.1,"y":0.2}'
     const { card, view } = renderCard({ text: partial, running: true })
     expect(document.querySelector('.answer-on-picture')).toBeNull()

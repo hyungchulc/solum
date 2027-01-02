@@ -34,8 +34,15 @@ const models=[{id:'claude',name:'Claude',kind:'cli',available:true,note:'',effor
 const tools=[{id:'mail',name:'Mail',enabled:true,check:{ok:true},tools:[{name:'find',mode:'ask',readOnly:true}]}]
 function answer({path,method,body}:Request):unknown {
   const sent=body as Record<string,any>
-  if(path==='/api/timeline/context')return {workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'',elsewhere:false,privateMode:false,speaksHere:false,incognito:false}}
-  if(path==='/api/capture/freeze')return {freeze:{state:'frozen',id:TURN,at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}}
+  if(path==='/api/timeline/context')return {workspaceKey:'fixture',shortcut:'CommandOrControl+Shift+Space',language:'en',homeLocalOnly:false,defaultModel:'claude',identity:{assistantName:'',assistantIcon:'solum'},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'',elsewhere:false,privateMode:false,speaksHere:false,incognito:false,sendOnRelease:false}}
+  if(path==='/api/capture/freeze')return {freeze:{state:'frozen',id:TURN,at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',picture:'/9j/AAAA'}}
+  if(path==='/api/home/moment')return {attachment:{id:'text',name:'A page.txt',kind:'file'},picture:{id:'part',name:'A page.jpg',kind:'image'},whole:{id:'whole',name:'A page (whole).jpg',kind:'image'}}
+  if(path.startsWith('/api/home/live'))return {turn:TURN,at:Number(new URLSearchParams(path.split('?')[1]).get('after'))+1,partial:'It is the lens',ended:!home.active}
+  if(path==='/api/home/cancel'){home={...home,active:{...home.active,phase:'interrupted',end:'stopped'}};return {}}
+  if(path==='/api/home/ask'&&sent.message==='What is marked here?'){
+    home={...home,conversation:{id:'c'},active:{id:TURN,message:sent.message,onDevice:false,phase:'running',startedAt:new Date().toISOString(),modelId:'claude'},draft:{...home.draft,value:'',attachmentIds:[],revision:home.draft.revision+1}}
+    return {}
+  }
   if(path==='/api/speech/language')return {}
   if(path==='/api/speech')return {lines:[],gaps:0}
   if(path.split('?')[0]==='/api/home/conversation')return home
@@ -82,7 +89,7 @@ beforeEach(()=>{
     asked.push(request);return json(answer(request))
   })
 })
-afterEach(()=>{cleanup();listeners.clear();resetManagedDaemon();showWorkspace(undefined);vi.unstubAllGlobals();vi.unstubAllEnvs();window.history.replaceState({},'','/')})
+afterEach(()=>{cleanup();vi.restoreAllMocks();listeners.clear();resetManagedDaemon();showWorkspace(undefined);vi.unstubAllGlobals();vi.unstubAllEnvs();window.history.replaceState({},'','/')})
 const closed=()=>invoke.mock.calls.some(([command])=>command==='close_timeline_overlay')
 const field=()=>screen.findByLabelText('Message Solum').then(async found=>{await waitFor(()=>expect((found as HTMLTextAreaElement).disabled).toBe(false));return found as HTMLTextAreaElement})
 
@@ -154,7 +161,6 @@ it('draws the rail of the Timeline from a light overview and with the icons of t
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === 'app_icon').map(([, args]) => args).sort((a, b) => a.bundleId < b.bundleId ? -1 : 1)).toEqual([{bundleId:'example.invented'}, {bundleId:'example.other'}]))
   expect(asked.filter(({path}) => path.startsWith('/api/timeline/overview'))).toHaveLength(1)
   expect(refused).toEqual([]); expect(closed()).toBe(false)
-  vi.restoreAllMocks()
 })
 
 const lifecycle = (event: 'open' | 'park' | 'failed', detail: unknown) =>
@@ -271,28 +277,68 @@ it.each([true, false])('offers retry for an overlay timeout in the main window (
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-it('opens the frozen screen of the shortcut in this window and lets it ask the speech helper only in the shapes it was given (#954)', async () => {
-  window.history.replaceState({}, '', '/?timeline=window&quickAsk=0&freeze=1&generation=1')
+/** What the window of the packaged app needs for a picture of 1000 by 500, which no test has. */
+function makePictures() {
+  Object.assign(document.defaultView!, {PointerEvent: class extends MouseEvent {pointerId = 1}})
+  vi.stubGlobal('Path2D', class {})
+  vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1000)
+  vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(500)
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({left:0, top:0, width:1000, height:500} as DOMRect)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(new Proxy({}, {get: () => vi.fn(), set: () => true}) as never)
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,/9j/')
+}
+it('draws, asks, stops and closes in Draw and ask of the packaged app only with what that window may have (#954)', async () => {
+  makePictures()
+  window.history.replaceState({}, '', '/?timeline=window&quickAsk=0&freeze=1&at=640,400&generation=1')
   render(<DesktopRoot/>)
-  await screen.findByRole('application', {name:'Frozen screen to draw on'})
-  expect(asked.some(({path, body}) => path === '/api/capture/freeze' && (body as {ask?:boolean})?.ask === false)).toBe(true)
+  const surface = await screen.findByRole('application', {name:'Picture of the screen to draw on'})
+  expect(asked.filter(({path}) => path !== '/api/timeline/context').map(({path, body}) => [path, body])[0]).toEqual(['/api/capture/freeze', {ask:false, at:{x:640, y:400}}])
+  await waitFor(() => expect(asked.some(({path}) => path === '/api/home/models')).toBe(true))
+  for (const [type, x, y] of [['pointerDown', 200, 100], ['pointerMove', 600, 300], ['pointerUp', 600, 300]] as const) fireEvent[type](surface, {clientX:x, clientY:y, button:0, pointerId:1})
+  const words = screen.getByRole('textbox', {name:'Ask about the marked part'})
+  fireEvent.change(words, {target:{value:'What is marked here?'}})
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', {name:'Ask'}).disabled).toBe(false))
+  fireEvent.keyDown(words, {key:'Enter'})
+  await screen.findByText('It is the lens')
+  expect(asked.find(({path}) => path === '/api/home/ask')?.body).toMatchObject({attachmentIds:['text', 'part', 'whole'], quick:true})
+  fireEvent.click(screen.getByRole('button', {name:'Stop'}))
+  await screen.findByText('Cancelled')
   const speech = apiOf('fixture')
   await speech.checkSpoken('ko-KR')
   await speech.recognizeSpoken('ko-KR', 'UklGRg==', new AbortController().signal)
-  expect(refused).toEqual([])
-  expect(asked.filter(({path}) => path.startsWith('/api/speech')).map(({method, path, confirmed}) => [method, path, confirmed])).toEqual([
-    ['POST', '/api/speech/language', true], ['POST', '/api/speech', true],
-  ])
   expect(closed()).toBe(false)
+  fireEvent.click(screen.getByRole('button', {name:'Close'}))
+  await waitFor(() => expect(closed()).toBe(true))
+  expect(asked.at(-1)).toMatchObject({method:'DELETE', path:'/api/capture/freeze/' + TURN})
+  expect(new Set(asked.map(({path}) => path.split(/[?]/)[0]))).toEqual(new Set(['/api/timeline/context', '/api/capture/freeze', '/api/home/conversation', '/api/home/models', '/api/mcp/servers', '/api/home/moment', '/api/home/draft',
+    '/api/home/ask', '/api/home/live', '/api/home/cancel', '/api/speech/language', '/api/speech', '/api/capture/freeze/' + TURN]))
+  expect(refused).toEqual([])
 })
 
-it('offers retry for a frozen screen that did not answer in the main window', async () => {
+it('offers retry for a picture to draw on that did not come in the main window', async () => {
   window.history.replaceState({}, '', '/')
   render(<DesktopRoot/>)
   lifecycle('failed', {quickAsk:false, freeze:true, timeout:true})
   const notice = await screen.findByRole('alert')
-  expect(notice.textContent).toContain('Freeze screen did not answer within 3 seconds.')
+  expect(notice.textContent).toContain('Draw and ask did not answer within 3 seconds.')
   fireEvent.click(screen.getByRole('button', {name:'Retry'}))
   await waitFor(() => expect(invoke.mock.calls.some(([name]) => name === 'open_freeze_overlay')).toBe(true))
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it.each(['after', 'before'])('asks for nothing in a window that was made ahead, until the first press, which came %s it was ready', async when => {
+  window.history.replaceState({}, '', '/?timeline=window&ahead=1&generation=1')
+  const query = 'timeline=window&quickAsk=1&generation=2'
+  if (when === 'before') window.solumOpening = query
+  const {container} = render(<DesktopRoot/>)
+  if (when === 'after') {
+    await act(() => new Promise(resolve => setTimeout(resolve, 200)))
+    expect([container.innerHTML, invoke.mock.calls, timelineGeneration()]).toEqual(['', [], undefined])
+    window.solumOpening = query
+    lifecycle('open', query)
+  }
+  await field()
+  expect([timelineGeneration(), window.solumOpening]).toEqual([2, undefined])
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('ready_timeline_overlay', expect.objectContaining({opening:2}), undefined))
+  expect(invoke.mock.calls.filter(([command]) => command === 'ready_timeline_overlay')).toHaveLength(1)
 })

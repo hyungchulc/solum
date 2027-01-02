@@ -32,7 +32,8 @@ export function noteInterruption(db: OneDb, reason: Reason | undefined, at = Dat
   return next;
 }
 
-interface CaptureDelay { since: number; permission: boolean; revoked: boolean }
+/** `failed`: the recording had begun or could begin, and macOS or the helper gives no picture. */
+interface CaptureDelay { since: number; permission: boolean; revoked: boolean; failed?: boolean }
 const delays = new WeakMap<OneDb, CaptureDelay>();
 /** Only a live recorder can raise a notice, never a backup, an import or an unsupported system. */
 export function captureDelay(db: OneDb, delay?: CaptureDelay): void {
@@ -44,5 +45,5 @@ export function delayedCapture(db: OneDb, now: Date) {
   const delay = delays.get(db);
   if (!delay || !delay.revoked && now.getTime() - delay.since < 120_000) return [];
   const at = new Date(delay.since).toISOString();
-  return [{ kind: "capture_delayed" as const, id: "capture:" + at, at, permission: delay.permission }];
+  return [{ kind: "capture_delayed" as const, id: "capture:" + at, at, permission: delay.permission, ...(delay.failed && { failed: true as const }) }];
 }

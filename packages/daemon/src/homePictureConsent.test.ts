@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getSettings, updateSettings, type AttachmentMeta } from "@solum/core";
+import { getSettings, MARK_ANSWER_INSTRUCTION, updateSettings, type AttachmentMeta } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -102,6 +102,20 @@ it("asks the first time with the picture, the model and the company that gets it
     const again = await ask("ollama/seer:1b", ids);
     expect(again.data.waiting).toMatchObject({ tool: "picture_consent" });
     await call("DELETE", `home/calls/${again.data.waiting.id}`);
+  } finally { await stub.close(); }
+});
+
+it("tells the model of a marked part that its answer can be a drawing, and says nothing of it with any other message (#954)", async () => {
+  const stub = await ollamaStub({ tags: () => LOCAL });
+  try {
+    stub.use();
+    const { ids } = await moment(), told = () => stub.chats().filter((body) => body.messages?.some(({ content }) => content.includes(MARK_ANSWER_INSTRUCTION)));
+    expect((await ask("ollama/seer:1b", ids)).data.reply).toContain("Invented answer");
+    expect(told()).toEqual([stub.chats().at(-1)]);
+    const before = stub.chats().length;
+    expect((await ask("ollama/seer:1b", [], "Good morning")).data.reply).toContain("Invented answer");
+    expect(stub.chats().length).toBeGreaterThan(before);
+    expect(told()).toHaveLength(1);
   } finally { await stub.close(); }
 });
 
@@ -555,7 +569,7 @@ it("shows the whole screen beside the marked part on the consent card, and sends
     expect(stub.pictures()).toHaveLength(1);
     const user = stub.pictures()[0]!.messages![1]!;
     expect(user.images).toEqual([jpeg.toString("base64"), wholeJpeg.toString("base64")]);
-    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second.");
+    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second, with the lines that the user drew on it.");
     // The whole screen is given to the question alone: closed, nothing more is shown.
     await call("DELETE", `home/calls/${asked.data.waiting.id}`);
     expect((await call("GET", `home/calls/${asked.data.waiting.id}/picture`)).status).toBe(404);

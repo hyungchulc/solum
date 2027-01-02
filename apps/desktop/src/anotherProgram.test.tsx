@@ -33,6 +33,10 @@ describe('who can answer instead',()=>{
     expect(of([claude,codex],[],'claude/opus')).toBe('codex')
     expect(of([claude,model('codex','Codex',{available:false}),model('agy','Antigravity CLI',{signedIn:false}),model('opencode','OpenCode',{learns:true} as Partial<Model>)])).toBeUndefined()
   })
+  it('is none that the user has switched off',()=>{
+    const data=bootstrap([claude,codex,agy]),off={...data,settings:{...data.settings,models:{...data.settings.models,providersOff:['codex']}}} as Bootstrap
+    expect(anotherThan('claude',off,now)?.id).toBe('agy')
+  })
   it('is a model on this computer only when no program is left',()=>{
     expect(of([here,claude,codex])).toBe('codex')
     expect(of([here,claude])).toBe('ollama/small')

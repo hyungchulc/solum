@@ -126,10 +126,11 @@ it("begins with a message at once, whether a program or Quota is chosen, while a
  dir=mkdtempSync(join(tmpdir(),"solum-home-model-slow-"));
  vi.stubEnv("HOME",dir);vi.stubEnv("USERPROFILE",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");
  vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
- const slow=join(dir,"slow"),asked=join(dir,"asked");
+ const slow=join(dir,"slow"),asked=join(dir,"asked"),seen=join(dir,"seen");
  runnable(join(dir,"claude"),`#!${process.execPath}
 if(process.argv[2]==="auth"||process.argv.includes("--help"))process.exit(0);
-require("node:fs").readFileSync(0);console.log(JSON.stringify({type:"result",is_error:false,result:JSON.stringify({answer:"Here it is"})}));`);
+const fs=require("node:fs");fs.readFileSync(0);
+const say=()=>fs.existsSync(${JSON.stringify(seen)})?console.log(JSON.stringify({type:"result",is_error:false,result:JSON.stringify({answer:"Here it is"})})):setTimeout(say,20);say();`);
  runnable(join(dir,"agy"),`#!${process.execPath}
 const fs=require("node:fs");fs.appendFileSync(${JSON.stringify(asked)},"x");
 const say=()=>fs.existsSync(${JSON.stringify(slow)})?setTimeout(say,20):console.log(process.argv[2]==="models"?"fixture-high\\tFixture (High)":"--model <model>\\nmodels");say();`);
@@ -148,8 +149,10 @@ const say=()=>fs.existsSync(${JSON.stringify(slow)})?setTimeout(say,20):console.
    later+=600_000;writeFileSync(slow,"");
    const message=`Asked with ${modelId}`,selected={modelId,onDevice:false,attachmentIds:[]},{data:{draft}}=await call("GET","conversation");
    const saved=await call("PATCH","draft",{...selected,value:message,expectedRevision:draft.revision});
+   rmSync(seen,{force:true});
    const answer=call("POST","ask",{...selected,message,expectedRevision:saved.data.draft.revision});
-   await vi.waitFor(async()=>expect((await call("GET","conversation")).data.active).toMatchObject({message,modelId,phase:"running"}));
+   await vi.waitFor(async()=>expect((await call("GET","conversation")).data.active).toMatchObject({message,modelId,phase:"running"}),5000);
+   writeFileSync(seen,"");
    expect((await answer).data).toMatchObject({reply:"Here it is",modelUsed:"claude"});
    const before=readFileSync(asked,"utf8").length,listed=call("GET","models");
    await vi.waitFor(()=>expect(readFileSync(asked,"utf8").length).toBeGreaterThan(before));

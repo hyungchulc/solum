@@ -312,8 +312,10 @@ The local builder additionally requires a trusted installed Swift toolchain.
 It builds the two dependency-free macOS helpers in invocation-owned
 SwiftPM scratch storage, with dependency resolution disabled, one worker and
 the selected arm64/x86-64 macOS 14 target. The thin Mach-O executables are
-staged as `Contents/Resources/speech/bin/solum-local-speech-file` and
-`Contents/Resources/capture/bin/solum-native-capture`; the
+staged as `Contents/Resources/speech/bin/solum-local-speech-file` and, once for
+each of its two jobs, `Contents/Resources/capture/bin/solum-native-screen` and
+`Contents/Resources/capture/bin/solum-native-meeting`
+([why](native-capture-ingest.md#who-does-what)); the
 SwiftPM scratch trees are not bundled. Even `--skip-build` builds them.
 They are inert: staging does not invoke them, ask for a permission,
 transcribe or record anything. The one for speech also reads single frames of the

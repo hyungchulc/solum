@@ -1,7 +1,7 @@
 import {Impact,memoryLocation,type Status} from './MemoryChoice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
-  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
+  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Pencil, Play, Plug, Plus, Puzzle,
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageCircleQuestion, MessageSquare, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
@@ -36,6 +36,8 @@ export interface PaletteActions {
   /** Begins to listen in the chat. Only where speech can be recognized. */
   speak?: () => void
   timeline: () => void
+  /** Only in the Mac app. */
+  draw?: () => void
   /** Starts the recording of a meeting, or ends the one that is running. */
   meeting: () => void
   captions: () => void
@@ -206,6 +208,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     if (actions.quickAsk) command({ id: 'action:quick-ask', title: t('Quick Ask'), keywords: ['quick ask', 'ask', 'question', '빠른 질문', '질문', 'クイック質問'], icon: <MessageCircleQuestion />, ...(actions.quickAsk.keys && { keys: actions.quickAsk.keys }), run: actions.quickAsk.open })
     if (actions.speak) command({ id: 'action:speak', title: t('Speak in the chat'), keywords: ['speak', 'voice', 'dictate', 'microphone', '말하기', '음성', '받아쓰기', '音声'], icon: <Mic />, ...(speakKeys(data.settings.general) && { shortcut: 'speak' as const }), run: actions.speak })
     command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: 'timeline', run: actions.timeline })
+    if (actions.draw) command({ id: 'action:draw', title: t('Draw and ask'), keywords: ['draw', 'ask', 'mark', 'screen', 'explain', '그리기', '질문', '화면', '描く', '質問', '画面'], icon: <Pencil />, shortcut: 'freeze', run: actions.draw })
     command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
     command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: 'meeting', run: actions.meeting })
     // Never remembered as chosen last, because that would outlive it.
@@ -396,14 +399,14 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         {sections.map(section => <div role="group" aria-label={t(groupLabels[section.group])} key={section.group} className="command-palette-group">
           <div className="command-palette-heading" aria-hidden>{t(groupLabels[section.group])}</div>
           {section.items.map(item => {
-            const position = flat.indexOf(item)
+            const position = flat.indexOf(item), keys = item.keys ?? (item.shortcut && shownKeys(item.shortcut, data.settings.general)[0])
             return <div role="option" id={optionId(position)} key={section.group + item.id} aria-selected={position === index}
               className="command-palette-option" onMouseMove={() => { if (position !== index) choose(position) }}
               onMouseDown={event => event.preventDefault()} onClick={() => void execute(item)}>
               <span className="command-palette-icon" aria-hidden>{item.icon}</span>
               <span className="command-palette-text"><span className="command-palette-title">{item.title}</span>
                 {runs(item) ? <span className="command-palette-detail">{t('Running…')}</span> : item.detail && <span className="command-palette-detail">{item.detail}</span>}</span>
-              {(item.keys ?? item.shortcut) && <kbd className="command-palette-key">{item.keys ?? shownKeys(item.shortcut!, data.settings.general)[0]}</kbd>}
+              {keys && <kbd className="command-palette-key">{keys}</kbd>}
               {position === index && <CornerDownLeft className="command-palette-enter" aria-hidden />}
             </div>
           })}

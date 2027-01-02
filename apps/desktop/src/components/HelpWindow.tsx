@@ -4,6 +4,7 @@ import type { SolumSettings } from '../api'
 import { isImeEvent } from '../commandPalette'
 import { helpTopics, type HelpPlace } from '../help'
 import { useI18n } from '../i18n'
+import { canDrawAndAsk } from '../nativeTimelineWindow'
 import { pressed, shortcutPlaces, shortcuts, shownKeys, type ShortcutId } from '../shortcuts'
 import { ReportProblem } from './ReportProblem'
 
@@ -16,9 +17,12 @@ function ShortcutList({ general }: { general: SolumSettings['general'] }) {
   return <>
     <p className="muted mb-4">{t('These are the keys of now. They work while Solum is in front, and those of Quick write in any app. Tab, Space, Enter and the arrow keys work in buttons, menus and lists as everywhere else.')}</p>
     {places.map(place => <table key={place} className="help-keys"><caption>{t(shortcutPlaces[place])}</caption><tbody>
-      {ids.filter(id => shortcuts[id].place === place).map(id => <tr key={id}><th scope="row">{t(shortcuts[id].does)}
-        {'setting' in shortcuts[id] && <span className="muted"> · {t('Can be changed in Settings')}</span>}</th>
-        <td>{shownKeys(id, general).map(keys => <kbd key={keys}>{keys}</kbd>)}</td></tr>)}
+      {ids.filter(id => shortcuts[id].place === place && (id !== 'freeze' || canDrawAndAsk())).map(id => {
+        const keys = shownKeys(id, general)
+        return <tr key={id}><th scope="row">{t(shortcuts[id].does)}
+          {'setting' in shortcuts[id] && <span className="muted"> · {t('Can be changed in Settings')}</span>}</th>
+          <td>{keys.length ? keys.map(key => <kbd key={key}>{key}</kbd>) : t('Off')}</td></tr>
+      })}
     </tbody></table>)}
     <p className="muted">{t('In the notes and in the page editor, Command and Control both work.')}</p>
   </>

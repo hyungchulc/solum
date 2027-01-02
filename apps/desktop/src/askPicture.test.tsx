@@ -27,19 +27,17 @@ describe('a picture of the marked part that would go to a model outside this com
     await shown(<AllowCall call={call(to)} model="Seer (Ollama)" busy={false} decide={decide} />)
   }
 
-  it('shows the picture, the model and the company that gets it, and the five answers send their own choice', async () => {
+  it('shows the picture, the model and the company that gets it, and each answer sends its own choice', async () => {
     await ask()
     expect(api.pictureQuestion).toHaveBeenCalledWith('p1', expect.anything())
-    expect(screen.getByAltText('2026-12-30 14.00 Browser.jpg').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/')
+    expect(screen.getByAltText('The part that you marked').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/')
     expect(text()).toContain('Seer (Ollama) would get the picture of the part that you marked.')
     expect(text()).toContain('It goes to Ollama, a company outside this computer.')
-    expect(text()).toContain('A picture can show what Solum hides in the text, such as a password or a name.')
-    for (const name of ['Always', 'This time only', 'Only the text on the screen (OCR)', 'Only an AI on this computer', 'Not allowed']) {
-      expect(screen.getByRole('button', { name }), name).toBeTruthy()
-    }
-    await click('Always')
-    expect(homeDecision(call(), decide.mock.calls[0]![0])).toEqual(['p1', true, undefined, { pictureChoice: 'always' }])
-    for (const [name, choice] of [['This time only', 'this_time'], ['Only the text on the screen (OCR)', 'text_only'], ['Only an AI on this computer', 'local_only'], ['Not allowed', 'never']] as const) {
+    // Three short answers, and what each one does is said where the pointer rests. The other choices are in Settings.
+    const answers = [['Only the text', 'text_only'], ['Always', 'always'], ['This time only', 'this_time']] as const
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(answers.map(([name]) => name))
+    expect(screen.getByRole('button', { name: 'Always' }).title).toContain('A picture can show what Solum hides in the text, such as a password or a name.')
+    for (const [name, choice] of answers) {
       await click(name)
       expect(homeDecision(call(), decide.mock.calls.at(-1)![0])).toEqual(['p1', true, undefined, { pictureChoice: choice }])
     }
@@ -56,23 +54,18 @@ describe('a picture of the marked part that would go to a model outside this com
     }
     api.pictureQuestion.mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,/9j/crop', wholeDataUrl: 'data:image/jpeg;base64,/9j/whole' })
     await shown(<AllowCall call={both} model="Seer (Ollama)" busy={false} decide={decide} />)
-    expect(screen.getByAltText('2026-12-30 14.00 Browser (whole screen).jpg').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/whole')
-    expect(screen.getByAltText('2026-12-30 14.00 Browser.jpg').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/crop')
+    expect(screen.getByAltText('The whole screen').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/whole')
+    expect(screen.getByAltText('The part that you marked').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/crop')
     expect(text()).toContain('Seer (Ollama) would get the whole screen and the part that you marked.')
-    expect(text()).toContain('The whole screen')
-    expect(text()).toContain('The part that you marked')
-    // The five answers stay the same for both pictures.
-    for (const name of ['Always', 'This time only', 'Only the text on the screen (OCR)', 'Only an AI on this computer', 'Not allowed']) {
-      expect(screen.getByRole('button', { name }), name).toBeTruthy()
-    }
+    expect(screen.getAllByRole('button')).toHaveLength(3)
     cleanup()
     // A whole screen that was promised but not given is said aloud, and only the part that is really there is shown.
     api.pictureQuestion.mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,/9j/crop' })
     await shown(<AllowCall call={both} model="Seer (Ollama)" busy={false} decide={decide} />)
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(text()).toContain('The picture of the whole screen cannot be used.')
-    expect(screen.queryByAltText('2026-12-30 14.00 Browser (whole screen).jpg')).toBeNull()
-    expect(screen.getByAltText('2026-12-30 14.00 Browser.jpg')).toBeTruthy()
+    expect(screen.queryByAltText('The whole screen')).toBeNull()
+    expect(screen.getByAltText('The part that you marked')).toBeTruthy()
   })
 
   it('names another computer, and says when it cannot tell where the model runs', async () => {

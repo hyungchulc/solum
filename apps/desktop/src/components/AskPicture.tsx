@@ -6,21 +6,12 @@ import { useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
 import { errorMessage } from './ui'
 
-/** The five answers that the owner chose, in that order, with what each one does. */
+/** What the owner can say right here, with what each one does. All five choices stand in Settings. */
 const ANSWERS: readonly [PictureConsentAnswer, MessageKey, MessageKey][] = [
+  ['text_only', 'Only the text', 'Only the text on the screen (OCR): the model gets the text, with passwords and other hidden values taken out, and never the picture.'],
   ['always', 'Always', 'Always: the picture goes to a model outside this computer from now on, without asking again. A picture can show what Solum hides in the text, such as a password or a name.'],
   ['this_time', 'This time only', 'This time only: the picture goes with this message alone, and the next message asks again.'],
-  ['text_only', 'Only the text on the screen (OCR)', 'Only the text on the screen (OCR): the model gets the text, with passwords and other hidden values taken out, and never the picture.'],
-  ['local_only', 'Only an AI on this computer', 'Only an AI on this computer: only a model on this computer gets the picture, and neither the picture nor its text goes to a model elsewhere.'],
-  ['never', 'Not allowed', 'Not allowed: no model gets the picture of the screen.'],
 ]
-
-/** One picture that goes out, with what it is of. */
-const Picture = ({ src, alt, caption }: { src: string; alt: string; caption: string }) =>
-  <figure className="space-y-1">
-    <img src={src} alt={alt} className="max-h-48 rounded border" />
-    <figcaption className="muted">{caption}</figcaption>
-  </figure>
 
 /**
  * A picture of a marked part of a screen would go to a model that is not on this computer. The first time,
@@ -52,25 +43,16 @@ export function AskPicture({ callId, picture, model, busy, decide }: { callId: s
     : picture.to.kind === 'computer' && picture.to.name
       ? t('It goes to the computer {name}, which is not this computer.', { name: picture.to.name })
       : t('Solum cannot say where this model runs. It may be outside this computer.')
-  const loading = <p role={problem ? 'alert' : 'status'} className="muted">{problem || t('Loading the picture…')}</p>
-  return <div role="group" aria-label={t('Send the picture of the screen?')} className="warning rounded-lg p-3 space-y-2">
-    <p>{both ? t('{model} would get the whole screen and the part that you marked.', { model }) : t('{model} would get the picture of the part that you marked.', { model })}</p>
-    {!both ? (image ? <img src={image} alt={picture.attachmentName} className="max-h-48 rounded border" /> : loading)
-      : !whole && !image ? loading
-      : <>
-        {whole ? <Picture src={whole} alt={picture.wholeAttachmentName ?? ''} caption={t('The whole screen')} />
-          : <p role="alert" className="muted">{problem || t('The picture of the whole screen cannot be used.')}</p>}
-        {image ? <Picture src={image} alt={picture.attachmentName} caption={t('The part that you marked')} />
-          : <p role={problem ? 'alert' : 'status'} className="muted">{problem || t('Loading the picture…')}</p>}
-      </>}
-    <p>{who}</p>
-    <p>{t('A picture can show what Solum hides in the text, such as a password or a name.')}</p>
-    <ul className="space-y-1">
-      {ANSWERS.map(([value, label, explain]) => <li key={value}>
-        <button type="button" className={value === 'always' ? 'btn danger' : value === 'this_time' ? 'btn primary' : 'btn'} disabled={busy} onClick={() => decide({ pictureChoice: value })}>{t(label)}</button>
-        <span className="muted"> {t(explain)}</span>
-      </li>)}
-    </ul>
-    <p className="muted">{t('The answer is remembered in Settings → Privacy & Security, except “This time only”.')}</p>
+  const shots = [[whole, 'The whole screen'], [image, 'The part that you marked']] as const
+  return <div role="group" aria-label={t('Send the picture of the screen?')} className="ask-picture">
+    <div className="ask-picture-what">
+      <p><strong>{t('Send the picture of the screen?')}</strong></p>
+      <p className="muted">{t(both ? '{model} would get the whole screen and the part that you marked.' : '{model} would get the picture of the part that you marked.', { model })} {who}</p>
+    </div>
+    {(whole || image) && <div className="ask-picture-shots">{shots.map(([src, of]) => src && <img key={of} src={src} alt={t(of)} title={t(of)}/>)}</div>}
+    {problem ? <p role="alert" className="muted">{problem}</p> : !image && <p role="status" className="muted">{t('Loading the picture…')}</p>}
+    <div className="actions">{ANSWERS.map(([value, label, explain]) =>
+      <button key={value} type="button" className={value === 'this_time' ? 'btn primary' : 'btn'} title={t(explain)} disabled={busy} onClick={() => decide({ pictureChoice: value })}>{t(label)}</button>)}</div>
+    <p className="ask-picture-kept">{t('The answer is remembered in Settings → Privacy & Security, except “This time only”.')}</p>
   </div>
 }

@@ -10,7 +10,7 @@ import { homeConversationFixture, homeTurnFixture, mockHome } from './homeTestFi
 const callbacks = vi.hoisted(() => new Map<string, (event: { payload: number }) => void>())
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (name: string, handler: (event: { payload: number }) => void) => { callbacks.set(name, handler); return () => callbacks.delete(name) }) }))
 
-const context = (workspaceKey: string) => ({ workspaceKey, shortcut: 'CommandOrControl+Shift+Space', language: 'en' as const, homeLocalOnly: false, defaultModel: 'quota', pictureOutside: '' as const, identity: { assistantName: '', assistantIcon: 'solum' as const }, appearance: DEFAULT_SOLUM_SETTINGS.appearance, voice: { language: '' as const, elsewhere: false, privateMode: false, speaksHere: false, incognito: false } })
+const context = (workspaceKey: string) => ({ workspaceKey, shortcut: 'CommandOrControl+Shift+Space', language: 'en' as const, homeLocalOnly: false, defaultModel: 'quota', pictureOutside: '' as const, identity: { assistantName: '', assistantIcon: 'solum' as const }, appearance: DEFAULT_SOLUM_SETTINGS.appearance, voice: { language: '' as const, elsewhere: false, privateMode: false, speaksHere: false, incognito: false, sendOnRelease: false } })
 const frame = (id: string, title: string, text: string, picture: string) => ({ id, at: Date.parse('2026-12-30T05:00:00Z'), app: 'Browser', title, text, bookmarked: false, picture })
 
 const shapes = [{ kind: 'line', from: { x: 0.1, y: 0.2 }, to: { x: 0.5, y: 0.2 } }, { kind: 'label', x: 0.2, y: 0.3, text: 'lens' }]
@@ -231,16 +231,17 @@ describe('the answer card beside a marked part in Timeline', () => {
     // The picture box in this test is 1000×500: x follows its width and y its height, the same box as the mark.
     const svg = overlay.querySelector('svg')!
     expect(svg.getAttribute('viewBox')).toBe('0 0 1000 500')
-    const line = svg.querySelector('line')!
-    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['100', '100', '500', '100'])
+    const drawn = [...svg.querySelectorAll('g')].at(-1)!, [line, ring] = [...drawn.querySelectorAll('path.drawn-form')].map(path => path.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number))
+    expect(Math.abs(line![0]! - 100)).toBeLessThan(3)
+    expect(Math.abs(line![1]! - 100)).toBeLessThan(3)
     // It stands on the whole picture, not on the marked crop sent to the model: x 0.1 is left of the mark (x 0.2)
     // and is still drawn there, at 100 of the picture's 1000 pixels.
     const marked = vi.mocked(api.homeMoment).mock.calls[0]![1]!.region
     expect(marked.x).toBeCloseTo(0.2, 5)
-    expect(Number(line.getAttribute('x1'))).toBeLessThan(marked.x * 1000)
-    const ring = svg.querySelector('circle')!
-    expect([ring.getAttribute('cx'), ring.getAttribute('cy'), ring.getAttribute('r')]).toEqual(['500', '250', '100'])
-    expect(svg.querySelector('text')!.textContent).toBe('lens')
+    expect(line![0]!).toBeLessThan(marked.x * 1000)
+    const across = ring!.filter((_, at) => at % 2 === 0)
+    expect([Math.round(Math.min(...across) / 10), Math.round(Math.max(...across) / 10)]).toEqual([40, 60])
+    expect(drawn.querySelectorAll('path.drawn-words')).toHaveLength(1)
     // The card body leaves the drawing out and still reads it aloud as an ordered list of its parts.
     expect(shown.querySelector('figure.answer-drawing')).toBeNull()
     expect(within(shown).getByRole('list', { name: 'Parts of the drawing' })).toBeTruthy()

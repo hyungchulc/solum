@@ -17,6 +17,9 @@ pub fn preparing(_window: &WebviewWindow) -> bool {
 pub fn closing(_window: &WebviewWindow) -> bool {
     false
 }
+pub fn over_the_screen() -> bool {
+    false
+}
 pub fn current_opening(_opening: Option<u64>) -> bool {
     false
 }

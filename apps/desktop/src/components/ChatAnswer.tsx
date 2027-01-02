@@ -69,12 +69,12 @@ function AnswerHeader({identity,model,children}:{identity?:Identity;model?:strin
 
 /** What there is of an answer that is not complete. A screen reader gets the answer once, when it is there, and not each piece. */
 export function PartialAnswer({text,identity,model,writing}:{text:string;identity?:Identity;model?:string;writing:boolean}) {
-  // While a drawn answer streams, the solum-drawing block stays out of the text and the drawing appears under the sentences once it is whole.
+  // While a drawn answer streams, the solum-drawing block stays out of the text, and each part of it is drawn under the sentences as it comes.
   const drawn=parseDrawnAnswer(text),shown=drawn.hasDrawingBlock?drawn.sentences:text
   return <article className="message-assistant chat-answer" aria-live="off" aria-busy={writing}>
     <AnswerHeader identity={identity} model={model}/>
     {shown&&<Markdown text={closeMarkdown(shown)}/>}
-    {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing}/>}
+    {drawn.drawing&&<AnswerDrawing drawing={drawn.drawing} live/>}
   </article>
 }
 const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory',...CONNECTED_PLACES} as const satisfies Record<LookPlace,MessageKey>

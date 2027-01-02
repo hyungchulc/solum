@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureInterruptions, delayedCapture, pauseCapture, beginIncognito, CAPTURE_CONSENT_KEY, captureChoice, chooseCapture, endIncognito, mayCapture, OneDb, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import { captureHelper, type Screen } from "./nativeCapture.testPrograms.js";
+import { captureHelper, WINDOW, type Screen } from "./nativeCapture.testPrograms.js";
 import { NativeCaptureOwner } from "./nativeCaptureOwner.js";
 import { NativeCaptureRuntime, PERMISSION_MS, trayCapture } from "./nativeCaptureRuntime.js";
 
@@ -16,7 +16,11 @@ beforeEach(() => {
   mkdirSync(join(root, "fixture"));
   helper = captureHelper(join(root, "fixture"));
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  const second = helper.count("second");
+  rmSync(root, { recursive: true, force: true });
+  expect(second, "two helpers that look at the screen").toBe(0);
+});
 
 describe("when it records", () => {
   let db: OneDb, runtime: NativeCaptureRuntime, now: { ms: number; run: () => void } | undefined;
@@ -55,7 +59,7 @@ describe("when it records", () => {
   });
 
   it("goes on after a restart where the choice still holds, and not after a restore", async () => {
-    begin(); chooseCapture(db, true); runtime.follow(); await next(); await runtime.close();
+    begin(); chooseCapture(db, true); runtime.follow(); await next(); await runtime.close(); await helper.gone();
     db.close(); db = new OneDb({ workspaceDir }); now = undefined;
     begin(); runtime.follow(); await next();
     expect([stored(), runtime.status().state]).toEqual([2, "recording"]);
@@ -177,11 +181,70 @@ describe("when it records", () => {
     expect([stored(), runtime.status().state, now!.ms]).toEqual([1, "recording", 3_000]);
   });
 
+  it("tells when macOS gives no picture any more, and goes on by itself with another helper", async () => {
+    begin(); chooseCapture(db, true); runtime.follow(); await next();
+    const later = () => delayedCapture(db, new Date(Date.now() + 120_000));
+    helper.put({ fault: "failed" }); await next();
+    expect([runtime.status().state, now!.ms]).toEqual(["recording", 3_000]);
+    const waits: number[] = [];
+    for (let round = 0; round < 4; round++) { await next(); waits.push(now!.ms / 1000); }
+    expect([waits, helper.count("start"), runtime.status()]).toMatchObject([[3, 15, 30, 60], 3, { state: "waiting", why: "helper", permission: "allowed" }]);
+    expect(later()).toMatchObject([{ kind: "capture_delayed", permission: false, failed: true }]);
+    helper.put({ fault: "" }); await next();
+    expect([stored(), runtime.status(), now!.ms, later()]).toMatchObject([2, { state: "recording" }, 3_000, []]);
+  });
+
   it("takes another interval at once", async () => {
     begin(); chooseCapture(db, true); runtime.follow(); await next();
     expect(now!.ms).toBe(3_000);
     updateSettings(db, { connections: { captureIntervalSec: 5 } }); runtime.follow();
     expect(now!.ms).toBe(5_000);
+  });
+
+  it("takes the picture of a question with the helper that is there, also while that reads a screen of its own", async () => {
+    begin(); chooseCapture(db, true); runtime.follow(); await next();
+    const taken = await runtime.freeze(false, { x: 1, y: 2 });
+    expect(taken.state === "frozen" && await taken.text).toBe("synthetic nightjar 예산안");
+    expect([helper.count("start"), helper.count('question {"x":1,"y":2}'), stored()]).toEqual([1, 1, 1]);
+    // In the middle of a screen of its own.
+    helper.put({ ms: 1_000 });
+    const { run } = now!; now = undefined; run();
+    await vi.waitFor(() => expect(helper.count("pixels")).toBe(3), { timeout: 5000 });
+    helper.put({ ms: 0 });
+    const beside = await runtime.freeze();
+    expect([beside.state, stored(), helper.count("start")]).toEqual(["frozen", 2, 1]);
+    expect(db.listRecords({ captures: true })[0]!.body).toBe("");
+    await vi.waitFor(() => expect(db.listRecords({ captures: true })[0]!.body).toBe("synthetic nightjar 예산안"), { timeout: 5000 });
+    expect(runtime.status().state).toBe("recording");
+  });
+
+  it("goes on with the helper of a question when recording is switched on meanwhile, and lets a question outlive it", async () => {
+    begin({ ms: 600 });
+    const taken = await runtime.freeze();
+    chooseCapture(db, true); runtime.follow(); await next();
+    expect([taken.state === "frozen" && await taken.text, stored(), helper.count("start")]).toEqual(["synthetic nightjar 예산안", 1, 1]);
+    await next();
+    expect([stored(), helper.count("start"), runtime.status().state]).toEqual([2, 1, "recording"]);
+    // Switched off while a question waits for its picture: another helper takes that.
+    const asked = runtime.freeze();
+    chooseCapture(db, false); runtime.follow();
+    expect([(await asked).state, helper.count("start"), stored()]).toEqual(["frozen", 2, 2]);
+  });
+
+  it("starts a helper for a question while nothing is recorded, which ends when the text is read or Solum quits", async () => {
+    begin({ ms: 300 });
+    const ports: NativeCaptureOwner[] = [];
+    runtime.attach((authorized) => { const port = new NativeCaptureOwner(db, helper.launch, authorized); ports.push(port); return port; });
+    const taken = await runtime.freeze();
+    expect([taken.state, ports[0]!.alive]).toEqual(["frozen", true]);
+    expect(taken.state === "frozen" && await taken.text).toBe("synthetic nightjar 예산안");
+    expect(ports[0]!.alive).toBe(false);
+    helper.put({ window: null });
+    expect([await runtime.freeze(), ports[0]!.alive]).toEqual([{ state: "refused", reason: "excluded" }, false]);
+    helper.put({ window: WINDOW, ms: 5_000 });
+    const last = await runtime.freeze();
+    await runtime.close();
+    expect([last.state === "frozen" && await last.text, ports.map(({ alive }) => alive), stored(), helper.count("start")]).toEqual(["", [false], 0, 3]);
   });
 
   it("ends an attempt in the middle when Solum quits", async () => {
@@ -208,7 +271,7 @@ describe("over HTTP", () => {
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   };
-  const shut = async () => { await ctx.nativeCaptureRuntime!.close(); server.closeAllConnections(); await new Promise((done) => server.close(done)); ctx.db.close(); };
+  const shut = async () => { await ctx.nativeCaptureRuntime!.close(); await helper.gone(); server.closeAllConnections(); await new Promise((done) => server.close(done)); ctx.db.close(); };
   beforeEach(open);
   afterEach(shut);
   const state = async () => (await call("GET", "/api/capture")).data.capture;

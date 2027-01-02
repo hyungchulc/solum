@@ -60,10 +60,10 @@ function VoiceButtons(props: VoiceProps) {
   </>
 }
 
-/** What a microphone button tells its window about the microphone, so Escape can end it before anything else. */
-export interface DictateControl { on: () => boolean; cancel: () => void }
+/** What a microphone button tells its window about the microphone, so Escape can end it before anything else. `hold` and `letGo` are for a key that is held elsewhere, since this time. */
+export interface DictateControl { on: () => boolean; cancel: () => void; hold: (since: number) => void; letGo: () => void }
 
-/** Home's pair of buttons shares one voice with the conversation beside it; a frozen screen creates its own. */
+/** Home's pair of buttons shares one voice with the conversation beside it; a question about the screen creates its own. */
 export interface DictateButtonProps {
   host: VoiceHost
   /** After a change of the settings, such as allowing voice input: Home reads the workspace again. */
@@ -71,7 +71,7 @@ export interface DictateButtonProps {
   field: RefObject<HTMLTextAreaElement | null>
   draft: string
   setDraft: (value: string) => void
-  /** Home sends what was let go of when the user allowed that. A frozen screen leaves this out: the words wait for the user's own Ask. */
+  /** Sends what was let go of, when the user allowed that. Left out, the words wait in the field. */
   send?: (value: string) => unknown
   visible: boolean
   disabled: boolean
@@ -147,7 +147,7 @@ function Dictate(props: DictateButtonProps) {
   })
   useEffect(() => {
     if (!control) return
-    control.current = { on: () => voice.get().step !== 'off', cancel: () => { held.current = undefined; voice.cancel() } }
+    control.current = { on: () => voice.get().step !== 'off', cancel: () => { held.current = undefined; voice.cancel() }, hold: since => { press('pointer'); if (held.current) held.current.at = since }, letGo: () => letGo('pointer') }
     return () => { control.current = undefined }
   })
 

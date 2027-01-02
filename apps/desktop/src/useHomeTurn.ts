@@ -71,12 +71,12 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
     if(document.activeElement===document.body)field.current.focus()
     field.current=undefined
   },[sending])
-  async function send(text=draft.value) {
+  async function send(text=draft.value,attachmentIds=draft.attachmentIds) {
     const message=text.trim()
     if(going.current||canonical.composing.current)return
-    if(why||!canAnswer(message)){if(message||draft.attachmentIds.length)tell();return}
+    if(why||!canAnswer(message)){if(message||attachmentIds.length)tell();return}
     if(!message)return
-    const mine:{revision?:number}={},files=JSON.stringify(draft.attachmentIds)
+    const mine:{revision?:number}={},files=JSON.stringify(attachmentIds)
     const scope=workspace.current,request=++attempt.current
     const here=()=>alive.current&&workspace.current===scope
     going.current=mine;refused.current=undefined
@@ -86,7 +86,7 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
     try{
       // Flush this draft through its exact revision before the sole canonical
       // Ask route claims it. Never construct a conversation or send on a read.
-      editDraft({value:text,onDevice,modelId,effort})
+      editDraft({value:text,attachmentIds,onDevice,modelId,effort})
       const accepted=await flush()
       if(!accepted||!here()||going.current!==mine)return
       // Another window may have edited the draft meanwhile. Never send a model, a message or files that differ from what

@@ -27,7 +27,7 @@ export type VoiceSettings = {
   appearance: Pick<SolumSettings['appearance'], 'captionSpoken'>
   privacy: Pick<SolumSettings['privacy'], 'privateMode'>
 }
-/** What a microphone button needs of the window: a full bootstrap on Home, and only these on the frozen screen (issue 954). */
+/** What a microphone button needs of the window: a full bootstrap on Home, and only these where a question about the screen is asked (issue 954). */
 export interface VoiceHost {
   workspaceKey: string
   /** This Mac writes down speech by itself with the helper of the app. */

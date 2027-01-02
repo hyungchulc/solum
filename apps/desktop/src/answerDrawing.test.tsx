@@ -18,6 +18,14 @@ const shapes = (): AnswerDrawingShape[] => [
   { kind: 'curve', points: [p(0.1, 0.1), p(0.2, 0.3), p(0.4, 0.2)] },
 ]
 
+/** What the pen went over in a part of the drawing. */
+const ink = (path: Element) => {
+  const all = path.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number), xs = all.filter((_, at) => at % 2 === 0), ys = all.filter((_, at) => at % 2)
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+/** A line by hand is never quite straight. */
+const expectInk = (path: Element, where: number[], by = 4) => ink(path).forEach((value, at) => expect(Math.abs(value - where[at]!), `${ink(path)} is not ${where}`).toBeLessThanOrEqual(by))
+
 const block = (value: unknown) => '```solum-drawing\n' + JSON.stringify(value) + '\n```'
 const name = (id: string) => id
 
@@ -36,14 +44,15 @@ describe('AnswerDrawing', () => {
     expect(figure.getAttribute('data-place')).toBe('card')
     const svg = figure.querySelector('svg')!
     expect(svg.getAttribute('aria-hidden')).toBe('true')
-    expect(svg.querySelectorAll('line')).toHaveLength(2)
-    expect(svg.querySelectorAll('rect')).toHaveLength(1)
-    expect(svg.querySelectorAll('circle')).toHaveLength(1)
-    expect(svg.querySelectorAll('text')).toHaveLength(1)
-    expect(svg.querySelector('text')?.textContent).toBe('lens')
-    // One marker path for the arrow head and one curve path.
-    expect(svg.querySelectorAll('path')).toHaveLength(2)
-    expect(svg.querySelector('line[marker-end]')).toBeTruthy()
+    // All of it is strokes of a pen: the form of each part, and the letters of the label.
+    const forms = [...svg.querySelectorAll('path.drawn-form')]
+    expect(forms).toHaveLength(5)
+    expectInk(forms[0]!, [60, 120, 300, 120])
+    expectInk(forms[2]!, [60, 60, 240, 180])
+    // Moved off the box that it would touch.
+    expectInk(forms[3]!, [180, 194, 420, 434])
+    expect(svg.querySelectorAll('path.drawn-words')).toHaveLength(1)
+    expect(svg.querySelectorAll('text')).toHaveLength(0)
 
     const list = within(figure).getByRole('list', { name: 'Parts of the drawing' })
     expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual([
@@ -54,6 +63,24 @@ describe('AnswerDrawing', () => {
       'Label “lens” at 20%, 30%',
       'Curve from 10%, 10% to 40%, 20%',
     ])
+  })
+
+  it('reads parts by their words, and lines by the parts that they join', () => {
+    const drawing: Drawing = { place: 'card', shapes: [
+      { kind: 'box', id: 'a', x: 0.1, y: 0.3, width: 0.3, height: 0.3, text: 'lamp' }, { kind: 'circle', id: 'b', x: 0.8, y: 0.45, r: 0.15, text: 'lens' }, { kind: 'curve', points: [p(0.1, 0.8), p(0.5, 0.9)], text: 'wave' },
+      { kind: 'arrow', from: 'a', to: 'b', text: 'light' }, { kind: 'arrow', from: 'b', to: 'a' }, { kind: 'line', from: 'a', to: 'b' }, { kind: 'arrow', from: 'a', to: p(0.5, 0.9) },
+    ] }
+    render(<AnswerDrawing drawing={drawing} />)
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Box “lamp”', 'Circle “lens”', 'Curve “wave”', 'Arrow “light” from “lamp” to “lens”', 'Arrow from “lens” to “lamp”', 'Line from “lamp” to “lens”', 'Arrow from 25%, 45% to 50%, 90%',
+    ])
+  })
+
+  it('is as high as the model wants it, and has letters of a font only where it has no strokes', () => {
+    const { container } = render(<AnswerDrawing drawing={{ place: 'card', height: 0.5, shapes: [{ kind: 'label', x: 0.1, y: 0.2, text: '렌즈 レンズ 2.5m' }] }} />)
+    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 600 300')
+    expect([...container.querySelectorAll('text')].map(text => text.textContent).join('')).toBe('レンズ')
+    expect(container.querySelectorAll('path.drawn-words')).toHaveLength(1)
   })
 
   it('keeps the place the drawing chose for itself', () => {
@@ -124,21 +151,23 @@ describe('a drawing placed on the picture itself (place: picture)', () => {
     expect(svg.getAttribute('preserveAspectRatio')).toBe('none')
     expect([svg.style.position, svg.style.width, svg.style.height]).toEqual(['absolute', '100%', '100%'])
 
-    const line = svg.querySelector('line:not([marker-end])')!
-    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['100', '100', '500', '100'])
-    const arrow = svg.querySelector('line[marker-end]')!
-    expect([arrow.getAttribute('x1'), arrow.getAttribute('y1'), arrow.getAttribute('x2'), arrow.getAttribute('y2')]).toEqual(['500', '100', '300', '250'])
-    expect(arrow.getAttribute('marker-end')).toMatch(/^url\(#picture-answer-arrow-/)
-    const rect = svg.querySelector('rect')!
-    expect([rect.getAttribute('x'), rect.getAttribute('y'), rect.getAttribute('width'), rect.getAttribute('height')]).toEqual(['100', '50', '300', '100'])
-    const circle = svg.querySelector('circle')!
+    // First the edge of everything, as a picture can have any colour, and over it the ink.
+    const [edge, drawn] = [...svg.querySelectorAll('g')]
+    const [line, arrow, rect, circle, curve] = [...drawn!.querySelectorAll('path.drawn-form')]
+    expectInk(line!, [100, 100, 500, 100])
+    // Exactly from and to where the model says, because that is a place in the picture.
+    expectInk(arrow!, [300, 100, 500, 250])
+    expectInk(rect!, [100, 50, 400, 150])
     // Centre 0.5, 0.5 of 1000×500; radius 0.2 of the shorter side (500), round and inside the picture.
-    expect([circle.getAttribute('cx'), circle.getAttribute('cy'), circle.getAttribute('r')]).toEqual(['500', '250', '100'])
-    const text = svg.querySelector('text')!
-    expect([text.getAttribute('x'), text.getAttribute('y'), text.textContent]).toEqual(['200', '150', 'lens'])
-    // The curve goes through the same box: (0.1,0.1) → (100,50), (0.2,0.3) → (200,150), (0.4,0.2) → (400,100).
-    const paths = [...svg.querySelectorAll('path')]
-    expect(paths.at(-1)!.getAttribute('d')).toBe('M100 50Q200 150 300 125L400 100')
+    expectInk(circle!, [400, 150, 600, 350], 6)
+    expectInk(curve!, [100, 50, 400, 150], 8)
+    const words = drawn!.querySelector('path.drawn-words')!
+    expect(ink(words)[0]).toBeGreaterThanOrEqual(198)
+    expect(ink(words)[0]).toBeLessThan(206)
+    const strokes = (group: Element) => [...group.querySelectorAll('path')].map(path => path.getAttribute('d'))
+    expect(strokes(edge!)).toEqual(strokes(drawn!))
+    const colours = (group: Element) => [...new Set([...group.querySelectorAll('path')].map(path => /stroke: ([^;]+);/.exec(path.getAttribute('style')!)![1]))]
+    expect([colours(edge!), colours(drawn!)]).toEqual([['var(--accent-contrast)'], ['var(--accent)']])
 
     // Nothing is loaded or linked from what a model wrote.
     expect(overlay.querySelectorAll('script,img,a,iframe,image,foreignObject')).toHaveLength(0)
@@ -166,13 +195,14 @@ describe('a drawing placed on the picture itself (place: picture)', () => {
       const svg = container.querySelector('.answer-on-picture svg')!
       // The unzoomed layout size is the drawing's box, so zooming the picture carries the overlay with it unchanged.
       expect(svg.getAttribute('viewBox')).toBe('0 0 800 500')
-      expect(svg.querySelector('circle')!.getAttribute('r')).toBe('100')
+      const circle = () => container.querySelectorAll('.answer-on-picture path.drawn-form')[1]!
+      expectInk(circle(), [300, 150, 500, 350], 6)
       expect(observe).toHaveBeenCalledTimes(1)
 
       // The window is resized: the observer reports the new content box and the drawing follows it.
       act(() => { notify!([{ contentRect: { width: 400, height: 400 } }]) })
       expect(svg.getAttribute('viewBox')).toBe('0 0 400 400')
-      expect(svg.querySelector('circle')!.getAttribute('r')).toBe('80')
+      expectInk(circle(), [120, 120, 280, 280], 6)
 
       unmount()
       expect(disconnect).toHaveBeenCalled()
@@ -201,8 +231,21 @@ describe('a drawing placed on the picture itself (place: picture)', () => {
     expect(container.textContent).not.toMatch(/example\.com|alert|foreignObject/)
     expect(container.querySelectorAll('script, img, image, a, iframe, foreignObject')).toHaveLength(0)
     expect(container.querySelector('[href], [src]')).toBeNull()
-    expect(container.querySelectorAll('line')).toHaveLength(1)
-    expect(container.querySelector('text')?.textContent).toBe('lens')
+    // The arrow and the one label, each with its edge.
+    expect([container.querySelectorAll('path.drawn-form').length, container.querySelectorAll('path.drawn-words').length]).toEqual([2, 2])
+  })
+
+  it('moves a label to where it is read whole', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+    const shapes: AnswerDrawingShape[] = [{ kind: 'label', x: 0.97, y: 0.99, text: 'at the right edge' }]
+    const { container, rerender } = render(<PictureAnswerDrawing drawing={{ place: 'picture', shapes }}/>)
+    const within = (width: number, height: number) => {
+      const [left, top, right, bottom] = ink(container.querySelector('path.drawn-words')!)
+      expect(left).toBeGreaterThan(0); expect(top).toBeGreaterThan(0); expect(right).toBeLessThan(width); expect(bottom).toBeLessThan(height)
+    }
+    within(1000, 500)
+    rerender(<AnswerDrawing drawing={{ place: 'card', shapes }}/>)
+    within(600, 600)
   })
 })
 

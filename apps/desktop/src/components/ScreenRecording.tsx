@@ -16,13 +16,14 @@ export const ALLOW_SCREEN: MessageKey = 'Record the whole screen'
 export const NEEDS_PERMISSION: MessageKey = 'Recording needs your permission'
 export const FIRST_CAPTURE: MessageKey = 'Solum does not record itself. Switch to another app for the first capture.'
 export const PREPARING: MessageKey = 'Getting text recognition ready. This can take a minute or two the first time.'
+export const NO_ANSWER: MessageKey = 'The part of the app that looks at the screen does not answer. Solum tries it again by itself.'
 const WHY: Record<CaptureWait, MessageKey> = {
   starting: 'It is starting.',
   preparing: PREPARING,
   permission: 'macOS does not allow it yet.',
   incognito: 'Solum is incognito. It goes on when you leave that.',
   disk: 'The disk is almost full. It goes on when there is room.',
-  helper: 'The part of the app that looks at the screen does not answer. Solum tries it again by itself.',
+  helper: NO_ANSWER,
   scope: SCOPE_WAIT,
 }
 export const SCREEN_HOW: MessageKey = 'Switch Solum on in System Settings, under Screen Recording. If it is on there already, as after an update, switch it off and on again. If macOS wants to open Solum again, let it.'

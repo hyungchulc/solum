@@ -1,6 +1,4 @@
-import { rmSync } from "node:fs";
 import http from "node:http";
-import path from "node:path";
 import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
@@ -235,7 +233,7 @@ describe("a model on this computer", () => {
   afterEach(() => local.close());
 
   it.each(["auto", "ollama/small"])("answers one at a time when no other is there, chosen as %s", async (modelId) => {
-    rmSync(path.join(desk.dir, "bin", "claude"));
+    desk.without("claude");
     await open();
     const first = ask("Plan a trip", { modelId });
     await until(() => local.heard.length);

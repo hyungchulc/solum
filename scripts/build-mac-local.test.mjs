@@ -113,7 +113,7 @@ function fixture(t, variant = '') {
       mkdirSync(resources, { recursive: true });
       for (const [source, dest] of Object.entries(config.bundle.resources)) cpSync(join(tauri, source), join(resources, dest), { recursive: true });
       if (variant === 'speech-bundle') chmodSync(join(resources, 'speech/bin/solum-local-speech-file'), 0o600);
-      if (variant === 'capture-bundle') rmSync(join(resources, 'capture/bin/solum-native-capture'));
+      if (variant === 'capture-bundle') rmSync(join(resources, 'capture/bin/solum-native-meeting'));
       if (variant === 'bad-bytes') put(join(resources, 'daemon/daemon/dist/server.js'), 'wrong');
       if (variant === 'bad-link') { rmSync(join(resources, 'runtime/bin/node')); symlinkSync(sentinel, join(resources, 'runtime/bin/node')); }
       if (variant === 'bad-mode') chmodSync(join(resources, 'runtime/bin/node'), 0o600);
@@ -149,7 +149,8 @@ test('capture signing plan is exact, local/production mutually exclusive and req
   assert.equal(captureSigningPlan(release).profile, 'developer-id');
   assert.deepEqual(captureSigningPlan(local).code, [
     { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
-    { path: 'Contents/Resources/capture/bin/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+    { path: 'Contents/Resources/capture/bin/solum-native-screen', identifier: 'dev.solum.app.capture-helper' },
+    { path: 'Contents/Resources/capture/bin/solum-native-meeting', identifier: 'dev.solum.app.meeting-helper' },
     { path: 'Contents/Resources/speech/bin/solum-local-speech-file', identifier: 'dev.solum.app.local-speech' },
     { path: '.', identifier: 'dev.solum.app' },
   ]);
@@ -175,8 +176,10 @@ test('fake success: verifies staged resources, stages image privately, publishes
   const f = fixture(t), receipt = await f.build();
   assert.equal(readFileSync(f.output, 'utf8'), 'synthetic image'); assert.equal(receipt.dmgPath, f.output); assert.equal(receipt.sizeBytes, 15); assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
   assert.ok(f.commands.some(([bin, op]) => bin === 'hdiutil' && op === 'verify'));
-  // The helper that records the screen is in every build, also in one without a team signature.
-  assert.equal(statSync(join(f.tauri, 'target/release/bundle/macos/Solum.app/Contents/Resources/capture/bin/solum-native-capture')).mode & 0o777, 0o755);
+  // The helpers that record the screen and a call are in every build, also in one without a team signature. macOS mixes up two processes of one file.
+  const capture = join(f.tauri, 'target/release/bundle/macos/Solum.app/Contents/Resources/capture/bin');
+  assert.deepEqual(readdirSync(capture).sort(), ['solum-native-meeting', 'solum-native-screen']);
+  for (const file of readdirSync(capture)) { const { mode, nlink } = statSync(join(capture, file)); assert.deepEqual([mode & 0o777, nlink], [0o755, 1]); }
   f.preserved();
 });
 test('initial local app build selects only bundled desktop/core/daemon projects', onUnix, async t => {
@@ -222,16 +225,16 @@ test('explicit signed package fake: exact nested roles, outer last, verified bef
   assert.equal(receipt.appPathIsUnsignedBuild,true);
   const signatures=f.commands.filter(c=>c[0]==='/usr/bin/codesign'&&c.includes('--sign'));
   assert.deepEqual(signatures.map(c=>c[c.indexOf('--identifier')+1]),[
-    'dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.local-speech','dev.solum.app']);
+    'dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.meeting-helper','dev.solum.app.local-speech','dev.solum.app']);
   // Without them the signed app gets no microphone, no Notes and no Contacts, and macOS asks nobody. The helpers get none.
   const entitlements=signatures.map(c=>c.includes('--entitlements')&&c[c.indexOf('--entitlements')+1]);
-  assert.deepEqual(entitlements.slice(1,-1),[false,false]);
+  assert.deepEqual(entitlements.slice(1,-1),[false,false,false]);
   assert.equal(entitlements.at(-1),fileURLToPath(new URL('../apps/desktop/src-tauri/Entitlements.plist',import.meta.url)));
   assert.ok(f.commands.indexOf(signatures.at(-1))<f.commands.findIndex(c=>c[0]==='hdiutil'));
   const checks=f.commands.filter(c=>c[0]==='/usr/bin/codesign'&&c.includes('-R'));
   const verifications=f.commands.filter(c=>c[0].endsWith('/verify-signature'));
-  assert.equal(checks.length,7);
-  assert.equal(verifications.length,7);
+  assert.equal(checks.length,9);
+  assert.equal(verifications.length,9);
   for(const [i,check] of checks.entries()) {
     const [,target,requirement]=verifications[i];
     assert.match(requirement,/^anchor apple generic and identifier "dev\.solum\.app/);
