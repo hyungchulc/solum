@@ -78,7 +78,7 @@ solum/
 
 ### 3.3 One Database (`packages/core/src/db/oneDb.ts`)
 - Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) in WAL mode—zero native C++ build friction across macOS, Linux, and Windows.
-- Tables include `records`, `attachments`, `record_links`, `record_changes`, `trash`, `trash_links`, `saved_views`, `dashboards`, `conversations`, `conversation_turns`, `captures`, `recordings`, `transcripts`, `meeting_summaries`, `scheduler_jobs`, `scheduler_runs`, `model_usage`, `sent_requests`, `mcp_servers`, `channel_connections`, `memory_vectors`, `security_audit` and `settings`; the schema lives in `packages/core/src/db/`.
+- Tables include `records`, `attachments`, `attachment_texts`, `record_links`, `record_changes`, `trash`, `trash_links`, `saved_views`, `dashboards`, `conversations`, `conversation_turns`, `captures`, `recordings`, `transcripts`, `meeting_summaries`, `scheduler_jobs`, `scheduler_runs`, `model_usage`, `sent_requests`, `mcp_servers`, `channel_connections`, `memory_vectors`, `security_audit` and `settings`; the schema lives in `packages/core/src/db/`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries. A row with a `version` is a widget of the user's own ([format](widgets.md), `packages/core/src/widgets/`), with more kinds of parts, and is no dashboard in any list.
 
 ### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
@@ -87,6 +87,15 @@ solum/
 - The search history stores which records were found, not their text. Opening a saved search does not search again.
 - The desktop Search action queries records and the active reachable memory instance together, showing independently ranked groups rather than mixing incompatible scores. Record filters apply to records only. Memory excerpts, path/line and score details are displayed locally and are not added to record answers or stored in saved search results. Memory changes invalidate earlier memory hits; opening the source uses the same instance. A custom memory plugin runs code with the user’s rights and may use a network, so this Search action includes it only after explicit instance-bound opt-in. The Memory view links back to Search instead of running its own live query.
 - `POST /api/search/ask` (`packages/core/src/models/recordAnswers.ts`) answers a question from records: the chosen model plans the search before it sees any record, Solum searches, and the model answers with a number for each source.
+
+### 3.3.0 Attached files (`packages/core/src/files/`, `packages/daemon/src/fileReading.ts`, `attachedText.ts`)
+- What kind a file is goes by what it starts with, not by its name. Word, Excel, PowerPoint, OpenDocument, Hangul, EPUB and archives are read by plain code in core, with bounds for what is unpacked, how deep and how much. No entity of an XML file is read but the five of XML and numbers.
+- Pictures, scanned pages, PDF, doc, rtf and the sound of a file are read by `solum-local-speech-file read-file` of the Mac app ([native/macos-speech](../native/macos-speech/README.md)): one process for each file, ended when it takes too long. Only the packaged program is ever started. Everywhere else a JPEG, PNG, WebP or GIF goes along as it is but for its place, WAV is heard with whisper.cpp, and the rest says that it needs the app on a Mac.
+- Reading begins when a window asks how far it is (`GET /api/attachments/:id/reading`), which the chip of a file does as soon as it is attached. A message waits for its files and then goes by itself. Stop ends only the waiting, because the next message wants the file too.
+- What was read is kept in `attachment_texts` and goes with the attachment. The pictures that a model gets are made anew each time. Nothing of it is kept while Solum is incognito, and what needs a file on the disk there says so.
+- Who answers decides what goes along (`attachedFiles(…).to(model)`): at most a third of its window and 120,000 tokens together, shared so that a small file leaves its rest to the others, and a sentence for whatever did not fit. Programs, APIs and Ollama models that see pictures get up to ten, upright and without any metadata. The others get the text in them and the sentence that they do not see the picture, so that they say so. With Quota, a message with a picture goes to one that sees it when there is one with something left.
+- **Attaching is the yes.** `privacy.pictureOutside` asks about pictures of the screen and not about a file that somebody adds. In private mode, or when an answer stays on this computer, only a model here gets the picture.
+- A file that is larger than a request comes in pieces (`comingFiles.ts`) into `incoming/`, and is only there for the rest of Solum when all of it is.
 
 ### 3.3.0 Captures and storage (`packages/core/src/db/storage.ts`)
 - `GET /api/storage` says what captures take, by app and month, and what the workspace takes on disk.
