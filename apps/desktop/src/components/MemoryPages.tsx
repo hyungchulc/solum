@@ -184,7 +184,7 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
   const asked = () => { const path = next.current; next.current = undefined; return path }
   function notSaved(failure:unknown) {
     const {page:stored} = failure as {page?:typeof conflict}
-    if (stored) setConflict(stored)
+    if (stored&&draft?.path!==undefined) setConflict(stored)
     else setError(failed(failure))
     const path = asked()
     if (path!==undefined) setLeaving(()=>()=>show(path))
@@ -345,7 +345,7 @@ export function MemoryPages({workspace,memory,requested,refresh,days,waiting,ass
     {day&&<>
       <button type="button" className="icon" aria-label={t('Previous day')} title={t('Previous day')} disabled={!near(-1)} onClick={()=>open(near(-1)!)}><ChevronLeft/></button>
       <button type="button" className="icon" aria-label={t('Next day')} title={t('Next day')} disabled={!near(1)} onClick={()=>open(near(1)!)}><ChevronRight/></button></>}
-    {told??<span className="memory-meta">{seen&&[groups.length>1&&groupName(groupOf(seen,forest),forest,t),item?.updatedAt&&!item.upkept&&t('Changed {date}',{date:stamp(item.updatedAt,locale)})].filter(Boolean).join(' · ')}</span>}
+    {told??<span className="memory-meta">{seen&&[groups.length>1&&groupName(groupOf(seen,forest),forest,t),item?.updatedAt&&!item.upkept&&t('Changed {date}',{date:stamp(item.updatedAt,locale)})].filter(Boolean).map((part,index)=><span key={index}>{index?' · ':''}{part}</span>)}</span>}
     {seen&&<span className="memory-head-end">
       {/* Edit stands where Save was. The second press of a double click deletes no page that has just come up. */}
       {seen.mayDelete&&<button type="button" className="btn quiet" disabled={saving} onClick={({detail})=>{ if (page&&detail<2) void remove(page.path,page.seen) }}>{t('Delete')}</button>}

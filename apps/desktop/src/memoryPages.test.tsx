@@ -664,8 +664,8 @@ describe('the memory in use', () => {
 
   it('lists what has a date, says who wrote it when there are several, and goes to the words', async () => {
     const entry = (title: string, path: string, excerpt: string, authors: string[]) => ({ date: today, title, path, layer: 'mtm' as const, excerpt, authors })
-    vi.spyOn(api, 'recentMemory').mockResolvedValue({ system: 'memory-forest', instance: 'one', revision: 'r1', readAt: today, changed: false, incomplete: false, truncated: false, authors: ['@user', 'codex'],
-      entries: [entry('Trip booked', trip, '- **See** Today notes and there', ['codex']), entry('Trip moved', trip, 'Another day', ['codex']), entry('Coffee', notes, 'Coffee with Ann', ['@user']), entry(today, `05-daily/${today}.md`, `# ${today}\n\nWalked home.`, ['@user'])] })
+    vi.spyOn(api, 'recentMemory').mockResolvedValue({ system: 'memory-forest', instance: 'one', revision: 'r1', readAt: today, changed: false, incomplete: false, truncated: false, authors: ['@user', 'agent-history', 'codex'],
+      entries: [entry('Trip booked', trip, '- **See** Today notes and there', ['codex']), entry('Trip moved', trip, 'Another day', ['codex']), entry('Coffee', notes, 'Coffee with Ann', ['@user']), entry('Bike', notes, 'A blue one', ['agent-history']), entry(today, `05-daily/${today}.md`, `# ${today}\n\nWalked home.`, ['@user'])] })
     render(<MemoryView data={dataOf()} refresh={refresh}/>)
     await opened('여행 계획')
     look('By date')
@@ -673,6 +673,7 @@ describe('the memory in use', () => {
     expect(screen.getByRole('heading', { name: new Date(today + 'T00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) })).toBeTruthy()
     expect(booked.textContent).toBe('Trip bookedCodexSee Today notes and there')
     expect(screen.getByRole('button', { name: 'Coffee' }).textContent).toBe('CoffeeYouCoffee with Ann')
+    expect(screen.getByRole('button', { name: 'Bike' }).textContent).toBe('BikeEarlier conversationsA blue one')
     // The day stands above its own note already.
     expect(screen.getByRole('button', { name: 'Walked home.' }).textContent).toBe('Walked home.You')
     fireEvent.click(booked)

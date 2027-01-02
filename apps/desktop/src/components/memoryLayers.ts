@@ -17,12 +17,13 @@ export const groupName = (group:string,forest:boolean,t:Translate) => forest?t(l
 export const FEW_PAGES = 5
 
 /** What programs call themselves when they come in. */
-const PROGRAMS = new Map<string,string>(Object.entries({...PROGRAM_NAMES,'claude-code':PROGRAM_NAMES.claude,'codex-mcp-client':PROGRAM_NAMES.codex}))
+const PROGRAMS = new Map<string,string>(Object.entries({...PROGRAM_NAMES,solum:'Solum','claude-code':PROGRAM_NAMES.claude,'codex-mcp-client':PROGRAM_NAMES.codex}))
 /** Any other agent has the name that it gave itself. */
 export const agentName = (name:string) => PROGRAMS.get(name)??name
 
-/** Nobody is '', and the user is '@user', which no agent can be. */
-export const authorName = (author:string,t:Translate) => author==='' ? t('Unknown author') : author==='@user' ? t('You') : author==='solum-local' ? 'Solum' : agentName(author)
+/** Nobody is '', the user is '@user', which no agent can be, and Solum's own work goes by what it was. */
+const AUTHORS = new Map<string,MessageKey>([['','Unknown author'],['@user','You'],['solum-local','Nightly highlights'],['agent-history','Earlier conversations'],['reprise_migration','Screen captures']])
+export const authorName = (author:string,t:Translate) => { const known = AUTHORS.get(author); return known?t(known):agentName(author) }
 export const authorNames = (authors:string[]|undefined,t:Translate) => [...new Set((authors?.length ? authors : ['']).map(author=>authorName(author,t)))].join(', ')
 
 /** What somebody wants to do with a page, in one sentence. */

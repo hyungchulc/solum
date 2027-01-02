@@ -24,9 +24,9 @@
 .graph-hover { top:8px; left:50%; transform:translateX(-50%); max-inline-size:86%; background:var(--bg-elevated); padding:6px 10px; box-shadow:var(--card-shadow); pointer-events:none; }
 .graph-empty { display:grid; place-items:center; block-size:100%; text-align:center; padding-inline:14px; pointer-events:none; }
 .graph-foot, .graph-legend, .graph-legend > button, .graph-actions { display:flex; align-items:center; }
-.graph-foot { gap:8px; padding:6px 10px 8px; }
+.graph-foot { gap:4px; padding:6px 10px 8px; }
 .graph-legend { flex:1; flex-wrap:wrap; gap:2px; min-inline-size:0; }
-.graph-legend > button { gap:6px; max-inline-size:100%; padding:4px 8px; border-radius:6px; color:var(--label-secondary); font:var(--type-caption); }
+.graph-legend > button { gap:6px; max-inline-size:100%; padding:4px 5px; border-radius:6px; color:var(--label-secondary); font:var(--type-caption); }
 .graph-legend > button:is(:hover,[aria-pressed="true"]) { color:var(--label-primary); background:var(--fill-active); }
 .graph-legend i { border-radius:50%; inline-size:8px; block-size:8px; flex-shrink:0; }
 .graph-legend bdi { max-inline-size:160px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }

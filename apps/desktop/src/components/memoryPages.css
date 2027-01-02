@@ -47,6 +47,9 @@
 .memory-page-head { border-block-end:1px solid transparent; }
 .memory-page-head > .icon:first-child { margin-inline-start:-2px; }
 .memory-meta, .memory-notice { flex:1; min-inline-size:0; padding-inline-start:8px; color:var(--label-secondary); font:var(--type-callout); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* What has no room in the line is left out, and not cut in two. */
+.memory-meta { display:flex; flex-wrap:wrap; block-size:calc(17px * var(--text-scale)); }
+.memory-meta > span { max-inline-size:100%; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
 .memory-notice { display:flex; align-items:center; gap:4px; }
 .memory-notice > [role="status"] { overflow:hidden; text-overflow:ellipsis; }
 .memory-head-end { display:flex; align-items:center; gap:4px; margin-inline-start:auto; flex-shrink:0; }
