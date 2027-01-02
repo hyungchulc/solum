@@ -20,6 +20,8 @@ export interface MicrophoneHold {
 export type MicrophoneMoved = (stream: MediaStream, name?: string) => void
 /** After one was unplugged, a computer needs a moment for the next one, and a Bluetooth one after sleep a few. */
 const TRIES = 6, TRY_MS = 1000
+/** One that was open this long works, also when nobody has said anything yet. One that macOS refuses ends at once. */
+const WORKS_MS = 5000
 /** A question for the microphone that nobody answers would leave everybody with nothing and without a word. */
 const ANSWER_MS = 20_000
 /**
@@ -28,7 +30,8 @@ const ANSWER_MS = 20_000
  * of its turns after the one press that began it, and none after it has ended.
  *
  * When the device itself goes away, such as a headset that is unplugged, whoever can (`moved`) goes on with the one that the computer has
- * now, on the same hold. Everybody else, and everybody when there is none, is told that it is gone.
+ * now, on the same hold. Everybody else, and everybody when there is none, is told that it is gone. A conversation goes on only when its
+ * microphone never worked: after that, a part of a sentence would be missing.
  *
  * The speech recognition of macOS opens the microphone by itself and takes no stream. It holds it too (`alone`), so that everything that
  * takes the microphone away takes it from both. The user may want help in a meeting that is being recorded, so neither keeps the other out.
@@ -40,12 +43,12 @@ const ANSWER_MS = 20_000
  * unit with the speakers, which macOS refuses for a device that was put together in Audio MIDI Setup (error -10851): the stream is there
  * and ends at once. A conversation with such a microphone goes on without it (`echoes`).
  */
-export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: echoless, noiseSuppression: echoless, autoGainControl: true } }), askPermission: () => Promise<MicrophonePermission | undefined> = requestMicrophonePermission) {
+export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: echoless, noiseSuppression: true, autoGainControl: true } }), askPermission: () => Promise<MicrophonePermission | undefined> = requestMicrophonePermission) {
   interface Holder { use: MicrophoneUse; alone: boolean; ended: (why: MicrophoneEnd) => void; moved?: MicrophoneMoved; streams?: boolean }
   const holders = new Set<Holder>(), listeners = new Set<() => void>()
   let opening: Promise<MediaStream> | undefined, stream: MediaStream | undefined, moving: Promise<void> | undefined, unwatch: (() => void) | undefined
-  /** Of the stream that is there: whether the speakers are taken out of it, and whether anything came from it. */
-  let echoless = false, sounded = false
+  /** Of the stream that is there: whether the speakers are taken out of it, whether anything came from it, and since when it is open. */
+  let echoless = false, sounded = false, openedAt = 0
   /** How often in a row one was not there or never gave a sound. */
   let tries = 0
   /** The device that gives nothing with the speakers taken out. */
@@ -98,23 +101,23 @@ export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDev
     const mine: Promise<MediaStream> = opening ??= find().then(found => {
       // The answer to the question for the microphone can come after everybody has changed their mind.
       if (opening !== mine) { switchOff(found); throw new DOMException('Nobody wants the microphone any more.', 'AbortError') }
-      stream = found; echoless = wanted && !plain; sounded = false
+      stream = found; echoless = wanted && !plain; sounded = false; openedAt = Date.now()
       found.getTracks().forEach(track => { track.onended = () => follow(found) })
       navigator.mediaDevices?.addEventListener?.('devicechange', look)
       return found
     }, (error: unknown) => { if (opening === mine) opening = undefined; throw error })
     return mine
   }
-  /** Not a new yes: only for the holds that are there, and it ends with the last of them. */
-  function follow(old: MediaStream) {
+  /** Not a new yes: only for the holds that are there, and it ends with the last of them. `dead` when it is open and gives nothing at all. */
+  function follow(old: MediaStream, dead = false) {
     if (stream !== old) return
-    const before = deviceOf(old), silent = !sounded
+    const before = deviceOf(old), silent = !sounded && (dead || Date.now() - openedAt < WORKS_MS), refused = silent && echoless
     if (!silent) tries = 0
     // At once, because nothing was wrong with the microphone itself.
-    else if (echoless) plain = { device: before }
+    else if (refused) plain = { device: before }
     else tries++
     close()
-    for (const holder of [...holders]) if (holder.streams && !holder.moved) { holders.delete(holder); holder.ended(silent ? 'silent' : 'gone') }
+    for (const holder of [...holders]) if (holder.streams && (!holder.moved || holder.use === 'talk' && !silent)) { holders.delete(holder); holder.ended(silent ? 'silent' : 'gone') }
     if (![...holders].some(({ alone }) => !alone)) { if (!holders.size) unwatchAll(); tell(); return }
     const wanted = [...holders].some(({ use }) => use === 'talk')
     const search = async () => {
@@ -131,7 +134,10 @@ export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDev
           return
         } catch (error) {
           if (moving !== mine) return
-          if ((error as DOMException).name === 'NotAllowedError') break
+          const { name } = error as DOMException
+          if (name === 'NotAllowedError') break
+          // There is none at all, so it was unplugged, and nothing is known about how it works.
+          if (refused && name === 'NotFoundError') plain = undefined
         } finally { clearTimeout(timer) }
       }
       end(silent ? 'silent' : 'gone')
@@ -165,7 +171,7 @@ export function createMicrophone(ask = (echoless: boolean) => navigator.mediaDev
           throw new DOMException('This hold of the microphone is over.', 'AbortError')
         },
         moving: () => moving !== undefined,
-        again: () => { if (holders.has(mine) && stream) follow(stream) },
+        again: () => { if (holders.has(mine) && stream) follow(stream, true) },
         heard: () => { if (holders.has(mine) && mine.streams) sounded = true },
         release() {
           if (!holders.delete(mine)) return

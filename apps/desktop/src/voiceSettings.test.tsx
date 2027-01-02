@@ -18,7 +18,7 @@ const said = () => screen.getByRole('status').textContent
 beforeEach(() => {
   vi.useFakeTimers(); refuse = false; act(() => initializeI18n().setPreference('en'))
   vi.stubGlobal('AudioContext', class { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect: () => {} } } async resume() {} async close() {} })
-  vi.stubGlobal('AudioWorkletNode', class { port = { set onmessage(listener: (event: { data: Float32Array }) => void) { give = level => act(() => listener({ data: new Float32Array(1600).fill(level) })) } } })
+  vi.stubGlobal('AudioWorkletNode', class { port = { postMessage: () => {}, set onmessage(listener: (event: { data: Float32Array }) => void) { give = level => act(() => listener({ data: new Float32Array(1600).fill(level) })) } } })
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { if (refuse) throw new DOMException('no', 'NotAllowedError'); return { getTracks: () => [track], getAudioTracks: () => [track] } } } })
   vi.stubGlobal('speechSynthesis', synth); vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
   synth.voices = [{ voiceURI: 'far', name: 'Far', lang: 'ja-JP', localService: false }, { voiceURI: 'Yuna', name: 'Yuna', lang: 'ko-KR', localService: true }, { voiceURI: 'Samantha', name: 'Samantha', lang: 'en-US', localService: true }]

@@ -113,16 +113,9 @@ export function createTalk(web = voiceSpeech, captions = speech, open: OpenMicro
     if (mine.ear) return true
     const opening = mine.microphone = new AbortController()
     try {
-      let convert: ReturnType<typeof createConverter> | undefined, sounded = false
-      const { rate, close: shut } = await open(samples => {
-        sounded ||= samples.some(value => value !== 0)
-        if (mine.microphone === opening && convert) hear(mine, samples, convert)
-      }, why => over(mine, TAKEN[why ?? 'gone']), opening.signal, 'talk', () => {
-        if (mine.microphone !== opening) return
-        // A part of a sentence would be missing. When the first one never gave a sound, nothing is.
-        if (sounded) over(mine, TAKEN.gone)
-        else if (mine.reads && owner.echoes()) close(mine)
-      })
+      let convert: ReturnType<typeof createConverter> | undefined
+      const { rate, close: shut } = await open(samples => { if (mine.microphone === opening && convert) hear(mine, samples, convert) }, why => over(mine, TAKEN[why ?? 'gone']), opening.signal, 'talk',
+        () => { if (mine.microphone === opening && mine.reads && owner.echoes()) close(mine) })
       if (run !== mine || mine.microphone !== opening) { shut(); return false }
       convert = createConverter(rate); mine.ear = createEar(rate); mine.ear.expectEcho(echo)
       return true

@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.useFakeTimers(); showWorkspace('key'); ears = []; tracks = []; open = 0; check.mockReset().mockResolvedValue({}); recognize.mockReset().mockResolvedValue(says('hello'))
   vi.stubGlobal('MediaStream', class { constructor(readonly tracks: unknown[]) {} })
   vi.stubGlobal('AudioContext', class { state = 'running'; sampleRate = RATE; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect: () => {}, disconnect: () => {} } } async resume() {} async close() {} })
-  vi.stubGlobal('AudioWorkletNode', class { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { ears.push(data => this.port.onmessage?.({ data })) } })
+  vi.stubGlobal('AudioWorkletNode', class { port = { postMessage: () => {}, onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { ears.push(data => this.port.onmessage?.({ data })) } })
   Object.assign(navigator, { mediaDevices: { getUserMedia } })
 })
 afterEach(() => { showWorkspace(undefined); expect([microphone.used(), open, browser.mock.calls.length]).toEqual([false, 0, 0]); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
