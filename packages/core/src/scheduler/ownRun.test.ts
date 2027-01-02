@@ -17,6 +17,8 @@ let dir: string, bin: string, db: OneDb, engine: SchedulerEngine, hub: MemoryHub
 /** Local time in Seoul. */
 const at = (local: string) => vi.setSystemTime(new Date(local + "+09:00"));
 const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").split("\0").filter(Boolean) : []);
+/** The system prompt of each call, as the model was given it. */
+const rules = () => (existsSync(join(bin, "rules")) ? readFileSync(join(bin, "rules"), "utf8").split("\0").filter(Boolean) : []);
 const answers = (text: string) => writeFileSync(join(bin, "answer"), text);
 const wish = (more: object = {}) => ({
   name: "Watch", prompt: "Tell me when my appointments change.", modelId: "claude", onDevice: false, schedule: "0 8 * * *", timeZone: "Asia/Seoul",
@@ -36,6 +38,7 @@ beforeEach(async () => {
   writeFileSync(join(bin, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), text = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, text + "\\0");
+fs.appendFileSync(${JSON.stringify(join(bin, "rules"))}, (fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "") + "\\0");
 console.log(JSON.stringify({ type: "result", is_error: false, result: fs.readFileSync(${JSON.stringify(join(bin, "answer"))}, "utf8") }));`);
   runnable(join(bin, "claude"));
   answers("THE ANSWER");
@@ -86,22 +89,85 @@ describe("nothing new", () => {
     expect(prompt).not.toContain("NEW: yes");
   });
 
+  it("on a watch's first run says what it found and that it will be silent from now on until something changes", async () => {
+    const id = make();
+    db.createRecord({ type: "event", title: "Dentist", startAt: "2026-12-31T06:00:00Z", provenance: "user_direct" });
+    answers("Dentist is at 15:00. From now on I will write only when something changes.\nNEW: yes");
+    const first = await day("2026-12-31");
+    // The first run is told that nothing has reached the user yet: it gives what it found and says that it will stay silent until something changes.
+    expect(asked()[0]).toContain("This is the first run of this watch");
+    expect(asked()[0]).not.toContain("already told");
+    expect(rules()[0]).toContain("This is the first run of this watch");
+    expect(rules()[0]).toContain("from now on this watch writes only when something changes");
+    expect(first).toMatchObject({ status: "ok", metrics: { noteId: expect.any(String) } });
+    expect(first.metrics.nothingNew).toBeUndefined();
+    expect(notes()).toMatchObject([{ body: "Dentist is at 15:00. From now on I will write only when something changes." }]);
+    expect(await doneNotices(id)).toMatchObject([{ run: first.id }]);
+
+    // Once it has told, the next run is an ordinary watch run: what it told, no first-run rule, and silent on NEW: no.
+    answers("Dentist is at 15:00.\nNEW: no");
+    const second = await day("2027-01-01");
+    expect(asked()[1]).not.toContain("first run of this watch");
+    expect(asked()[1]).toContain(`"toldAt":"2026-12-31 08:00","text":"Dentist is at 15:00. From now on I will write only when something changes."`);
+    expect(rules()[1]).toContain("NEW: no");
+    expect(rules()[1]).not.toContain("first run of this watch");
+    expect(second).toMatchObject({ summary: "Nothing new", metrics: { nothingNew: 1 } });
+    expect(notes()).toHaveLength(1);
+    expect(await doneNotices(id)).toMatchObject([{ run: first.id }]);
+  });
+
+  it("still tells on a watch's first run when the model writes NEW: no, and never calls a report a watch's first run", async () => {
+    const id = make();
+    answers("Dentist is at 15:00.\nNEW: no");
+    const first = await day("2026-12-31");
+    // The first run cannot be silent, even when the model wrote NEW: no: the user hears what it found.
+    expect(first).toMatchObject({ status: "ok", metrics: { noteId: expect.any(String) } });
+    expect(first.metrics.nothingNew).toBeUndefined();
+    expect(notes()).toMatchObject([{ body: "Dentist is at 15:00." }]);
+    expect(await doneNotices(id)).toMatchObject([{ run: first.id }]);
+
+    // It has told now, so the next run is an ordinary watch run that may stay silent.
+    answers("Dentist is at 15:00.\nNEW: no");
+    const second = await day("2027-01-01");
+    expect(rules()[1]).not.toContain("first run of this watch");
+    expect(second).toMatchObject({ summary: "Nothing new", metrics: { nothingNew: 1 } });
+
+    // A report is not a watch: no watch rule, no first-run rule, and it tells every time.
+    await engine.toggleJob(id, false);
+    const report = make({ watch: false, schedule: "0 9 * * *" });
+    answers("Today: one appointment.\nNEW: no");
+    at("2027-01-02T09:00:10");
+    const third = (await engine.runDue(hub))[0]!;
+    expect(third).toMatchObject({ jobId: report, status: "ok", metrics: { noteId: expect.any(String) } });
+    expect(third.metrics.nothingNew).toBeUndefined();
+    expect(notes().map(({ body }) => body)).toContain("Today: one appointment.\nNEW: no");
+    expect(asked()[2]).not.toContain("first run of this watch");
+    expect(asked()[2]).not.toContain("already told");
+    expect(rules()[2]).not.toContain("first run of this watch");
+    expect(rules()[2]).not.toContain("NEW: yes");
+  });
+
   it("counts a watch's silent runs since yesterday, and only while every run since then found nothing new", async () => {
     const id = make();
     expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
-    answers("Still the same.\nNEW: no");
+    // The first run tells, so it is not counted as a silent run.
+    answers("Dentist is at 09:00.\nNEW: yes");
     await day("2026-12-31");
-    expect(engine.ownJobs()[0]).toMatchObject({ id, silentRuns: 1 });
+    expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
+    answers("Still the same.\nNEW: no");
     await day("2027-01-01");
+    // Yesterday also has the run that told, so not every run since then found nothing new.
+    expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
+    await day("2027-01-02");
     expect(engine.ownJobs()[0]).toMatchObject({ id, silentRuns: 2 });
     // A run that told something leaves the count out; the next silent run starts it again inside the new day.
     answers("It changed.\nNEW: yes");
-    await day("2027-01-02");
-    expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
-    answers("Still the same.\nNEW: no");
     await day("2027-01-03");
     expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
+    answers("Still the same.\nNEW: no");
     await day("2027-01-04");
+    expect(engine.ownJobs()[0]).not.toHaveProperty("silentRuns");
+    await day("2027-01-05");
     expect(engine.ownJobs()[0]).toMatchObject({ id, silentRuns: 2 });
     // A job that is not a watch does not count, even when a run said it had nothing new.
     const report = make({ watch: false, schedule: "0 9 * * *" });
@@ -160,12 +226,13 @@ describe("nothing new", () => {
     expect(lost).toMatchObject({ status: "error", metrics: { chat: "unclear" } });
     expect(sent).toEqual([]);
 
-    // Not told: the next run is not told that it was.
+    // Not told: the next run is not told that it was, and is still a first run that announces itself.
     fails = false;
     answers("The appointment moved.\nNEW: yes");
     const again = await day("2027-01-01");
     expect(again).toMatchObject({ status: "ok", metrics: { chat: "sent" } });
     expect(asked()[1]).not.toContain("already told");
+    expect(rules()[1]).toContain("This is the first run of this watch");
     expect(sent).toEqual(["The appointment moved."]);
 
     answers("The appointment moved.\nNEW: no");
@@ -292,12 +359,17 @@ describe("a job with a condition and a last line for each", () => {
     expect(await doneNotices(id)).toMatchObject([{ run: last.id, ended: true }]);
     expect(await engine.getJob(id)).toMatchObject({ enabled: false });
 
+    // A watch tells on its first run; only a run after it can be silent and end the job.
     const other = make({ stop: { when: "The parcel is here." } });
+    answers("The parcel is on its way.\nNEW: yes");
+    const told = await day("2027-01-01");
+    expect(told).toMatchObject({ jobId: other, status: "ok", metrics: { noteId: expect.any(String) } });
+    expect(told.metrics.nothingNew).toBeUndefined();
     answers("Nothing changed.\nEND: yes\nNEW: no");
     const end = await day("2027-01-02");
     expect(end).toMatchObject({ jobId: other, summary: "Nothing new\nThat was the last run: the model says that what you wait for is true.", metrics: { nothingNew: 1 } });
     expect(end.metrics.noteId).toBeUndefined();
-    expect(notes()).toHaveLength(1);
+    expect(notes()).toHaveLength(2);
     expect(await doneNotices(other)).toMatchObject([{ run: end.id, ended: true }]);
     expect(await engine.getJob(other)).toMatchObject({ enabled: false });
   });
