@@ -221,6 +221,45 @@ it("moves something to a time over midnight, with a day and without one", () => 
   expect(plan({ when: "2027-01-07T23:00", until: "2027-01-07T01:00" })).toMatchObject({ patch: { startAt: at("2027-01-07T23:00"), endAt: at("2027-01-08T01:00") } });
 });
 
+it("has the time of a message in the field or keeps its words in the notes, and never drops them", () => {
+  const made = (message: string, title: string, more: object = {}) => {
+    const plan = plannedChange(ctx.db, message, JSON.stringify({ tool: "create_task", title, when: "2027-01-03", ...more })) as { record: { dueAt?: string; body?: string }; kept?: string };
+    expect(plan.record.body || undefined).toBe(plan.kept); return [plan.record.dueAt, plan.kept];
+  };
+  const day = "2027-01-03";
+  expect(made("내일 3시에 솔룸 시험 할 일 넣어줘", "솔룸 시험", { when: "2027-01-03T15:00" })).toEqual([new Date("2027-01-03T15:00").toISOString(), undefined]);
+  // The model left the time out.
+  for (const [message, title, kept] of [
+    ["내일 3시에 솔룸 시험 할 일 넣어줘", "솔룸 시험", "3시"], ["내일 오후 3시 반에 약 사기 추가", "약 사기", "오후 3시 반"], ["明日の午後3時に薬を買う、追加して", "薬を買う", "午後3時"], ["明天下午3点半买药", "买药", "下午3点半"],
+    ["Add Bread tomorrow at 3", "Bread", "at 3"], ["Add Bread tomorrow, 3:30 pm", "Bread", "3:30 pm"], ["Brot morgen um 15 Uhr eintragen", "Brot", "um 15 Uhr"], ["Add Bread tomorrow at 3 pm", "Bread", "at 3 pm"], ["Ajoute Pain demain à 15h30", "Pain", "à 15h30"],
+  ] as const) expect(made(message, title), message).toEqual([day, kept]);
+  // Words that are no clock time come from the model, if they are in the message. What the title has is not said twice, and a length of time is no time.
+  expect(made("내일 저녁에 장보기 추가", "장보기", { time: "저녁에" })).toEqual([day, "저녁에"]);
+  expect(made("내일 장보기 추가", "장보기", { time: "저녁에" })).toEqual([day, undefined]);
+  expect(made("3시 기차표 예매 내일 할 일로 추가", "3시 기차표 예매", { time: "3시" })).toEqual([day, undefined]);
+  expect(made("내일 3시간 걷기 추가", "걷기")).toEqual([day, undefined]); expect(made("Add Call Ana tomorrow, 3 of us", "Call Ana")).toEqual([day, undefined]);
+
+  // What is there and has no clock time gets the day and the words. What has one would stay at a time that was not said.
+  add("보고서", { dueAt: "2027-01-04", body: "두 쪽" }); add("회의", { type: "event", startAt: new Date("2027-01-04T10:00").toISOString() });
+  const move = (title: string) => plannedChange(ctx.db, `${title} 수요일 저녁으로 옮겨줘`, JSON.stringify({ tool: "change_record", title, when: "2027-01-06", time: "저녁" }));
+  expect(move("보고서")).toMatchObject({ made: "edit", patch: { dueAt: "2027-01-06", body: "두 쪽\n저녁" }, kept: "저녁" });
+  expect(move("회의")).toEqual({ refused: "unclear" });
+  // Here the model left it out. Asked again, the words are there already.
+  const late = (when = "2027-01-06") => plannedChange(ctx.db, "보고서 수요일 9:30으로 옮겨줘", JSON.stringify({ tool: "change_record", title: "보고서", when }));
+  expect(late()).toMatchObject({ patch: { dueAt: "2027-01-06", body: "두 쪽\n9:30" }, kept: "9:30" }); expect(late("2027-01-06T09:30")).not.toHaveProperty("kept");
+  ctx.db.updateRecord(ctx.db.listRecords({}).find(({ title }) => title === "보고서")!.id, { dueAt: "2027-01-06", body: "두 쪽\n9:30" }); expect(late()).toEqual({ refused: "already" });
+});
+
+it("says in the turn which words went to the notes, and takes them back with the rest", async () => {
+  model(CONSIDER, { tool: "create_task", title: "장보기", when: "2027-01-03", time: "저녁에" });
+  const change = changeIn((await say("내일 저녁에 장보기 할 일로 추가해줘")).data);
+  expect(change.kept).toBe("저녁에"); expect(ctx.db.getRecord(change.recordId)).toMatchObject({ dueAt: "2027-01-03", body: "저녁에" });
+  model(CONSIDER, { tool: "change_record", title: "장보기", when: "2027-01-04", time: "점심 먹고" });
+  const moved = changeIn((await say("장보기 월요일 점심 먹고 하는 걸로 바꿔줘")).data);
+  expect(moved.kept).toBe("점심 먹고"); expect(ctx.db.getRecord(change.recordId)).toMatchObject({ dueAt: "2027-01-04", body: "저녁에\n점심 먹고" });
+  await undo(moved); expect(ctx.db.getRecord(change.recordId)).toMatchObject({ dueAt: "2027-01-03", body: "저녁에" });
+});
+
 it("takes the title from a message in letters that came apart, as the Finder gives them", () => {
   const message = "할 일에 우유 사기.pdf 추가해줘".normalize("NFD");
   expect(plannedChange(ctx.db, message, JSON.stringify({ tool: "create_task", title: "우유 사기.pdf" }))).toMatchObject({ record: { title: "우유 사기.pdf" } });

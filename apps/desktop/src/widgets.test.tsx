@@ -42,7 +42,7 @@ describe('a widget draws', () => {
     render(<WidgetView values={values(
       { kind: 'kpi', title: 'Late', tone: 'destructive', value: 1234 }, { kind: 'record_list', title: 'Next', total: 9, records: [{ id: 'a', title: 'First', at: '2030-05-20', check: true }] }, { kind: 'progress', done: 1, total: 4 },
       { kind: 'chart', title: 'Done', style: 'bar', total: 3, days: [{ day: '2030-05-14', count: 1 }, { day: '2030-05-15', count: 2 }] }, { kind: 'clock', zone: 'Asia/Tokyo' }, { kind: 'text', text: 'Slow is\nsmooth <b>' },
-    )}/>)
+    )} models={[]}/>)
     expect(screen.getByRole('region', { name: 'Late' }).textContent).toBe('Late1,234')
     expect(screen.getByRole('region', { name: 'Next' }).textContent).toBe('NextFirstMay 208 more')
     // Only a list with check boxes has any.
@@ -54,28 +54,37 @@ describe('a widget draws', () => {
     expect(document.querySelector('[data-part=text]')!.textContent).toBe('Slow is\nsmooth <b>')
   })
 
-  it('shows counted requests separately from estimated, missing and measured tokens', async () => {
+  it('calls the models by their names, marks only what is estimated, and says once how many requests reported nothing', async () => {
     const counted = { calls: 1, failures: 0, tokens: 0, unknownCalls: 0, estimatedCalls: 0 }
-    const rows = Array.from({length: 6}, (_, i) => ({ ...counted, label: 'Model ' + i, tokens: i === 2 ? 17 : 0, unknownCalls: i === 0 ? 1 : 0, estimatedCalls: i === 2 ? 1 : 0 }))
-    render(<WidgetView values={values({ kind: 'usage', period: 'this_week', groupBy: 'model', rows, total: { ...counted, calls: 6, unknownCalls: 1, estimatedCalls: 1, tokens: 17 } })}/>)
+    const models = [{ id: 'model-0', name: 'Model 0', kind: 'cli', available: true, note: '' }, { id: 'model-2', name: 'Example (API)', kind: 'api', available: true, note: '' }] as Bootstrap['models']
+    const rows = Array.from({length: 6}, (_, i) => ({ ...counted, label: 'model-' + i, tokens: i === 2 ? 17 : 0, unknownCalls: i === 0 ? 1 : 0, estimatedCalls: i === 2 ? 1 : 0 }))
+    render(<WidgetView values={values({ kind: 'usage', period: 'this_week', groupBy: 'model', rows, total: { ...counted, calls: 6, unknownCalls: 1, estimatedCalls: 1, tokens: 17 } })} models={models}/>)
     const scroll = screen.getByRole('region', { name: 'Usage by model' })
     expect(scroll.tabIndex).toBe(0)
     const table = within(within(scroll).getByRole('table', { name: 'Usage by model' }))
-    expect(table.getAllByRole('row').slice(1, 4).map(row => row.textContent)).toEqual(['Model 01Unknown', 'Model 110', 'Model 2117 Estimated'])
-    expect(screen.getByText('17 tokens', { exact: false }).textContent).toContain('Incomplete')
-    expect(table.queryByText('Model 5')).toBeNull()
+    expect(table.getAllByRole('row').slice(1, 4).map(row => row.textContent)).toEqual(['Model 01–Not reported', 'model-11 0', 'Example (API)1Estimated 17'])
+    expect(screen.getByText('Counted by Solum from its own requests. Use outside Solum is not in it. 1 request reported no tokens.')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/Incomplete|Unknown/)
+    expect(table.queryByText('model-5')).toBeNull()
     await press('Show more')
-    expect(table.getByText('Model 5')).toBeTruthy()
+    expect(table.getByText('model-5')).toBeTruthy()
+  })
+
+  it('writes the days of its usage as dates', () => {
+    const day = { calls: 1, failures: 0, tokens: 5, unknownCalls: 0, estimatedCalls: 0 }
+    render(<WidgetView values={values({ kind: 'usage', period: 'this_week', groupBy: 'day', rows: [{ ...day, label: '2030-05-14' }], total: day })} models={[]}/>)
+    expect(screen.getByRole('rowheader').textContent).toBe('May 14')
+    expect(screen.queryByText(/reported no/)).toBeNull()
   })
 
   it('a countdown in days, and in hours on the last day', () => {
     vi.useFakeTimers({ now: new Date(2030, 4, 15, 12) })
-    const said = (to?: string) => { cleanup(); render(<WidgetView values={values({ kind: 'countdown', ...(to && { to }) })}/>); return document.querySelector('.metric-value')?.textContent ?? document.querySelector('.muted')!.textContent }
+    const said = (to?: string) => { cleanup(); render(<WidgetView values={values({ kind: 'countdown', ...(to && { to }) })} models={[]}/>); return document.querySelector('.metric-value')?.textContent ?? document.querySelector('.muted')!.textContent }
     expect([said('2030-05-20'), said('2030-05-15'), said('2030-05-10'), said('2030-05-15T18:30'), said('2030-05-17T09:00'), said()]).toEqual(['in 5 days', 'Today', '5 days ago', 'in 6 h 30 min', 'in 2 days', 'Nothing comes up.'])
   })
 
   it('a part of a later version as a line, and nothing that can be pressed without someone to do it', () => {
-    render(<WidgetView values={values({ kind: 'map' } as never, { kind: 'check_list', total: 1, records: [{ id: 'a', title: 'First', check: true }] }, { kind: 'buttons', buttons: [{ do: 'check_off', record: { id: 'a', title: 'First', check: true } }, { do: 'write_note' }, { do: 'ask_home', question: 'What next?' }] })}/>)
+    render(<WidgetView values={values({ kind: 'map' } as never, { kind: 'check_list', total: 1, records: [{ id: 'a', title: 'First', check: true }] }, { kind: 'buttons', buttons: [{ do: 'check_off', record: { id: 'a', title: 'First', check: true } }, { do: 'write_note' }, { do: 'ask_home', question: 'What next?' }] })} models={[]}/>)
     expect(screen.getByText('A newer version of Solum shows this part.')).toBeTruthy()
     for (const control of [...screen.getAllByRole('button'), screen.getByRole('checkbox')]) expect((control as HTMLButtonElement).disabled).toBe(true)
   })
@@ -112,7 +121,7 @@ describe('on the first screen', () => {
     vi.spyOn(api, 'undoRecordChange').mockImplementation(async () => { made.tasks[0]!.done = false; return { state: 'undone', title: 'Rent' } as never })
     await press('Undo: Rent', card())
     expect(card().getByRole('checkbox', { name: 'Mark as done: Rent' })).toBeTruthy()
-    fireEvent.click(card().getByRole('button', { name: /^Rent/ })); expect(open).toHaveBeenLastCalledWith('t1')
+    fireEvent.click(within(card().getByRole('list')).getByRole('button', { name: /^Rent/ })); expect(open).toHaveBeenLastCalledWith('t1')
   })
 
   it('writes a note and puts its question into the chat', async () => {

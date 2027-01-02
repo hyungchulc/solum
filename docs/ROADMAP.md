@@ -58,7 +58,7 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 
 ### 2.2 Usage Dashboard & Compact Main-UI Usage Indicator (#7)
 - **Acceptance Criteria:**
-  - Dedicated Usage view showing usage per model/provider over time, remaining quota bars, reset countdowns, and measured vs. estimated badges.
+  - Dedicated Usage view showing usage per model/provider over time, remaining quota bars, reset countdowns, and a mark on numbers that Solum estimates.
   - Auto-routing decision log explaining which model handled each task and why.
   - Compact usage indicator in the main UI chrome linking directly to the Usage view.
 

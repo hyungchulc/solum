@@ -34,7 +34,7 @@ export function AppleContacts() {
 
   const [state, tone] = appleStates[status?.state ?? 'unknown'], short = [...query.replace(/\s/g, '').normalize('NFC')].length < LEAST
   const lines = ({ emails, phones }: FoundAppleContact) => [...emails, ...phones].map(({ label, value }, i) => <li key={i} className="flex items-center gap-2">
-    {label && <span className="muted">{Object.hasOwn(labels, label.toLowerCase()) ? t(labels[label.toLowerCase()]!) : label}</span>}<span className="break-all min-w-0">{value}</span><CopyButton text={value} label={t('Copy {text}', { text: value })}/></li>)
+    {label && <span className="muted">{Object.hasOwn(labels, label.toLowerCase()) ? t(labels[label.toLowerCase()]!) : label}</span>}<span className="wrap-anywhere min-w-0">{value}</span><CopyButton text={value} label={t('Copy {text}', { text: value })}/></li>)
   return <section className="space-y-3">
     <h2>{t('Apple Contacts')}</h2>
     <p className="muted">{t('Look up somebody in the Contacts app on this Mac, to see which address or number is the right one. Solum looks there only when you press a button here, or when you ask in Home and have let it look here. It changes nothing, makes no copy, and gives nothing to an agent.')}</p>

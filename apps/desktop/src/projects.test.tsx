@@ -13,7 +13,7 @@ const record = (id: string, title: string, more: Partial<OneDbRecord> = {}): One
 const garden = record('p1', '정원 앱'), jobs = record('p2', '구직'), old = record('p3', '옛날 일', { status: 'archived' }), task = record('t1', '화면 그리기', { type: 'task', partOf: ['p1'] })
 const kept = { receiptId: 'k1', id: 'p1', title: '정원 앱', made: true as const }
 const answer = (project: object) => ({ reply: 'An answer.', modelUsed: 'claude', context: [], tools: [{ server: 'Solum', tool: 'keep_project', input: {}, outcome: 'answered' as const, text: '', project: project as typeof kept }] })
-const undo = () => screen.queryByRole('button', { name: 'Undo' })
+const undo = () => screen.queryByRole('button', { name: /^Undo: / })
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -29,7 +29,7 @@ it('shows under the answer which project it belongs to, opens it, and takes it b
   fireEvent.click(screen.getByRole('button', { name: '정원 앱' })); expect(open).toHaveBeenCalledExactlyOnceWith('p1')
   await act(async () => { fireEvent.click(undo()!) })
   expect(place).toHaveBeenCalledExactlyOnceWith('k1', null)
-  expect(screen.getByText('The project “정원 앱” was moved to the trash.')).toBeTruthy()
+  expect(screen.getByText('It is in the trash.')).toBeTruthy()
   expect(undo()).toBeNull()
 })
 
@@ -39,9 +39,9 @@ it('moves it to another project, offers no archived one, and keeps what is so wh
   const { rerender } = render(show()), choose = () => act(async () => { fireEvent.change(screen.getByLabelText('Move to another project'), { target: { value: 'p2' } }) })
   expect([...screen.getByLabelText('Move to another project').querySelectorAll('option')].map(({ textContent }) => textContent)).toEqual(['Move to another project', '구직'])
   await choose()
-  expect(screen.getByRole('alert').textContent).toBe('No connection.'); expect(screen.getByText('정원 앱', { selector: 'strong' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toBe('No connection.'); expect(screen.getByText('정원 앱', { selector: 'p' })).toBeTruthy()
   await choose()
-  expect(place).toHaveBeenLastCalledWith('k1', 'p2'); expect(screen.getByText('구직', { selector: 'strong' })).toBeTruthy()
+  expect(place).toHaveBeenLastCalledWith('k1', 'p2'); expect(screen.getByText('구직', { selector: 'p' })).toBeTruthy()
   // Another window took it out meanwhile. What the chat says now counts.
   rerender(show({ receiptId: 'k1', title: '구직' }))
   expect(screen.getByText('This message is in no project.')).toBeTruthy(); expect(screen.getByLabelText('Put it in a project')).toBeTruthy()
@@ -53,10 +53,10 @@ it('says that no second project with the same name was made, and that one is gon
   unmount()
   const look = vi.spyOn(api, 'project').mockRejectedValue(new Error('No connection.'))
   const second = render(<ChatAnswer answer={answer(kept)} modelName={id => id} records={[]} visible/>)
-  await act(async () => { await Promise.resolve() }); expect(screen.queryByText(/not there/)).toBeNull(); second.unmount()
+  await act(async () => { await Promise.resolve() }); expect(screen.queryByText(/not in Solum/)).toBeNull(); second.unmount()
   look.mockRejectedValue(Object.assign(new Error('Project not found.'), { status: 404 }))
   render(<ChatAnswer answer={answer(kept)} modelName={id => id} records={[]} visible/>)
-  expect(await screen.findByText('The project “정원 앱” is not there any more.')).toBeTruthy(); expect(undo()).toBeNull()
+  expect(await screen.findByText('It is not in Solum any more.')).toBeTruthy(); expect(undo()).toBeNull()
 })
 
 const detail: ProjectDetail = {

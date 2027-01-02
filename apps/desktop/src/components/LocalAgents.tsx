@@ -68,14 +68,14 @@ export function LocalAgents({ enabled, refresh, workspaceKey, active = true, onB
       <p className="muted">{t('Its key is made for it alone and stays in a file on this computer that only your account can read. It is in no command.')}</p>
     </> : <p>{t('It is refused from its next request on, also while it is running. Its permission for the memory ends too.')}</p>}
     {shown.problem ? <p role="alert">{errorText(shown.problem.message, shown.problem.text, locale)}{shown.action === 'remove' && ' ' + t('Its settings still name Solum, which has no effect.')}</p>
-      : shown.commands.length > 0 && <><p>{t('Solum runs exactly this:')}</p><pre className="break-all whitespace-pre-wrap">{shown.commands.join('\n')}</pre><p className="muted break-all">{t('It changes {file}. Solum keeps a copy of the file from before.', { file: shown.file })}</p></>}
+      : shown.commands.length > 0 && <><p>{t('Solum runs exactly this:')}</p><pre><code>{shown.commands.join('\n')}</code></pre><p className="muted wrap-anywhere">{t('It changes {file}. Solum keeps a copy of the file from before.', { file: shown.file })}</p></>}
     {!shown.problem && shown.commands.length === 0 && (!!shown.added?.length || !!shown.removed?.length) && <>
       <p>{t('Solum writes exactly these lines into {file}:', { file: shown.file })}</p>
       <pre className="extension-diff" role="group" tabIndex={0} aria-label={t('Lines that change in {file}', { file: shown.file })}>
         {shown.removed?.map((text, index) => <span key={'-' + index} className="taken">{'- ' + text + '\n'}</span>)}
         {shown.added?.map((text, index) => <span key={'+' + index} className="put">{'+ ' + text + '\n'}</span>)}
       </pre>
-      <p className="muted break-all">{t('It changes {file}. Solum keeps a copy of the file from before.', { file: shown.file })}</p>
+      <p className="muted wrap-anywhere">{t('It changes {file}. Solum keeps a copy of the file from before.', { file: shown.file })}</p>
     </>}
     {shown.notes.map(note => <p key={note.message}>{errorText(note.message, note.text, locale)}</p>)}
     <div className="actions"><button type="button" className="btn" autoFocus disabled={!!busy} onClick={() => setAsking(undefined)}>{t('Cancel')}</button>

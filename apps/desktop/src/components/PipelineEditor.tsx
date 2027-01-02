@@ -15,7 +15,7 @@ import { OnDeviceSwitch } from './ModelPicker'
 import { useRowDrag, type RowPlace } from './rowDrag'
 import { formatBytes } from './StoragePanel'
 import { dialogPart } from './Part'
-import { errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
+import { ChangedLines, errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
 
 const POLL = 2000
 const LOCAL = 'solum-local'
@@ -63,7 +63,7 @@ const changes: Record<PageChange['change'], MessageKey> = { added: 'New', change
 function Pages({ pages }: { pages: PageChange[] }) {
   const { t } = useI18n()
   return <ul className="space-y-1" aria-label={t('Pages')}>{pages.map(({ path, change, diff }) => <li key={path}><details><summary><span className="chip">{t(changes[change])}</span> <span className="break-all">{path}</span></summary>
-    <pre className="pipeline-text">{diff.split('\n').map((line, index) => <span key={index} className="diff-line" data-mark={line[0]}>{line + '\n'}</span>)}</pre></details></li>)}</ul>
+    <ChangedLines diff={diff}/></details></li>)}</ul>
 }
 
 /** Every step of one run as it was then, with its log. Reads again while the run goes on. */

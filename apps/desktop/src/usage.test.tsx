@@ -11,6 +11,7 @@ import { CompactUsage, compactQuotaState, quotaReadings } from './components/Com
 import { quotaGroups,quotaPercent,quotaGroupName } from './quotaPresentation'
 import type { QuotaRow, QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
+import { UsageConnections } from './components/UsageConnections'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { formatMoment, initializeI18n, translate } from './i18n'
 import { errorText } from './i18n/said'
@@ -58,7 +59,7 @@ beforeEach(() => {
   vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
   vi.spyOn(api,'subscriptionQuotas').mockResolvedValue([])
 })
-afterEach(()=>{cleanup();vi.restoreAllMocks()})
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks()})
 
 describe('Usage dashboard',()=>{
   const view=(data=fixture(),refresh=vi.fn(async()=>{}),openModelSettings=vi.fn())=>render(<UsageView data={data} refresh={refresh} openModelSettings={openModelSettings}/>)
@@ -70,18 +71,18 @@ describe('Usage dashboard',()=>{
     vi.mocked(api.usage).mockResolvedValue(limited)
     view(fixture(),undefined,openModelSettings)
     const tokens=(await screen.findByText('Tokens in 30 days')).closest('.usage-kpi') as HTMLElement
-    expect(within(tokens).getByText('1,600')).toBeTruthy();expect(within(tokens).getByText('Incomplete')).toBeTruthy()
+    expect(within(tokens).getByText('1,600')).toBeTruthy();expect(within(tokens).getByText('Estimated')).toBeTruthy()
     const spend=screen.getByText('Reported spend').closest('.usage-kpi') as HTMLElement
-    expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
+    expect(spend.textContent).toContain('$8.00')
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
     expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
-    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Incomplete: .*Auto passes over it\.ClaudeEstimated/)
-    expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
-    expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
+    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Some requests reported no tokens, .*Auto passes over it\.Claude25%/)
+    expect(screen.getByText('1 request reported no tokens. 3 requests reported no cost.')).toBeTruthy()
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
-    expect(within(card('Claude')).getByText('Measured')).toBeTruthy();expect(within(card('Claude')).getByText('$8.00 reported')).toBeTruthy()
-    expect(within(card('Codex')).getByText('Incomplete')).toBeTruthy();expect(within(card('Codex')).getByText('No cost reported')).toBeTruthy()
+    expect(card('Claude').textContent).toBe('Claude1,500 tokens6 requests · 0 failed$8.00 reported')
+    expect(card('Codex').textContent).toBe('Codex100 tokens4 requests · 1 failedNo cost reported')
     expect(within(card('ollama/small')).getByText('Estimated')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/Incomplete|Measured/)
     for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
     const feed=screen.getByRole('region',{name:'Recent requests'})
     for(const text of ['Coding','Your choice for coding.','Answered','Limit reached','Codex says that its limit is used up.']) expect(within(feed).getByText(text)).toBeTruthy()
@@ -103,19 +104,28 @@ describe('Usage dashboard',()=>{
     expect(history.contains(screen.getByText('You reached your warning mark for this budget.'))).toBe(false)
   })
 
-  it('calls a total measured only when every request reported it, and shows no gauge without a budget',async()=>{
+  it('says nothing beside numbers that were all reported, and shows no gauge without a budget',async()=>{
     const measured=report();measured.totals=[total('claude',{costUsd:0})];measured.budget={...budget,limitUsd:0,callsWithoutCost:0,warning:false}
     vi.mocked(api.usage).mockResolvedValue(measured)
     view();await screen.findByText('Reported spend')
-    expect(screen.getAllByText('Measured')).toHaveLength(3);expect(screen.queryByText('Incomplete')).toBeNull()
+    expect(screen.queryByText('Estimated')).toBeNull();expect(screen.queryByText(/reported no/)).toBeNull()
     expect(screen.queryByRole('img')).toBeNull();expect(screen.getByText('No budget cap')).toBeTruthy()
+  })
+
+  it('has no zero where nothing was reported',async()=>{
+    const silent=report();silent.totals=[total('codex',{calls:3,unknownCalls:3,callsWithoutCost:3})];silent.budget={...budget,callsWithoutCost:3}
+    vi.mocked(api.usage).mockResolvedValue(silent)
+    view()
+    expect((await screen.findByText('Tokens in 30 days')).closest('.usage-kpi')!.textContent).toBe('Tokens in 30 days–Not reported')
+    expect(card('Codex').textContent).toBe('CodexNo tokens reported3 requests · 0 failedNo cost reported')
+    expect(screen.getByText('3 requests reported no tokens. 3 requests reported no cost.')).toBeTruthy()
   })
 
   it('refreshes, and hides the badges when the user wants that',async()=>{
     const data=fixture();data.settings.usage.showEstimatedBadges=false
     const refresh=vi.fn(async()=>{})
     view(data,refresh);await screen.findByText('Reported spend')
-    for(const badge of ['Estimated','Measured','Incomplete']) expect(screen.queryByText(badge)).toBeNull()
+    expect(screen.queryByText('Estimated')).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Refresh'}))
     await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(2));expect(refresh).toHaveBeenCalledOnce()
   })
@@ -134,7 +144,8 @@ describe('Usage dashboard',()=>{
   it('speaks Korean',async()=>{
     act(()=>initializeI18n().setPreference('ko'))
     view();await screen.findByText('최근 30일 토큰 수')
-    for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달','실측']) expect(screen.getByText(label)).toBeTruthy()
+    for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달']) expect(screen.getByText(label)).toBeTruthy()
+    expect(screen.getAllByText('추정')).toHaveLength(2)
     expect(screen.queryByText('Reported spend')).toBeNull()
     expect(screen.getByRole('heading',{name:'사용 기록'})).toBeTruthy();expect(screen.queryByRole('heading',{name:'변경 내역'})).toBeNull()
   })
@@ -212,7 +223,7 @@ describe('limits that programs report',()=>{
     expect(list.queryByText('60% left')).toBeNull()
     expect(screen.getByRole('heading',{name:'Limits of your subscriptions'}).compareDocumentPosition(screen.getByText('Reported spend')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('button',{name:'Refresh subscription quotas'}).compareDocumentPosition(screen.getByRole('heading',{name:'History'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(list.getAllByText('Measured')).toHaveLength(1);expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
+    expect(list.queryByText('Measured')).toBeNull();expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
     expect(list.getByText('No quota reported')).toBeTruthy()
   })
 
@@ -252,6 +263,28 @@ describe('limits that programs report',()=>{
     expect(quotaGroups(rows)[0]!.name).toBe(group)
     expect(quotaGroupName('ja',group)).toBe('このグループのモデル: Gemini Ultra, Claude Sonnet')
     expect(quotaGroupName('ko','Provider: Another model')).toBe('Provider: Another model')
+  })
+
+  it('calls a group by the name that its provider has for it, with what is in it below',async()=>{
+    const data=fixture(),now=at(0),group='Models within this group: Example One, Example Two'
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const rows:QuotaRow[]=[{...limit({model:'agy',window:'five_hour',usedPct:25,at:now}),group,groupName:'Example Models'},{...limit({model:'agy',window:'seven_day',usedPct:40,at:now}),group,groupName:'Example Models'}]
+    render(<UsageConnections data={data} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]} busy={false} refresh={vi.fn()} error=""/>)
+    const list=within(screen.getByRole('list',{name:'Limits of your subscriptions'})), head=list.getByText('Example Models',{selector:'.quota-family'}), title=list.getByRole('heading',{name:'Example Models'})
+    expect([head.title,title.nextElementSibling?.textContent]).toEqual(['Example Models: Example One, Example Two','Example One, Example Two'])
+    expect(list.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label'))).toEqual(['Antigravity CLI, Example Models, 5-hour limit','Antigravity CLI, Example Models, weekly limit'])
+    expect(list.queryByText(/\+1/)).toBeNull()
+    cleanup()
+    render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]}/>)
+    expect(screen.getByText('Example Models').title).toBe('Example Models: Example One, Example Two')
+  })
+
+  it('names the limit of a single model beside the one for all',()=>{
+    const data=fixture(),now=at(0)
+    const rows:QuotaRow[]=[limit({window:'seven_day',usedPct:10,at:now}),{...limit({window:'seven_day',usedPct:30,at:now}),group:'Opus'}]
+    render(<UsageConnections data={data} live={[{model:'claude',at:now,signedIn:true,supported:true,readings:rows}]} busy={false} refresh={vi.fn()} error=""/>)
+    expect([...document.querySelectorAll('.limit-name')].map(name=>name.textContent)).toEqual(['weekly limit','weekly limit · Opus'])
+    expect(screen.getAllByRole('progressbar').map(bar=>bar.getAttribute('aria-label'))).toEqual(['Claude CLI, weekly limit','Claude CLI, Opus, weekly limit'])
   })
 
   it('uses exact edge values and localized compact captions without turning partial quota into zero or full',()=>{
@@ -359,7 +392,7 @@ describe('limits that programs report',()=>{
     expect(screen.queryByText('Your own API keys')).toBeNull()
   })
 
-  it('shows registered API slots with their own Solum totals, retaining partial, absent and zero costs',async()=>{
+  it('shows registered API slots with their own Solum totals, says once what is missing from them, and keeps absent and zero costs apart',async()=>{
     const key={vendor:'openai-api' as const,slot:'openai-api',chosen:[],models:[],hasKey:true,ready:true}
     vi.mocked(api.modelKeys).mockResolvedValue([key,{...key,slot:'openai-api@1a2b3c4d',name:'Work'},
       {...key,slot:'openai-api@1a2b3c4e',name:'No calls'},{...key,slot:'openai-api@1a2b3c4f',name:'Removed',hasKey:false,ready:false}])
@@ -375,7 +408,8 @@ describe('limits that programs report',()=>{
     const summary=rows[0]!.querySelector('summary')!
     expect(summary.textContent).toContain('100')
     expect(summary.textContent).toContain('$0.00 reported')
-    expect(summary.textContent).toContain('Incomplete')
+    expect(summary.textContent).not.toContain('Incomplete')
+    expect(screen.getByText('Counted by Solum from its own requests. Use outside Solum is not in it. 1 request reported no tokens. 1 request reported no cost.')).toBeTruthy()
     expect(apis.textContent).not.toMatch(/Removed|777|1a2b3c4/)
     expect(rows[1]!.textContent).toContain('Work')
     expect(rows[1]!.textContent).toContain('$1.50 reported')
@@ -383,7 +417,7 @@ describe('limits that programs report',()=>{
     expect(rows[2]!.querySelector('details')).toBeNull()
     fireEvent.click(summary)
     expect(rows[0]!.querySelector('details')!.open).toBe(true)
-    expect(rows[0]!.textContent).toContain('No cost reported')
+    expect(rows[0]!.querySelectorAll('.api-model-row')[1]!.textContent).toBe('secondRequests 1No tokens reportedNo cost reported')
     expect(rows[0]!.textContent).toContain('Estimated')
   })
 
@@ -556,7 +590,34 @@ describe('compact usage and chat routing',()=>{
     data.limits=['grok','claude','codex'].flatMap(model=>(['five_hour','seven_day','seven_day_sonnet'] as const).map(window=>({model,window,at,usedPct:20,reached:false,over:false,room:false})))
     const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()}/>)
     expect([...container.querySelectorAll('.compact-quota-name')].map(el=>el.textContent)).toEqual(['Grok','Claude'])
-    expect(container.querySelectorAll('progress')).toHaveLength(6);expect(screen.getByText('1 more services in Usage')).toBeTruthy()
+    expect(container.querySelectorAll('progress')).toHaveLength(6);expect(screen.getByText('1 more in Usage')).toBeTruthy()
+  })
+
+  it('shows in the sidebar only what has room as a whole, and counts the rest',()=>{
+    const data=fixture(), at=new Date().toISOString(), observers:(()=>void)[]=[]
+    // Heights as a browser would give them: 34 for the heading, 18 for a name, 20 for each line of a limit and 15 for the count.
+    let room=0
+    const height=(element:Element):number=>element.matches('.compact-quota-name')?18:element.matches('.compact-quota-window')?20:[...element.children].reduce((sum,child)=>sum+height(child),0)
+    vi.stubGlobal('ResizeObserver',class{constructor(look:()=>void){observers.push(look)} observe(){} disconnect(){}})
+    vi.spyOn(HTMLElement.prototype,'clientHeight','get').mockImplementation(()=>34+room)
+    vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(34)
+    vi.spyOn(Element.prototype,'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
+    vi.spyOn(Element.prototype,'getBoundingClientRect').mockImplementation(function(this:Element){return {height:height(this)} as DOMRect})
+    data.models.push({id:'agy',name:'Antigravity CLI',kind:'cli',available:true,note:''})
+    data.settings.models.providerPriority=['claude','agy']
+    data.limits=[...(['five_hour','seven_day'] as const).map(window=>({model:'claude',window})),...['First','Second'].map(group=>({model:'agy',window:'seven_day' as const,group}))].map(limit=>({...limit,at,usedPct:20,reached:false,over:false,room:false}))
+    const {container}=render(<footer className="sidebar-footer"><CompactUsage data={data} current={false} open={vi.fn()}/></footer>)
+    const list=container.querySelector<HTMLElement>('.compact-quota-list')!
+    list.style.lineHeight='15px'
+    const seen=(height:number)=>{
+      room=height; act(()=>observers.at(-1)!())
+      return [...list.querySelectorAll('.compact-quota-name, .compact-quota-group-name, .compact-quota-more')].filter(part=>!part.closest('[data-left-out]')).map(part=>part.textContent)
+    }
+    expect(seen(116)).toEqual(['Claude','Antigravity CLI','First','Second'])
+    expect(seen(115)).toEqual(['Claude','Antigravity CLI','First','1 more in Usage'])
+    expect(seen(110)).toEqual(['Claude','1 more in Usage'])
+    expect(seen(72)).toEqual(['2 more in Usage'])
+    expect(seen(116)).toHaveLength(4)
   })
 
   it('expires displayed quotas conservatively at reset or local freshness boundary',()=>{

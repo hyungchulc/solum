@@ -17,6 +17,11 @@ describe("reported subscription quota",()=>{
     expect(codexQuota({rateLimits:{primary:{windowDurationMins:300,usedPercent:-1}}},now)).toEqual([]);
     expect(codexQuota({rateLimits:{limitId:"other",primary:{windowDurationMins:300,usedPercent:3}}},now)).toEqual([]);
   });
+  it("takes the short name of an agy group beside its description, which stays what tells the groups apart",()=>{
+    const named=(name:unknown)=>agyQuota({status:"SUCCESS",command:{data:{groups:[{name,description:"Models within this group: Example One, Example Two",buckets:[{window:"5h",remaining_fraction:0.5},{window:"weekly",remaining_fraction:0.25}]}]}}},now);
+    expect(named("Example Models")).toMatchObject(["five_hour","seven_day"].map(window=>({window,group:"Models within this group: Example One, Example Two",groupName:"Example Models"})));
+    for (const name of [undefined,"","  ",7,"two\nlines","<b>bold</b>"]) { const rows=named(name); expect(rows).toHaveLength(2); for (const row of rows) expect(row).not.toHaveProperty("groupName"); }
+  });
   it("keeps distinct agy groups and reports remaining fraction accurately",()=>{
     expect(agyQuota(agy,now)).toMatchObject([{group:"Gemini models: Example",window:"seven_day",usedPct:55},{group:"Other Example",window:"five_hour",usedPct:20}]);
     expect(agyQuota({...agy,status:"ERROR"},now)).toEqual([]);

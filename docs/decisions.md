@@ -42,19 +42,19 @@ What was decided while building it: a workspace that had Auto before keeps it as
 
 | Decision | Impact on Solum |
 |---|---|
-| **The board is not the first view for everybody** | A table comes first, for the reasons below. |
+| **The board is the first view** (2027-01-02, in place of "a table comes first") | `defaultRecordView` starts as `last`, and that is the board until somebody uses another view. What spoke against the board was changed in it, see below. |
 | **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can choose later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
 | **No second switch for a source** | **Settings → Connections → What adds records by itself** says how each source stands and leads to its own switch. |
 
-Why the board is not the default for everybody:
+What had spoken against the board as the first view, and what it does about it now:
 
-- Only tasks have a status that means something. Notes and events begin in *Inbox* or *To Do* and stay there, so these two columns become a long list with less in it than the table has: no tags, no star, and no date for an event, because a card shows only the due date.
-- Archived records are on no column unless the filter asks for them, while the count above still includes them. As the first view, that looks like lost records.
-- In an empty workspace the table says what to do and has the button for it. The board says "No records" four times.
-- In a narrow window the board has two columns of about 230 px and the other two are below them, after everything in the first two. The table scrolls sideways in its own area.
-- Both pass the automated accessibility check and work with the keyboard: cards move with buttons that name the column. The table also has headers that say the order, which a screen reader can go through by column.
+- Only tasks have a status that means something. Notes and events begin in *Inbox* or *To Do* and stay there, so these two columns became a long list. The board starts with the tasks, and the list of types says so. A search, a filter, a type that somebody picks, a saved view and every other view look at everything. A new record of another kind is always in sight. Cards show tags, and the date of an event.
+- Archived records have no column. The count leaves them out, and a button beside the filters names them and shows them.
+- An empty board says once what it is for and has the button for the first task.
+- The columns stay beside each other in the smallest window, and scroll sideways in their own area where they do not fit.
+- It passes the automated accessibility check and works with the keyboard: cards move with buttons that name the column. The table also has headers that say the order, which a screen reader can go through by column, so it stays one press away and is kept once it was used.
 
-For somebody who works with tasks the board is the better first view, so it has to be a choice (#683).
+Files that are dropped beside every record get a record of their own, a task on the board of tasks and otherwise a note, as a list of cards does elsewhere. The permanent row that asked for a record first is gone.
 
 What makes records without a press for each one:
 

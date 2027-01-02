@@ -140,7 +140,7 @@ it('uploads what is dropped while other files are on their way, after them', asy
   }
   showWorkspace('one')
   render(<WorkspaceApi value={apiOf('one')}><Drop/></WorkspaceApi>)
-  const drop = (id: string) => fireEvent.drop(screen.getByText(id, { selector: 'div' }), { dataTransfer: { items: [], files: [new File(['x'], id + '.txt')] } })
+  const drop = (id: string) => fireEvent.drop(screen.getByText(id, { selector: 'div' }), { dataTransfer: { types: ['Files'], items: [], files: [new File(['x'], id + '.txt')] } })
   const sent = () => send.mock.calls.map(([, init]) => { const { name, recordId } = JSON.parse(init.body as string); return [name, recordId] })
   drop('a')
   await waitFor(() => expect(sent()).toEqual([['a.txt', 'a']]))

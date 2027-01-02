@@ -114,7 +114,7 @@ function Row({ item, recordedSince, texts, busy, takeBack, askAgain }: RowProps)
   const { t, title, what } = texts, name = item.kind === 'mcp-tool' ? item.tool! : title(item)
   return <div className="flex flex-wrap items-start gap-3">
     <div className="min-w-0 flex-1 basis-64 space-y-1">
-      <div className="flex flex-wrap items-center gap-2"><strong className="break-all">{name}</strong>
+      <div className="flex flex-wrap items-center gap-2"><strong className="wrap-anywhere">{name}</strong>
         {'level' in item && <StatusPill tone={item.level === 'free' || item.level === 'always' ? 'warning' : item.level === 'off' || item.level === 'deny' ? 'neutral' : 'success'}>{t(LEVELS[item.level])}</StatusPill>}
         {'away' in item && item.away && <StatusPill tone="neutral">{t('Did not answer')}</StatusPill>}</div>
       {what(item).map(line => <p key={line} className="break-words">{line}</p>)}

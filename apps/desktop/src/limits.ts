@@ -1,7 +1,7 @@
 import type { HitLimit } from '../../../packages/core/src/models/limits'
 import { LIMIT_NAMES } from '../../../packages/core/src/models/limits'
 import type { Routing } from '../../../packages/core/src/models/routing'
-import { formatMoment, translate, type SupportedLocale } from './i18n'
+import { formatMoment, formatNumber, translate, type SupportedLocale } from './i18n'
 
 export const windowName = (locale: SupportedLocale, window: keyof typeof LIMIT_NAMES) => translate(locale, '{window} limit', { window: translate(locale, LIMIT_NAMES[window]) })
 
@@ -23,6 +23,15 @@ export function insteadText(locale: SupportedLocale, routing: Routing | undefine
   const own = routing!.skipped.some(({ model, limit }) => limit && model === answered)
   return [...limited, translate(locale, own ? 'another model of {model} answered' : '{model} answered instead', { model: name(answered) })].join(' · ')
 }
+
+export const requestsText = (locale: SupportedLocale, calls: number, failures: number) =>
+  translate(locale, calls === 1 ? '1 request · {failed} failed' : '{count} requests · {failed} failed', { count: formatNumber(locale, calls), failed: formatNumber(locale, failures) })
+
+/** How many requests reported nothing, for the note below a total. The number itself cannot show that something is missing from it. */
+export const unreportedText = (locale: SupportedLocale, { tokens = 0, cost = 0 }: { tokens?: number; cost?: number }) => [
+  tokens && translate(locale, tokens === 1 ? '1 request reported no tokens.' : '{count} requests reported no tokens.', { count: formatNumber(locale, tokens) }),
+  cost && translate(locale, cost === 1 ? '1 request reported no cost.' : '{count} requests reported no cost.', { count: formatNumber(locale, cost) }),
+].filter(Boolean).join(' ')
 
 /** How old something is, in the largest unit that fits. */
 export function ago(locale: SupportedLocale, at: string, now = Date.now()): string {

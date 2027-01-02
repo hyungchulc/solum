@@ -37,7 +37,7 @@ export function PrivateModeNote({ canonical }: { canonical: Canonical }) {
       {now === 'message' && <> <button type="button" className="btn" disabled={!!busy} onClick={() => keep(true)}>{t('Keep it on for this conversation')}</button></>}
       {now === 'conversation' && <> <button type="button" className="btn" disabled={!!busy} onClick={() => keep(false)}>{t('Switch it off for this conversation')}</button></>}</p>
     {error && <p role="alert">{error}</p>}
-    {shown?.of === text && <div role="status"><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{shown.text}</pre>
+    {shown?.of === text && <div role="status"><pre className="max-h-40 overflow-auto">{shown.text}</pre>
       <p>{Object.keys(shown.counts).length ? <>{t('Taken out:')} <HiddenKinds kinds={shown.counts}/></> : t('Nothing in it was recognized, so it would go out as it is.')} {t('The same is taken out of what goes along with it, such as earlier messages and notes.')}</p></div>}
   </div>
 }

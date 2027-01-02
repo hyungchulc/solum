@@ -41,7 +41,7 @@ export function AskPosition({ position: { place, web, exact }, model, busy, deci
     {here && !position && !nowhere && !problem && <p role="status">{t(looking ? 'Looking up where this Mac is… Nothing has been sent.' : 'Nothing has been looked up or sent yet.')}</p>}
     {position && <><PositionFound position={position}/>
       <p>{t('{model} gets exactly this:', { model })}</p>
-      <pre className="whitespace-pre-wrap break-words">{positionText(position)}</pre>
+      <pre>{positionText(position)}</pre>
       <p>{t(PLACES[place.at], { name: 'name' in place ? place.name : '' })}{web && ' ' + t('It can also use it to search the web.')}</p>
       <p className="muted">{t('It goes with this message only, and Solum does not keep it. The answer stays in the chat and can name the area.')}</p></>}
     {nowhere && <p role="status">{t(nowhereTexts[nowhere])}</p>}

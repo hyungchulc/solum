@@ -29,7 +29,7 @@ function SlackSteps() {
       <li><a className="inline-flex items-center gap-1 text-accent hover:underline" href="https://api.slack.com/apps" target="_blank" rel="noreferrer">{t('Open your apps in Slack')}<ExternalLink/></a>
         <span className="block">{t('Choose Create New App, then From a manifest, and paste this:')}</span>
         <span className="flex items-center gap-2 flex-wrap my-1"><button type="button" className="btn" onClick={()=>void copy()}><Copy/>{t('Copy manifest')}</button><span role="status" className="muted">{note && t(note)}</span></span>
-        <Disclosure title={t('Show manifest')}><pre className="text-xs overflow-auto max-h-56 select-all" tabIndex={0}>{MANIFEST}</pre></Disclosure></li>
+        <Disclosure title={t('Show manifest')}><pre className="whitespace-pre overflow-auto max-h-56 select-all" tabIndex={0}><code>{MANIFEST}</code></pre></Disclosure></li>
       <li>{t('Under Basic Information, App-Level Tokens, generate a token with the scope connections:write.')}</li>
       <li>{t('Under Install App, install it in your workspace, and copy the Bot User OAuth Token.')}</li>
     </ol>

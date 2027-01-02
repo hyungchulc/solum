@@ -323,8 +323,8 @@ describe('Settings window integration',()=>{
   })
   it('lets the user choose how One DB opens',async()=>{
     modal();const field=screen.getByRole('combobox',{name:'First view of One DB'}) as HTMLSelectElement
-    expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['Table','Table','Board','Gallery','Calendar','The view used last'])
-    select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
+    expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['last','Board','Table','Gallery','Calendar','The view used last'])
+    select('First view of One DB','Table');await saved();expect(stored.general.defaultRecordView).toBe('Table')
   })
   it('sets when Solum tells what is due, and hides the times while it does not',async()=>{
     stored.general.dueTaskLeadMin=15

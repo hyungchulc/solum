@@ -644,7 +644,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
-        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Mark estimated numbers in Usage')}
       </Group>
       case 'advanced': return <>
         <Group title={t('Local daemon')}>

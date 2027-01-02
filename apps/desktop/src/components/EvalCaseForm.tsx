@@ -47,7 +47,7 @@ export function EvalCaseForm({ question, pages, records = {}, onDevice, models, 
     <p className="muted">{t('It is asked without the chat before it, so write it so that it stands by itself.')}</p>
     <fieldset className="space-y-2"><legend className="font-medium">{t('A right answer')}</legend>
       {kinds.map(one => <div key={one}><label className="flex items-center gap-2"><input type="radio" name={name} checked={kind === one} onChange={() => setKind(one)}/>{t(EXPECTS[one])}</label>
-        {one === kind && one === 'cites' && <div className="ms-6 space-y-1">{known.map(({ key, name }) => <label key={key} className="flex items-center gap-2 break-all"><input type="checkbox" checked={chosen.includes(key)}
+        {one === kind && one === 'cites' && <div className="ms-6 space-y-1">{known.map(({ key, name }) => <label key={key} className="flex items-center gap-2 wrap-anywhere"><input type="checkbox" checked={chosen.includes(key)}
           onChange={event => setChosen(event.target.checked ? [...chosen, key] : chosen.filter(other => other !== key))}/>{name}</label>)}
           <p className="muted">{t('The answer has to cite each of them, as answers on Home do.')}</p></div>}
         {one === kind && one === 'expected-answer' && <div className="ms-6"><textarea className="field" rows={2} maxLength={20_000} aria-label={t('The right answer')} value={text} onChange={event => setText(event.target.value)}/>

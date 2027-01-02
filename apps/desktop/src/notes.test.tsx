@@ -254,6 +254,27 @@ describe('the record form',()=>{
     expect((screen.getByRole('button',{name:'b'}) as HTMLButtonElement).disabled).toBe(true)
     save(); await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('a',{body:'- [ ] one\n- [x] two [b](solum://record/b)'},{body:'- [ ] one'}))
   })
+  it('ticks a box in the notes of a new record, which goes along when it is made',async()=>{
+    const create=vi.spyOn(api,'create').mockResolvedValue({record:other}), made=vi.fn()
+    render(<RecordForm flagDirectives records={[other]} open={open} close={close} refresh={refresh} made={made}/>)
+    fireEvent.change(screen.getByLabelText('Title'),{target:{value:'New'}}); fireEvent.change(screen.getByLabelText('Notes'),{target:{value:'- [ ] one\n- [ ] two'}})
+    fireEvent.click(screen.getByRole('button',{name:'Show as it looks'})); fireEvent.click(screen.getByRole('checkbox',{name:'two'}))
+    expect(screen.getByRole<HTMLInputElement>('checkbox',{name:'two'}).checked).toBe(true)
+    save('Create record'); await waitFor(()=>expect(create).toHaveBeenCalledWith(expect.objectContaining({title:'New',body:'- [ ] one\n- [x] two'})))
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce()); expect(made).toHaveBeenCalledExactlyOnceWith(other)
+  })
+  it('attaches files that are chosen or dropped in an open record, shows them at once, and keeps the draft',async()=>{
+    const upload=vi.spyOn(api,'upload').mockResolvedValue({attachment:{} as never}), item=record('a')
+    const view=(names:string[])=><RecordForm record={item} flagDirectives records={[{...item,attachments:names.map(name=>({id:name,name,kind:'file' as const,mimeType:'text/plain',sizeBytes:1,relativePath:name,uploadedAt:''}))}]} open={open} close={close} refresh={refresh}/>
+    const {rerender}=render(view([])), file=(name:string)=>new File(['x'],name,{type:'text/plain'})
+    fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Draft'}})
+    fireEvent.change(screen.getByLabelText('Attach files'),{target:{files:[file('one.txt')]}})
+    await waitFor(()=>expect(upload).toHaveBeenCalledWith(expect.objectContaining({name:'one.txt'}),'a')); await waitFor(()=>expect(refresh).toHaveBeenCalled())
+    fireEvent.drop(screen.getByLabelText('Title'),{dataTransfer:{types:['Files'],items:[],files:[file('two.txt')]}})
+    await waitFor(()=>expect(upload).toHaveBeenLastCalledWith(expect.objectContaining({name:'two.txt'}),'a'))
+    rerender(view(['one.txt','two.txt']))
+    expect([screen.getByText('one.txt'),screen.getByText('two.txt')]).toHaveLength(2); expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Draft')
+  })
   it('edits simple properties by their kind and keeps the others as they are',async()=>{
     const update=vi.spyOn(api,'update').mockResolvedValue({record:other})
     form(other); const box=within(screen.getByText('Properties: 5').closest('details')!)

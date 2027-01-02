@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { createContext, useContext, useSyncExternalStore } from 'react'
 import { LANGUAGES, languageFor, type Language } from '../../../../packages/core/src/languages'
 import type { LanguagePreference, SolumSettings } from '../../../../packages/core/src/types'
 import { en, type MessageKey } from './locales/en'
@@ -120,9 +120,11 @@ export function initializeI18n() {
   }
   return controller
 }
+/** For what answers a message: everything in it is in the language of the message. */
+export const MessageLanguage = createContext<SupportedLocale | undefined>(undefined)
 export function useI18n() {
-  const i18n = initializeI18n()
-  const state = useSyncExternalStore(i18n.subscribe, i18n.getSnapshot)
-  return { ...state, setPreference: i18n.setPreference, syncFromSettings: i18n.syncFromSettings,
-    t: (key: MessageKey, params?: Record<string, string | number>) => translate(state.locale, key, params) }
+  const i18n = initializeI18n(), said = useContext(MessageLanguage)
+  const state = useSyncExternalStore(i18n.subscribe, i18n.getSnapshot), locale = said ?? state.locale
+  return { ...state, locale, setPreference: i18n.setPreference, syncFromSettings: i18n.syncFromSettings,
+    t: (key: MessageKey, params?: Record<string, string | number>) => translate(locale, key, params) }
 }

@@ -51,7 +51,9 @@ To guarantee crisp, consistent typography across native macOS Tauri WebKit and h
 - **Pretendard Variable** (`PretendardVariable.woff2`, `OFL-Pretendard.txt`): Korean (Hangul) typography with optical weight matching Inter.
 - **Per-language fallbacks:** `:root:lang(ko)`, `:root:lang(ja)`, `:root:lang(zh)`, `:root:lang(zh-Hant)` and the `:root:lang(es)`, `:lang(fr)`, `:lang(de)`, `:lang(sv)` rules in `apps/desktop/src/index.css` switch to regional system fonts when they are installed (see [docs/i18n.md](i18n.md)).
 
-Line breaking follows the root document language: Korean wraps at word boundaries (`keep-all`) with emergency breaks for overlong tokens, Japanese uses strict line-break rules, and other languages retain their defaults.
+All text has one font. What a person or a model has written (a message, a rule, a page, the instructions of a job) stands in `--font-sans` too, with its line breaks: `<pre>` and the class `.plain-text` do that. `--font-mono` is only for code, commands, keys and paths, which stand in `<code>`.
+
+A line never ends inside of a Korean word (`keep-all`), in every language of the app that writes spaces between words. Japanese and Chinese end a line between any two letters, Japanese by its strict rules. A Markdown text says its own language (`lang`), so it does this right in an app of another language too. What is too long for a line breaks anywhere.
 
 ```css
 --font-sans: "Inter Variable", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
@@ -128,9 +130,12 @@ The `data-accent` attribute on the root selects one of 6 accents. Each has a lig
 
 - **Icons:** `lucide-react` line icons (`16px`, `stroke-width: 1.75`) matching SF Symbols optical weight. No emoji in UI chrome.
 - **Controls:**
-  - **Primary button:** `28–32px` height, `rounded-[7px]`, accent fill with crisp contrast and focus ring.
+  - **Primary button:** `28–32px` height, `rounded-[7px]`, accent fill with crisp contrast.
+  - **Focus:** The blue ring is for the keyboard. What is clicked never gets one, and neither does what a script gives the focus to after a click, such as the first control of a dialog (`data-pointer` on the root, `focusRing.ts`). Only a field for text shows its edge at all times. A dialog gives the focus to the first field of its form, when that is one for text. What is chosen has a fill, not a blue line.
   - **Secondary button:** Elevated surface with hairline border and subtle hover fill.
   - **Segmented control:** macOS-style pill track (`--fill-subtle`) with elevated active segment and subtle shadow.
   - **Disclosure:** Collapsible macOS disclosure triangle + label hiding technical details (raw logs, provenance metadata, MCP JSON config).
+  - **Details of an answer:** One left edge, which is that of the answer, one gap between the parts and one size of text. No boxes and no lines, and the arrow of what opens stands behind its words.
   - **Empty states:** Centered tinted icon well, calm headline, one-line guidance, single primary CTA.
+  - **Done card** (`DoneCard`): What Solum did for a message. A check mark, the title, one line below it with the kind and the time, and a quiet **Undo** at the end, all in the language of the message (`MessageLanguage`). When it is not so any more, the check mark and Undo are gone and the line says why.
   - **Glanceable Metric Widget:** Rounded `11px` (`--radius-card`) elevated card with `caption` label, `largeTitle` tabular figure, and optional status dot.

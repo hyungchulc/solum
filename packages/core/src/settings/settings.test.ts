@@ -148,9 +148,9 @@ describe("settings", () => {
     expect(reset.general.onboardingCompleted).toBe(false);
   });
 
-  it("keeps how One DB opens, as a table until the user says otherwise, and takes no view that is not there", () => {
-    expect(defaults.general.defaultRecordView).toBe("Table");
-    for (const defaultRecordView of ["Board", "last"] as const) expect(updateSettings(db, { general: { defaultRecordView } }).general.defaultRecordView).toBe(defaultRecordView);
+  it("keeps how One DB opens, as it was used last until the user says otherwise, and takes no view that is not there", () => {
+    expect(defaults.general.defaultRecordView).toBe("last");
+    for (const defaultRecordView of ["Table", "last"] as const) expect(updateSettings(db, { general: { defaultRecordView } }).general.defaultRecordView).toBe(defaultRecordView);
     expect(() => updateSettings(db, { general: { defaultRecordView: "Dashboard" as never } })).toThrow("general.defaultRecordView");
     expect(getSettings(db).general.defaultRecordView).toBe("last");
   });

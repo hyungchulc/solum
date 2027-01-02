@@ -105,8 +105,8 @@ it.each([['Quick Ask','/?timeline=window&quickAsk=1'],['Timeline','/?timeline=wi
   expect(asked.find(({path})=>path==='/api/home/ask')?.body).toMatchObject({message:'What did I want to buy?',privateMode:true,web:'claude',tools:'claude',toolsGrant:'grant-of-the-chat'})
   expect(closed()).toBe(false)
   // As on Home, a note that the answer has saved can be taken back right here.
-  fireEvent.click(await within(screen.getByRole('group',{name:'Saved note'})).findByRole('button',{name:'Undo'}))
-  await screen.findByText('“Oat milk” is in the trash.')
+  fireEvent.click(await within(screen.getByRole('group',{name:'Saved note'})).findByRole('button',{name:'Undo: Oat milk'}))
+  await screen.findByText('It is in the trash.')
   // Only the end of the conversation, and from its first turn that is here on once there is one.
   await waitFor(()=>expect(asked.some(({path})=>path==='/api/home/conversation?last=50&from=41')).toBe(true),{timeout:4000})
   expect(asked.find(({path})=>path.startsWith('/api/home/conversation'))?.path).toBe('/api/home/conversation?last=50')
@@ -122,7 +122,7 @@ const ask=async(words:string)=>{
 it('takes back a change of a record in Quick Ask, and shows the rules of the answer',async()=>{
   await ask('I have called Ana')
   fireEvent.click(await screen.findByRole('button',{name:'Undo: Call Ana'}))
-  await screen.findByText('Undone. “Call Ana” is as it was before.')
+  await screen.findByText('Undone. It is as it was before.')
   const rules=screen.getByText('Your rules in this answer (2)').closest('details')!
   rules.open=true;fireEvent(rules,new Event('toggle'))
   await screen.findByText('Answer in one line.')

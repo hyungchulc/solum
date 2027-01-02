@@ -310,7 +310,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
     {notice && !shown && <div className="flex flex-wrap items-center gap-2"><p role="status" className="text-accent">{t(notice.key,notice.params)}</p>{notice.undo&&<button type="button" className="btn" disabled={saving} onClick={()=>void undo(notice.undo!)}><Undo2/>{t('Undo')}</button>}</div>}
     {others.map(other=><div key={other.instance} className="warning rounded-lg p-3 space-y-2" role="group" aria-label={t('Text that was not saved')}>
       <p>{other.saving?t('Saving…'):t('You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.',{path:other.path})}</p>
-      <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{other.text}</pre>
+      <pre className="max-h-64 overflow-auto" tabIndex={0}>{other.text}</pre>
       <div className="flex gap-2"><CopyButton text={other.text} label={t('Copy')}/>{!other.saving&&<button className="btn" onClick={()=>memoryDrafts.delete(other)}>{t('Discard')}</button>}</div>
     </div>)}
     {list?.listed&&!listError&&<MemoryGraph list={list} groups={groups} kind={memory.kind} filter={filter} search={setFilter} branch={selectedBranch} choose={setSelectedBranch}
@@ -324,7 +324,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
       <div className="memory-browser" role="group" aria-label={t(forest?'Pages by layer':'Pages by folder')}>
         <input className="field" type="search" aria-label={t('Filter pages')} placeholder={t('Filter pages')} value={filter} onChange={event=>setFilter(event.target.value)}/>
         {list&&!list.listed && <p className="muted">{t('This memory does not list its pages. Open a page from search.')}</p>}
-        {!!list?.unreadable?.length && <p role="status" className="muted break-all">{t('These cannot be read at the moment, so they are missing here and in the search: {paths}',{paths:list.unreadable.slice(0,5).join(', ')+(list.unreadable.length>5?', …':'')})}</p>}
+        {!!list?.unreadable?.length && <p role="status" className="muted wrap-anywhere">{t('These cannot be read at the moment, so they are missing here and in the search: {paths}',{paths:list.unreadable.slice(0,5).join(', ')+(list.unreadable.length>5?', …':'')})}</p>}
         {!!list?.reading && <p role="status" className="muted">{t('Solum is still reading the titles. Until then, {count} pages are listed by their file names.',{count:list.reading})}</p>}
         {list?.listed&&!groups.length && <p className="muted">{t(selectedBranch||filter.trim()?'No pages match this view.':'No pages yet.')}</p>}
         {groups.map(({layer,pages})=>{
@@ -367,7 +367,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
               <button className="btn text-destructive" onClick={leaving}>{t('Discard')}</button></div></div>}
           {conflict&&draft && <div className="card !p-3 space-y-2">
             <p role="alert">{t(conflict.content===null?'This page was removed elsewhere while it was open here. Nothing was saved.':'This page was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
-            {conflict.content!==null && <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0} aria-label={t('What is stored now')}>{conflict.content}</pre>}
+            {conflict.content!==null && <pre className="max-h-64 overflow-auto" tabIndex={0} aria-label={t('What is stored now')}>{conflict.content}</pre>}
             <button className="btn" disabled={saving} onClick={()=>show(draft.path)}>{t('Go on with what is stored')}</button></div>}
           {error && <p role="alert">{error}</p>}
           {notice && <div className="flex flex-wrap items-center gap-2"><p role="status" className="text-accent">{t(notice.key,notice.params)}</p>{notice.undo&&<button type="button" className="btn" disabled={saving} onClick={()=>void undo(notice.undo!)}><Undo2/>{t('Undo')}</button>}</div>}

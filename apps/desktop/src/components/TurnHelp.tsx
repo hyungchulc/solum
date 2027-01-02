@@ -10,7 +10,7 @@ import { AllowCall, alwaysOf, isAlways, ToolsUsed, useMyTools, type Decision } f
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { modelName } from '../modelChoice'
-import { errorMessage } from './ui'
+import { Disclosure, errorMessage } from './ui'
 
 interface Given { id: number; about: string; answer: string; modelUsed: string; withheld: number; rules: number[]; sources: TurnSource[]; searched?: string[]; tools: ToolStep[]; leftOut: number }
 const KEPT = 20
@@ -112,16 +112,16 @@ function Sources({ sources, openRecord }: { sources: TurnSource[]; openRecord: (
   return <ul className="captions-sources">{sources.map(source => <li key={source.number} data-chat-citation={'['+source.number+']'} tabIndex={-1}>[{source.number}] {source.kind === 'page'
     ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
     : source.kind === 'record' ? <button type="button" className="underline text-left" onClick={() => openRecord(source.id)}>{source.title}</button>
-      : <span title={source.path}>{source.title}</span>}{source.kind === 'page' && <small> {new URL(source.url).host}</small>}</li>)}</ul>
+      : <span title={source.path}>{source.title}</span>}{source.kind === 'page' && <span className="muted"> · {new URL(source.url).host}</span>}</li>)}</ul>
 }
 
 /** What an answer rests on: the sources that it names, the others that the model got, and what was searched for. */
 export function AnswerSources({ sources, searched, openRecord = () => {} }: { sources: TurnSource[]; searched?: string[]; openRecord?: (id: string) => void }) {
   const { t, locale } = useI18n(), others = sources.filter(({ cited }) => !cited)
   return <>
-    <Sources sources={sources.filter(({ cited }) => cited)} openRecord={openRecord}/>
-    {!!others.length && <details><summary>{t('Also given, but not named in the answer: {count}', { count: formatNumber(locale, others.length) })}</summary>
-      <Sources sources={others} openRecord={openRecord}/></details>}
+    {others.length < sources.length && <Sources sources={sources.filter(({ cited }) => cited)} openRecord={openRecord}/>}
+    {!!others.length && <Disclosure title={t('Also given, but not named in the answer: {count}', { count: formatNumber(locale, others.length) })}>
+      <Sources sources={others} openRecord={openRecord}/></Disclosure>}
     {searched && <p className="muted">{searched.length ? t('Searched the web for: {words}', { words: searched.join(' · ') }) : t('Nothing was searched for on the web.')}</p>}
     {!!searched?.length && !sources.some(({ kind }) => kind === 'page') && <p className="muted">{t('The search named no page, so check this answer yourself.')}</p>}
   </>
@@ -132,11 +132,13 @@ export function TurnAnswers({ help, models, openRecord }: { help: ReturnType<typ
   const show = (item: Given) => <>
     <p className="muted">{t('About “{text}”', { text: item.about.length > 80 ? item.about.slice(0, 80) + '…' : item.about })} · {name(item.modelUsed)}</p>
     <Markdown text={item.answer}/>
-    <AnswerSources sources={item.sources} searched={item.searched} openRecord={openRecord}/>
-    {!!item.tools.length && <ToolsUsed steps={item.tools}/>}
-    {item.leftOut > 0 && <p className="muted">{t('Sources that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.leftOut) })}</p>}
-    {item.withheld > 0 && <p className="muted">{t('Lines that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.withheld) })}</p>}
-    {!!item.rules.length && <RulesUsed ids={item.rules} models={models}/>}
+    <div className="chat-answer-details chat-answer-detail-body">
+      <AnswerSources sources={item.sources} searched={item.searched} openRecord={openRecord}/>
+      {!!item.tools.length && <ToolsUsed steps={item.tools}/>}
+      {item.leftOut > 0 && <p className="muted">{t('Sources that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.leftOut) })}</p>}
+      {item.withheld > 0 && <p className="muted">{t('Lines that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.withheld) })}</p>}
+      {!!item.rules.length && <RulesUsed ids={item.rules} models={models}/>}
+    </div>
   </>
   const [newest, ...older] = help.given
   if (!newest && !help.asking && help.problem === undefined) return null

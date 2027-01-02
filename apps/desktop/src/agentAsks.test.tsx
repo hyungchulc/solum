@@ -31,7 +31,7 @@ const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (init.method === 'DELETE') return Response.json({ asks, unclear, ...(expired && { expired }) })
   return Response.json({ done: !String(init.body).includes('refuse'), asks, unclear })
 })
-const refresh = vi.fn(async () => {}), text = () => document.body.textContent!
+const refresh = vi.fn(async () => {}), text = () => document.body.textContent!.replace(/\u00a0/g, ' ')
 const answers = () => send.mock.calls.filter(([url]) => url.startsWith('/api/agent-asks/')).map(([url, init]) => [url.split('/').at(-1), JSON.parse(init!.body as string), new Headers(init!.headers).get('X-Solum-Request')])
 const open = async (node = <AgentAsks data={data} refresh={refresh}/>) => { render(<WorkspaceApi value={apiOf('key')}>{node}</WorkspaceApi>); await act(async () => { await new Promise(done => setTimeout(done)) }) }
 const click = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); await new Promise(done => requestAnimationFrame(() => done(undefined))) })
@@ -124,7 +124,7 @@ it('shows what agents have added in the last day, with Undo', async () => {
   await open()
   expect(text()).toContain('What agents have added'); expect(text()).toContain('It calls itself “codex”')
   await click('Undo: Ferns')
-  expect(text()).toContain('The record “Ferns” is in the trash.'); expect(refresh).toHaveBeenCalled()
+  expect(text()).toContain('FernsIt is in the trash.'); expect(refresh).toHaveBeenCalled()
   expect(seen).toEqual(['GET /api/records/n1/changes/q1', 'POST /api/records/n1/changes/q1/undo'])
 })
 
@@ -136,7 +136,7 @@ it('shows an event as it is and as it would be, for how much of a row, and lists
   vi.stubGlobal('fetch', async (url: string) => url === '/api/agent-asks' ? Response.json({ asks, unclear, made: [{ receiptId: 'q1', recordId: 'n1', title: 'Standup', at, way: 'mcp_http', changed: true }] })
     : Response.json({ state: 'current', made: 'edit', title: 'Standup', before: { startAt: '2030-01-07' }, after: { startAt: '2030-01-08' } }))
   await open()
-  for (const words of ['What agents have done', 'Changed in the last day, after your yes', 'Event date: Jan 7, 2030 → Jan 8, 2030']) expect(text()).toContain(words)
+  for (const words of ['What agents have done', 'Changed in the last day, after your yes', 'StandupMon, Jan 7, 2030 → Tue, Jan 8, 2030']) expect(text()).toContain(words)
 })
 
 it('shows a task as it is and as it would be, what becomes of one that repeats, and where that goes', async () => {

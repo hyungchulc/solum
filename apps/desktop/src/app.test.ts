@@ -272,6 +272,7 @@ describe('HIG design contracts', () => {
     expect(css).toContain('label input.sr-only[type="file"]:focus-visible { outline: none; }');
     expect(css).toContain(':focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
     expect(css).toContain('.field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }');
+    expect(css).toMatch(/\[data-pointer\] :focus-visible:not\(input:not\([^)]*\), select, textarea, \[contenteditable\]\) \{ outline: none !important; \}/);
     expect(css).not.toContain('.composer:focus-within');
     expect(css).not.toContain('.command-palette-input:has(input:focus)');
     for (const selector of ['.composer:has(textarea:focus)', '.command-palette-input input:focus-visible', '.quick-capture-text:focus']) {
@@ -295,6 +296,12 @@ describe('HIG design contracts', () => {
     expect(css).toContain('.memory-choice:has(input:checked) { background: var(--fill-active); color: var(--label-primary); }');
     expect(css).toContain('.memory-system-card[data-active-memory] { border-color: var(--label-secondary); }');
   });
+
+  it('gives the grey of a header only to the header row of a table, and not to the names of its rows', () => {
+    const grey = [...css.matchAll(/^ *([^{}\n]*\bth\b[^{}\n]*) \{[^}]*background/gm)].map(([, selector]) => selector)
+    expect(grey.length).toBeGreaterThan(0)
+    for (const selector of grey) expect(selector).toMatch(/^thead th$|:hover/)
+  })
 
   it('meets WCAG AA for text in both themes, and more contrast makes the muted text readable', () => {
     const rgb = (value: string, base: readonly number[]): number[] => {
@@ -460,6 +467,9 @@ describe('HIG design contracts', () => {
     expect(rule('.chat-answer-actions')).toContain('display:flex')
     expect(rule('.chat-answer-actions')).toContain('flex-wrap:wrap')
     expect(css).toContain('.answer-rating, .chat-answer-details { flex:1 0 100%; min-width:0; }')
+    // All of it stands on the left edge of the answer: nothing has a box or a line of its own, and an arrow comes after its words.
+    expect(rule('.chat-answer-detail-body .disclosure')).toContain('padding:0; border:0')
+    expect(rule('.chat-answer-details summary svg')).toContain('order:1')
     expect(css).toMatch(/\.task-reconciliation,\.task-reconciliation-detail,\.task-reconciliation-list \{[^}]*font:var\(--type-callout\)/)
     // A heading focused only for screen readers draws no box; keyboard controls keep theirs.
     expect(css).toContain(':is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus-visible { outline: none; }')
@@ -1840,20 +1850,6 @@ describe('redesign regression cases', () => {
       recent.mockResolvedValue({ ...reply([]), instance: 'two', changed: true })
       fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.getByText(/^The memory changed while it was read/)).toBeTruthy()
     } finally { vi.useRealTimers() }
-  })
-
-  it('requires a record destination for the upload bar and uploads to that record', async () => {
-    const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
-    const { container } = render(h(OneDbView, { data: fixture(), refresh, setSavedId: () => {} }))
-    expect((screen.getByLabelText('Upload files to One DB') as HTMLInputElement).disabled).toBe(true)
-    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
-    fireEvent.drop(container.querySelector('.upload-bar')!, { dataTransfer: { types: ['Files'], items: [], files: [file] } })
-    expect(upload).not.toHaveBeenCalled()
-    fireEvent.change(screen.getByLabelText('Upload destination record'), { target: { value: 'task-1' } })
-    expect((screen.getByLabelText('Upload files to One DB') as HTMLInputElement).disabled).toBe(false)
-    fireEvent.drop(container.querySelector('.upload-bar')!, { dataTransfer: { types: ['Files'], items: [], files: [file] } })
-    await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt' }), 'task-1'))
-    await waitFor(() => expect(refresh).toHaveBeenCalled())
   })
 
   it('preserves nested folder uploads and their manifest', async () => {

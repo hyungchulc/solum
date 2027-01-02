@@ -3,6 +3,7 @@ import { Check, Sunrise, X } from 'lucide-react'
 import type { Bootstrap, Brief, BriefItem } from '../api'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
+import { LineTitle } from './LineTitle'
 import { noticePage, useWords, type NoticePage } from './NoticeCenter'
 import { dateOf, errorMessage, shortDate } from './ui'
 import { modelName } from '../modelChoice'
@@ -52,7 +53,7 @@ export function MorningBrief({ data, open, go }: { data: Bootstrap; open: (recor
       <ul className="first-list">{items.map(item => <li key={item.item} className="flex items-center gap-1">
         <button type="button" onClick={() => follow(item)}>
           {when(item) && <span className="first-when">{when(item)}</span>}
-          <span className="min-w-0" dir="auto">{title(item)}{item.record?.place && <span className="muted"> · {item.record.place}</span>}</span></button>
+          <LineTitle title={title(item)} place={item.record?.place}/></button>
         {item.record?.type === 'task' && <button type="button" className="icon" aria-label={t('Mark as done: {title}', { title: title(item) })} title={t('Done')} onClick={() => void act(() => api.update(item.record!.id, { status: 'done' }))}><Check/></button>}
         <button type="button" className="icon" aria-label={t('Not needed: {title}', { title: title(item) })} title={t('Not needed')} onClick={() => void act(() => api.dropFromBrief(item.item))}><X/></button></li>)}</ul>
       {!!brief.more[part] && <p className="muted">{t('{count} more', { count: formatNumber(locale, brief.more[part]!) })}</p>}

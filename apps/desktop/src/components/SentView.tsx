@@ -43,7 +43,7 @@ function Exact({ id, status }: { id: string; status: SentEntry['status'] }) {
     {error && <p role="alert">{error}</p>}
     {text === null && <p className="muted">{t('It is not kept any more.')}</p>}
     {text && Object.entries(text).map(([part, value]) => <div key={part}><h4>{t(part === 'system' ? 'Instructions' : part === 'input' ? 'The input of the call' : part === 'task' ? 'The task' : 'Request')}</h4>
-      <pre className="whitespace-pre-wrap break-words max-h-80 overflow-auto">{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre></div>)}
+      <pre className="max-h-80 overflow-auto">{typeof value === 'string' ? value : <code>{JSON.stringify(value, null, 2)}</code>}</pre></div>)}
   </Disclosure>
 }
 
