@@ -416,7 +416,7 @@ describe("what Solum asks", () => {
     const asks = (await phone.chat()).asks;
     expect(asks).toEqual([{ id: expect.any(String), kind: "task", title: "Storks", turn: expect.any(Number) }, { id: expect.any(String), kind: "task", title: "Cranes", turn: expect.any(Number) }]);
     const [storks, cranes] = asks, whole = (await phone.send("GET", `/v1/chat/asks/${storks.id}`)).data;
-    expect(whole).toMatchObject({ title: "Storks", workers: [{ role: "reader", who: { id: "claude/haiku", name: "Claude Code · haiku" } }] });
+    expect(whole).toMatchObject({ title: "Storks", workers: [{ role: "reader", who: { id: "claude", name: "Claude Code" } }] });
     expect((await phone.send("POST", `/v1/chat/asks/${storks.id}`, { allow: true })).data.why).toBe("changed");
     const yes = () => phone.send("POST", `/v1/chat/asks/${storks.id}`, { allow: true, shown: whole.shown });
     const both = await Promise.all([yes(), yes()]);
