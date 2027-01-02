@@ -515,6 +515,8 @@
   .score-parts > div { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: center; }
   .score-parts dd { display: flex; align-items: center; gap: 10px; }
   .score-parts progress { flex: 1; height: 6px; accent-color: var(--accent); }
+  /* Words that a person or a model has written: the normal font, with their line breaks. */
+  .plain-text { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
   .rules-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: 7px; background: var(--fill-subtle); }
   /* Every choice stays readable at any window width: the bar wraps instead of clipping its last models. */
   .rules-scopes .segments { display: flex; flex-wrap: wrap; overflow-x: visible; }
@@ -797,8 +799,6 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .routing-feed-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .routing-feed time { margin-inline-start: auto; font: var(--type-caption); color: var(--label-tertiary); }
 .routing-feed p { margin-block-start: 8px; color: var(--label-secondary); line-height: 1.6; overflow-wrap: anywhere; }
-.routing-rationale { font: var(--type-caption); color: var(--label-secondary); background: var(--fill-subtle); border-radius: 6px; padding: 8px 10px; margin-block-start: 10px; }
-.routing-rationale span { font-weight: 600; }
 .usage-warning { color: var(--warning-text); font: var(--type-callout); }
 .compact-usage { display: block; text-align: start; inline-size: 100%; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-elevated); padding: 9px 10px; margin-block-end: 12px; }
 .compact-usage:hover, .compact-usage[aria-current="page"] { background: var(--fill-active); }
@@ -1085,7 +1085,7 @@ dialog.timeline { position: fixed; inset: 0; width: auto; height: auto; max-widt
 .captions-window .captions-answers { max-height: 260px; }
 .captions-window p { margin: 0; }
 .captions-start { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 8px; }
-.captions-sources { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
+.captions-sources { margin: 0; padding: 0; list-style: none; font: var(--type-callout); }
 
 /* The steps of a scheduled job. The line shows where a dragged one would go. */
 .pipeline-step { position: relative; padding: 14px 16px; }
@@ -1484,20 +1484,29 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer { min-width:0; overflow-wrap:anywhere; }
 .chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
 .chat-answer-header svg { flex:none; }
-/* The buttons share one row; the rating and "Answer details" open below it over the full width, on the same left edge. */
-.chat-answer-actions { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 8px; margin-block-start:5px; }
+/* The buttons share one row; the rating and "Answer details" open below it over the full width. The picture in the first
+   button stands on the left edge of the text, as all of an answer does, so the row begins that much earlier. */
+.chat-answer-actions { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px; margin-block-start:5px; margin-inline-start:-7px; }
 .answer-rating, .chat-answer-details { flex:1 0 100%; min-width:0; }
+.chat-answer-actions > :is(.answer-rating, .chat-answer-details) { padding-inline-start:7px; }
 .chat-answer-buttons { display:flex; gap:4px; }
 .answer-thumbs { display:flex; gap:4px; }
 .chat-answer-buttons > .icon { position:static; min-width:28px; min-height:28px; }
-.chat-answer-details { min-width:0; font:var(--type-caption); color:var(--label-secondary); }
-.chat-answer-details > summary { display:flex; min-height:28px; align-items:center; gap:5px; cursor:pointer; list-style:none; width:fit-content; max-width:100%; }
-.chat-answer-details > summary::-webkit-details-marker {display:none}
-.chat-answer-details > summary svg {width:14px;height:14px;flex:none}
-.chat-answer-details[open] > summary svg {transform:rotate(90deg)}
-.chat-answer-detail-body { padding:6px 0 8px; color:var(--label-primary); overflow-wrap:anywhere; }
-.chat-answer-detail-body > * + * {margin-block-start:8px}
-.chat-answer-detail-body .routing-rationale { margin-block-start:0; }
+/* One left edge, one size of text, and one gap between the parts. What opens has its arrow behind the words, so that they begin at that edge too. */
+.chat-answer-details { font:var(--type-callout); color:var(--label-secondary); }
+.chat-answer-details summary { display:flex; align-items:center; gap:4px; width:fit-content; max-width:100%; cursor:pointer; list-style:none; }
+.chat-answer-details summary::-webkit-details-marker { display:none; }
+.chat-answer-details summary svg { order:1; flex:none; width:13px; height:13px; }
+.chat-answer-details > summary { min-height:28px; }
+.chat-answer-details[open] > summary svg { transform:rotate(90deg); }
+.chat-answer-detail-body, .chat-answer-detail-body .disclosure-content { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; color:var(--label-primary); overflow-wrap:anywhere; }
+.chat-answer-detail-body { padding-block:4px 10px; }
+.chat-answer-detail-body .disclosure { padding:0; border:0; font:inherit; }
+.chat-answer-detail-body .disclosure-content { padding-block-start:4px; }
+.chat-answer-detail-body .disclosure-content > * { margin-block:0; }
+.chat-answer-detail-body :is(h4,summary) { font:inherit; font-weight:600; color:var(--label-primary); }
+.chat-answer-detail-body strong { font-weight:500; }
+.answer-sources, .answer-sources ul { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; }
 /* What Solum did for a message: a check mark, what it is, a line about it below, and Undo at the end. */
 .done-card { display:grid; grid-template-columns:auto minmax(0,1fr) auto; column-gap:9px; align-items:start; width:min(100%,calc(440px * var(--text-scale))); margin-block-start:7px; padding:8px 8px 8px 12px; border:1px solid var(--separator); border-radius:var(--radius-card); background:var(--bg-elevated); overflow-wrap:anywhere; }
 .done-card > svg { width:15px; height:15px; margin-block-start:calc((20px * var(--text-scale) - 15px) / 2); color:var(--success-text); }
@@ -1509,7 +1518,8 @@ button.done-card-title:hover, .done-card-link:hover { color:var(--accent); }
 /* In the middle of the title and the line below it, also where more follows. */
 .done-card > .btn { margin-block-start:calc(10px * var(--text-scale) - 5px); }
 .chat-answer-warning { margin-block-start:6px; font:var(--type-caption); color:var(--label-primary); border-inline-start:2px solid var(--separator); padding-inline-start:7px; }
-.chat-citation { color:var(--accent); text-decoration:underline; text-underline-offset:2px; font:inherit; }
+/* As tall as its letters, so that a line with a mark is as tall as every other. */
+.chat-citation { color:var(--accent); text-decoration:underline; text-underline-offset:2px; font:inherit; line-height:1; }
 .chat-answer-detail-body [data-chat-citation]:focus { outline:var(--focus-width) solid var(--focus-ring); outline-offset:2px; }
 .timeline-conversation-turn {gap:10px}
 .timeline-conversation-log {gap:18px}

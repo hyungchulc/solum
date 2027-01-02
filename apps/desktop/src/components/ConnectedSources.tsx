@@ -10,13 +10,13 @@ const linkOf = (link?: string, plugin = false) => link && URL.canParse(link) && 
 export function ConnectedSources({ sources }: { sources: readonly ConnectedCitation[] }) {
   const { t, locale } = useI18n()
   if (!sources.length) return null
-  return <section className="mt-3 border-t pt-2 space-y-1">
+  return <section className="answer-sources">
     <h4>{t('From connected services and apps ({count})', { count: sources.length })}</h4>
-    <p className="muted">{t('Solum gave these to the model and kept only their names here, not their text.')}</p>
-    <ul className="divide-y">{sources.map(({ label, place, plugin, title, at, account, link, cited }) => <li key={label} data-chat-citation={label} tabIndex={-1} className="py-2 break-words">
+    <ul>{sources.map(({ label, place, plugin, title, at, account, link, cited }) => <li key={label} data-chat-citation={label} tabIndex={-1}>
       <strong>{label} {title}</strong>
       {place === 'plugin' ? linkOf(link, true) && <a className="underline break-all ms-2" href={link} target="_blank" rel="noopener noreferrer">{new URL(link!).hostname}</a> : linkOf(link) && <a className="chat-citation ms-2" href={linkOf(link)} target="_blank" rel="noreferrer">{t(place === 'google_calendar' ? 'Open that day' : 'Open at Google')}</a>}
       <p className="muted">{[plugin ? t('Plugin: {name}', { name: plugin }) : t(CONNECTED_PLACES[place]), account, at && formatMoment(locale, at), cited && t('Cited by the model')].filter(Boolean).join(' · ')}</p>
     </li>)}</ul>
+    <p className="muted">{t('Solum gave these to the model and kept only their names here, not their text.')}</p>
   </section>
 }

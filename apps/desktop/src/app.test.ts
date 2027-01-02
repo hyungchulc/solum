@@ -460,6 +460,9 @@ describe('HIG design contracts', () => {
     expect(rule('.chat-answer-actions')).toContain('display:flex')
     expect(rule('.chat-answer-actions')).toContain('flex-wrap:wrap')
     expect(css).toContain('.answer-rating, .chat-answer-details { flex:1 0 100%; min-width:0; }')
+    // All of it stands on the left edge of the answer: nothing has a box or a line of its own, and an arrow comes after its words.
+    expect(rule('.chat-answer-detail-body .disclosure')).toContain('padding:0; border:0')
+    expect(rule('.chat-answer-details summary svg')).toContain('order:1')
     expect(css).toMatch(/\.task-reconciliation,\.task-reconciliation-detail,\.task-reconciliation-list \{[^}]*font:var\(--type-callout\)/)
     // A heading focused only for screen readers draws no box; keyboard controls keep theirs.
     expect(css).toContain(':is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus-visible { outline: none; }')

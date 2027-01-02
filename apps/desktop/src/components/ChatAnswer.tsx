@@ -164,14 +164,14 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">
           {/^codex\/.+\/fast$/.test(answer.modelUsed)&&<p className="muted">{t('Fast mode was asked for. Solum is not told whether the provider used it.')}</p>}
-          {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
+          {answer.routing&&<p className="routing-rationale">{[answer.routing.mode&&t(MODE_NAMES[answer.routing.mode]),whyText(answer.routing,locale)].filter(Boolean).join(' · ')}</p>}
           {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
           <ConnectedSources sources={connected}/>
           <ContextSources turn={answer} shown={shown} door={openSource}/>
           {looked.keptBack>0&&<p className="muted">{t('Kept back because of the apps and words that you exclude: {count}. No model got them.',{count:looked.keptBack})}</p>}
           {!!tools?.length&&<ToolsUsed steps={tools} prominentWarnings/>}
           {!!answer.rules?.length&&<RulesUsed ids={answer.rules} models={models}/>}
-          {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="mt-2 break-words">{c}</p>)}</Disclosure>}
+          {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="plain-text">{c}</p>)}</Disclosure>}
         </div>
       </details>}
     </div>
