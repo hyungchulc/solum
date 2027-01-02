@@ -28,7 +28,12 @@ export function runnable(path, script) {
 
 /** A program that is there, and that the system cannot start. */
 export function unstartable(path) {
-  writeFileSync(path + (windows ? ".exe" : ""), "#!/nowhere/interpreter\n", { mode: 0o755 });
+  const program = path + (windows ? ".exe" : ""), put = () => writeFileSync(program, "#!/nowhere/interpreter\n", { mode: 0o755 });
+  // Windows lets go of a program a moment after it has ended, and the test may have its answer before that.
+  for (let left = windows ? 50 : 0; ; left--) try { put(); break; } catch (error) {
+    if (!left || error.code !== "EBUSY" && error.code !== "EPERM") throw error;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
   if (!windows) chmodSync(path, 0o755);
   return path + ending;
 }
