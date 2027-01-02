@@ -46,6 +46,13 @@ describe('what a card shows that has less room than it needs', () => {
     expect(fitLines(lines(6), 30, MORE)).toEqual({ end: 20, over: [], below: expect.objectContaining({ length: 5 }) })
     expect(fitLines(lines(6), 12, MORE)).toMatchObject({ end: 0 })
   })
+  it('keeps what a small card is for, also where that leaves no room for the last line', () => {
+    // The time, what comes next on two lines, and the day.
+    const day = [{ top: 0, bottom: 17 }, { top: 17, bottom: 51, stays: true }, ...lines(5, 22, { entries: 1 }, 52)]
+    expect(fitLines(day, 60, MORE)).toEqual({ end: 51, over: [], below: day.slice(2) })
+    expect(fitLines(day, 80, MORE)).toMatchObject({ end: 51, hidden: 5 })
+    expect(fitLines(day, 45, MORE)).toMatchObject({ end: 17, hidden: 5 })
+  })
   it('is what comes next, and what is over leaves first', () => {
     const day = lines(6).map((line, at) => ({ ...line, over: at < 3, at })), shown = fitLines(day, 90, MORE)
     expect(shown.over.map(({ at }) => at)).toEqual([0, 1, 2]); expect(shown).toMatchObject({ end: 62, hidden: 3, below: [] })
@@ -61,10 +68,8 @@ describe('a card with a list', () => {
     const sizes: (() => void)[] = []
     vi.stubGlobal('ResizeObserver', class { constructor(change: () => void) { sizes.push(change) } observe() {} disconnect() {} })
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('first-card-body') ? room() : 0 })
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const entries = [...this.parentElement?.children ?? []].filter(one => one.getAttribute('data-out') !== 'over')
-      return this.matches('li') ? new DOMRect(0, entries.indexOf(this) * HIGH, 100, HIGH) : new DOMRect()
-    })
+    // "Entry 3" is the third.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) { return this.matches('li') ? new DOMRect(0, (parseInt(this.textContent!.slice(6)) - 1) * HIGH, 100, HIGH) : new DOMRect() })
     return () => act(() => { for (const change of sizes) change() })
   }
   const items = (count: number) => Array.from({ length: count }, (_, at) => ({ id: String(at), title: `Entry ${at + 1}` }))
@@ -73,11 +78,13 @@ describe('a card with a list', () => {
 
   it('shows whole entries and opens the others in the card', () => {
     let room = 110
-    const resize = measured(() => room)
+    const resize = measured(() => room), high = () => document.querySelector<HTMLElement>('.first-card-content')!.style.getPropertyValue('--first-card-most')
     render(draw(12, true))
-    expect(gone()).toBe(8)
+    expect(gone()).toBe(8); expect(high()).toBe('80px')
     fireEvent.click(screen.getByRole('button', { name: '8 more' }))
     expect(gone()).toBe(0); expect(screen.getByRole('group', { name: 'Tasks' }).tabIndex).toBe(0)
+    // What is open ends after a whole entry too, in any size of the card.
+    expect(high()).toBe('80px'); room = 138; resize(); expect(high()).toBe('100px'); room = 110; resize()
     const less = screen.getByRole('button', { name: 'Show less' }); expect(less.getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(less)
     expect(gone()).toBe(8); expect(screen.queryByRole('group')).toBeNull()

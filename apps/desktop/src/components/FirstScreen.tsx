@@ -93,11 +93,11 @@ function Today({ data, open, go }: { data: Bootstrap; open: (id: string) => void
   // What is over makes room first, and of that what is over for longest.
   const extra = new Set([...entries.filter(entry => !over(entry)), ...entries.filter(over).reverse()].slice(SHOWN))
   const mark = entries.find(entry => entry.at !== undefined && !over(entry))
-  // How long it is until then stands apart, so that it is still there when a small card cuts the title.
-  const [beforeIt, afterIt] = next ? t('Next: {what}, {when}', { what: next.title, when: '\n' }).split('\n') : []
+  // How long it is until then stands apart, so that it is still there when a small card cuts the title. A smaller one leaves the lead out.
+  const [lead, between, after] = next ? t('Next: {what}, {when}', { what: '\n', when: '\n' }).split('\n') : []
   return <>
     <p className="first-clock"><span>{new Date(now).toLocaleDateString(intlLocale(locale), { weekday: 'long', month: 'long', day: 'numeric' })}</span><ClockTime now={new Date(now)}/></p>
-    {next && <p className="first-next"><span>{beforeIt}</span><span>{timeLeft(next.at! - now, locale, t)}{afterIt}</span></p>}
+    {next && <p className="first-next"><span><span className="first-lead">{lead}</span>{next.title}{between}</span><span>{timeLeft(next.at! - now, locale, t)}{after}</span></p>}
     <StoppedCalendars records={data.records} always fresh={data}/>
     {!entries.length && <div className="space-y-2"><p className="muted">{t('Events and what is due today will show here.')}</p>
       <button type="button" className="btn" onClick={() => go('Connections')}>{t('Connect a calendar')}</button></div>}

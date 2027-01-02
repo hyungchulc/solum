@@ -123,13 +123,13 @@ export function DayCountChart({ label, days, line = false }: { label: string; da
   const date = (day: unknown) => formatDate(locale, String(day) + 'T00:00:00'), short = (day: unknown) => new Date(String(day) + 'T00:00:00').toLocaleDateString(intlLocale(locale), days.length > 7 ? { month: 'numeric', day: 'numeric' } : { weekday: 'short' })
   const table = <ChartTable label={label} columns={[t('Date'), t('Count')]} rows={days.map(({ day, count }) => [date(day), count])}/>
   const tip = <Tooltip key="tip" cursor={{ fill: 'var(--border-subtle)', stroke: 'none' }} content={({ active, payload, label: day }) => active && payload?.length ? <ChartTooltip label={date(day)} rows={[{ name: label, value: Number(payload[0].value) }]}/> : null}/>
-  const axes = [
+  const axes = (height: number) => [
     <CartesianGrid key="grid" vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>,
     <XAxis key="x" dataKey="day" tickLine={false} axisLine={false} minTickGap={8} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 * scale }} tickFormatter={short}/>,
-    <YAxis key="y" width={28 * scale} tickLine={false} axisLine={false} allowDecimals={false} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 * scale }}/>,
+    <YAxis key="y" width={28 * scale} tickLine={false} axisLine={false} allowDecimals={false} tickCount={Math.min(5, Math.max(2, Math.floor((height - 38) / 20 / scale)))} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 * scale }}/>,
   ]
   return <ChartFrame label={label} table={table} height={140}>{(width, height) => {
-    const bare = height < BARE, parts = bare ? tip : [...axes, tip], shape = { width, height, data: days, margin: bare ? { top: 3, right: 3, bottom: 1, left: 3 } : { top: 8, right: 8, bottom: 0, left: 0 }, accessibilityLayer: false }
+    const bare = height < BARE, parts = bare ? tip : [...axes(height), tip], shape = { width, height, data: days, margin: bare ? { top: 3, right: 3, bottom: 1, left: 3 } : { top: 8, right: 8, bottom: 0, left: 0 }, accessibilityLayer: false }
     return line
       ? <LineChart {...shape}>{parts}<Line type="linear" dataKey="count" stroke={color} strokeWidth={2} dot={bare ? false : { r: 2, fill: color, stroke: 'none' }} isAnimationActive={false}/></LineChart>
       : <BarChart {...shape}>{parts}<Bar dataKey="count" fill={color} radius={bare ? 1 : [3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false}/></BarChart>

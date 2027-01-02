@@ -79,7 +79,7 @@ function openBoard({ grid, marks, arrange, tell, onWidth, onGlide }: {
   const elements = () => new Map([...grid.children].flatMap(element => element instanceof HTMLElement && element.dataset.cardId ? [[element.dataset.cardId, element] as const] : []))
   const backwards = () => getComputedStyle(grid).direction === 'rtl'
 
-  /** Each card with the height of its content, when it has none of its own. All are set before the first is read, so the page is laid out once. */
+  /** Each card as high as it is on the page. All are set before the first is read, so the page is laid out once. */
   function measured(cards: readonly ArrangedCard[]): CardToPlace[] {
     const all = elements(), there = cards.flatMap(card => { const element = all.get(card.id); return element ? [{ card, element }] : [] })
     for (const { card: { id, x = placed.find(one => one.id === id)?.x ?? 0, width, height }, element } of there) {
@@ -87,7 +87,7 @@ function openBoard({ grid, marks, arrange, tell, onWidth, onGlide }: {
       element.style.blockSize = height === undefined ? '' : px(height)
       element.toggleAttribute('data-sized', height !== undefined)
     }
-    return there.map(({ card, element }) => ({ ...card, height: card.height ?? element.offsetHeight }))
+    return there.map(({ card, element }) => ({ ...card, height: element.offsetHeight }))
   }
   function stand(element: HTMLElement, left: number, top: number) {
     const place = `translate(${px(backwards() ? -left : left)}, ${px(top)})`

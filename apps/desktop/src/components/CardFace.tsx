@@ -4,9 +4,11 @@ import { formatNumber, useI18n } from '../i18n'
 import { textScaleOf, useTheme } from '../theme'
 
 /** What is shown whole or not at all. Any other text can end after each of its lines. */
-const WHOLE = 'li, tr, h3, h4, summary, button:not(.compact-usage), select, input, progress, svg, .first-next, .metric-value, .warning, .evil-chart-fill, .dashboard-record, .compact-quota-name, .compact-quota-group-name, .compact-quota-window, [data-more]'
+const WHOLE = 'li, tr, h3, h4, summary, button:not(.compact-usage), select, input, progress, svg, .first-next, .metric-value, .warning, .evil-chart-fill, .done-card, .dashboard-record, .compact-quota-name, .compact-quota-group-name, .compact-quota-window, [data-more]'
 /** These say what comes below them. */
 const HEADS = 'h3, h4, thead tr, .compact-quota-name, .compact-quota-group-name'
+/** What a small card is for: the next event, and of each program the limit that is used up first. */
+const STAYS = '.first-next, [data-least]'
 /** What "3 more" counts. */
 const ENTRIES = 'li, tbody tr, .dashboard-record, .compact-quota-window'
 /** As high as the line that opens the rest is in index.css, with text of the normal size. */
@@ -23,6 +25,8 @@ export interface CardLine {
   heads?: boolean
   /** It is over, so it leaves before the others. */
   over?: boolean
+  /** The line that opens the rest does not take its place. */
+  stays?: boolean
   /** As many entries as it stands for. */
   entries?: number
 }
@@ -49,17 +53,18 @@ export function fitLines<T extends CardLine>(lines: readonly T[], room: number, 
     if (line.over && last - gone > room - more) { over.push(line); gone += (lines[at + 1]?.top ?? line.bottom) - line.top }
     else left.push({ ...line, top: line.top - gone, bottom: line.bottom - gone })
   }
-  const end = wholeLines(left, room - more) || wholeLines(left, room), below = left.filter(({ top }) => top >= end - 2)
+  const above = wholeLines(left, room - more), all = wholeLines(left, room), stays = Math.max(0, ...left.map(({ stays, bottom }) => stays ? bottom : 0))
+  const end = !above || stays > above + 2 && stays <= all + 2 ? all : above, below = left.filter(({ top }) => top >= end - 2)
   return { end, over, below, ...(room - end >= more - 1 && { hidden: [...over, ...below].reduce((sum, { entries = 0 }) => sum + entries, rest) }) }
 }
 
 type Drawn = CardLine & { element?: Element }
-function linesOf(content: HTMLElement): Drawn[] {
-  const lines: Drawn[] = [], from = content.getBoundingClientRect().top, range = document.createRange()
+function linesOf(content: HTMLElement, small: boolean): Drawn[] {
+  const lines: Drawn[] = [], from = content.getBoundingClientRect().top - content.scrollTop, range = document.createRange()
   const add = ({ top, bottom }: DOMRect, of: Omit<Drawn, 'top' | 'bottom'> = {}) => { if (bottom - top > 1) lines.push({ top: top - from, bottom: bottom - from, ...of }) }
   const walk = (node: Node) => node.childNodes.forEach(child => {
     if (child instanceof Element) {
-      if (child.matches(WHOLE)) add(child.getBoundingClientRect(), { element: child, heads: child.matches(HEADS) && !child.closest('.empty-state'), over: child.hasAttribute('data-over'), entries: child.matches(ENTRIES) ? 1 : Number(child.getAttribute('data-more')) })
+      if (child.matches(WHOLE)) add(child.getBoundingClientRect(), { element: child, heads: child.matches(HEADS) && !child.closest('.empty-state'), over: child.hasAttribute('data-over'), stays: small && child.matches(STAYS), entries: child.matches(ENTRIES) ? 1 : Number(child.getAttribute('data-more')) })
       else if (!child.matches('dialog, .sr-only, details:not([open]) > *')) walk(child)
     } else if (child instanceof Text && child.data.trim()) { range.selectNodeContents(child); for (const rect of range.getClientRects?.() ?? []) add(rect) }
   })
@@ -75,10 +80,13 @@ function fit(body: HTMLElement, content: HTMLElement, more: number, open?: numbe
   const rest = sumOf(content, 'rest'), out = new Map<Element, 'over' | 'below'>()
   let most = open, past = PAST, hidden = content.querySelectorAll('[data-extra]').length + rest || undefined
   if (body.closest('[data-sized]')) {
-    const room = body.clientHeight - (parseFloat(getComputedStyle(content).marginBlockStart) || 0)
-    if (open !== undefined) most = Math.max(0, room - more)
-    else {
-      const shown = fitLines(linesOf(content), room, more, rest)
+    const style = getComputedStyle(content), room = body.clientHeight - (parseFloat(style.marginBlockStart) || 0), lines = linesOf(content, !!style.getPropertyValue('--first-card-small'))
+    if (open !== undefined) {
+      // What is open ends after a whole line too, unless a high one would leave most of the card empty.
+      const end = wholeLines(lines, room - more)
+      most = end > (room - more) / 2 ? end : Math.max(0, room - more)
+    } else {
+      const shown = fitLines(lines, room, more, rest)
       most = shown.end; hidden = shown.hidden
       for (const { element } of shown.over) out.set(element!, 'over')
       for (const { element, top } of shown.below) if (element) out.set(element, 'below'); else past = Math.max(0, Math.min(past, top - most!))
