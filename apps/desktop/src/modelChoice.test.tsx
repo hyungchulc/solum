@@ -206,6 +206,11 @@ describe('why a model was asked',()=>{
     expect(insteadText('en',routing,'ollama/small',id=>id)).toBe(key)
     expect(insteadText('ko',routing,'ollama/small',id=>id)).toMatch(/이 컴퓨터의 모델이/)
   })
+  it('says above the details that no other program had anything left',()=>{
+    const routing=(why:SolumText)=>insteadText('en',{task:'chat',mode:'quota',reason:'',why:[why],skipped:[{model:'claude',reason:'',limit:{window:'seven_day'}}]},'codex',id=>id)
+    expect(routing({key:'Every program is at its limit. This one was asked all the same, because its limit ends first.'})).toBe('Every program is at its limit. This one was asked all the same, because its limit ends first.')
+    expect(routing({key:'No other can be asked before it, so it uses the {reserve}% that you keep.',params:{reserve:10}})).toBe('No other can be asked before it, so it uses the 10% that you keep.')
+  })
   it('is said in the language of the app, also with a time and for what an earlier version has stored',()=>{
     const why: SolumText[]=[{key:'{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.',params:{left:62,window:{key:'weekly'},resetsAt:'2030-01-10T12:00:00.000Z'}},{key:'Thinking: {level}.',params:{level:{key:'Low'}}}]
     expect(whyText({why,reason:'x'},'ko')).toMatch(/^마지막으로 알려 준 값으로 주간 한도가 62% 남았고, .*에 초기화됩니다\. 생각 수준: 낮음\.$/)
