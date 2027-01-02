@@ -240,6 +240,8 @@ describe("asking from a phone", () => {
     await is(phone, (await phone.ask("Hello")).data.id, "done");
     expect(desk.runs().at(-1)!.locked).toBe(true);
     const kept = homeConversation(desk.ctx!).store;
+    // Without room beside it, so it is written down how it waits.
+    kept.most = 1;
     desk.play([SLOW]);
     const { reply } = await desk.ask("What is a heron?", { web: "claude" });
     await until(async () => (await desk.state()).active?.partial);
@@ -435,7 +437,7 @@ describe("what Solum asks", () => {
     const asks = (await phone.chat()).asks;
     expect(asks).toEqual([{ id: expect.any(String), kind: "task", title: "Storks", turn: expect.any(Number) }, { id: expect.any(String), kind: "task", title: "Cranes", turn: expect.any(Number) }]);
     const [storks, cranes] = asks, whole = (await phone.send("GET", `/v1/chat/asks/${storks.id}`)).data;
-    expect(whole).toMatchObject({ title: "Storks", workers: [{ role: "reader", who: { id: "claude", name: "Claude Code" } }] });
+    expect(whole).toMatchObject({ title: "Storks", workers: [{ role: "reader", who: { id: "claude/haiku", name: "Claude Code · haiku" } }] });
     expect((await phone.send("POST", `/v1/chat/asks/${storks.id}`, { allow: true })).data.why).toBe("changed");
     const yes = () => phone.send("POST", `/v1/chat/asks/${storks.id}`, { allow: true, shown: whole.shown });
     const both = await Promise.all([yes(), yes()]);

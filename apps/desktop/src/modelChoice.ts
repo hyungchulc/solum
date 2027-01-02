@@ -2,7 +2,7 @@ import { EFFORTS, isChoosing } from '../../../packages/core/src/settings/setting
 import type { Bootstrap, Effort, ModelRole, ModelRoutingMode, Tier } from './api'
 import type { MessageKey } from './i18n'
 import { accountIn, OWN_LOGIN, withoutAccount } from '../../../packages/core/src/models/accountIds'
-import { brandNameOf } from './components/ProgramBrand'
+import { brandNameOf, brandOfModel } from './components/ProgramBrand'
 
 /** How the model of a request was chosen. In the chat that is the person or Quota, and for workers and jobs it is Solum. */
 export const MODE_NAMES: Record<ModelRoutingMode, MessageKey> = { manual: 'Your choice', quota: 'Quota', auto: 'Solum chooses', auto_quota: 'Solum chooses' }
@@ -39,10 +39,15 @@ export const hasModelSelection = (id: string) => !!id && id !== 'solum-local'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 type Named = readonly Pick<Bootstrap['models'][number], 'id' | 'name' | 'account'>[]
+/** For a model that is in no list now, such as an older one: "Codex · gpt-5", "qwen3 (Ollama)". As `modelLabel` in core says it. */
+const plainName = (id: string): string => {
+  const at = id.indexOf('/'), model = id.slice(at + 1)
+  return at < 0 ? brandNameOf(id) : isOllama(id) ? `${model} (Ollama)` : brandOfModel(id) ? `${brandNameOf(id.slice(0, at))} · ${model}` : id
+}
 /** With the account behind it, where the id names one: "Claude Code (Work)". What an account was called is known only as long as it is there. */
 export function modelName(models: Named, id: string, t: T): string {
   if (isChoosing(id)) return t(MODE_NAMES[id])
-  const at = accountIn(id), named = (of: string) => models.find(model => model.id === of)?.name ?? (of.includes('/') ? of : brandNameOf(of))
+  const at = accountIn(id), named = (of: string) => models.find(model => model.id === of)?.name ?? plainName(of)
   if (!at) return named(id)
   const name = at.account === OWN_LOGIN ? t('login of this computer') : models.find(({ account }) => account?.program === at.program && account.account === at.account)?.account?.name ?? t('removed account')
   return `${named(withoutAccount(id))} (${name})`
