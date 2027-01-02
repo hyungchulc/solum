@@ -1,0 +1,332 @@
+/* The Timeline calendar popover, ported from Reprise's CalendarPopover. Semantic tokens only, so it follows both themes. */
+.timeline-calendar {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: min(530px, calc(100vw - 24px));
+  max-block-size: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  color: var(--label-primary);
+  box-shadow: 0 18px 48px var(--shadow-color);
+  font: var(--type-body);
+}
+
+.timeline-calendar-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block-end: 14px;
+  border-block-end: 1px solid var(--separator);
+}
+
+.timeline-calendar-icon {
+  flex: none;
+  inline-size: 21px;
+  block-size: 21px;
+  color: var(--accent);
+}
+
+.timeline-calendar-when {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.timeline-calendar-day-heading {
+  font: var(--type-title2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-calendar-zone {
+  font: var(--type-caption);
+  color: var(--label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-calendar-clock {
+  display: grid;
+  gap: 2px;
+  flex: none;
+  margin-inline-start: auto;
+  text-align: end;
+}
+
+.timeline-calendar-time {
+  font: var(--type-title2);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-calendar-body {
+  display: flex;
+  align-items: flex-start;
+  padding-block: 16px;
+}
+
+.timeline-calendar-month {
+  flex: none;
+  inline-size: 270px;
+  padding-inline-end: 18px;
+  border-inline-end: 1px solid var(--separator);
+}
+
+.timeline-calendar-time-panel {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding-inline-start: 16px;
+}
+
+.timeline-calendar-month-head,
+.timeline-calendar-time-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  block-size: 28px;
+  margin-block-end: 10px;
+}
+
+.timeline-calendar-month-head strong,
+.timeline-calendar-time-head strong {
+  font: var(--type-headline);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-calendar-month-buttons {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+
+.timeline-calendar .timeline-calendar-month-button {
+  inline-size: 26px;
+  block-size: 26px;
+  color: var(--label-primary);
+}
+
+.timeline-calendar .timeline-calendar-month-button svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.timeline-calendar-weekdays,
+.timeline-calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, 36px);
+  column-gap: 3px;
+}
+
+.timeline-calendar-weekdays {
+  row-gap: 4px;
+  margin-block-end: 4px;
+}
+
+.timeline-calendar-weekdays span {
+  display: grid;
+  place-items: center;
+  block-size: 20px;
+  font: var(--type-caption);
+  color: var(--label-tertiary);
+}
+
+.timeline-calendar-days {
+  row-gap: 4px;
+}
+
+.timeline-calendar-day {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  inline-size: 36px;
+  block-size: 35px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--label-primary);
+  font: var(--type-callout);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.timeline-calendar-day:hover:enabled {
+  background: var(--fill-subtle);
+}
+
+.timeline-calendar-day:focus-visible,
+.timeline-calendar .timeline-calendar-month-button:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.timeline-calendar-day[data-outside] {
+  color: var(--label-secondary);
+}
+
+.timeline-calendar-day[data-selected] {
+  color: var(--accent-contrast);
+}
+
+.timeline-calendar-day[data-selected] .timeline-calendar-day-number {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 999px;
+  background: var(--accent);
+  font-weight: 600;
+}
+
+.timeline-calendar-day[data-today]:not([data-selected]) .timeline-calendar-day-number {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+  font-weight: 600;
+}
+
+.timeline-calendar-day:disabled {
+  color: var(--label-tertiary);
+  opacity: 0.55;
+  background: transparent;
+  cursor: default;
+}
+
+.timeline-calendar-mark {
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.timeline-calendar-day[data-recorded] .timeline-calendar-mark,
+.timeline-calendar-hour[data-recorded] .timeline-calendar-mark {
+  background: var(--accent);
+}
+
+.timeline-calendar .timeline-calendar-minute {
+  inline-size: 66px;
+  block-size: 26px;
+  padding-block: 2px;
+  padding-inline: 6px;
+  font: var(--type-callout);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-calendar-hours {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  block-size: 240px;
+  overflow-y: auto;
+  padding-inline-end: 4px;
+}
+
+.timeline-calendar-hour {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  inline-size: 100%;
+  min-block-size: 30px;
+  box-sizing: border-box;
+  padding-block: 4px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--label-primary);
+  font: var(--type-callout);
+  text-align: start;
+  cursor: pointer;
+}
+
+.timeline-calendar-hour[data-selected] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.timeline-calendar-hour:hover:enabled:not([data-selected]) {
+  background: var(--fill-subtle);
+}
+
+.timeline-calendar-hour:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.timeline-calendar-hour:disabled {
+  color: var(--label-tertiary);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.timeline-calendar-hour-text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.timeline-calendar-hour-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-calendar-hour[data-selected] .timeline-calendar-hour-label {
+  font-weight: 600;
+}
+
+.timeline-calendar-hour-zone {
+  font: var(--type-caption);
+  color: var(--label-secondary);
+}
+
+.timeline-calendar-check {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--accent);
+}
+
+.timeline-calendar-hour .timeline-calendar-mark {
+  flex: none;
+  margin-inline-end: 4px;
+}
+
+.timeline-calendar-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block-start: 14px;
+  border-block-start: 1px solid var(--separator);
+}
+
+.timeline-calendar-footer .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 30px;
+  padding-block: 4px;
+  padding-inline: 10px;
+  font: var(--type-callout);
+}
+
+.timeline-calendar-footer .btn svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.timeline-calendar-footer .btn.primary {
+  margin-inline-start: auto;
+}
