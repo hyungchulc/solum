@@ -57,7 +57,7 @@ export function PrivacyOverview({ settings, open, openSent }: { settings: SolumS
     if (!place || (!place.tab && !openSent)) return null
     const does = t(place.field ? 'Configure' : 'Open')
     // Each button says what it is for, because a list of the same words helps nobody who cannot see the line beside it.
-    return <button type="button" className="btn" aria-label={`${does}: ${privacySummaryLine(item, locale)}`} onClick={() => place.tab ? open(place.tab, place.field) : openSent!()}>{does}</button>
+    return <button type="button" className="btn justify-self-end" aria-label={`${does}: ${privacySummaryLine(item, locale)}`} onClick={() => place.tab ? open(place.tab, place.field) : openSent!()}>{does}</button>
   }
 
   return <div className="space-y-3 p-4">
@@ -68,8 +68,8 @@ export function PrivacyOverview({ settings, open, openSent }: { settings: SolumS
       {GROUPS.map(group => {
         const items = summary.items.filter(item => item.group === group)
         return !!items.length && <Disclosure key={group} title={text(`section.${group}`)} defaultOpen={group === 'can-leave'}>
-          <ul className="divide-y divide-[var(--separator)]" aria-label={text(`section.${group}`)}>{items.map(item => <li key={item.id} className="py-2 flex flex-wrap items-start gap-2">
-            <StatusPill tone={TONES[item.tag]}>{text(`tag.${item.tag}`)}</StatusPill><span className="flex-1 min-w-48 break-words">{privacySummaryLine(item, locale)}</span>{change(item)}
+          <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 divide-y divide-[var(--separator)]" aria-label={text(`section.${group}`)}>{items.map(item => <li key={item.id} className="py-2 col-span-full grid grid-cols-subgrid items-start justify-items-start">
+            <StatusPill tone={TONES[item.tag]}>{text(`tag.${item.tag}`)}</StatusPill><span className="max-w-full break-words">{privacySummaryLine(item, locale)}</span>{change(item)}
           </li>)}</ul></Disclosure>
       })}
     </>}
