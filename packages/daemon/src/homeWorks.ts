@@ -120,55 +120,48 @@ export function worksOf({ active, beside = [], next = [], turns = [] }: HomeWork
 }
 
 /**
- * The short list given to a model: what is running, what waits and what has just ended, with its title and since when. An answer that is
- * being made has its place in `numbered` as its number, by which the model can name it. It says that nothing is running, waiting or just
- * ended when there is nothing, and says how many were left out past the last line.
+ * The short list given to a model: what is running, what waits and what has just ended, with its title and since when. It says that nothing
+ * is running, waiting or just ended when there is nothing, and says how many were left out past the last line.
  */
-export function workListText(works: readonly HomeWork[], { now = Date.now(), most = MOST_LINES, numbered = [] }: WorkTextOptions = {}): string {
+export function workListText(works: readonly HomeWork[], { now = Date.now(), most = MOST_LINES }: WorkTextOptions = {}): string {
   const at = new Date(now).toISOString();
   if (!works.length) return `Nothing is running, waiting or just ended on Home at ${at}.`;
   const running = works.filter(({ state }) => state === "running"), waiting = works.filter(({ state }) => state === "waiting"), ended = works.filter(({ state }) => isEnded(state));
   const head = `Home work at ${at}: ${running.length} running, ${waiting.length} waiting, ${ended.length} just ended.`;
   const shown = [...running, ...waiting, ...ended].slice(0, Math.max(0, most));
   const lines = shown.map((work) => {
-    const ago = elapsedText(now - Date.parse(work.since)), number = work.answering ? numbered.indexOf(work.id) + 1 : 0;
-    return work.state === "running" || work.state === "waiting" ? `- ${number ? `[${number}] ` : ""}${work.state} for ${ago}${work.doing ? `, ${work.doing}` : ""}: "${work.title}"` : `- ${work.state} ${ago} ago: "${work.title}"`;
+    const ago = elapsedText(now - Date.parse(work.since));
+    return work.state === "running" || work.state === "waiting" ? `- ${work.state} for ${ago}${work.doing ? `, ${work.doing}` : ""}: "${work.title}"` : `- ${work.state} ${ago} ago: "${work.title}"`;
   });
   const left = works.length - shown.length;
   if (left > 0) lines.push(`- and ${left} more.`);
   return [head, ...lines].join("\n");
 }
 
-export interface WorkTextOptions { now?: number; most?: number; numbered?: readonly string[] }
+export interface WorkTextOptions { now?: number; most?: number }
 
 /** The line that goes into a Home prompt: the list, or one short line when there is nothing. */
 export function homeWorksPrompt(works: readonly HomeWork[], options: WorkTextOptions = {}): string {
   return works.length ? workListText(works, options) : "Nothing is running, waiting or just ended on Home.";
 }
 
+/** What was stopped because a message asks for it. */
+export interface StoppedWork { title: string; /** It was over before it could be stopped. */ late?: true }
 /** What a new message can do with the answers that are made beside it. Only for a turn of the Home conversation. */
 export interface RunningTurns {
   /** The turn of the message itself. */
   own: string;
   nowOf: NowOf;
-  /** The message goes into that answer, or out right after it. Its own turn ends here, or asks again when the other one is over by now. */
-  add(id: string): void;
-  /** Whether it was still being made. */
-  stop(id: string): boolean;
+  /** Whether it may still be asked what the message does with them: once, and before anything was done for it. */
+  open(): boolean;
+  /** Asks that, with the message and these requests alone, and does it. What belongs to another answer goes there, and its own turn ends here. */
+  settle(): Promise<void>;
+  stopped(): readonly StoppedWork[];
 }
-/** Said only before anything is read, so that no text of somebody else can bring a model to one of these. */
-export const RUNNING_RULES = `Each line above with a number in brackets is another request of the user that Solum is working on right now, beside this one. Its answer comes by itself. Judge first, by meaning, whether the CURRENT direct user message is about one of them:
-- It adds to one, narrows or corrects it, or takes back a part of it, so that one answer has to honour both: reply with exactly {"running":<number>,"do":"add"}.
-- It asks to stop or cancel one: reply with exactly {"running":<number>,"do":"stop"}.
+/** What the conversation quotes of somebody else is in the same request, so the model can only suggest here. What the message does with the others is asked apart. */
+export const RUNNING_RULES = `Each line above that says "running" is another request of the user that Solum is working on right now, beside this one. Its answer comes by itself. Judge first, by meaning, whether the CURRENT direct user message is about one of them:
+- It adds to one, narrows or corrects it, takes back a part of it, or asks to stop or cancel it: reply with exactly {"tool":"consider_running"}, and Solum looks at what the message wants with it.
 - Anything else, also a question about how far one is, something of its own about the same subject, or when you are not sure: it is a message of its own, so go on as usual. Say how far one is only from its line. Never start, repeat or promise again what is running already.`;
-/** What a model says that the message does with one of the numbered works. */
-export function runningCall(text: string, works: readonly HomeWork[], numbered: readonly string[]): { work: HomeWork; does: "add" | "stop" } | undefined {
-  let value: unknown;
-  try { value = JSON.parse(text.trim()); } catch { return undefined; }
-  if (!value || typeof value !== "object" || Object.keys(value).length !== 2) return undefined;
-  const { running, do: does } = value as { running?: unknown; do?: unknown }, work = typeof running === "number" ? works.find(({ id, answering }) => answering && id === numbered[running - 1]) : undefined;
-  return work && (does === "add" || does === "stop") ? { work, does } : undefined;
-}
 
 /** How many of the newest turns are read for the list; the just-ended ones are within a few minutes of them. */
 const RECENT_TURNS = 50;

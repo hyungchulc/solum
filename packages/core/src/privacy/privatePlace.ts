@@ -13,4 +13,7 @@ export function inPrivatePlace<T>(on: () => boolean, work: () => T): T {
   return place.run(around ? () => around() || on() : on, work);
 }
 
+/** For what goes on by itself and is no part of the answer. */
+export const outsidePrivatePlace = <T>(work: () => T): T => place.run(() => false, work);
+
 export const isPrivatePlace = (): boolean => place.getStore()?.() === true;

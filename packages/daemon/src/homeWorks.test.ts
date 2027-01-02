@@ -1,6 +1,6 @@
 import type { ConversationTurn, HomeActive, HomeConversationState, HomeNext } from "@solum/core";
 import { describe, expect, it } from "vitest";
-import { elapsedText, homeWorksPrompt, JUST_ENDED_MS, MOST_LINES, RUNNING_CHARS, runningCall, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
+import { elapsedText, homeWorksPrompt, JUST_ENDED_MS, MOST_LINES, RUNNING_CHARS, TITLE_CHARS, workListText, worksOf, workTitle } from "./homeWorks.js";
 
 const NOW = Date.parse("2026-12-31T12:45:00.000Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -201,14 +201,13 @@ describe("workListText", () => {
     ].join("\n"));
   });
 
-  it("numbers only the answers that are being made, and says what each does now", () => {
+  it("says what each answer that is being made does now", () => {
     const works = worksOf({ beside: [active({ id: "a", phase: "waiting" }), active({ id: "b", message: "Plan a trip", doing: { kind: "web" } })], next: [queued()] }, { now: NOW });
-    expect(workListText(works, { now: NOW, numbered: ["a", "b"] }).split("\n").slice(1)).toEqual([
-      '- [2] running for 3 minutes, searching the web: "Plan a trip"',
-      '- [1] waiting for 3 minutes, waits for the user to allow something: "List my open tasks"',
+    expect(workListText(works, { now: NOW }).split("\n").slice(1)).toEqual([
+      '- running for 3 minutes, searching the web: "Plan a trip"',
+      '- waiting for 3 minutes, waits for the user to allow something: "List my open tasks"',
       '- waiting for 40 seconds: "What is a heron?"',
     ]);
-    expect(workListText(works, { now: NOW })).not.toContain("[");
   });
 
   it("says that nothing is running, waiting or just ended when there is nothing", () => {
@@ -261,18 +260,5 @@ describe("homeWorksPrompt", () => {
     expect(homeWorksPrompt(works, { now: NOW })).toBe(workListText(works, { now: NOW }));
     // No time of the clock in the empty line: it is there only to say that nothing is going on.
     expect(homeWorksPrompt([], { now: NOW })).toBe("Nothing is running, waiting or just ended on Home.");
-  });
-});
-
-describe("runningCall", () => {
-  const works = worksOf({ beside: [active({ id: "a" }), active({ id: "b" }), active({ id: "c", phase: "cancelling" })], next: [queued()] }, { now: NOW }), numbered = ["a", "b", "c"];
-
-  it("takes the number of an answer that is being made, and what the message does with it", () => {
-    expect(runningCall(' {"running":2,"do":"add"} ', works, numbered)).toMatchObject({ work: { id: "b" }, does: "add" });
-    expect(runningCall('{"running":1,"do":"stop"}', works, numbered)).toMatchObject({ work: { id: "a" }, does: "stop" });
-  });
-
-  it.each(['{"running":3,"do":"add"}', '{"running":0,"do":"add"}', '{"running":"1","do":"add"}', '{"running":1,"do":"delete"}', '{"running":1}', '{"running":1,"do":"add","answer":"Yes"}', '[1]', "null", 'Sure: {"running":1,"do":"stop"}', "You have three."])("takes nothing else: %s", (text) => {
-    expect(runningCall(text, works, numbered)).toBeUndefined();
   });
 });

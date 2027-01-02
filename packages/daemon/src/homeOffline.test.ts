@@ -17,7 +17,8 @@ const open = async (whenOffline: Choice = "wait") => { await desk.open(); choose
 const online = () => desk.send("POST", "/api/online", {});
 const turns = async () => (await desk.state()).turns.map(({ message, reply }) => [message, reply]);
 const waiting = async () => (await desk.state()).next?.map(({ message, state, reason }) => [message, state, ...(reason ? [typeof reason === "object" ? reason.key : reason] : [])]);
-const quiet = () => until(async () => { const { active } = await desk.state(); return !active && !homeConversation(desk.ctx!).going; });
+/** Both at one moment: a message can go out between two looks. */
+const quiet = () => until(async () => { const { going, store } = homeConversation(desk.ctx!); return !going && !store.busy; });
 const idle = () => until(async () => { const { active, next } = await desk.state(); return !active && !next; });
 async function sends(message: string, more: Parameters<HomeDesk["ask"]>[1] = {}, status = 202) {
   const answer = await (await desk.ask(message, more)).reply;
@@ -85,7 +86,7 @@ describe("“Wait until there is a connection” on Home", () => {
     store.most = 1;
     const saved = store.saveDraft("First", false, [], draft.revision, { modelId: "claude" }), claimed = store.claim("First", false, [], saved.revision, "claude", "claude");
     const owner = homeConversation(desk.ctx!), waits = { consent: desk.ctx!.chatQueue.consent(), reach: { to: [], fallback: false, budget: 0, limits: [] } };
-    const attempt = Object.assign(owner.begin(claimed.id, "first"), { after: 0, sent: { id: claimed.id, message: "First", onDevice: false, modelId: "claude", files: [], help: {}, chosen: "claude", authorized: false, waits, policy: "", revision: 0, createdAt: "" } });
+    const attempt = Object.assign(owner.begin(claimed.id, "first"), { sent: { id: claimed.id, number: claimed.number, message: "First", onDevice: false, modelId: "claude", files: [], help: {}, chosen: "claude", authorized: false, waits, policy: "", revision: 0, createdAt: "" } });
     await sends("Second");
     await sends("Stays here", { onDevice: true, modelId: "solum-local" });
     await sends("With tools", { tools: "claude", toolsGrant: "x" });

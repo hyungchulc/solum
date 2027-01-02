@@ -15,7 +15,7 @@ import type {VoiceHost} from './voiceParts'
 import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
 import {turnCount,useCanonicalHome} from '../useCanonicalHome'
-import {homeTurns,newestAsked,useAnsweredBeside,useAskedHere,useDecision,useHomeSend,useLiveAnswer,useNextMessages,useWentOutByItself,isRunning} from '../useHomeTurn'
+import {homeTurns,newestAsked,useAskedHere,useDecision,useHomeSend,useLiveAnswer,useNextMessages,isRunning} from '../useHomeTurn'
 import {useChatScroll} from '../useChatScroll'
 import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
@@ -47,12 +47,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const askedHere=useAskedHere(snapshot),isOurs=(item:Parameters<typeof askedHere.has>[0])=>!quickAsk||askedHere.has(item)
   const active=snapshot?.active&&isOurs(snapshot.active)?snapshot.active:undefined,others=snapshot?.beside?.filter(isOurs),turns=homeTurns({active,beside:others})
   const next={...allNext,items:allNext.items.filter(isOurs)},queue=snapshot?.queue.filter(isOurs)??[]
-  // The newest answer is no older than the question below it.
-  const wentByItself=useWentOutByItself(snapshot),cameBeside=useAnsweredBeside(snapshot),isNew=wentByItself||cameBeside
-  const newest=useOverlayExchange(workspaceKey,snapshot,!quickAsk),answer=newest&&isOurs(newest)?newest:undefined
-  const [dismissed,setDismissed]=useState<string>()
-  const exchangeId=answer&&JSON.stringify([snapshot?.conversation?.id,turnCount(snapshot),answer.createdAt])
-  const currentExchange=dismissed===exchangeId?undefined:answer
+  const exchange=useOverlayExchange(workspaceKey,snapshot,askedHere,!quickAsk),answers=exchange.turns.filter(isOurs)
   const localOnly=policyLocalOnly||draft.onDevice
   const [inventory,setInventory]=useState<Awaited<ReturnType<Api['homeModelChoices']>>>()
   const [modelError,setModelError]=useState('')
@@ -103,6 +98,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     // Before the request, because the window can be gone when it is answered.
     before:()=>{
       const now=latest.current.snapshot
+      exchange.sends()
       if(!quickAsk)noteOverlayAsk(workspaceKey,now?.conversation?.id??null,turnCount(now),homeTurns(now).filter(isRunning).length+(now?.next?.length??0))
     }})
   const [pending,setPending]=useState(false)
@@ -238,25 +234,26 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   // The answer that has just come is read from its start, so only one that is written here is followed.
   const asked=useRef<string|undefined>(undefined);asked.current=snapshot&&newestAsked(snapshot)||asked.current
   const scroll=useChatScroll(true,asked.current,live.partial?active?.id+' '+live.partial.length:'',undefined,turnCount(snapshot))
-  const exchange=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
-      {(!active||isNew)&&currentExchange&&<div key={currentExchange.createdAt+':'+turnCount(snapshot)} className="timeline-conversation-turn">
-        {!quickAsk&&!!(currentExchange.message||currentExchange.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(currentExchange.message)}>{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={currentExchange.device}/></ContextMenuArea>}
-        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}} menu={messageMenu}/>
-      </div>}
+  const log=<div ref={scroll.ref} onScroll={scroll.onScroll} className="timeline-conversation-log" role="log" aria-label={t('Home')}>
+      {answers.map(answer=><div key={answer.id??answer.createdAt} className="timeline-conversation-turn">
+        {/* Quick Ask has just been asked the newest one. The answer to an earlier one says what it is about. */}
+        {(!quickAsk||!askedHere.isNewest(answer))&&!!(answer.message||answer.files.length)&&<ContextMenuArea className="message-user whitespace-pre-wrap" items={()=>messageMenu(answer.message)}>{answer.message}{answer.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}<AskedOn device={answer.device}/></ContextMenuArea>}
+        <ChatAnswer answer={answer} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}} menu={messageMenu}/>
+      </div>)}
       {queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
-      {active&&<div className="timeline-conversation-turn"><HomeTurn active={active} answerOnly={quickAsk} live={live} several={!!next.items.length||turns.length>1} identity={identity} nameOf={friendly} model={active.modelId?friendly(active.modelId):snapshot?.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')}
+      {active&&<div className="timeline-conversation-turn" data-answering=""><HomeTurn active={active} answerOnly={quickAsk} live={live} several={!!next.items.length||turns.length>1} identity={identity} nameOf={friendly} model={active.modelId?friendly(active.modelId):snapshot?.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')}
         deciding={decision.deciding(active)} decide={chosen=>void decision.decide(active,chosen)} stopping={pending} cancel={()=>void stop(active)} stop={t(waiting?'Cancel':'Stop')} onReviewHome={expand} messageMenu={messageMenu}/></div>}
       <NextMessages next={next} nameOf={friendly}/>
     </div>
   const details=options||search.editing
   const collapse=()=>{
     setOptions(false);search.dismiss()
-    if(currentExchange)setDismissed(exchangeId)
+    exchange.dismiss()
   }
   const onKeyDown=(event:ReactKeyboardEvent<HTMLTextAreaElement>)=>{
     if(canonical.composing.current||isImeEvent(event)){event.stopPropagation();return}
     if(event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return
-    if(event.key==='Escape'&&!drawing&&(details||currentExchange)){
+    if(event.key==='Escape'&&!drawing&&(details||answers.length)){
       event.preventDefault();event.stopPropagation()
       if(!event.repeat)collapse()
     }else if(search.keyDown(event))return
@@ -281,7 +278,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
             const value=event.target.value
             if(!canonical.composing.current)search.change(value)
             if(!value.trim())setOptions(false)
-            if(currentExchange)setDismissed(exchangeId)
+            if(answers.length)exchange.dismiss()
             editDraft({value,...(localOnly&&{onDevice:true})})
           }}
           onKeyDown={onKeyDown}/>
@@ -328,11 +325,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     :activeForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={activeForMark.message} text={activePartial} running={activeForMark.phase!=='interrupted'} incomplete={activeForMark.phase==='interrupted'&&activeForMark.end!=='stopped'} status={activeStatus} modelName={activeForMark.modelId?friendly(activeForMark.modelId):undefined} identity={identity} nextDisabled allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
     :finishedForMark?<MarkAnswerCard key={'mark-ask-'+markAsked.seq} mark={beside.mark.region} question={finishedForMark.message} text={answerText(finishedForMark,t,locale)} status={finishedForMark.unfinished==='stopped'?t('Stopped'):undefined} incomplete={finishedForMark.unfinished==='interrupted'} modelName={finishedForMark.modelUsed?friendly(finishedForMark.modelUsed):undefined} identity={identity} nextDisabled={!ready||pending||sending||conflict} allowNote={!privateMark} onClose={()=>setBesideClosed(true)} onNextQuestion={()=>take(beside.mark)}/>
     :null
-  return <section className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(turns.length||currentExchange||queue.length||next.items.length)||undefined} aria-label={t('Home')}>
+  return <section className="timeline-conversation" data-timeline-conversation data-drawing={drawing||undefined} data-has-results={!!search.results||undefined} data-has-exchange={!!(turns.length||answers.length||queue.length||next.items.length)||undefined} aria-label={t('Home')}>
     {compose}
     <BesideTurns turns={others} decision={decision} stop={stop} stopping={pending} next={next} identity={identity} nameOf={friendly} model={friendly('auto')} onReviewHome={expand}/>
     {search.results}
-    {exchange}
+    {log}
     {besideCard&&pictureHost&&createPortal(besideCard,pictureHost)}
   </section>
 }

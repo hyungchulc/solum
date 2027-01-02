@@ -29,7 +29,7 @@ describe('editing the shared draft',()=>{
   it.each([['MacIntel',229],['Win32',13]] as const)('keeps marked Korean text local, then sends only on a fresh Enter on %s',async(platform,keyCode)=>{
     vi.spyOn(navigator,'platform','get').mockReturnValue(platform)
     const daemon=mockHome('key',{active:interrupted})
-    render(overlay());await tick()
+    render(overlay(false));await tick()
     const input=field(),status=screen.getByText(/It is not signed in/)
     input.focus()
     fireEvent.compositionStart(input)

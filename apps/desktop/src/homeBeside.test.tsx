@@ -49,7 +49,8 @@ describe.each(places)('something long that was asked in %s',place=>{
     expect(await screen.findByText('391',undefined,soon)).toBeTruthy();expect(strip()).toBeTruthy()
     await act(async()=>daemon.finishBeside('Look for three venues','Here are three.'))
     expect(await screen.findByText('Here are three.',undefined,soon)).toBeTruthy();expect(strip()).toBeNull()
-    expect(asked('Look for three venues')).toHaveLength(question)
+    // It comes below the other one, and nobody has just asked it. So it says what it is about everywhere.
+    expect(screen.getByText('391')).toBeTruthy();expect(asked('Look for three venues')).toHaveLength(1)
     expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['What is 17 times 23?','Look for three venues'])
     expect(screen.queryByRole('alert')).toBeNull();expect(daemon.ask).toHaveBeenCalledTimes(2)
   })

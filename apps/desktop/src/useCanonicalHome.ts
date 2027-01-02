@@ -108,6 +108,8 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
   },[api,enabled,workspaceKey,publish,markConflict,consumeLegacy,schedule])
   /** What stands there after something was done. A read that was on its way before that does not know of it. */
   const look=useCallback(async()=>{await readInFlight.current;return refresh()},[refresh])
+  /** Another window would still show what was sent here, until its next poll. */
+  const announce=useCallback(()=>{peers.current?.postMessage(null)},[])
 
   const earlier=useCallback(async()=>{more.current=HOME_TURNS;await look()},[look])
   /** The next read brings only the end again. */
@@ -134,7 +136,7 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
         try{
           const {draft:accepted}=await api.saveHomeDraft(sent.value,sent.onDevice,sent.attachmentIds,expected,{modelId:sent.modelId,effort:sent.effort},!!sent.privateMode)
           if(!alive.current||epoch.current!==at)return
-          peers.current?.postMessage(null)
+          announce()
           if(remote.current&&remote.current.revision>accepted.revision){
             markConflict(true);return
           }
@@ -154,7 +156,7 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
       if(alive.current&&epoch.current===at)setSaving(false)
       if(!accepted||automatic)return accepted
     }
-  },[api,enabled,workspaceKey,markConflict,publish,look,consumeLegacy])
+  },[api,enabled,workspaceKey,markConflict,publish,look,announce,consumeLegacy])
 
   flushNow.current=flush
   const composerEvents={
@@ -216,5 +218,5 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
   }
   const useRemote=async()=>{const current=await look();if(!current||!remote.current||!alive.current)return;base.current=remote.current.revision;dirty.current=false;edited.current++;markConflict(false);publish(remote.current);consumeLegacy();setError('')}
   const current=workspaceKey===mountedKey.current
-  return {workspaceKey,snapshot:current?snapshot:undefined,draft:current?draft:emptyDraft(legacy),ready:current&&ready,saving:current&&saving,conflict:current&&conflict,error:current?error||readError:'',composing,composerEvents,editDraft,flush,refresh,look,earlier,newest,retryLocal,useRemote,recoverDraft,unsyncedDraft}
+  return {workspaceKey,snapshot:current?snapshot:undefined,draft:current?draft:emptyDraft(legacy),ready:current&&ready,saving:current&&saving,conflict:current&&conflict,error:current?error||readError:'',composing,composerEvents,editDraft,flush,refresh,look,announce,earlier,newest,retryLocal,useRemote,recoverDraft,unsyncedDraft}
 }

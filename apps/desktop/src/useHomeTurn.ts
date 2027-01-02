@@ -37,7 +37,7 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
   more?:(accepted:SharedHomeDraft)=>Partial<Ask>
   before?:()=>void;after?:(result:Awaited<ReturnType<Api['askHome']>>)=>unknown;failed?:()=>void
 }) {
-  const api=useApi(),{t,locale}=useI18n(),{snapshot,draft,ready,conflict,editDraft,flush,look}=canonical
+  const api=useApi(),{t,locale}=useI18n(),{snapshot,draft,ready,conflict,editDraft,flush,look,announce}=canonical
   const [sending,setSending]=useState(false),[error,setError]=useState('')
   const alive=useRef(false),going=useRef<{revision?:number}|undefined>(undefined),field=useRef<HTMLElement|undefined>(undefined),refused=useRef<string|undefined>(undefined)
   const workspace=useRef(0),attempt=useRef(0)
@@ -96,9 +96,9 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
       mine.revision=accepted.revision
       const asked=api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,...(accepted.privateMode&&{privateMode:true}),expectedRevision:accepted.revision,...more?.(accepted)})
       // The message shows as soon as it is taken, and not with the next look.
-      soon=setTimeout(()=>{if(here())void look()},150)
+      soon=setTimeout(()=>{if(here())void look().then(announce)},150)
       const result=await asked
-      if(here())await look()
+      if(here())await look().then(announce)
       if(here())await after?.(result)
     }catch(problem){
       if(!here())return
@@ -182,31 +182,22 @@ export type DecisionOf=ReturnType<typeof useDecision>
  * not jump away from someone who reads further up. */
 export const newestAsked=({active,next}:Pick<HomeSnapshot,'active'|'next'>)=>[...(active?[active,...(active.additions??[])]:[]),...(next??[])].at(-1)?.message
 
-/** Whether the running message is one that has waited. Then the answer before it has only just come, and stays in view. */
-export function useWentOutByItself(snapshot:HomeSnapshot|undefined) {
-  const waited=useRef<string[]>([]),active=snapshot?.active
-  if(snapshot?.next?.length)waited.current=snapshot.next.flatMap(item=>[item.id,item.message])
-  return !!active&&(waited.current.includes(active.id)||waited.current.includes(active.message))
-}
-
-/** Whether an answer has come while the running message was already there. It is the one to an earlier question, and new. */
-export function useAnsweredBeside(snapshot:HomeSnapshot|undefined) {
-  const began=useRef<{id:string;turns:number}|undefined>(undefined),id=snapshot?.active?.id,turns=turnCount(snapshot)
-  if(id!==began.current?.id)began.current=id===undefined?undefined:{id,turns}
-  return !!began.current&&turns>began.current.turns
-}
-
-type Asked={id?:string|number;message:string;additions?:{message:string}[]}
+export type Asked={id?:string|number;message:string;additions?:{message:string}[]}
 const paragraphs=(text:string)=>'\n\n'+text.trim()+'\n\n'
+// What was added to a message stands in the same turn, as a paragraph of its own.
+const holds=({message,additions=[]}:Asked,words:string)=>!!words&&[message,...additions.map(item=>item.message)].some(text=>paragraphs(text).includes(words))
 /** What was asked in this opening of a window, out of all that the shared conversation has. It is known by its words until it has an
  * id, and then by both, so one that is changed while it waits is still there. */
 export function useAskedHere(snapshot:Pick<HomeSnapshot,'active'|'beside'|'next'>|undefined) {
-  const words=useRef(new Set<string>()),ids=useRef(new Set<string>())
-  const add=(message:string)=>{if(message.trim())words.current.add(paragraphs(message))}
-  // What was added to a message stands in the same turn, as a paragraph of its own.
-  const has=({id,message,additions=[]}:Asked)=>typeof id==='string'&&ids.current.has(id)||[message,...additions.map(item=>item.message)].some(text=>[...words.current].some(one=>paragraphs(text).includes(one)))
-  for(const item of [...homeTurns(snapshot),...(snapshot?.next??[])])if(has(item)){ids.current.add(item.id);add(item.message)}
-  return {add,has}
+  const words=useRef(new Set<string>()),ids=useRef(new Set<string>()),newest=useRef<{id?:string;words:string}>({words:''})
+  const has=(item:Asked)=>typeof item.id==='string'&&ids.current.has(item.id)||[...words.current].some(one=>holds(item,one))
+  const isNewest=(item:Asked)=>item.id!==undefined&&item.id===newest.current.id||holds(item,newest.current.words)
+  for(const item of [...homeTurns(snapshot),...(snapshot?.next??[])])if(has(item)){
+    if(isNewest(item))newest.current={id:item.id,words:paragraphs(item.message)}
+    ids.current.add(item.id);words.current.add(paragraphs(item.message))
+  }
+  return {has,/** Whether it is the last of them. */isNewest,
+    add:(message:string)=>{if(!message.trim())return;words.current.add(paragraphs(message));newest.current={words:paragraphs(message)}}}
 }
 
 /** Words that no longer go out, for as long as the field has others. */
