@@ -239,7 +239,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   /** The description of a widget, for the message alone and what it changes. It goes on until that is right, a few times at most. A model on this computer may do it, too. */
   const considerWidget=async(offer:HomeWidgetOffer):Promise<{proposal:NonNullable<ToolStep["widgetProposal"]>}|{directReply:NonNullable<HomeReadResult["directReply"]>}|undefined>=>{
     let last:Awaited<ReturnType<typeof askAlone>>|undefined;
-    const planned=await planWidget({message:question.message,current:offer.current,now:`${clock.weekday}, ${localDay}`},async payload=>{
+    const planned=await planWidget({message:question.message,current:offer.current,now:`${clock.weekday}, ${localDay}`,language:appLanguage(db)},async payload=>{
       if(modelId===LOCAL_MODEL)return;
       last=await askAlone("plan_widget",WIDGET_RULES,payload,offer.current&&[{kind:"widget",names:[offer.current.title]}]);
       return modelId===LOCAL_MODEL?undefined:last.reply;

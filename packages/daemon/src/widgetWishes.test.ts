@@ -82,15 +82,15 @@ describe.each([["Korean", KOREAN], ["English", ENGLISH]])("ten wishes in %s", (_
   it("are ten", () => { expect(wishes).toHaveLength(10); });
 
   it.each(wishes)("%s", async (message, good, bad, reason, shows) => {
-    const plan = async (...answers: object[]) => { const { asked, ask } = model(...answers); return { asked, made: await planWidget({ message, now: "Wednesday, 2030-05-15" }, ask) }; };
+    const plan = async (...answers: object[]) => { const { asked, ask } = model(...answers); return { asked, made: await planWidget({ message, now: "Wednesday, 2030-05-15", language: "sv" }, ask) }; };
     const check = (made: Awaited<ReturnType<typeof planWidget>>) => {
       if (shows === "no data") expect(made).toEqual({ refused: "noData" });
       else expect(made && "widget" in made && widgetValues(db, made.widget, now).parts.map(seen)).toEqual(shows);
     };
     const right = await plan(good);
     check(right.made);
-    // The wish, the day and nothing of what is in Solum.
-    expect(right.asked).toEqual([{ message, now: "Wednesday, 2030-05-15" }]);
+    // The wish, the language of the app, the day and nothing of what is in Solum.
+    expect(right.asked).toEqual([{ message, language: "Swedish", now: "Wednesday, 2030-05-15" }]);
     const corrected = await plan(bad, good);
     check(corrected.made);
     expect(corrected.asked).toHaveLength(2);

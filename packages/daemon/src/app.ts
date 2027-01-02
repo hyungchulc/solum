@@ -2003,7 +2003,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
     // A complete card request can be answered here, before a model, an external tool or the offline queue sees it.
     if (asked && canonicalToken && conversationId && !fromDevice && !ctx.recoveryOnly &&
         !files.length && !question.attached && !localSearchSession && question.widgetId === undefined && !signal.aborted) {
-      const card = localWidgetAnswer(message, () => homeWidgetOffer(ctx.db, { message, conversationId, onDevice }, () =>
+      const card = localWidgetAnswer(message, appLanguage(ctx.db), () => homeWidgetOffer(ctx.db, { message, conversationId, onDevice }, () =>
         homeConversation(ctx).store.canCommit(canonicalToken, conversationId, message)));
       if (card) return finishChat(ctx, question, card);
     }

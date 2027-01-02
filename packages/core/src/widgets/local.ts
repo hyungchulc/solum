@@ -1,3 +1,4 @@
+import type { Language } from "../languages.js";
 import type { WidgetPart, WidgetSpec } from "../types.js";
 import { checkedWidget } from "./description.js";
 import { readyWidget } from "./ready.js";
@@ -16,13 +17,22 @@ const groups = [
   ["total", /\btotal\b|전체|합계|合計/],
 ] as const;
 
+const TITLES = {
+  overdue: { en: "Overdue tasks", ko: "기한이 지난 할 일", ja: "期限切れのタスク", "zh-Hans": "已逾期的任务", "zh-Hant": "逾期的任務", es: "Tareas vencidas", "pt-BR": "Tarefas atrasadas", fr: "Tâches en retard", de: "Überfällige Aufgaben", sv: "Försenade uppgifter" },
+  thisWeek: { en: "Due this week", ko: "이번 주 할 일", ja: "今週のタスク", "zh-Hans": "本周到期", "zh-Hant": "本週到期", es: "Para esta semana", "pt-BR": "Para esta semana", fr: "À terminer cette semaine", de: "Diese Woche fällig", sv: "Ska vara klart den här veckan" },
+  clock: { en: "Clock", ko: "시계", ja: "時計", "zh-Hans": "时钟", "zh-Hant": "時鐘", es: "Reloj", "pt-BR": "Relógio", fr: "Horloge", de: "Uhr", sv: "Klocka" },
+  model: { en: "Usage by model", ko: "모델별 사용량", ja: "モデル別使用量", "zh-Hans": "各模型用量", "zh-Hant": "各模型用量", es: "Uso por modelo", "pt-BR": "Uso por modelo", fr: "Utilisation par modèle", de: "Nutzung nach Modell", sv: "Användning per modell" },
+  day: { en: "Daily usage", ko: "일별 사용량", ja: "日別使用量", "zh-Hans": "每日用量", "zh-Hant": "每日用量", es: "Uso diario", "pt-BR": "Uso diário", fr: "Utilisation par jour", de: "Nutzung pro Tag", sv: "Användning per dag" },
+  total: { en: "Usage", ko: "사용량", ja: "使用量", "zh-Hans": "用量", "zh-Hant": "用量", es: "Uso", "pt-BR": "Uso", fr: "Utilisation", de: "Nutzung", sv: "Användning" },
+} satisfies Record<string, Record<Language, string>>;
+
 /** Only complete, unambiguous card commands qualify. Quoted wishes, questions about cards, edits and extra constraints
- * must reach the usual planner. The composer and daemon use the same test, including when no AI is connected. */
-export function localWidgetPlan(message: string): LocalPlan | undefined {
+ * must reach the usual planner. The composer and daemon use the same test, including when no AI is connected.
+ * The title stands on the first screen among the others, so it is in the language of the app and not in that of the message. */
+export function localWidgetPlan(message: string, language: Language = "en"): LocalPlan | undefined {
   if (message.length > 300) return;
   const text = message.trim().toLowerCase().replaceAll("’", "'").replace(/\s+/g, " ").replace(/[.!?。！]$/, "");
   const ko = /[가-힣]/.test(text), ja = /[ぁ-んァ-ヶ]/.test(text);
-  const name = (english: string, korean: string, japanese: string) => ko ? korean : ja ? japanese : english;
   let subject: string | undefined;
   if (ko || ja) {
     const words = text.replaceAll(" ", "");
@@ -41,13 +51,13 @@ export function localWidgetPlan(message: string): LocalPlan | undefined {
   }
   if (!subject) return;
   subject = subject.replace(/^(?:my |the |내)/, "");
-  const make = (title: string, part: WidgetPart): LocalPlan => ({ widget: checkedWidget({ version: 1, title, size: "medium", parts: [part] }) });
+  const make = (title: keyof typeof TITLES, part: WidgetPart): LocalPlan => ({ widget: checkedWidget({ version: 1, title: TITLES[title][language], size: "medium", parts: [part] }) });
   if (/^(?:weather|news|stock prices|screen time|battery|날씨|뉴스|주가|스크린타임|天気|ニュース|株価)$/.test(subject)) return { refused: "noData" };
   if (/^(?:overdue tasks|late tasks|밀린할일|기한이지난할일|期限切れのタスク)$/.test(subject))
-    return make(name("Overdue tasks", "기한이 지난 할 일", "期限切れのタスク"), { kind: "check_list", query: { types: ["task"], when: { by: "due", in: "overdue" }, sort: "due", limit: 8 } });
+    return make("overdue", { kind: "check_list", query: { types: ["task"], when: { by: "due", in: "overdue" }, sort: "due", limit: 8 } });
   if (/^(?:tasks due this week|this week's tasks|이번주할일|今週のタスク)$/.test(subject))
-    return { widget: readyWidget("due_this_week", { title: name("Due this week", "이번 주 할 일", "今週のタスク") }) };
-  if (/^(?:clock|시계|時計)$/.test(subject)) return make(name("Clock", "시계", "時計"), { kind: "clock" });
+    return { widget: readyWidget("due_this_week", { title: TITLES.thisWeek[language] }) };
+  if (/^(?:clock|시계|時計)$/.test(subject)) return make("clock", { kind: "clock" });
 
   const description = subject;
   const [period, span] = periods.find(([, match]) => match.test(description)) ?? ["last_7_days", undefined];
@@ -56,7 +66,5 @@ export function localWidgetPlan(message: string): LocalPlan | undefined {
   if (group) subject = subject.replace(group, "");
   const source = subject.trim().replace(/\s+/g, " ").replace(/ (?:for|over)(?: the)?$/, "").replace(/^の|の$/g, "");
   if (!/^(?:(?:solum|model|ai|token) )?(?:usage|tokens|requests|requests and tokens|tokens and requests)$|^(?:solum|모델|토큰|ai)?(?:사용량|요청수|토큰수|usage)$|^(?:モデル|トークン)?使用量$/.test(source)) return;
-  const title = groupBy === "model" ? name("Usage by model", "모델별 사용량", "モデル別使用量")
-    : groupBy === "day" ? name("Daily usage", "일별 사용량", "日別使用量") : name("Usage", "사용량", "使用量");
-  return make(title, { kind: "usage", period, groupBy });
+  return make(groupBy, { kind: "usage", period, groupBy });
 }
