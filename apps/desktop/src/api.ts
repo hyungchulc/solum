@@ -190,6 +190,7 @@ import type { ModelReferenceSummary } from '../../../packages/core/src/models/mo
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { SpeechSetup } from '../../../packages/core/src/models/speechModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
+import type { FileState, FileWords } from '../../../packages/core/src/files/state'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
@@ -1199,7 +1200,7 @@ export const api = {
   /** Whether this window is the one that shows a message about what is due. */
   claimNotice: (notice:string)=>post<{claimed:boolean}>('notices/claim',{id:notice}),
   /** Whether this Mac recognizes the language by itself, or why not. No sound is needed for that. */
-  checkSpoken: (language:string)=>request<{reason?:SpeechFailure}>('speech/language','POST',{language},undefined,ASKED),
+  checkSpoken: (language:string)=>request<{reason?:SpeechFailure;languages?:string[]}>('speech/language','POST',{language},undefined,ASKED),
   /** What was said into a message, recognized on this Mac. solumd keeps nothing of the sound. */
   recognizeSpoken: (language:string,wavBase64:string,signal:AbortSignal)=>request<SpokenWords>('speech','POST',{language,wavBase64},signal,ASKED),
   /** Quick write (#185): what its window needs to know at a press, the texts that a model writes for it, and the list of what was inserted. */
@@ -1230,8 +1231,14 @@ export const api = {
     return request<TimelineLines>('timeline/lines?'+new URLSearchParams(line ? {['until' in place?'until':'from']:time,id:line.id} : {at:time}))
   },
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>(isNativeTimelineWindow()?'timeline/picture/'+id(attachment):'attachments/'+id(attachment)+'/image','GET',undefined,signal),
-  /** The picture of an attachment of the draft, in every window (the one above reads capture pictures in the timeline window). */
+  /** The picture of a file of a message, in every window (the one above reads capture pictures in the timeline window). */
   attachedPicture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  /** How far Solum is with a file of a message. Whoever asks wants it read, so that begins it. */
+  fileReading: (attachment:string,signal?:AbortSignal) => request<FileState>('attachments/'+id(attachment)+'/reading','GET',undefined,signal),
+  /** Once more, such as after the yes of macOS, or because something else is spoken in it than was heard. */
+  readFileAgain: (attachment:string,language?:string,signal?:AbortSignal) => request<FileState>('attachments/'+id(attachment)+'/reading','POST',language?{language}:{},signal),
+  stopFileReading: (attachment:string) => request<{stopped:true}>('attachments/'+id(attachment)+'/reading','DELETE'),
+  fileText: (attachment:string,signal?:AbortSignal) => request<FileWords>('attachments/'+id(attachment)+'/text','GET',undefined,signal),
   /** The pictures of the open question about sending a picture of the screen to a model outside this computer (#520): only while that question waits. The whole screen comes too when it goes out beside the marked part (#954). */
   pictureQuestion: (call:string,signal?:AbortSignal) => request<{dataUrl:string;wholeDataUrl?:string}>('home/calls/'+id(call)+'/picture','GET',undefined,signal,ASKED),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),

@@ -543,6 +543,8 @@ describe("what this list goes by", () => {
       // Only removes the copy that the program below has made, in the folder incoming of the workspace (#771).
       "packages/daemon/src/spokenNotes.ts",
       "packages/daemon/src/updates.ts",
+      // Opens a sound that somebody has attached; writes nothing.
+      "packages/daemon/src/waveFile.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([

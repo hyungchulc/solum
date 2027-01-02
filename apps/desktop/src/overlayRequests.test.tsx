@@ -24,6 +24,7 @@ type Request={method:string;path:string;body?:unknown;confirmed?:boolean;workspa
  * all of it through, so a request that is new here has to be allowed there too. Without that, the packaged app refuses it. */
 const known:Request[]=[...overlay,...words].map(({body,...rest})=>({...rest,...(body!==undefined&&{body:JSON.parse(body)})}))
 const TURN='12345678-1234-4234-8234-123456789abc'
+const RECEIPT={id:TURN,name:'Receipt.pdf',mimeType:'application/pdf',kind:'file',sizeBytes:4,relativePath:'uploads/'+TURN,uploadedAt:'2027-01-02T01:30:00.000Z'}
 /** The same request with other words, ids and times. */
 const shape=({method,path,body,confirmed}:Request)=>JSON.stringify([method,path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g,'ID').replace(/([?&]\w+)=[^&]*/g,'$1'),!!confirmed,body===undefined?null:Object.keys(body as object).sort()])
 const allowed=new Set(known.map(shape))
@@ -50,7 +51,11 @@ function answer({path,method,body}:Request):unknown {
   if(path==='/api/home/models')return {workspaceKey:'fixture',defaultModel:'claude',models}
   if(path==='/api/mcp/servers')return {servers:tools,grants:{chat:'grant-of-the-chat',meeting:'other'}}
   if(path.startsWith('/api/timeline'))return {frames:[],older:false,newer:false}
-  if(path==='/api/home/draft'){home={...home,draft:{...home.draft,...sent,modelId:sent.modelId??undefined,effort:sent.effort??undefined,privateMode:sent.privateMode||undefined,attachments:[],revision:sent.expectedRevision+1}};return {draft:home.draft}}
+  if(path==='/api/home/draft'){home={...home,draft:{...home.draft,...sent,modelId:sent.modelId??undefined,effort:sent.effort??undefined,privateMode:sent.privateMode||undefined,attachments:sent.attachmentIds?.includes(RECEIPT.id)?[RECEIPT]:[],revision:sent.expectedRevision+1}};return {draft:home.draft}}
+  if(path==='/api/upload')return {attachment:{...RECEIPT,name:sent.name}}
+  if(path.endsWith('/reading'))return {kind:'sound',why:'empty'}
+  if(path.endsWith('/text'))return {kind:'sound',text:'Milk 2.40'}
+  if(path.endsWith('/image'))return {dataUrl:'data:image/jpeg;base64,/9j/'}
   if(path==='/api/home/private-mode'){home={...home,privateMode:sent.on?'conversation':undefined};return {privateMode:sent.on}}
   if(path.startsWith('/api/capture'))return {capture:{supported:false,state:'off',permission:'unknown'}}
   if(path==='/api/private-mode/try')return {text:sent.text,counts:{}}
@@ -133,6 +138,21 @@ it('takes back a change of a record in Quick Ask, and shows the rules of the ans
   const rules=screen.getByText('Your rules in this answer (2)').closest('details')!
   rules.open=true;fireEvent(rules,new Event('toggle'))
   await screen.findByText('Answer in one line.')
+  expect(refused).toEqual([]);expect(closed()).toBe(false)
+})
+it('attaches a file in Quick Ask, shows what was read in it and reads it again',async()=>{
+  window.history.replaceState({},'','/?timeline=window&quickAsk=1');const {container}=render(<DesktopRoot/>);await field()
+  fireEvent.change(container.querySelector('input[type=file]')!,{target:{files:[new File(['%PDF'],'Receipt.pdf',{type:'application/pdf'})]}})
+  const chip=await screen.findByRole('button',{name:'Receipt.pdf'})
+  fireEvent.click(await screen.findByText('Nobody speaks in it.',{exact:false}).then(()=>chip))
+  await screen.findByText('Milk 2.40')
+  fireEvent.change(screen.getByLabelText('Spoken language'),{target:{value:'ko-KR'}})
+  await waitFor(()=>expect(asked.some(({method,path})=>method==='POST'&&path.endsWith('/reading'))).toBe(true))
+  const look=apiOf('fixture');await look.attachedPicture(TURN,new AbortController().signal);await look.readFileAgain(TURN)
+  fireEvent.click(screen.getByRole('button',{name:'Remove Receipt.pdf'}))
+  await waitFor(()=>expect(asked.at(-1)).toMatchObject({path:'/api/home/draft',body:{attachmentIds:[]}}))
+  expect(asked.filter(({path})=>/upload|attachments/.test(path)).map(({method,path,body})=>[method,path.replace('/api/attachments/'+TURN,'')].concat(body?[JSON.stringify(body)]:[]))).toEqual(expect.arrayContaining([
+    ['POST','/api/upload','{"name":"Receipt.pdf","mimeType":"application/pdf","kind":"file","contentBase64":"JVBERg=="}'],['GET','/reading'],['GET','/text'],['POST','/reading','{"language":"ko-KR"}'],['GET','/image'],['POST','/reading','{}'],['DELETE','/reading']]))
   expect(refused).toEqual([]);expect(closed()).toBe(false)
 })
 it.each([['Always to ana@example.invalid','recipients'],['Always, to anybody','any']])('takes “%s” for a tool in Quick Ask',async(button,covers)=>{

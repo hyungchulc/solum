@@ -39,7 +39,7 @@ it("has a picture ready before the words in it, and makes one of each page that 
   files.readWith(program.helper);
   const photo = attach("boat.heic", madePicture({ shows: "a boat", words: "Hafen 7", waits: "go" }), "image/heic", "image"), scan = attach("scan.pdf", madePdf([{ looked: "Eins" }, { looked: "Zwei" }]));
   const [boat] = await files.seen([photo]);
-  void files.state(photo);
+  expect(await files.state(photo)).toEqual({ kind: "picture", reading: true });
   expect(await boat!.looks([1])).toEqual([{ mimeType: "image/jpeg", dataBase64: Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer.from("Upright: a boat")]).toString("base64") }]);
   expect(await files.state(photo)).toEqual({ kind: "picture" });
   program.go("go");

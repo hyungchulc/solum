@@ -9,7 +9,6 @@ import { isImeEvent } from '../commandPalette'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
 import { useComputer } from '../computer'
-import { SPOKEN } from '../../../../packages/core/src/captions/captions'
 import { MeetingSpeech } from './MeetingSpeech'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
 import { RecordForm } from './RecordForm'
@@ -168,7 +167,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
     <MeetingSummary meeting={meeting} lines={lines} jump={jump} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
-    <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} spoken={data.settings.appearance.captionSpoken || SPOKEN[locale]} visible={visible} refresh={refresh}/>
+    <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} visible={visible} refresh={refresh}/>
     {lines.some(line=>speechGaps.has(line.text))&&<p role="note">{t('Some parts could not be transcribed. The recording is kept.')}</p>}
     {lines.length ? <ol ref={list} className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} tabIndex={-1} aria-current={index === at || undefined}>
         {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}

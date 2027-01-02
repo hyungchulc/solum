@@ -1,10 +1,10 @@
 import { open, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  clockOf, fileText, forgetFileText, isIncognito, keepFileText, kindOf, listed, mediaType, MISSING_PARTS, MODEL_IMAGE_LIMITS, noteLanguage, readPacked, RECORDING_LIMITS, textIn, UnreadFile, withoutPlace,
-  type AttachmentMeta, type FileKind, type FileText, type ModelImage, type OneDb, type PictureType, type ReadElse, type SpeechFailure,
+  clockOf, fileText, forgetFileText, isHeard, isIncognito, keepFileText, kindOf, listed, mediaType, MISSING_PARTS, MODEL_IMAGE_LIMITS, noteLanguage, readPacked, RECORDING_LIMITS, textIn, UnreadFile, withoutPlace,
+  type AttachmentMeta, type FileKind, type FileState, type FileText, type FileWords, type ModelImage, type OneDb, type PictureType, type ReadElse, type SpeechFailure, type Unseen,
 } from "@solum/core";
-import type { SeenFile, Unseen } from "./attachedText.js";
+import type { SeenFile } from "./attachedText.js";
 import type { FileHelper } from "./fileHelper.js";
 import { spokenLanguage, type NativeSpeechService } from "./nativeSpeechOwner.js";
 import { soundOfWav, type SoundPart } from "./waveFile.js";
@@ -12,15 +12,6 @@ import { WAITS, whenFree, writeDown } from "./writtenSound.js";
 
 /** A file that the user has attached. `bytes` only when it is nowhere but in memory, while Solum is incognito. */
 export interface AttachedFile { meta: AttachmentMeta; bytes?: Buffer }
-/** How far Solum is with a file. */
-export interface FileState {
-  kind: FileKind | "folder"; reading?: true;
-  /** Of a long sound, how much is written down. */
-  doneMs?: number; totalMs?: number;
-  /** Nothing of it can be read, and why. With `unheard`, also why nobody could write down what is said. */
-  why?: Unseen; speech?: SpeechFailure;
-}
-
 /** Told which file of a message is still being read, and when none is any more. */
 export type Waits = (file: { name: string; heard: boolean } | undefined) => void;
 
@@ -144,7 +135,7 @@ export class FileReading {
   }
 
   /** All that was read in it, for whoever wants to look at that. */
-  async text(file: AttachedFile, signal?: AbortSignal): Promise<Pick<Read, "text" | "why" | "cut" | "seconds" | "language"> & { kind: FileState["kind"] }> {
+  async text(file: AttachedFile, signal?: AbortSignal): Promise<FileWords> {
     if (file.meta.kind === "folder") return { kind: "folder", text: await this.listOf(await this.inside(file)) };
     const kind = await this.kind(file);
     if (kind !== "text") return until(signal, this.read(file, kind));
@@ -163,7 +154,7 @@ export class FileReading {
   async seen(files: readonly AttachedFile[], signal?: AbortSignal, waits?: Waits): Promise<SeenFile[]> {
     const open = new Set<NonNullable<Parameters<Waits>[0]>>();
     const waiting = async <T>(file: AttachedFile, kind: FileKind, read: Promise<T>): Promise<T> => {
-      const mine = { name: file.meta.name, heard: kind === "sound" || kind === "film" };
+      const mine = { name: file.meta.name, heard: isHeard(kind) };
       if (!this.known(file)) waits?.([...open.add(mine)][0]);
       try { return await until(signal, read); } finally { if (open.delete(mine)) waits?.([...open][0]); }
     };
@@ -257,9 +248,9 @@ export class FileReading {
     let has!: (jpeg?: Buffer) => void;
     const stop = new AbortController(), signal = AbortSignal.any([this.closed.signal, stop.signal]), job: Job = {
       stop, jpeg: new Promise((resolve) => { has = resolve; }),
-      read: (kind === "picture" ? this.quick : kind === "sound" || kind === "film" ? this.ear : this.slow)(async () => {
+      read: (kind === "picture" ? this.quick : isHeard(kind) ? this.ear : this.slow)(async () => {
         signal.throwIfAborted();
-        return kind === "sound" || kind === "film" ? this.hear(file, kind, signal, (at) => { job.at = at; }) : this.readNow(file, kind, signal, (jpeg) => { job.ready = true; has(jpeg); });
+        return isHeard(kind) ? this.hear(file, kind, signal, (at) => { job.at = at; }) : this.readNow(file, kind, signal, (jpeg) => { job.ready = true; has(jpeg); });
       })
         .catch((error: unknown): Read => ({ kind, text: "", why: error instanceof UnreadFile ? error.why : "failed" }))
         .then(async (read) => { if (!signal.aborted) await this.keep(file, read); return read; })

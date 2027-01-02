@@ -84,7 +84,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   useEffect(() => {
     if (!idle) return
     let live = true
-    const look = () => void whereNow(spoken, hasMac ? { api, incognito } : undefined, speech).then(place => { if (live) setAble({ ...place, ...(place.why === 'busy' && { by: 'mac' as const }), key: placeKey }) })
+    const look = () => void whereNow(spoken, hasMac ? { api, incognito, language: spoken } : undefined, speech).then(place => { if (live) setAble({ ...place, ...(place.why === 'busy' && { by: 'mac' as const }), key: placeKey }) })
     look()
     // Whoever comes back from the settings of the computer may have changed it there.
     const stopFocus = hasMac ? onWindowFocus(look) : undefined

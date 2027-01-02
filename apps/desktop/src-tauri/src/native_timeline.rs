@@ -317,6 +317,18 @@ pub fn setup(app: &tauri::AppHandle) {
     }
 }
 
+/// The window of the system in which somebody picks a file for the question has the keys only until that is done.
+fn picks_a_file() -> bool {
+    // On the main thread, like every event of a window.
+    unsafe {
+        let call: unsafe extern "C" fn(Obj, Obj) -> Obj = std::mem::transmute(objc_msgSend as *const ());
+        let app = call(
+            objc_getClass(b"NSApplication\0".as_ptr().cast()),
+            sel_registerName(b"sharedApplication\0".as_ptr().cast()),
+        );
+        !call(app, sel_registerName(b"modalWindow\0".as_ptr().cast())).is_null()
+    }
+}
 fn ignore_blur(shown: Option<Instant>, now: Instant) -> bool {
     shown.is_none_or(|at| now.duration_since(at) < Duration::from_millis(500))
 }
@@ -718,6 +730,8 @@ fn build(app: &tauri::AppHandle, title: &str, query: &str) -> Result<WebviewWind
     .content_protected(true)
     .background_color(background(theme(app)))
     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+    // Files are dropped on the page itself.
+    .disable_drag_drop_handler()
     .visible(false)
     .focused(false)
     .build()
@@ -1174,7 +1188,7 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     match event {
         tauri::WindowEvent::Focused(true) => FOCUSED.with(|v| v.set(true)),
         tauri::WindowEvent::Focused(false) if FOCUSED.with(|v| v.replace(false)) => {
-            if !SHOWN.with(|slot| ignore_blur(slot.get(), Instant::now())) {
+            if !picks_a_file() && !SHOWN.with(|slot| ignore_blur(slot.get(), Instant::now())) {
                 let _ = request_close(window.app_handle(), false, "blur");
             }
         }

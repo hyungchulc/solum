@@ -60,7 +60,6 @@ import { useQuickWriteShortcuts } from './nativeQuickWrite'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingNotice } from './components/MeetingNotice'
 import { MeetingsView } from './components/MeetingsView'
-import { SPOKEN } from '../../../packages/core/src/captions/captions'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
@@ -754,7 +753,7 @@ export default function App() {
       setMeeting(record.id)
       await refresh()
       if (workspace.current===workspaceKey) setKept(record.title)
-    },data.settings.appearance.captionSpoken||SPOKEN[locale],own)
+    },data.settings.appearance.captionSpoken||data.settings.general.voiceLanguage||undefined,own)
   }
   /** What it opens takes the focus to the exact place itself. Always in this window: the timeline over the other apps cannot be told where to begin. */
   const openSource = async (place: AnswerPlace) => {

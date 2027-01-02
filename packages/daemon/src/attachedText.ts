@@ -1,14 +1,11 @@
-import { clockOf, MODEL_IMAGE_LIMITS, modelWindow, PART_BREAK, providerOfChoice, tokensOf, type AttachmentMeta, type FileKind, type FilesFor, type ModelImage, type Unread } from "@solum/core";
+import { clockOf, isHeard, MODEL_IMAGE_LIMITS, modelWindow, PART_BREAK, providerOfChoice, tokensOf, type AttachmentMeta, type FileKind, type FilesFor, type ModelImage, type Unseen } from "@solum/core";
 
-/** Why there is nothing of a file: as its reader has found, or because of where Solum runs and how. */
-export type Unseen = Unread | /** Only the app on a Mac reads this kind. */ "elsewhere" | /** Nothing may be on the disk now, and this kind is read only from a file. */ "incognito" | /** Nobody here can write down what is said. */ "unheard" | /** A large folder has others before it. */ "many" | "failed";
 const WHY: Record<Unseen, string> = {
   unknown: "Solum cannot read what is in this file", locked: "A password protects this file, so Solum cannot read what is in it", damaged: "This file is damaged, so Solum cannot read what is in it",
   tooLarge: "This file is too large for Solum to read", empty: "There is no text in this file", elsewhere: "Solum cannot read files of this kind on this computer",
   incognito: "Solum is incognito and keeps nothing on the disk, so it could not listen to this file", unheard: "Solum could not write down what is said in this file",
   many: "Solum reads only the first files of a large folder", failed: "Solum could not read this file",
 };
-const isHeard = (kind?: FileKind) => kind === "sound" || kind === "film";
 const whyOf = (why: Unseen, kind?: FileKind) => (why === "empty" && isHeard(kind) ? "Solum has heard nobody speak in this file" : WHY[why]);
 /** For the model, in the place of what is in a file. Without it, a model writes about a file that it has never seen. */
 export const notRead = (why: Unseen = "unknown", kind?: FileKind): string => `[${whyOf(why, kind)}, so only its name is here. Say so when the message is about what is in it.]`;

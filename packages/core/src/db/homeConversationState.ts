@@ -24,8 +24,7 @@ export interface HomeActive {
  doing?:HomeDoing;
  /** What ended it, when it is `interrupted`. */
  end?:Unfinished;
- /** The files of a message that has no answer, so that it can be asked again with them. */
- files?:string[];
+ files?:{id:string;name:string}[];
 }
 /** What is going on before the next word, from a real event only. */
 export interface HomeDoing {kind:"web"|"tool"|"reading"|/** Writing down what is said in a file. */"hearing"|"thinking";name?:string;count?:number}

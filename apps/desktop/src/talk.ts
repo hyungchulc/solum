@@ -76,7 +76,7 @@ export function createTalk(web = voiceSpeech, captions = speech, open: OpenMicro
     with: TalkWith; quiet: (() => void)[]
     /** Another one after everything that somebody could still be waiting for. */
     turn: number
-    by?: 'mac' | 'here' | 'away'; api?: Mac['api']
+    by?: 'mac' | 'here' | 'away'; mac?: Mac
     ear?: Ear; microphone?: AbortController; asking?: AbortController
     sound: Uint8Array[]; bytes: number
     /** The engine of the window listens, and what it has. */
@@ -195,7 +195,7 @@ export function createTalk(web = voiceSpeech, captions = speech, open: OpenMicro
     const turn = ++mine.turn, mac = mine.with.mac(), who = await whoHears(mine.with.language, mine.with.elsewhere, mac, web)
     if (run !== mine || mine.turn !== turn) return
     if (!who.by) { over(mine, who.note, '', { asks: who.asks, why: who.why, ended: state.step !== 'starting' }); return }
-    mine.by = who.by; mine.api = mac?.api
+    mine.by = who.by; mine.mac = mac
     if (!await openEar(mine, false) || mine.turn !== turn) return
     // What was heard under an answer is not the beginning of a message, unless somebody speaks already.
     if (!mine.ear?.speaks()) forget(mine)
@@ -208,12 +208,12 @@ export function createTalk(web = voiceSpeech, captions = speech, open: OpenMicro
 
   async function finish(mine: Run, limit = false) {
     if (run !== mine || state.step !== 'listening') return
-    const turn = ++mine.turn, { sound, api, by } = mine, asking = mine.asking = new AbortController()
+    const turn = ++mine.turn, { sound, mac, by } = mine, asking = mine.asking = new AbortController()
     let text = '', problem: TalkNote | undefined
     set({ step: 'thinking', note: undefined })
     if (by === 'mac') {
       close(mine);
-      ({ text, problem } = await recognizeOnMac(api!, mine.with.language, sound, asking.signal))
+      ({ text, problem } = await recognizeOnMac(mac!.api, mac!.language, sound, asking.signal))
     } else {
       const last = web.finish()
       close(mine)
