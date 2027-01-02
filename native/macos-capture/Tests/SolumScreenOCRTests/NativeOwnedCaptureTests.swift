@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import ImageIO
 import XCTest
 @testable import SolumScreenOCR
 
@@ -24,6 +25,17 @@ import XCTest
         afterGrant?()
         guard hasPermission(),secureAllowed()else{return nil}
         calls+=1;afterPixels?();return CapturedScreen(image:image,menuBarRows:menuBarRows)
+    }
+}
+/// The format and pixel size of an encoded picture, read with ImageIO as the Timeline's web view reads it.
+private enum ImageType {
+    static func of(_ data:Data)->String? {
+        guard let source=CGImageSourceCreateWithData(data as CFData,nil),let type=CGImageSourceGetType(source) else{return nil}
+        return type as String
+    }
+    static func size(_ data:Data)->(width:Int,height:Int)? {
+        guard let source=CGImageSourceCreateWithData(data as CFData,nil),let still=CGImageSourceCreateImageAtIndex(source,0,nil) else{return nil}
+        return (still.width,still.height)
     }
 }
 /// The tests that do not look at the picture's own message call capture without a frame handler.
@@ -138,7 +150,8 @@ private extension NativeOwnedCapture {
         XCTAssertNotNil(ISO8601DateFormatter().date(from:result!.capturedAt.replacingOccurrences(of:"\\.\\d{3}Z$",with:"Z",options:.regularExpression)))
         XCTAssertEqual(frames.count,1)
         let picture=try XCTUnwrap(frames.first.flatMap{Data(base64Encoded:$0.picture)})
-        XCTAssertEqual(Array(picture.prefix(3)),[0xFF,0xD8,0xFF])
+        XCTAssertEqual(Array(picture.prefix(8).dropFirst(4)),Array("ftyp".utf8),"a stored capture is HEIC")
+        XCTAssertEqual(ImageType.of(picture),"public.heic")
         let second=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{ frames.append($0);return true })
         XCTAssertNil(taken(second),"each picture needs its own prepare");XCTAssertEqual(frames.count,1)
     }
@@ -151,8 +164,8 @@ private extension NativeOwnedCapture {
         XCTAssertEqual(frames.count,1,"the picture is sent once, before the text is read")
         XCTAssertNil(sample.picture,"the terminal sample carries only the text")
         XCTAssertEqual(frame.capturedAt,sample.capturedAt);XCTAssertEqual(frame.context,sample.context)
-        let picture=try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(Data(base64Encoded:frame.picture))))
-        XCTAssertEqual(picture.pixelsWide,900);XCTAssertEqual(picture.pixelsHigh,180)
+        let picture=try XCTUnwrap(ImageType.size(try XCTUnwrap(Data(base64Encoded:frame.picture))))
+        XCTAssertEqual(picture.width,900);XCTAssertEqual(picture.height,180)
         XCTAssertTrue(sample.text.contains("Synthetic nightjar fixture"))
     }
     func testNoPictureIsSentForAScreenThatDidNotChange() async throws {
@@ -201,10 +214,22 @@ private extension NativeOwnedCapture {
         let canvas=try XCTUnwrap(CGContext(data:nil,width:3840,height:1200,bitsPerComponent:8,bytesPerRow:0,
             space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
         canvas.setFillColor(CGColor(gray:1,alpha:1));canvas.fill(CGRect(x:0,y:0,width:3840,height:1200))
-        let data=try XCTUnwrap(CapturePicture.jpeg(try XCTUnwrap(canvas.makeImage())))
-        let picture=try XCTUnwrap(NSBitmapImageRep(data:data))
+        let data=try XCTUnwrap(CapturePicture.heic(try XCTUnwrap(canvas.makeImage())))
+        let picture=try XCTUnwrap(ImageType.size(data))
         XCTAssertLessThanOrEqual(data.count,CapturePicture.limit)
-        XCTAssertEqual(picture.pixelsWide,3840);XCTAssertEqual(picture.pixelsHigh,1200)
+        XCTAssertEqual(picture.width,3840);XCTAssertEqual(picture.height,1200)
+        XCTAssertEqual(ImageType.of(data),"public.heic","Reprise's picture is HEIC")
+        XCTAssertEqual(CapturePicture.qualities.first,0.85,"HEIC at quality 0.85 before anything smaller")
+    }
+    func testTheFrozenScreenKeepsItsJpeg() async throws {
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        var frames:[NativeWireFrame]=[]
+        _=await owner.prepare(policy:policy())
+        let outcome=await owner.capture(policy:policy(),fresh:false,picture:.jpeg,authorize:{_ in true},frame:{ frames.append($0);return true })
+        XCTAssertNotNil(taken(outcome))
+        let data=try XCTUnwrap(frames.first.flatMap{Data(base64Encoded:$0.picture)})
+        XCTAssertEqual(Array(data.prefix(3)),[0xFF,0xD8,0xFF])
+        XCTAssertEqual(ImageType.of(data),"public.jpeg")
     }
     func testTheMenuBarIsLeftOutOfTheStoredPicture() async throws {
         let source=Source(image:try image());source.menuBarRows=20
@@ -213,9 +238,8 @@ private extension NativeOwnedCapture {
         _=await owner.prepare(policy:policy())
         let sample=taken(await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{ frames.append($0);return true }))
         XCTAssertNotNil(sample);XCTAssertNil(sample?.picture,"the picture comes in its own message, before the text")
-        let data=try XCTUnwrap(frames.first.flatMap{Data(base64Encoded:$0.picture)})
-        let picture=try XCTUnwrap(NSBitmapImageRep(data:data))
-        XCTAssertEqual(picture.pixelsWide,900);XCTAssertEqual(picture.pixelsHigh,160)
+        let picture=try XCTUnwrap(ImageType.size(try XCTUnwrap(frames.first.flatMap{Data(base64Encoded:$0.picture)})))
+        XCTAssertEqual(picture.width,900);XCTAssertEqual(picture.height,160)
     }
     func testTheSameScreenMeansTheSameAppsBesideIt() throws {
         let source=Source(image:try image())

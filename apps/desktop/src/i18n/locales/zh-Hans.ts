@@ -847,6 +847,8 @@ export const zhHans: LoadedTexts = {
   "Delete the view": "删除视图",
   "Save as a view": "存储为视图",
   "Filters: {count}": "筛选：{count}",
+  "Maybe the same as a record already here:": "已有记录中可能相同的记录：",
+  "Open: {title}": "打开：{title}",
   "Filters": "筛选",
   "Name of the view": "视图名称",
   "Delete the view “{name}”? Its records stay.": "要删除视图“{name}”吗？其中的记录会保留。",

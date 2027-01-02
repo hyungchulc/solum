@@ -17,14 +17,16 @@ import SolumScreenOCR
         prepared=policy.enabled
         return prepared ? context : nil
     }
-    /// Four bytes of a JPEG header and nothing more: the daemon checks the magic bytes, not the picture.
-    private static let picture=Data(base64Encoded:"/9j/4AAAAAAAAAAA")!
-    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome {
+    /// A HEIC header for a stored capture and a JPEG one for the frozen screen, and nothing more: the daemon reads the
+    /// format by its first bytes, not the picture.
+    private static let heic=Data(base64Encoded:"AAAAGGZ0eXBoZWlj")!, jpeg=Data(base64Encoded:"/9j/4AAAAAAAAAAA")!
+    func capture(policy:NativeWirePolicy,fresh:Bool,picture:CapturePictureFormat,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome {
         guard prepared,policy.enabled else{return .skipped};prepared=false
         guard await authorize(context)else{return .skipped}
         let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
         let at=time.string(from:Date())
-        guard frame(NativeWireFrame(context:context,capturedAt:at,picture:Self.picture.base64EncodedString())) else{return .skipped}
+        let bytes=picture == .jpeg ? Self.jpeg : Self.heic
+        guard frame(NativeWireFrame(context:context,capturedAt:at,picture:bytes.base64EncodedString())) else{return .skipped}
         return .taken(NativeWireSample(context:context,text:"Synthetic nightjar fixture 예산안",capturedAt:at))
     }
 }

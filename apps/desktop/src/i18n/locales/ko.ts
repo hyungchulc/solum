@@ -804,6 +804,8 @@ export const ko = {
   "Delete the view": "보기 삭제",
   "Save as a view": "보기로 저장",
   "Filters: {count}": "필터: {count}",
+  "Maybe the same as a record already here:": "이미 있는 기록 중 비슷해 보이는 기록:",
+  "Open: {title}": "열기: {title}",
   "Filters": "필터",
   "Name of the view": "보기 이름",
   "Delete the view “{name}”? Its records stay.": "“{name}” 보기를 삭제할까요? 기록은 그대로 남습니다.",

@@ -847,6 +847,8 @@ export const fr: LoadedTexts = {
   "Delete the view": "Supprimer la vue",
   "Save as a view": "Enregistrer comme vue",
   "Filters: {count}": "Filtres : {count}",
+  "Maybe the same as a record already here:": "C’est peut-être le même qu’un enregistrement déjà présent :",
+  "Open: {title}": "Ouvrir : {title}",
   "Filters": "Filtres",
   "Name of the view": "Nom de la vue",
   "Delete the view “{name}”? Its records stay.": "Supprimer la vue « {name} » ? Ses fiches restent.",

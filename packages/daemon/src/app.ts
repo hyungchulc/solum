@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, MAX_CAPTURE_PICTURE_BYTES, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, cliPictureSupport, OLLAMA_PREFIX, placeOf, privateMode, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
@@ -1563,7 +1563,7 @@ interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop
  * Whether a model can be given pictures, whether it is one of this computer, and who would get it if not (#520).
  * Only a model that positively sees pictures gets the picture, and the model's own metadata is asked right now.
  */
-async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined): Promise<{ seesPictures: boolean; onThisComputer: boolean; to: PictureConsentTo }> {
+async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined, staysHere = false): Promise<{ seesPictures: boolean; onThisComputer: boolean; to: PictureConsentTo }> {
   if (!modelId || isChoosing(modelId)) return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
   // Who would get it is what the place of the model says (another computer by OLLAMA_HOST, the company Ollama for a
   // model of its cloud, a company for one of its API, or unknown).
@@ -1576,7 +1576,20 @@ async function pictureSupportOf(ctx: SolumContext, modelId: string | undefined):
   }
   // A model of a company's API with the user's key: its list says which model takes images, and it runs outside this computer.
   const api = apiChoice(modelId);
-  if (!api) return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
+  if (!api) {
+    // Claude Code and Codex can be given the picture of the marked part when their own help declares the documented
+    // picture input right now (#954): `--input-format` with `stream-json`, or `--image` on `codex exec`. They answer at
+    // their company, never on this computer, so the same consent and privacy gates hold as for any other model elsewhere.
+    const provider = providerOfChoice(modelId);
+    if (provider === "claude" || provider === "codex") {
+      // Where no picture may go to a model elsewhere anyway — incognito, a message that stays on this computer, or the
+      // choice "only an AI on this computer" — the program is not even asked for its help.
+      const { privacy } = getSettings(ctx.db);
+      if (staysHere || isIncognito(ctx.db) || privacy.pictureOutside === "local_only") return { seesPictures: false, onThisComputer: false, to };
+      return { ...await cliPictureSupport(modelId), to };
+    }
+    return { seesPictures: false, onThisComputer: false, to: { kind: "unknown" } };
+  }
   const seesPictures = new ApiKeys(ctx.db).list().find(({ slot }) => slot === api.slot)?.models.find(({ id }) => id === api.model)?.seesPictures === true;
   return { seesPictures, onThisComputer: false, to };
 }
@@ -1598,7 +1611,7 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   if (!wrote.includes(ANNOTATION_CROP_MARKER)) return { attached: base, images };
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
   const readable = bytes !== undefined && bytes.length >= 2 && bytes.length <= ANNOTATION_CROP_BYTES_LIMIT && bytes[0] === 0xff && bytes[1] === 0xd8;
-  const support = await pictureSupportOf(ctx, modelId);
+  const support = await pictureSupportOf(ctx, modelId, staysHere);
   // A message that stays on this computer is answered only by a model on it. Unless that model is positively a local
   // one with vision, the marked part is not given a picture (the text goes as before).
   const onThisComputer = support.onThisComputer || staysHere;
@@ -2050,8 +2063,8 @@ const MAX_MARK_BYTES = 1_500_000;
 /**
  * One moment of the timeline as files for the shared draft, because the user asked about it: its text and, when they marked a part of
  * its picture, that part. They are copies, so the answer keeps what it was about when the capture is deleted. Nothing goes to a model
- * before the user sends the draft, and then only the text does, save for a model on this computer that lists vision, see
- * `attachmentSnippets`. So the text says where the marked part is.
+ * before the user sends the draft, and then the text does, with the picture of the marked part only when the chosen model positively
+ * takes pictures and the privacy gates allow it, see `attachmentSnippets`. So the text says where the marked part is.
  */
 /**
  * Freezes the screen now for a mark to draw on it (#954). The user's own ask is the consent for this one picture, so

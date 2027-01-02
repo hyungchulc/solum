@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { addColumn, type OneDb } from "../db/oneDb.js";
+import { duplicateNoticeOf, lookForExisting, type DuplicateNotice } from "../db/recordDuplicates.js";
 import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { PermissionStore } from "../security/permissions.js";
@@ -325,13 +326,16 @@ export class AgentInbox {
    * Makes a record of a file that an agent has sent, which is the user's own press. The same press again finds the record that is there. The
    * record says whose it is, so it counts as somebody else's words like everything of an agent.
    */
-  saveFile(id: string): { record: string } | null {
+  saveFile(id: string): { record: string; similar?: DuplicateNotice } | null {
     const { sqlite } = this.db, row = sqlite.prepare("SELECT f.*, a.name AS agent FROM inbox_files f JOIN inbox_tasks t ON t.id = f.task_id JOIN inbox_agents a ON a.id = t.agent_id WHERE f.id = ?").get(id);
     if (!row) return null;
     if (row.record_id !== null && this.db.getRecord(row.record_id as string)) return { record: row.record_id as string };
     const name = row.name as string, record = randomUUID(), file = this.db.storeFile({ name, mimeType: row.type as string, bytes: row.content as Uint8Array });
+    let similar: DuplicateNotice | undefined;
     try {
       this.db.transaction(() => {
+        // #903: a file whose name looks like one that is here already is only noted beside the new record. Nothing is blocked or merged.
+        similar = duplicateNoticeOf(lookForExisting({ type: "artifact", title: name, properties: { agent: row.agent as string } }, this.db.listRecords({ type: "artifact" })));
         this.db.createRecord({ id: record, type: "artifact", title: name, properties: { agent: row.agent as string }, provenance: "agent_service" });
         this.db.listFile(file, record);
         sqlite.prepare("UPDATE inbox_files SET record_id = ? WHERE id = ?").run(record, id);
@@ -340,7 +344,7 @@ export class AgentInbox {
       this.db.dropFile(file);
       throw error;
     }
-    return { record };
+    return { record, ...(similar && { similar }) };
   }
 
   /** With its tasks and their answers. What was sent stays in the list of what left this computer. */

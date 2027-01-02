@@ -803,6 +803,8 @@ export const en = {
   "Delete the view": "Delete the view",
   "Save as a view": "Save as a view",
   "Filters: {count}": "Filters: {count}",
+  "Maybe the same as a record already here:": "Maybe the same as a record already here:",
+  "Open: {title}": "Open: {title}",
   "Filters": "Filters",
   "Name of the view": "Name of the view",
   "Delete the view “{name}”? Its records stay.": "Delete the view “{name}”? Its records stay.",

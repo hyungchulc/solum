@@ -105,6 +105,22 @@ describe("files with an answer", () => {
     expect(kept()).toBe(0);
   });
 
+  it("notes a saved file whose name looks like one that is here already, and still saves it (#903)", () => {
+    const { id } = add(), first = post(id), { claim: one } = inbox.claim(id)!;
+    inbox.reply(id, { claim: one, text: "Here", status: "done", files: [given("report.pdf", PDF)] });
+    const firstSaved = inbox.saveFile(inbox.task(first.id)!.answer!.files![0]!.id)!;
+    expect(firstSaved).toEqual({ record: expect.any(String) });
+    const second = post(id, "And this one"), { claim: two } = inbox.claim(id)!;
+    inbox.reply(id, { claim: two, text: "Here", status: "done", files: [given("report.pdf", PDF)] });
+    const saved = inbox.saveFile(inbox.task(second.id)!.answer!.files![0]!.id)!;
+    expect(saved.similar?.candidates).toContainEqual({ recordId: firstSaved.record, title: "report.pdf", reasons: expect.arrayContaining(["same-title"]) });
+    // Nothing is blocked or dropped: the second file is a record of its own.
+    expect(saved.record).not.toBe(firstSaved.record);
+    expect(db.listRecords()).toHaveLength(2);
+    // Saving the same file again finds the record that is there, and says nothing more.
+    expect(inbox.saveFile(inbox.task(second.id)!.answer!.files![0]!.id)).toEqual({ record: saved.record });
+  });
+
   it.each([
     ["a script", "run.command", "#!/bin/sh\nrm -rf /", "run.command.txt"], ["a web page", "invoice.html", "<script>x</script>", "invoice.html.txt"], ["a picture with a program", "a.svg", "<svg onload='x'/>", "a.svg.txt"], ["Markdown", "Notes.MD", "# A", "Notes.MD"],
     ["a name that is read backwards", "gpj.\u202eexe.pdf", PDF, "gpj.exe.pdf"], ["another ending than it is", "photo.png", PDF, "photo.png.pdf"], ["a way out of the folder", "../../.ssh/authorized_keys", "ssh-rsa", "authorized_keys.txt"], ["a way of Windows", "C:\\x\\con.txt", "x", "_con.txt"],

@@ -7,12 +7,16 @@ import { fields, useFieldText } from './RecordHistory'
 import { dateOf, errorMessage } from './ui'
 
 const DATES = ['startAt', 'endAt', 'dueAt'] as const satisfies readonly RecordField[]
-type Change = { recordId: string; receiptId: string; title: string }
+type Similar = NonNullable<NonNullable<ToolStep['change']>['similar']>
+type Change = { recordId: string; receiptId: string; title: string; similar?: Similar }
+type SimilarRow = { recordId: string; title: string }
 
 /** A change that the assistant or an agent has made. "Undo" is offered only while the record is just as the change left it. What it says comes from the receipt in One DB. */
-export function ChangeReceipt({ change: { recordId, receiptId, title }, visible = true, onOpenRecord, onUndone }: { change: Change; visible?: boolean; onOpenRecord?: (id: string) => Promise<unknown> | void; onUndone?: () => unknown }) {
+export function ChangeReceipt({ change, visible = true, onOpenRecord, onUndone }: { change: Change; visible?: boolean; onOpenRecord?: (id: string) => Promise<unknown> | void; onUndone?: () => unknown }) {
+  const { recordId, receiptId, title, similar } = change
   const { t, locale } = useI18n(), api = useApi(), text = useFieldText()
   const [now, setNow] = useState<ChangeState>(), [busy, setBusy] = useState(false), [failure, setFailure] = useState('')
+  const [similarRows, setSimilarRows] = useState<SimilarRow[]>([])
   const alive = useRef(true)
   // When it cannot be asked, nothing is claimed and nothing is offered.
   const look = () => api.recordChange(recordId, receiptId).then(next => { if (alive.current) setNow(next) }, () => { if (alive.current) setNow(undefined) })
@@ -21,6 +25,19 @@ export function ChangeReceipt({ change: { recordId, receiptId, title }, visible 
     if (visible) void look()
     return () => { alive.current = false }
   }, [api, recordId, receiptId, visible])
+  // issue 903: the new record may look like one that is here already. Only ids and why were kept with the step, so the records are
+  // read fresh by id: one that is gone leaves nothing to show. Nothing is merged or dropped because of it.
+  const notes = [...(similar?.candidates ?? []), ...(similar?.staysFinished ?? [])], noteKey = notes.map(({ recordId: id }) => id).join(',')
+  useEffect(() => {
+    if (!visible || !notes.length) { setSimilarRows([]); return }
+    let live = true
+    api.recordsOf(notes.map(({ recordId: id }) => id)).then(({ records }) => {
+      if (!live) return
+      const found = new Map(records.map(one => [one.id, one]))
+      setSimilarRows(notes.flatMap(({ recordId: id }) => { const one = found.get(id); return one ? [{ recordId: id, title: one.title }] : [] }))
+    }, () => { if (live) setSimilarRows([]) })
+    return () => { live = false }
+  }, [api, visible, noteKey])
   const undo = async () => {
     setBusy(true); setFailure('')
     // solumd compares and writes in one step. When somebody has changed the record meanwhile, it stays, and what differs shows here.
@@ -44,6 +61,12 @@ export function ChangeReceipt({ change: { recordId, receiptId, title }, visible 
       {what.map(words => <span key={words} className="muted min-w-0 break-words">{words}</span>)}
       {state === 'current' && <button type="button" className="btn" disabled={busy} aria-label={t('Undo: {what}', { what: name })} onClick={() => void undo()}><Undo2/>{t('Undo')}</button>}
       {state === 'changed' && <span className="muted min-w-0 break-words">{t('It was changed or used elsewhere after that, so it cannot be undone here.')} {now?.differs?.map(({ field, left, now: is }) => line(field, left, is)).join(' · ')}</span>}
+      {!!similarRows.length && <div className="flex flex-wrap items-center gap-2 basis-full">
+        <span className="muted">{t('Maybe the same as a record already here:')}</span>
+        {similarRows.map(one => onOpenRecord
+          ? <button key={one.recordId} type="button" className="btn min-w-0" aria-label={t('Open: {title}', { title: one.title })} onClick={() => void onOpenRecord(one.recordId)}><span className="truncate">{one.title}</span></button>
+          : <strong key={one.recordId} className="min-w-0 break-words">{one.title}</strong>)}
+      </div>}
     </>}
     {failure && <p role="alert">{failure}</p>}
   </div>

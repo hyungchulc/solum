@@ -39,7 +39,7 @@ export interface NativeCapturePort {
  * The one helper that looks at the screen, over the pipes that solumd made for it. No route, port or other program gets to them. For each
  * picture the helper first says which window is in front, the writer answers for exactly that one, and only then macOS is asked for pixels.
  * The helper sends the picture as soon as the pixels are there, and the text later: the picture is stored at once, the text when it was
- * read. Anything that says no to the text removes the whole capture, its picture too.
+ * read. Anything that says no to the text removes the whole capture, its picture too. A stored capture is HEIC at 0.85, as in Reprise (#955).
  */
 export class NativeCaptureOwner implements NativeCapturePort {
   permitted: boolean | undefined;
@@ -95,13 +95,14 @@ export class NativeCaptureOwner implements NativeCapturePort {
     if (!context) return { state: "refused", reason: "excluded" };
     const skipSecure = getSettings(this.db).privacy.skipSecureFields;
     if (skipSecure && context.secureFieldActive === true) return { state: "refused", reason: "secure" };
+    // The frozen screen is the JPEG that app.ts checks and the overlay draws; a stored capture asks for Reprise's HEIC (#955).
     const grant = { checked: false, allowed: false };
     this.frozenContext = context;
     this.frozenFrame = undefined;
     this.frozenRefusal = undefined;
     let final: Packet | undefined, kept: { frame?: NativeCaptureFrame; refusal?: "excluded" | "secure" } = {};
     try {
-      final = await this.exchange("capture", { privacy, fresh: true }, CAPTURE_MS, grant);
+      final = await this.exchange("capture", { privacy, fresh: true, picture: "jpeg" }, CAPTURE_MS, grant);
       kept = this.takeFrozen();
     } finally {
       this.frozenContext = undefined;
@@ -203,7 +204,8 @@ export class NativeCaptureOwner implements NativeCapturePort {
       if (!allowed(prepared) || !packet(prepared.context)) return "skipped";
       if (!(ticket = this.writer.begin(prepared.context as unknown as NativeCaptureContext))) return "skipped";
       const grant = { ticket, checked: false, allowed: false };
-      const final = await this.exchange("capture", { privacy: rulesOf(this.db), fresh }, CAPTURE_MS, grant);
+      // `picture` asks the helper for Reprise's HEIC at 0.85 (or its JPEG fallback), not the overlay's JPEG (#955).
+      const final = await this.exchange("capture", { privacy: rulesOf(this.db), fresh, picture: "heic" }, CAPTURE_MS, grant);
       if (!allowed(final) || !grant.allowed) return "skipped";
       if (final.unchanged === true) { this.kept = true; return "unchanged"; }
       const sample = sampleOf(final.sample);

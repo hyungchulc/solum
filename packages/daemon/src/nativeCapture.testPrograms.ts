@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import type { CaptureChild } from "./nativeCaptureOwner.js";
 
-/** Invented. Three bytes of a JPEG, and something behind them. */
+/** Invented. Three bytes of a JPEG, and something behind them; the frozen screen of #954 keeps this format. */
 export const PICTURE = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200_000, 9)]);
+/** Invented. A HEIC header, as a stored capture has had since #955. */
+export const HEIC_PICTURE = Buffer.concat([Buffer.from("\0\0\0\x18ftypheic", "latin1"), Buffer.alloc(200_000, 9)]);
 export const WINDOW = {
   activeApp: { name: "Fixture editor", bundleId: "example.fixture" }, windowTitle: "Invented window", windowIdentity: "fixture:1", displayId: 1,
   visibleApps: [{ name: "Fixture editor", bundleId: "example.fixture" }], visibleNotificationApps: [], visibleWindowTitles: ["Invented window"],
@@ -29,16 +31,16 @@ export interface Screen {
 
 /** A program that speaks the wire of `solum-native-capture` over real pipes and never looks at a screen. */
 export function captureHelper(dir: string, first: Partial<Screen> = {}) {
-  const state = join(dir, "screen.json"), log = join(dir, "helper.log"), file = join(dir, "helper.cjs"), picture = join(dir, "screen.jpg");
+  const state = join(dir, "screen.json"), log = join(dir, "helper.log"), file = join(dir, "helper.cjs"), picture = join(dir, "screen.jpg"), heic = join(dir, "screen.heic");
   let screen: Screen = { allowed: true, answer: false, window: WINDOW, text: "synthetic nightjar 예산안", still: false, picture: true, fault: "", ms: 0, ...first };
   const put = (next: Partial<Screen>) => { if (next.holdWarm) writeFileSync(state + ".hold", ""); screen = { ...screen, ...next }; writeFileSync(state, JSON.stringify(screen)); };
   put({});
-  writeFileSync(log, ""); writeFileSync(picture, PICTURE);
+  writeFileSync(log, ""); writeFileSync(picture, PICTURE); writeFileSync(heic, HEIC_PICTURE);
   writeFileSync(file, `
-const fs = require("node:fs"), [state, log, picture] = ${JSON.stringify([state, log, picture])};
+const fs = require("node:fs"), [state, log, picture, heic] = ${JSON.stringify([state, log, picture, heic])};
 const screen = () => JSON.parse(fs.readFileSync(state, "utf8")), note = (what) => fs.appendFileSync(log, what + "\\n");
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
-let shown = false, last = 0, now;
+let shown = false, last = 0, now, wantPicture = "heic";
 note("start");
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const p = JSON.parse(line), s = screen(), id = p.id, permitted = s.allowed;
@@ -55,6 +57,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   const at = new Date().toISOString();
   const sample = (more) => ({ type: "sample", id, permitted: true, sample: { context: now, text: s.text, capturedAt: at, ...more } });
   if (p.type === "capture") {
+    wantPicture = p.picture === "jpeg" ? "jpeg" : "heic";
     if (p.fresh) shown = false;
     if (s.fault === "ungranted") return send(sample());
     return send({ type: "revalidate", id, permitted, context: s.fault === "other-window" ? { ...now, windowIdentity: "fixture:2" } : now });
@@ -62,9 +65,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (p.type !== "grant") process.exit(9);
   if (!p.allowed) return send({ type: "sample", id, permitted });
   note("pixels");
-  // The picture goes at once, before the text is ready; a screen that did not change sends neither.
+  // The picture goes at once, before the text is ready; a screen that did not change sends neither. HEIC for a stored
+  // capture (or its JPEG fallback); JPEG for the frozen screen, as the daemon asked in the capture request.
   const same = s.still && shown;
-  if (!same && s.picture) send({ type: "frame", id, permitted, frame: { context: now, capturedAt: at, picture: fs.readFileSync(picture).toString("base64") } });
+  if (!same && s.picture) send({ type: "frame", id, permitted, frame: { context: now, capturedAt: at, picture: fs.readFileSync(wantPicture === "jpeg" ? picture : heic).toString("base64") } });
   const finish = () => {
     if (s.fault === "dead") process.exit(1);
     if (s.fault === "noise") return process.stdout.write("something else\\n");

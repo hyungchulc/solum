@@ -6,6 +6,7 @@ import { isPausedForSpace } from "../db/diskSpace.js";
 import { INCOGNITO_KEY, isIncognito } from "../incognito/session.js";
 import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
 import { removeSecrets } from "../security/scrubSecrets.js";
+import { mediaType } from "../mediaType.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
 import type { OneDbRecord, SolumSettings } from "../types.js";
 
@@ -36,7 +37,7 @@ export interface NativeCaptureSample {
   text: string;
   /** Acquisition time as UTC ISO 8601 with milliseconds, not the time OCR completed. */
   capturedAt: string;
-  /** The same window as JPEG. */
+  /** The same window as HEIC (at 0.85; JPEG when HEIC cannot be encoded, or for the frozen screen of #954). */
   picture?: Buffer;
 }
 
@@ -45,7 +46,7 @@ export interface NativeCaptureFrame {
   context: NativeCaptureContext;
   /** Acquisition time as UTC ISO 8601 with milliseconds, not the time OCR completed. */
   capturedAt: string;
-  /** The screen of the display in use as JPEG. */
+  /** The screen of the display in use as HEIC (JPEG when HEIC cannot be encoded, or for the frozen screen of #954). */
   picture: Buffer;
 }
 
@@ -80,7 +81,14 @@ const TICKET_MS = 5 * 60_000;
 const MAX_TEXT_BYTES = 1024 * 1024; // Combined persisted title and body.
 const MAX_METADATA_BYTES = 64 * 1024;
 export const MAX_CAPTURE_PICTURE_BYTES = 4 * 1024 * 1024;
-const isPicture = (bytes: Buffer) => bytes.length > 3 && bytes.length <= MAX_CAPTURE_PICTURE_BYTES && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+/** The picture's format from its first bytes: Reprise's HEIC (#955) or the JPEG that the helper may fall back to. */
+const pictureType = (bytes: Buffer): "image/jpeg" | "image/heic" | undefined => {
+  if (!Buffer.isBuffer(bytes) || bytes.length <= 3 || bytes.length > MAX_CAPTURE_PICTURE_BYTES) return undefined;
+  const type = mediaType("picture", bytes);
+  return type === "image/jpeg" || type === "image/heic" ? type : undefined;
+};
+/** What the file of a capture picture is called and kept as. */
+const pictureFile = (bytes: Buffer, type: "image/jpeg" | "image/heic") => ({ name: type === "image/heic" ? "screen.heic" : "screen.jpg", mimeType: type, bytes, kind: "image" as const });
 /** How many attempts met a password field. Nothing is kept of when, where or what. */
 export const SECURE_SKIPS_KEY = "capture.skippedSecureFields";
 const isNonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -244,7 +252,7 @@ export class NativeCaptureWriter {
     if (!this.armed || !sample || !this.permission() ||
         performance.now() - pending.startedMonotonic > TICKET_MS ||
         pending.fingerprint !== fingerprint(sample.context) ||
-        typeof sample.text !== "string" || !isNonempty(sample.text) && !sample.picture || sample.picture && !isPicture(sample.picture) ||
+        typeof sample.text !== "string" || !isNonempty(sample.text) && !sample.picture || sample.picture && !pictureType(sample.picture) ||
         Buffer.byteLength(sample.text, "utf8") + Buffer.byteLength(sample.context.windowTitle, "utf8") > MAX_TEXT_BYTES) return null;
     const capturedAt = typeof sample.capturedAt === "string" ? Date.parse(sample.capturedAt) : NaN;
     if (!Number.isFinite(capturedAt) || sample.capturedAt !== new Date(capturedAt).toISOString() ||
@@ -259,7 +267,8 @@ export class NativeCaptureWriter {
     };
     // Not a byte of the picture is on the disk before the rules have said yes. They are asked again in the step that lists it.
     if (sample.picture && !this.db.transaction(allowed)) return null;
-    const file = sample.picture && this.db.storeFile({ name: "screen.jpg", mimeType: "image/jpeg", bytes: sample.picture, kind: "image" });
+    const type = sample.picture && pictureType(sample.picture);
+    const file = sample.picture && type && this.db.storeFile(pictureFile(sample.picture, type));
     let record: OneDbRecord | null = null;
     try {
       return record = this.db.transaction(() => {
@@ -298,7 +307,9 @@ export class NativeCaptureWriter {
     if (!this.armed || !frame || !this.permission() ||
         performance.now() - pending.startedMonotonic > TICKET_MS ||
         pending.fingerprint !== fingerprint(frame.context) ||
-        !Buffer.isBuffer(frame.picture) || !isPicture(frame.picture)) return null;
+        !Buffer.isBuffer(frame.picture)) return null;
+    const type = pictureType(frame.picture);
+    if (!type) return null;
     const capturedAt = capturedAtOf(frame.capturedAt, pending.startedAt);
     if (capturedAt === undefined) return null;
 
@@ -311,7 +322,7 @@ export class NativeCaptureWriter {
     };
     // Not a byte of the picture is on the disk before the rules have said yes. They are asked again in the step that lists it.
     if (!this.db.transaction(allowed)) return null;
-    const file = this.db.storeFile({ name: "screen.jpg", mimeType: "image/jpeg", bytes: frame.picture, kind: "image" });
+    const file = this.db.storeFile(pictureFile(frame.picture, type));
     let record: OneDbRecord | null = null, titleRemoved = 0;
     try {
       record = this.db.transaction(() => {

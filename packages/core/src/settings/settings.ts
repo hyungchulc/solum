@@ -74,7 +74,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     openaiEmbedding: "", openaiEmbeddingSources: [...DEFAULT_MEANING_SOURCES], openaiEmbeddingAgreed: "",
   },
   connections: {
-    mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
+    // A new look every 3 seconds as in Reprise, unless the person chooses another pause (#955).
+    mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 3,
     tailscaleBridgeEnabled: false, agentTimelineEnabled: true,
   },
   // Nobody reads pages of the memory to write questions about them before the user picks who.
@@ -606,6 +607,8 @@ export function appLanguage(db: OneDb): Language {
 export const FIRST_DAY_DEFAULTS = [
   { path: "general.defaultLandingView", old: "Home", takeOver: "adopt" },
   { path: "models.reasoningEffort", old: "medium", takeOver: "adopt" },
+  // The pause of Reprise (#955): a workspace that kept the first day's 10 seconds and chose no other takes 3 seconds.
+  { path: "connections.captureIntervalSec", old: 10, takeOver: "adopt" },
   { path: "advanced.dataRetentionDays", old: 365, takeOver: "ask" },
   { path: "privacy.gateStrictness", old: "strict", takeOver: "ask" },
 ] as const satisfies readonly { path: string; old: unknown; takeOver: "adopt" | "ask" }[];

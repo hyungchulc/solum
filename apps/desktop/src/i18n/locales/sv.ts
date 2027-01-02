@@ -851,6 +851,8 @@ export const sv: LoadedTexts = {
   "Delete the view": "Radera vyn",
   "Save as a view": "Spara som vy",
   "Filters: {count}": "Filter: {count}",
+  "Maybe the same as a record already here:": "Kanske samma som en post som redan finns:",
+  "Open: {title}": "Öppna: {title}",
   "Filters": "Filter",
   "Name of the view": "Vyns namn",
   "Delete the view “{name}”? Its records stay.": "Radera vyn ”{name}”? Dess poster blir kvar.",

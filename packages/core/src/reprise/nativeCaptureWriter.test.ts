@@ -133,7 +133,7 @@ describe("native OCR write boundary", () => {
     const take = (sample: Partial<NativeCaptureSample>) => writer.commit(writer.begin(context)!, { context, text: "syntheticheron", capturedAt: at(), picture, ...sample });
     const files = () => (existsSync(join(dir, "uploads")) ? readdirSync(join(dir, "uploads")) : []);
     const record = take({})!;
-    expect(record.attachments).toMatchObject([{ kind: "image", mimeType: "image/jpeg", sizeBytes: picture.length }]);
+    expect(record.attachments).toMatchObject([{ kind: "image", name: "screen.jpg", mimeType: "image/jpeg", sizeBytes: picture.length }]);
     expect(readFileSync(join(dir, record.attachments[0]!.relativePath))).toEqual(picture);
     expect(captureWindow(db).frames).toMatchObject([{ id: record.id, picture: record.attachments[0]!.id }]);
     // A window without text, such as a photo.
@@ -141,7 +141,8 @@ describe("native OCR write boundary", () => {
     expect(files()).toHaveLength(2);
 
     updateSettings(other, { privacy: { excludeNotificationKeywords: ["invented code"] } });
-    for (const sample of [{ text: "Your invented code" }, { context: { ...context, secureFieldActive: true } }, { picture: Buffer.from("<svg/>") }, { picture: Buffer.alloc(0) },
+    for (const sample of [{ text: "Your invented code" }, { context: { ...context, secureFieldActive: true } }, { picture: Buffer.from("<svg/>") },
+      { picture: Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(10)]) }, { picture: Buffer.alloc(0) },
       { text: "", picture: undefined }, { picture: Buffer.concat([picture, Buffer.alloc(MAX_CAPTURE_PICTURE_BYTES)]) }]) expect(take(sample)).toBeNull();
     // Changed right after the file was written, before it is listed.
     const store = vi.spyOn(db, "storeFile").mockImplementationOnce((input) => {
@@ -152,6 +153,14 @@ describe("native OCR write boundary", () => {
     });
     expect(take({})).toBeNull();
     expect([files().length, db.countRecords({ captures: true }), db.sqlite.prepare("SELECT count(*) AS n FROM deleted_files").get()!.n]).toEqual([2, 2, 0]);
+  });
+
+  it("stores a HEIC picture sent with the whole sample as screen.heic", () => {
+    arm();
+    const heic = Buffer.concat([Buffer.from("\0\0\0\x18ftypheic", "latin1"), Buffer.alloc(3000, 7)]);
+    const record = writer.commit(writer.begin(context)!, { context, text: "syntheticheron", capturedAt: new Date().toISOString(), picture: heic })!;
+    expect(record.attachments).toMatchObject([{ kind: "image", name: "screen.heic", mimeType: "image/heic", sizeBytes: heic.length }]);
+    expect(readFileSync(join(dir, record.attachments[0]!.relativePath))).toEqual(heic);
   });
 
   it("takes only a clear no about password fields, unless the user switched that off", () => {
@@ -321,6 +330,19 @@ describe("the picture before the text", () => {
     expect(writer.begin(context)).not.toBeNull();
   });
 
+  it("stores Reprise's HEIC picture as image/heic at once and carries its text", async () => {
+    arm();
+    const heic = Buffer.concat([Buffer.from("\0\0\0\x18ftypheic", "latin1"), Buffer.alloc(3000, 7)]);
+    const ticket = writer.begin(context)!;
+    const capturedAt = new Date().toISOString();
+    const record = writer.commitPicture(ticket, { context, capturedAt, picture: heic })!;
+    expect(record.attachments).toMatchObject([{ kind: "image", name: "screen.heic", mimeType: "image/heic", sizeBytes: heic.length }]);
+    expect(readFileSync(join(dir, record.attachments[0]!.relativePath))).toEqual(heic);
+    expect(captureWindow(db).frames).toMatchObject([{ id: record.id, picture: record.attachments[0]!.id, text: "" }]);
+    const updated = writer.attachText(ticket, { context, text: "syntheticheron", capturedAt })!;
+    expect(updated).toMatchObject({ id: record.id, body: "syntheticheron", attachments: [{ name: "screen.heic", mimeType: "image/heic" }] });
+  });
+
   it("keeps a picture whose screen had no text, and scrubs title and text together", async () => {
     arm();
     const photo = begin();
@@ -391,10 +413,11 @@ describe("the picture before the text", () => {
     await noStorage();
   });
 
-  it("stores no picture that is not a JPEG within bounds, or for a ticket that is not owed", async () => {
+  it("stores no picture that is not a JPEG or HEIC within bounds, or for a ticket that is not owed", async () => {
     arm();
     const ticket = writer.begin(context)!;
     expect(writer.commitPicture(ticket, { context, capturedAt: new Date().toISOString(), picture: Buffer.from("<svg/>") })).toBeNull();
+    expect(writer.commitPicture(ticket, { context, capturedAt: new Date().toISOString(), picture: Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(10)]) })).toBeNull();
     expect(writer.commitPicture(ticket, { context, capturedAt: new Date().toISOString(), picture })).toBeNull();
     await noStorage();
     arm();
