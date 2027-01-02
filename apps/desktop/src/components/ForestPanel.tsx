@@ -4,6 +4,7 @@ import { type ForestAnswers, type ForestPreview, type ForestReport, type ForestS
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
+import { PathField } from './PathField'
 import { timeZones } from './Repeats'
 import { CopyText, Disclosure, StatusPill, errorMessage, useAction } from './ui'
 
@@ -33,8 +34,7 @@ function Setup({current,from,done,cancel}:{current?:Status;from?:ForestStatus['a
   const answers:ForestAnswers|undefined = root.trim()&&name.trim()&&main!==undefined&&conversations&&(conversations==='none'||earlier!==undefined)&&keeper
     ? {root:root.trim(),name:name.trim(),main,conversations,...(conversations!=='none'&&{earlier}),keeper,...(timezone.trim()&&{timezone:timezone.trim()})} : undefined
   return <form className="space-y-4" aria-label={t('Set up a Memory Forest')} onSubmit={e=>{ e.preventDefault(); if (answers) void run('look',async()=>setShown({answers,preview:(await api.previewForest(answers)).preview})) }}>
-    <label className="block space-y-1"><span>{t('Where does the forest live?')}</span><p className="muted">{t('A new or empty folder makes a new forest. The folder of one that is there joins it.')}</p>
-      <input className="field" required value={root} disabled={!!busy} spellCheck={false} placeholder={t('Absolute folder path')} onChange={e=>change({root:e.target.value})}/></label>
+    <PathField label={t('Where does the forest live?')} hint={t('A new or empty folder makes a new forest. The folder of one that is there joins it.')} required value={root} change={root=>change({root})} disabled={!!busy}/>
     <label className="block space-y-1"><span>{t('What is Solum called there?')}</span><input className="field" required maxLength={80} value={name} disabled={!!busy} onChange={e=>change({name:e.target.value})}/></label>
     <Question question="Is Solum your main agent there?" why="The main agent reads the whole forest, also what the other agents keep to themselves." value={main} disabled={!!busy} options={[[true,'Yes'],[false,'No']]} change={main=>change({main})}/>
     <Question<ForestAnswers['conversations']> question="Which chats of Solum come into the forest?" why="Both what you write and the answers. A chat that is kept to models on this computer never does. What came in stays there, also when you delete the chat." value={conversations} disabled={!!busy}

@@ -4,6 +4,7 @@ use crate::desktop_actions::{review_copy, trusted};
 use gtk::{glib, prelude::*};
 use std::{
     cell::Cell,
+    path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -47,6 +48,40 @@ pub fn ask(
         }
     });
     dialog.present();
+}
+
+/// Shows the window of the desktop for a folder. `answered` hears once which one was picked, and nothing when it was closed.
+pub fn choose_folder(
+    parent: &gtk::ApplicationWindow,
+    start: &str,
+    answered: impl FnOnce(Option<PathBuf>) + 'static,
+) {
+    let chooser = gtk::FileChooserNative::new(
+        None,
+        Some(parent),
+        gtk::FileChooserAction::SelectFolder,
+        None,
+        None,
+    );
+    chooser.set_modal(true);
+    chooser.set_create_folders(true);
+    if start.starts_with('/') {
+        chooser.set_current_folder(start);
+    }
+    let answered = Cell::new(Some(answered));
+    // GTK itself does not keep it, so the answer does.
+    let kept = Cell::new(Some(chooser.clone()));
+    chooser.connect_response(move |chooser, response| {
+        if let Some(answered) = answered.take() {
+            answered(
+                (response == gtk::ResponseType::Accept)
+                    .then(|| chooser.filename())
+                    .flatten(),
+            );
+        }
+        kept.take();
+    });
+    chooser.show();
 }
 
 pub async fn review(

@@ -8,6 +8,7 @@ import {useApi} from '../workspace'
 import {MemoryAbout} from './MemoryAbout'
 import {AddPlugin} from './MemoryManagement'
 import {MemoryServiceAction} from './MemoryServices'
+import {ConnectFolder} from './PathField'
 import {StatusPill,useAction,type ViewProps} from './ui'
 
 type CatalogProps = Pick<Bootstrap,'memoryStatuses'|'activeMemorySystem'> & {
@@ -75,14 +76,7 @@ export function RegisteredMemoryCatalog({memoryStatuses,activeMemorySystem,refre
                   <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setRemoving(undefined)}>{t('Cancel')}</button>
                     <button className="btn danger" disabled={!!busy} onClick={()=>void act(()=>api.removeMemoryPlugin(status.kind))}>{t('Forget registration')}</button></div>
                 </div>:<button className="btn" disabled={!!busy} onClick={()=>setRemoving(row)}>{t('Forget {name}',{name})}</button>}
-              </div>:(kind==='memory-forest'||kind==='llm-wiki')&&<form className="space-y-2" onSubmit={event=>{
-                event.preventDefault()
-                const path=String(new FormData(event.currentTarget).get('path')).trim()
-                if(path)void connect(replace=>api.connect(kind,path,replace),name,path)
-              }}>
-                <label className="block">{t('Existing folder of {name}',{name})}<input className="field" name="path" required disabled={!!busy} placeholder={t('Absolute folder path')}/></label>
-                <button className="btn" disabled={!!busy}>{t('Connect and activate this folder')}</button>
-              </form>}
+              </div>:(kind==='memory-forest'||kind==='llm-wiki')&&<ConnectFolder name={name} busy={!!busy} connect={path=>void connect(replace=>api.connect(kind,path,replace),name,path)}/>}
           </div>}
           {workingOn===row&&error&&<p className="basis-full" role="alert">{error}</p>}
         </article>

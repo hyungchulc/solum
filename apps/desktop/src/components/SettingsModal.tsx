@@ -66,6 +66,7 @@ import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
 import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, hasModelSelection, isLanguageModel, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
+import { ChoosePath } from './PathField'
 import { timeZones, zoneHere } from './Repeats'
 import { RepriseImport } from './RepriseImport'
 import { MeetingSettings } from './MeetingSettings'
@@ -716,6 +717,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         <Group title={t('Backups')}>
           <Row wide id="settings-advanced-backupDir" label={t('Folder for backups')} hint={t('Outside the workspace, best on another disk. Solum does not send backups anywhere.')}>
             <ValueInput id="settings-advanced-backupDir" label={t('Folder for backups')} value={settings.advanced.backupDir} placeholder={t('No folder yet')} onChange={folder=>change('advanced','backupDir',String(folder))}/>
+            <ChoosePath name={t('Folder for backups')} start={settings.advanced.backupDir} chosen={folder=>void change('advanced','backupDir',folder)}/>
           </Row>
           {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>

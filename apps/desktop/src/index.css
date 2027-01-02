@@ -655,6 +655,9 @@
 .settings-row.wide { flex-direction: column; align-items: stretch; gap: 8px; }
 .settings-row.wide > .settings-control { max-inline-size: none; }
 .settings-row.wide > .settings-control > input { flex: 1 1 180px; }
+/* The path of a folder, the button that opens the window of the system for it, and the one that goes on with it. */
+.path-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.path-field > .field { flex: 1 1 180px; }
 .settings-disclosures { padding-inline: 16px; }
 .settings-disclosures > .disclosure:first-child { border-block-start: 0; }
 .settings-disclosures > [role] { padding-block-end: 12px; }

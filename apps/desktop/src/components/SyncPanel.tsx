@@ -5,6 +5,7 @@ import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { fields, useFieldText } from './RecordHistory'
 import { formatBytes } from './StoragePanel'
+import { PathField } from './PathField'
 import { errorMessage, recordTypes, stamp, useAction } from './ui'
 import { isLongEnough, normalPassphrase, PASSPHRASE_LEAST } from '../../../../packages/core/src/backup/passphrase'
 
@@ -142,8 +143,7 @@ export function SyncPanel({ changed }: { changed: () => Promise<void> }) {
     {sync.stopped && <p className="warning rounded-lg p-3">{t(STOPPED[sync.stopped])} {t('Nothing goes out before you have looked and said yes again. What this computer had written there stays in the folder as the files of an earlier device.')}</p>}
     {!sync.on && !found && <form className="space-y-2" onSubmit={event => { event.preventDefault(); lookAt(dir.trim()) }}>
       <Kinds chosen={chosen} busy={!!busy} choose={setChosen}/>
-      <label className="block">{t('Sync folder')}<input className="field" value={dir} disabled={!!busy} spellCheck={false} onChange={event => setDir(event.target.value)}/></label>
-      <p className="muted">{t('A whole path to a folder that each of your devices has. It must not be the workspace.')}</p>
+      <PathField label={t('Sync folder')} hint={t('A folder that each of your devices has. It must not be the workspace.')} value={dir} change={setDir} disabled={!!busy}/>
       <label className="block">{t('What the other devices call this one')}<input className="field" value={name} maxLength={80} disabled={!!busy} onChange={event => setName(event.target.value)}/></label>
       <div className="actions"><button className="btn primary" disabled={!!busy || !dir.trim() || !chosen.length}>{t('See what would leave')}</button>
         {sync.filesThere && <button type="button" className="btn" disabled={!!busy} onClick={() => setAsking('remove')}>{t('Remove the files of this device…')}</button>}</div>

@@ -8,6 +8,7 @@ import {useApi} from '../workspace'
 import {useI18n,type MessageKey} from '../i18n'
 import {ForestPanel} from './ForestPanel'
 import {MemoryAbout} from './MemoryAbout'
+import {ConnectFolder,PathField} from './PathField'
 import {Disclosure,GuideLink,StatusPill,memoryNames,useAction,type ViewProps} from './ui'
 
 type Notice = {key: MessageKey; params: Record<string,string|number>}
@@ -37,20 +38,16 @@ export function AddPlugin({busy,add,mode}:{busy:boolean; add:(dirPath:string,dig
   {included.map(({source,id,name})=>{const mine=!!asked&&includedIn(asked.path)?.name===includedIn(source)?.name;return <form key={id} className="card space-y-3" aria-label={name} onSubmit={e=>{e.preventDefault();look(`${source}#${notes.trim()}`)}}>
     {!mode&&<><h3 className="flex items-center gap-2"><FolderOpen className="text-accent"/>{id==='markdown-folder'?t('A folder of Markdown notes'):name}</h3>
     <p className="muted">{t('Comes with Solum. It uses the notes that you have, such as those of Obsidian or Logseq, where they are. Nothing is moved or copied.')}</p></>}
-    <div className="flex gap-2">
-      <input className="field" aria-label={t('Folder with your notes')} placeholder={t('Absolute folder path')} spellCheck={false} value={notes} disabled={busy} onChange={e=>{latest.current='';setNotes(e.target.value);setAsked(undefined);clear()}}/>
-      <button className="btn" disabled={busy||!!looking||!notes.trim()||mine}>{t(looking?'Looking…':'Add')}</button>
-    </div>
+    <PathField aria-label={t('Folder with your notes')} value={notes} change={next=>{latest.current='';setNotes(next);setAsked(undefined);clear()}} disabled={busy}>
+      <button className="btn" disabled={busy||!!looking||!notes.trim()||mine}>{t(looking?'Looking…':'Add')}</button></PathField>
     {mine&&question}
     {error&&includedIn(latest.current)&&<p role="alert">{error}</p>}
   </form>})}
   {mode!=='markdown'&&<form className="card space-y-3" onSubmit={e=>{e.preventDefault();look(path.trim())}}>
     {!mode&&<h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>}
     <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file.')} <GuideLink file="memory-plugins.md"/></p>
-    <div className="flex gap-2">
-      <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>change(e.target.value)}/>
-      <button className="btn" disabled={busy||!!looking||!path.trim()||!!asked&&!includedIn(asked.path)}>{t(looking?'Looking…':'Add')}</button>
-    </div>
+    <PathField aria-label={t('Plugin folder')} value={path} change={change} disabled={busy}>
+      <button className="btn" disabled={busy||!!looking||!path.trim()||!!asked&&!includedIn(asked.path)}>{t(looking?'Looking…':'Add')}</button></PathField>
     {asked&&!includedIn(asked.path)&&question}
     {error&&!includedIn(latest.current)&&<p role="alert">{error}</p>}
   </form>}</>
@@ -117,19 +114,10 @@ export function MemoryManagement({data,refresh}:ViewProps) {
               </div> : <div className="flex flex-wrap gap-2">
                 <button className="btn" disabled={!!busy||!pluginDir} title={pluginDir&&includedIn(pluginDir)?undefined:t('After you changed its files')} onClick={()=>void addPlugin(pluginDir!,kind)}><RefreshCw/>{t('Load again')}</button>
                 <button className="btn" disabled={!!busy||selected} title={selected?t('Switch to another memory first'):undefined} aria-label={t('Remove {item}',{item:name})} onClick={()=>setRemoving(kind)}><Trash2/>{t('Remove')}</button>
-              </div> : <form className="flex gap-2" onSubmit={e=>{
-                e.preventDefault()
-                const form = e.currentTarget
-                const path = String(new FormData(form).get('path')).trim()
-                if (path) void request(name,path,replace=>act('connect',async()=>{
-                  await api.connect(kind,path,replace)
-                  form.reset()
-                  return {key:'Connected {name}.',params:{name}}
-                }))
-              }}>
-                <input className="field" name="path" aria-label={t('Existing folder of {name}',{name})} required placeholder={t('Absolute folder path')}/>
-                <button className="btn" disabled={!!busy} title={t('Connect and activate this folder')}><FolderOpen/>{t('Connect')}</button>
-              </form>}
+              </div> : <ConnectFolder key={rootDir} name={name} busy={!!busy} connect={path=>void request(name,path,replace=>act('connect',async()=>{
+                await api.connect(kind,path,replace)
+                return {key:'Connected {name}.',params:{name}}
+              }))}/>}
             </article>
           })}
           <AddPlugin busy={!!busy} add={(dirPath,digest,name)=>addPlugin(dirPath,undefined,digest,name)}/>

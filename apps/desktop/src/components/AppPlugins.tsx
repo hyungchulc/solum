@@ -10,6 +10,7 @@ import { HomeLookSwitch } from './HomeLook'
 import { dialogPart } from './Part'
 import { lastFailure } from '../runText'
 import { PluginExport, PluginImport, PluginSearch, type PluginPoint } from './PluginPoints'
+import { PathField } from './PathField'
 import { Disclosure, GuideLink, Modal, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 const permissions:Record<PluginPermission,{title:MessageKey;text:MessageKey}> = {
@@ -101,10 +102,8 @@ function AddPlugin({look,busy,error}:{look:(dir:string)=>Promise<boolean>;busy:b
   const {t} = useI18n(), [dir,setDir] = useState('')
   return <form className="card space-y-3" aria-label={t('Add a plugin')} onSubmit={event=>{ event.preventDefault();void look(dir.trim()).then(found=>{ if (found) setDir('') }) }}>
     <h3>{t('Add a plugin')}</h3>
-    <div className="flex gap-2 flex-wrap">
-      <input className="field flex-1 !min-w-40" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} spellCheck={false} value={dir} disabled={busy} onChange={event=>setDir(event.target.value)}/>
-      <button className="btn" disabled={busy||!dir.trim()}>{t(busy?'Looking…':'Look at it')}</button>
-    </div>
+    <PathField aria-label={t('Plugin folder')} value={dir} change={setDir} disabled={busy}>
+      <button className="btn" disabled={busy||!dir.trim()}>{t(busy?'Looking…':'Look at it')}</button></PathField>
     <p className="muted">{t('Solum only reads the folder first, and shows you what it is. Nothing runs before your yes.')} <GuideLink file="plugins.md"/></p>
     {error && <p role="alert">{error}</p>}
   </form>
