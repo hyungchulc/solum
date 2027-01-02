@@ -97,7 +97,7 @@ describe('Settings window integration',()=>{
     tab('Connections')
     const row=(name:string)=>screen.getByText(name,{selector:'label'}).closest<HTMLElement>('.settings-row')!,state=(name:string)=>row(name).querySelector('.status-pill')!.textContent
     await waitFor(()=>expect(state('Calendar')).toBe('On: 2'))
-    expect(['Your phone or another device','App plugin','Agent over MCP','Proposed in Home','Capture of the screen'].map(state)).toEqual(['Off','On: 1','On','On','Off'])
+    expect(['Your phone or another device','App plugin','Agent over MCP','Home chat','Capture of the screen'].map(state)).toEqual(['Off','On: 1','On','On','Off'])
     fireEvent.click(within(row('Calendar')).getByRole('button',{name:'Configure: Calendar'}));expect(openConnections).toHaveBeenCalledOnce()
     // Each switch is where its feature has it, and what it is set to shows here.
     fireEvent.click(screen.getByRole('button',{name:'Configure: Agent over MCP'}))
@@ -105,7 +105,7 @@ describe('Settings window integration',()=>{
     fireEvent.change(gate,{target:{value:'strict'}});await waitFor(()=>expect(stored.privacy.gateStrictness).toBe('strict'))
     await waitFor(()=>expect((screen.getByRole('tab',{name:'Connections'}).closest('fieldset') as HTMLFieldSetElement|null)?.disabled??false).toBe(false))
     tab('Connections');await waitFor(()=>expect(state('Agent over MCP')).toBe('Off'))
-    for(const [name,id] of [['Proposed in Home','settings-models-autoTaskProposals'],['Capture of the screen','capture-switch']]) {
+    for(const [name,id] of [['Home chat','settings-models-autoTaskProposals'],['Capture of the screen','capture-switch']]) {
       tab('Connections');fireEvent.click(await screen.findByRole('button',{name:'Configure: '+name}));await waitFor(()=>expect(document.activeElement?.id).toBe(id))
     }
   })

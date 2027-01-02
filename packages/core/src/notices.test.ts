@@ -424,14 +424,14 @@ describe("Tasks", () => {
     expect(await tasks()).toEqual([]);
     new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
     const good = ended("good", "finished", ["succeeded", "succeeded"]);
-    ended("bad", "finished", ["succeeded", "failed"]);
+    ended("bad", "finished", ["failed", "failed"]); ended("half", "finished", ["succeeded", "failed"]);
     ended("cut", "finished", ["succeeded", "held"]);
     db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id = 'run-cut'");
     ended("going", "running", ["sending"], null);
     ended("cancelled", "finished", ["succeeded", "cancelled"], undefined, "cancelled");
     // As an older version left them: one that it had not seen the end of, and one that the user had cancelled.
     ended("old", "uncertain", ["succeeded", "sending"]); ended("old cancelled", "uncertain", ["cancelled"], undefined, "cancelled");
-    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["good", "done"], ["old", "interrupted"]]);
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["good", "done"], ["half", "partly"], ["old", "interrupted"]]);
     expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
     await notices.markSeen(["task:run-good"], now);
     expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
@@ -439,7 +439,7 @@ describe("Tasks", () => {
     db.sqlite.exec("UPDATE task_api_starts SET again = 1, cut_off = 0 WHERE run_id = 'run-good'");
     expect((await list(now)).find((notice) => notice.kind === "task_ended" && notice.recordId === good)).toMatchObject({ id: "task:run-good:1", seen: false, outcome: "done" });
     db.deleteRecord(good);
-    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["old", "interrupted"]]);
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["half", "partly"], ["old", "interrupted"]]);
     expect(await tasks(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
   });
 

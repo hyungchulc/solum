@@ -29,6 +29,16 @@ const rows=()=>within(screen.getAllByRole('list')[0]!).getAllByRole('listitem').
 afterEach(()=>{cleanup();vi.useRealTimers();initializeI18n().setPreference('en')})
 
 describe('the card of a Task',()=>{
+  it.each([['stays in view with its parts when the chat was at its end',440,1120],['leaves somebody who reads further up where they are',100,100]])('%s',async(_,from,to)=>{
+    // Without a layout: each of its lines is 40 high, and below 1000 of other messages.
+    const log=document.body.appendChild(document.createElement('div')),tall=()=>40*(log.querySelectorAll('.task-receipt, .task-parts > li').length)
+    log.setAttribute('role','log');log.scrollTop=from
+    Object.defineProperties(log,{clientHeight:{value:600},scrollHeight:{get:()=>1000+tall()}})
+    const height=vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockImplementation(tall),api=apiFixture(state('running',[{state:'sending'},{state:'sending'}]))
+    render(<WorkspaceApi value={api as unknown as Api}><TaskReceipt proposal={proposal}/></WorkspaceApi>,{container:log})
+    await waitFor(()=>expect(rows()).toHaveLength(2));expect(log.scrollTop).toBe(to)
+    height.mockRestore();log.remove()
+  })
   it('shows who does which part, how far they are and the time, and can be stopped',async()=>{
     vi.useFakeTimers();vi.setSystemTime('2027-01-02T10:00:24Z')
     const sentAt=Date.parse('2027-01-02T10:00:02Z'),api=apiFixture(state('running',[{state:'succeeded',sentAt,finishedAt:sentAt+11_000,result:'**7.9 kg**'},{state:'sending',sentAt}],{startedAt:'2027-01-02T10:00:00Z'}))
