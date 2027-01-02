@@ -196,6 +196,19 @@ export function useAnsweredBeside(snapshot:HomeSnapshot|undefined) {
   return !!began.current&&turns>began.current.turns
 }
 
+type Asked={id?:string|number;message:string;additions?:{message:string}[]}
+const paragraphs=(text:string)=>'\n\n'+text.trim()+'\n\n'
+/** What was asked in this opening of a window, out of all that the shared conversation has. It is known by its words until it has an
+ * id, and then by both, so one that is changed while it waits is still there. */
+export function useAskedHere(snapshot:Pick<HomeSnapshot,'active'|'beside'|'next'>|undefined) {
+  const words=useRef(new Set<string>()),ids=useRef(new Set<string>())
+  const add=(message:string)=>{if(message.trim())words.current.add(paragraphs(message))}
+  // What was added to a message stands in the same turn, as a paragraph of its own.
+  const has=({id,message,additions=[]}:Asked)=>typeof id==='string'&&ids.current.has(id)||[message,...additions.map(item=>item.message)].some(text=>[...words.current].some(one=>paragraphs(text).includes(one)))
+  for(const item of [...homeTurns(snapshot),...(snapshot?.next??[])])if(has(item)){ids.current.add(item.id);add(item.message)}
+  return {add,has}
+}
+
 /** Words that no longer go out, for as long as the field has others. */
 export type KeptWords={message:string;onDevice:boolean;files:string[];privateMode?:true}
 type Editing={id:string;text:string;before:string;revision:number;onDevice:boolean}

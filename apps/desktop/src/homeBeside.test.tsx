@@ -33,33 +33,38 @@ const beside=(message:string,extra:Partial<HomeActive>={})=>activeFixture(messag
 const call={id:'call-1',server:{id:'s1',name:'Calendar'},tool:'add_event',description:'',input:{day:'Friday'},readOnly:false} as unknown as NonNullable<HomeActive['waiting']>
 afterEach(()=>{cleanup();vi.restoreAllMocks();localStorage.clear();initializeI18n().setPreference('en')})
 
-describe.each(places)('something long in %s',place=>{
+describe.each(places)('something long that was asked in %s',place=>{
+  // Quick Ask shows the answer alone.
+  const question=place==='Quick Ask'?0:1,running=()=>screen.findByRole('button',{name:place==='Home'?'Cancel':'Stop'},soon)
   it('goes on above the field while the next question is answered, and its answer comes into the conversation by itself',async()=>{
     const daemon=mockHomeNext({},{together:true});render(view(place))
     await ask('Look for three venues')
-    await screen.findByText('Look for three venues',{selector:'.message-user'},soon);expect(strip()).toBeNull()
+    await running();expect(asked('Look for three venues')).toHaveLength(question);expect(strip()).toBeNull()
     await ask('What is 17 times 23?')
     const long=await line(/^Look for three venues/)
-    expect(asked('What is 17 times 23?')).toHaveLength(1);expect(asked('Look for three venues')).toHaveLength(0)
+    expect(asked('What is 17 times 23?')).toHaveLength(question);expect(asked('Look for three venues')).toHaveLength(0)
     daemon.set({beside:[{...daemon.read().beside![0]!,doing:{kind:'web'}}]})
     await waitFor(()=>expect(long.getByRole('button',{name:/^Look for three venues/}).textContent).toMatch(/^Look for three venuesSearching the web…/),soon)
     await act(async()=>daemon.finish('391'))
     expect(await screen.findByText('391',undefined,soon)).toBeTruthy();expect(strip()).toBeTruthy()
     await act(async()=>daemon.finishBeside('Look for three venues','Here are three.'))
     expect(await screen.findByText('Here are three.',undefined,soon)).toBeTruthy();expect(strip()).toBeNull()
-    expect(asked('Look for three venues')).toHaveLength(1)
+    expect(asked('Look for three venues')).toHaveLength(question)
     expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['What is 17 times 23?','Look for three venues'])
     expect(screen.queryByRole('alert')).toBeNull();expect(daemon.ask).toHaveBeenCalledTimes(2)
   })
   it('has its answer in view also while the next question is still answered',async()=>{
     const daemon=mockHomeNext({},{together:true});render(view(place))
-    await ask('Look for three venues');await screen.findByText('Look for three venues',{selector:'.message-user'},soon)
+    await ask('Look for three venues');await running()
     await ask('Plan my week');await line(/^Look for three venues/)
     await act(async()=>daemon.finishBeside('Look for three venues','Here are three.'))
     expect(await screen.findByText('Here are three.',undefined,soon)).toBeTruthy()
-    expect(within(log()).getByText('Here are three.').compareDocumentPosition(asked('Plan my week')[0]!)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByRole('button',{name:place==='Home'?'Cancel':'Stop'})).toBeTruthy()
+    expect(asked('Plan my week')).toHaveLength(question)
+    expect(within(log()).getByText('Here are three.').compareDocumentPosition(await running())&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
+})
+
+describe.each(['Home','Timeline'] as const)('something long in %s',place=>{
   it('is stopped alone, by its own button, and the focus is where the next message goes',async()=>{
     const daemon=mockHomeNext({active:activeFixture('Short one'),beside:[beside('First long one'),beside('Second long one')]});render(view(place))
     const stop=(await line(/^Second long one/)).getByRole('button',{name:'Stop: Second long one'})

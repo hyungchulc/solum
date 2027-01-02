@@ -53,19 +53,23 @@ function WhereToChange({onOpenModelSettings,onReviewHome}:Pick<TurnProps,'onOpen
 }
 
 /** The message that is answered now, with all that is known of its answer. The same in Home, Timeline and Quick Ask. */
-export function HomeTurn({active,live,several,steps,stopping=false,cancel,stop,messageMenu,...answer}:TurnProps&{
+export function HomeTurn({active,live,several,steps,stopping=false,cancel,stop,messageMenu,answerOnly=false,...answer}:TurnProps&{
   active:HomeActive;live:Live
   /** Others wait or go on beside it, so that the button says which message it stops. */
   several:boolean
   steps?:HomeActive['tools'];stopping?:boolean;cancel:()=>void;stop:string
   /** The right-click menu of the message that is answered. */
   messageMenu?:(text:string)=>readonly ContextMenuItem[]
+  /** Without the message, where the user has just written it and there is little room. */
+  answerOnly?:boolean
 }) {
   const {t,locale}=useI18n(),{phase}=active,{partial}=live,running=isOn(active)
   const problem=phase==='interrupted'&&homeReason(active.problem,locale)
   return <>
-    <ContextMenuArea className="message-user" data-answering="" items={()=>messageMenu?.(active.message)??[]}>{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></ContextMenuArea>
-    {active.additions?.map(item=><ContextMenuArea key={item.id} className="message-user" items={()=>messageMenu?.(item.message)??[]}>{item.message}<AskedOn device={item.device}/></ContextMenuArea>)}
+    {!answerOnly&&<>
+      <ContextMenuArea className="message-user" data-answering="" items={()=>messageMenu?.(active.message)??[]}>{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></ContextMenuArea>
+      {active.additions?.map(item=><ContextMenuArea key={item.id} className="message-user" items={()=>messageMenu?.(item.message)??[]}>{item.message}<AskedOn device={item.device}/></ContextMenuArea>)}
+    </>}
     <TurnAnswer turn={active} partial={partial} steps={steps} {...answer}/>
     <div className="muted flex flex-wrap gap-2 items-center">{running&&<LoaderCircle className="animate-spin" aria-hidden="true"/>}
       <span role="status">{nowText(phase,live,t)}{phase==='interrupted'&&partial&&<> · {t('This answer is not complete.')}</>}{problem&&<> · {problem}</>}</span>

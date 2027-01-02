@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import {cleanup,fireEvent,render,renderHook,screen,waitFor,within} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,renderHook,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {useOverlayExchange} from './useOverlayExchange'
 import {answersOverlayAsk,OVERLAY_PLACE_MS} from './overlayPlace'
 import {homeConversationFixture,homeSnapshot,homeTurnFixture,mockHome,type HomeSnapshot} from './homeTestFixture'
+import {mockHomeNext,nextFixture} from './homeNextFixture'
 import {TimelineConversation} from './components/TimelineConversation'
 import {HomeView} from './components/HomeView'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
@@ -108,10 +109,10 @@ it('Quick Ask reuses compact current exchange and keeps Enter explicit, IME-safe
   expect(daemon.ask).toHaveBeenCalledTimes(1)
 })
 
-it('opens again with the answer to the question that was sent from it, and with nothing older or newer',async()=>{
+it('the Timeline opens again with the answer to the question that was sent from it, and with nothing older or newer',async()=>{
   const daemon=mockHome('key',snapshot([previous]))
   const models=[{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}] as Bootstrap['models']
-  const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="auto" quickAsk/>)
+  const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="auto"/>)
   const field=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
   // The window goes away before the answer comes.
   daemon.ask.mockImplementation(()=>new Promise(()=>{}))
@@ -144,4 +145,53 @@ it('opens again with the answer to the question that was sent from it, and with 
   expect(answersOverlayAsk('other','same',2,answered.createdAt)).toBe(false)
   expect(answersOverlayAsk('key','replaced',2,answered.createdAt)).toBe(false)
   expect(JSON.stringify({...localStorage})).not.toContain('Asked here')
+})
+
+it('Quick Ask opens with nothing but its field, whatever was asked before or is being answered',async()=>{
+  const running=(id:string,message:string,extra:object={})=>({id,message,phase:'running' as const,modelId:'claude',startedAt:new Date().toISOString(),onDevice:false,...extra})
+  const daemon=mockHome('key',snapshot([previous],{active:running('home','Asked in Home'),beside:[running('older','Asked before')],next:[nextFixture('Waits in Home')]}))
+  const models=[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']
+  const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="claude" quickAsk/>)
+  const field=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement,panel=()=>document.querySelector('[data-timeline-conversation]')!
+  let page=open()
+  await waitFor(()=>expect(field().disabled).toBe(false))
+  expect(panel().hasAttribute('data-has-exchange')).toBe(false)
+  for(const words of ['Asked in Home','Asked before','Waits in Home','Earlier answer'])expect(screen.queryByText(words)).toBeNull()
+  // The answer to what Home has asked goes to Home.
+  const home=homeTurnFixture('Asked in Home',{reply:'For Home'})
+  daemon.set({turns:[previous,home],active:undefined,beside:[],next:[]})
+  await new Promise(resolve=>setTimeout(resolve,50))
+  expect(screen.queryByText('For Home')).toBeNull()
+  // What is asked here is answered here, without the question, and a question that goes into a running one counts as asked here.
+  daemon.ask.mockImplementation(()=>new Promise(()=>{}))
+  fireEvent.change(field(),{target:{value:'Also a hotel'}})
+  await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+  await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
+  daemon.set({active:running('trip','Plan a trip',{additions:[{id:'more',message:'Also a hotel'}],partial:'Day one'})})
+  expect(await screen.findByText('Day one',undefined,{timeout:3000})).toBeTruthy()
+  expect(document.querySelector('.message-user')).toBeNull()
+  const answered=homeTurnFixture('Plan a trip\n\nAlso a hotel',{reply:'The whole trip'})
+  daemon.set({turns:[previous,home,answered],active:undefined,draft:{...daemon.read().draft,value:''}})
+  expect(await screen.findByText('The whole trip',undefined,{timeout:3000})).toBeTruthy()
+  page.unmount()
+  page=open()
+  await waitFor(()=>expect(field().disabled).toBe(false))
+  expect(screen.queryByText('The whole trip')).toBeNull();expect(panel().hasAttribute('data-has-exchange')).toBe(false)
+})
+
+it('Quick Ask keeps a message that waits there when its words are changed, and shows its answer',async()=>{
+  const daemon=mockHomeNext()
+  render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']} modelDefault="claude" quickAsk/>)
+  const field=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+  for(const words of ['First','Secnd']){
+    await waitFor(()=>expect(field().disabled).toBe(false));fireEvent.change(field(),{target:{value:words}})
+    await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false));fireEvent.keyDown(field(),{key:'Enter'})
+    await waitFor(()=>expect(daemon.ask.mock.lastCall?.[0].message).toBe(words))
+  }
+  const item=within(await screen.findByRole('group',{name:'Secnd'},{timeout:3000}))
+  fireEvent.click(item.getByRole('button',{name:'Edit'}));fireEvent.change(item.getByRole('textbox',{name:'Edit'}),{target:{value:'Something else'}});fireEvent.click(item.getByRole('button',{name:'Save'}))
+  expect(await screen.findByRole('group',{name:'Something else'},{timeout:3000})).toBeTruthy()
+  await act(async()=>daemon.finish('Answer one'));await act(async()=>daemon.finish('Answer two'))
+  expect(await screen.findByText('Answer two',undefined,{timeout:3000})).toBeTruthy()
 })
