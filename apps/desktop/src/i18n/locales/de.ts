@@ -2476,6 +2476,7 @@ export const de: LoadedTexts = {
   "no sound": "kein Ton",
   "This app cannot use a microphone here.": "Diese App kann hier kein Mikrofon benutzen.",
   "Solum may not use the microphone. Allow it in the settings of your computer, and try again.": "Solum darf das Mikrofon nicht benutzen. Erlaube es in den Einstellungen deines Computers und versuche es erneut.",
+  "No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.": "Vom Mikrofon deines Computers kam kein Ton. Wähle in den Toneinstellungen ein anderes und versuche es erneut.",
   "Solum may not use the microphone. Try again and choose “Allow”.": "Solum darf das Mikrofon nicht nutzen. Versuche es erneut und wähle „Erlauben“.",
   "No microphone was found.": "Es wurde kein Mikrofon gefunden.",
   "The microphone could not be opened.": "Das Mikrofon konnte nicht geöffnet werden.",

@@ -2548,6 +2548,7 @@ export const ko = {
   "no sound": "소리 없음",
   "This app cannot use a microphone here.": "여기서는 이 앱이 마이크를 쓸 수 없습니다.",
   "Solum may not use the microphone. Allow it in the settings of your computer, and try again.": "Solum에 마이크 권한이 없습니다. 컴퓨터 설정에서 허용한 다음 다시 시도하세요.",
+  "No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.": "컴퓨터 마이크에서 소리가 들어오지 않았습니다. 컴퓨터의 사운드 설정에서 다른 마이크를 고른 다음 다시 시도하세요.",
   "Solum may not use the microphone. Try again and choose “Allow”.": "Solum에 마이크를 허용하지 않았습니다. 다시 시도해서 “허용”을 고르세요.",
   "No microphone was found.": "마이크를 찾지 못했습니다.",
   "The microphone could not be opened.": "마이크를 열지 못했습니다.",

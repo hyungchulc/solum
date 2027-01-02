@@ -2476,6 +2476,7 @@ export const ptBR: LoadedTexts = {
   "no sound": "sem som",
   "This app cannot use a microphone here.": "Este app não consegue usar um microfone aqui.",
   "Solum may not use the microphone. Allow it in the settings of your computer, and try again.": "O Solum não tem permissão para usar o microfone. Permita nos ajustes do computador e tente de novo.",
+  "No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.": "Nenhum som veio do microfone do computador. Escolha outro nos ajustes de som e tente de novo.",
   "Solum may not use the microphone. Try again and choose “Allow”.": "O Solum não tem permissão para usar o microfone. Tente de novo e escolha “Permitir”.",
   "No microphone was found.": "Nenhum microfone encontrado.",
   "The microphone could not be opened.": "Não foi possível abrir o microfone.",

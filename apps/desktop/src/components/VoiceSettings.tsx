@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { languageFor, type Language } from '../../../../packages/core/src/languages'
 import { useI18n, type MessageKey } from '../i18n'
 import { useComputer } from '../computer'
+import { TAKEN } from '../macSpeech'
 import { MICROPHONE_SETTINGS } from '../microphonePermission'
 import { MICROPHONE_DENIED, openMicrophone, problemOn, RecorderProblem } from '../recorder'
 import { pickVoice, speaker, SPEEDS } from '../speaker'
@@ -30,7 +31,7 @@ export function MicrophoneTest() {
       const loud = levelOf(samples)
       // A loud voice is about a third of what fits, so what is quieter gets most of the room.
       setLevel(Math.min(100, Math.round(Math.sqrt(loud / 0.3) * 100))); if (loud > SOUND) setHeard(true)
-    }, () => over('The microphone is gone, so nobody listens any more.'), closing.signal, 'voice').catch((error: unknown) => over(error instanceof RecorderProblem ? problemOn(system, error.key) : 'The microphone could not be opened.'))
+    }, why => over(TAKEN[why ?? 'gone']), closing.signal, 'voice').catch((error: unknown) => over(error instanceof RecorderProblem ? problemOn(system, error.key) : 'The microphone could not be opened.'))
   }
   const on = level !== undefined
   return <div className="px-4 pb-3">

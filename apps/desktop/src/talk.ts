@@ -113,9 +113,17 @@ export function createTalk(web = voiceSpeech, captions = speech, open: OpenMicro
     if (mine.ear) return true
     const opening = mine.microphone = new AbortController()
     try {
-      let convert: ReturnType<typeof createConverter> | undefined
-      const { rate, close } = await open(samples => { if (mine.microphone === opening && convert) hear(mine, samples, convert) }, why => over(mine, TAKEN[why ?? 'gone']), opening.signal, 'talk')
-      if (run !== mine || mine.microphone !== opening) { close(); return false }
+      let convert: ReturnType<typeof createConverter> | undefined, sounded = false
+      const { rate, close: shut } = await open(samples => {
+        sounded ||= samples.some(value => value !== 0)
+        if (mine.microphone === opening && convert) hear(mine, samples, convert)
+      }, why => over(mine, TAKEN[why ?? 'gone']), opening.signal, 'talk', () => {
+        if (mine.microphone !== opening) return
+        // A part of a sentence would be missing. When the first one never gave a sound, nothing is.
+        if (sounded) over(mine, TAKEN.gone)
+        else if (mine.reads && owner.echoes()) close(mine)
+      })
+      if (run !== mine || mine.microphone !== opening) { shut(); return false }
       convert = createConverter(rate); mine.ear = createEar(rate); mine.ear.expectEcho(echo)
       return true
     } catch (error) {
@@ -247,12 +255,15 @@ export function createTalk(web = voiceSpeech, captions = speech, open: OpenMicro
       const turn = ++mine.turn, on = () => run === mine && mine.turn === turn
       if (read?.sentences.length) {
         // First, so that the first word can already be interrupted, and the sound of the computer does not change in the middle of one.
-        if (!await openEar(mine, true) || !on()) return
+        if (!owner.echoes() && !await openEar(mine, true) || !on()) return
+        // One that hears the speakers would take the answer for the next message, so it stays closed until that is read.
+        if (owner.echoes()) close(mine)
         mine.reads = true
         const how = await voice.read(read, () => { if (on()) set({ step: 'speaking' }) })
         if (!on()) return
         mine.reads = false
-        mine.ear?.expectEcho(false, ECHO_MS)
+        if (mine.ear) mine.ear.expectEcho(false, ECHO_MS)
+        else { await new Promise(resolve => setTimeout(resolve, ECHO_MS)); if (!on()) return }
         set({ note: how === 'none' ? NO_VOICE : how === 'failed' ? NOT_READ : undefined })
       }
       mine.heardAt = Date.now()
