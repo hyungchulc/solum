@@ -315,7 +315,8 @@ export class MeaningIndex {
       }
     }
     if (sources.includes("records")) {
-      const rows = this.db.sqlite.prepare("SELECT id, title, body FROM records WHERE type <> 'capture' ORDER BY id").all() as { id: string; title: string; body: string }[];
+      // Every row of `records` is a record of One DB: a capture is a moment, read below from its own store (#957).
+      const rows = this.db.sqlite.prepare("SELECT id, title, body FROM records ORDER BY id").all() as { id: string; title: string; body: string }[];
       for (const row of rows) out.push({ source: "records", id: row.id, title: row.title, content: row.body });
     }
     if (sources.includes("captures")) {
@@ -711,7 +712,8 @@ export class MeaningIndex {
     const found: { recordId: string; similarity: number; line: number; start: number; end: number }[] = [];
     for (const [id, hit] of [...best].sort((a, b) => b[1].similarity - a[1].similarity)) {
       const record = (source === "captures" ? getMoment.get(id) : getRecord.get(id)) as MeaningRecord | undefined;
-      if (!record || (source === "captures" ? record.type !== "capture" : record.type === "capture")) continue;
+      // Records and moments live in their own tables now; a row that is gone from the one asked for is not shown (#957).
+      if (!record) continue;
       if (sourceHashOf(record.title, record.body) !== hit.sourceHash || !allow(record)) continue;
       // The same text with another exclusion rule or private mode is not what its old parts were made of: what is held now is not shown by them.
       const raw: RawItem = source === "captures"

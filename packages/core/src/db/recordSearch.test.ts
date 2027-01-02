@@ -39,6 +39,17 @@ const LIKE_A_PARTICLE = [
 ];
 
 describe("RecordSearch", () => {
+  it("searches records and moments in their own stores, and leaves the moments out with captures:false (#957)", async () => {
+    db.createRecord({ id: "note", type: "note", title: "Heron note", body: "heron plan", provenance: "user_direct" });
+    add("m1", "heron on screen");
+    expect(await ids("heron", { captures: false })).toEqual(["note"]);
+    expect(await ids("heron", { type: "capture" })).toEqual(["m1"]);
+    expect(search.browse({ captures: false }, 50).map(({ recordId }) => recordId)).toEqual(["note"]);
+    expect(search.browse({ type: "capture" }, 50).map(({ recordId }) => recordId)).toEqual(["m1"]);
+    // No capture is a row of `records` to leave out: the type is read from `moments` alone.
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM records WHERE type = 'capture'").get()!.n).toBe(0);
+  });
+
   it("ranks a telling word and a title above common words, in Korean with particles too", async () => {
     for (let i = 0; i < 20; i++) add(`noise${i}`, "회의 자료와 the meeting notes");
     add("korean", "아무 내용\n예산안은 다음 주에 확정한다");

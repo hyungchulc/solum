@@ -1,9 +1,10 @@
-import { useId } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import {
   ANSWER_DRAWING_BOX, smoothAnswerPath,
   type AnswerDrawing as Drawing, type AnswerDrawingShape,
 } from '../../../../packages/core/src/capture/answerDrawing'
 import { useI18n, type MessageKey } from '../i18n'
+import { pictureBoxOf, picturePoint, pictureRadius, type PictureBox } from '../pictureAnswer'
 
 /**
  * Draws a drawn answer (issue 954) that `parseDrawnAnswer` and `sanitizeAnswerDrawing` have already made
@@ -20,6 +21,13 @@ import { useI18n, type MessageKey } from '../i18n'
  * drawing follows light and dark appearances and every accent, and the label text scales with the text
  * size setting. Styles stay inline so this lane does not touch the shared style sheet or locale hot files
  * beyond the text keys it needs.
+ *
+ * A drawing whose `place` is `"picture"` stands on the picture itself ("this part here is the lens") instead
+ * of in a card of its own: `PictureAnswerDrawing` lays its shapes over the shown picture in the picture's own
+ * 0–1 coordinates, filling the same box the mark is drawn in, so they stay on the marked spot when the
+ * picture is resized, zoomed or moved, and the answer card leaves them out of its own body. The parts in
+ * words are still read from the card (`AnswerDrawingParts`), so VoiceOver reads both kinds of drawing as an
+ * ordered list of its parts, and a copied answer carries the same words.
  */
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string
@@ -82,9 +90,16 @@ function Shape({ shape, marker }: { shape: AnswerDrawingShape; marker: string })
   }
 }
 
+/** The parts of a drawing in words, hidden on screen: what VoiceOver reads and what a copied answer carries. */
+export function AnswerDrawingParts({ drawing }: { drawing: Drawing }) {
+  const { t } = useI18n()
+  return <ol className="sr-only" aria-label={t('Parts of the drawing')}>
+    {answerDrawingParts(drawing, t).map((part, index) => <li key={index}>{part}</li>)}
+  </ol>
+}
+
 /** A drawn answer as a figure: the shapes in a square canvas, and an ordered list of its parts for screen readers. */
 export function AnswerDrawing({ drawing }: { drawing: Drawing }) {
-  const { t } = useI18n()
   const marker = `answer-drawing-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const { width, height } = ANSWER_DRAWING_BOX
   return <figure className="answer-drawing" data-place={drawing.place} style={{ margin: '8px 0', maxWidth: 420 }}>
@@ -97,8 +112,77 @@ export function AnswerDrawing({ drawing }: { drawing: Drawing }) {
       </defs>
       {drawing.shapes.map((shape, index) => <Shape key={index} shape={shape} marker={`url(#${marker})`} />)}
     </svg>
-    <ol className="sr-only" aria-label={t('Parts of the drawing')}>
-      {answerDrawingParts(drawing, t).map((part, index) => <li key={index}>{part}</li>)}
-    </ol>
+    <AnswerDrawingParts drawing={drawing}/>
   </figure>
+}
+
+/** The box the overlay falls back to until the picture has been measured: the drawing's own square box. */
+const UNMEASURED: PictureBox = { width: ANSWER_DRAWING_BOX.width, height: ANSWER_DRAWING_BOX.height }
+
+/** The layout size of the picture box the overlay fills, kept current as the picture is resized. */
+function usePictureBox(node: RefObject<HTMLDivElement | null>): PictureBox {
+  const [box, setBox] = useState<PictureBox>()
+  useLayoutEffect(() => {
+    const element = node.current
+    if (!element) return
+    const take = (next: PictureBox | undefined) => {
+      if (!next) return
+      setBox(now => (now && now.width === next.width && now.height === next.height ? now : next))
+    }
+    take(pictureBoxOf(element))
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect
+      take(rect && rect.width > 0 && rect.height > 0 ? { width: rect.width, height: rect.height } : pictureBoxOf(element))
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [node])
+  return box ?? UNMEASURED
+}
+
+function PictureShape({ shape, marker, box }: { shape: AnswerDrawingShape; marker: string; box: PictureBox }) {
+  switch (shape.kind) {
+    case 'line': {
+      const from = picturePoint(shape.from, box), to = picturePoint(shape.to, box)
+      return <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} vectorEffect="non-scaling-stroke" style={LINE} />
+    }
+    case 'arrow': {
+      const from = picturePoint(shape.from, box), to = picturePoint(shape.to, box)
+      return <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} vectorEffect="non-scaling-stroke" markerEnd={marker} style={ACCENT_LINE} />
+    }
+    case 'box':
+      return <rect x={shape.x * box.width} y={shape.y * box.height} width={shape.width * box.width} height={shape.height * box.height} rx={8} vectorEffect="non-scaling-stroke" style={{ ...SHAPE_FILL, fill: 'var(--fill-subtle)' }} />
+    case 'circle':
+      return <circle cx={shape.x * box.width} cy={shape.y * box.height} r={pictureRadius(shape.r, box)} vectorEffect="non-scaling-stroke" style={{ ...SHAPE_FILL, stroke: 'var(--accent)', fill: 'var(--accent-soft)' }} />
+    case 'curve':
+      return <path d={smoothAnswerPath(shape.points, box)} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" style={LINE} />
+    case 'label':
+      return <text x={shape.x * box.width} y={shape.y * box.height} style={{ fill: 'var(--label-primary)', fontSize: 'calc(13px * var(--text-scale))', fontWeight: 500 }}>{shape.text}</text>
+  }
+}
+
+/**
+ * A drawn answer placed on the picture itself (`place: "picture"`): the shapes lie over the whole shown
+ * picture (the full capture as it is displayed, not the cropped part sent to the model), in the picture's own
+ * 0–1 coordinates as the mark does, inside a box that fills the picture and lets every pointer event through
+ * to it. It is hidden from screen readers (the parts are read from the answer card with `AnswerDrawingParts`),
+ * loads nothing, and is removed with the card that shows it.
+ */
+export function PictureAnswerDrawing({ drawing }: { drawing: Drawing }) {
+  const overlay = useRef<HTMLDivElement>(null)
+  const box = usePictureBox(overlay)
+  const marker = `picture-answer-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  return <div ref={overlay} className="answer-on-picture" data-answer-on-picture="" aria-hidden="true"
+    style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1, pointerEvents: 'none' }}>
+    <svg viewBox={`0 0 ${box.width} ${box.height}`} preserveAspectRatio="none" aria-hidden="true" focusable="false"
+      style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', overflow: 'visible', filter: 'drop-shadow(0 0 2px var(--accent-contrast))' }}>
+      <defs>
+        <marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: 'var(--accent)' }} />
+        </marker>
+      </defs>
+      {drawing.shapes.map((shape, index) => <PictureShape key={index} shape={shape} marker={`url(#${marker})`} box={box} />)}
+    </svg>
+  </div>
 }

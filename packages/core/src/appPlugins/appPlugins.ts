@@ -334,7 +334,7 @@ export class AppPlugins {
     return new Map([
       ...keys("trash", sqlite.prepare(`SELECT json_extract(properties, '$.pluginKey') AS key FROM (SELECT json_extract(record, '$.properties') AS properties FROM trash WHERE deleted_by <> ?)
         WHERE json_extract(properties, '$.plugin') = ? AND key IS NOT NULL`).all(IMPORT_UNDO, id)),
-      ...keys("known", sqlite.prepare("SELECT json_extract(properties, '$.pluginKey') AS key FROM records WHERE type <> 'capture' AND json_extract(properties, '$.plugin') = ? AND key IS NOT NULL").all(id)),
+      ...keys("known", sqlite.prepare("SELECT json_extract(properties, '$.pluginKey') AS key FROM records WHERE json_extract(properties, '$.plugin') = ? AND key IS NOT NULL").all(id)),
     ]);
   }
 

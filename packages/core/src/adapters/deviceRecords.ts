@@ -86,6 +86,7 @@ export type DeviceRecordChange = Partial<{ title: string; body: string; status: 
 type Row = Record<string, SQLInputValue>;
 interface Owner { id: string; name: string }
 
+// The rows here are records and moments together (`allrec`), so a moment is never a meeting, whatever its properties say (#957).
 const MEETING = "(r.type <> 'capture' AND json_extract(r.properties, '$.kind') IS 'meeting')";
 const KIND = `CASE WHEN ${MEETING} THEN 'meeting' ELSE r.type END`;
 
