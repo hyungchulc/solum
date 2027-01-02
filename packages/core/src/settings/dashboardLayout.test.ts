@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   CHAT_PANEL_MODES, CHAT_PANEL_OPEN_MODES, CHAT_PANEL_WIDTH, DASHBOARD_ANCHOR_KIND, DASHBOARD_CARD_DEFAULT_SPANS, DASHBOARD_CARD_KINDS,
   DASHBOARD_LIMITS, DASHBOARD_LAYOUT_VERSION,
-  addDashboardCard, clampChatPanelWidth, collapseChatPanel, completeDashboardLayout, createDefaultDashboardLayout, dashboardCardKey, expandChatPanel, isDashboardAnchorCard,
-  moveDashboardCard, openChatPanel, orderedDashboardCards, parseDashboardLayout, readChatPanelState, readDashboardCard, readDashboardLayout, removeDashboardCard,
+  addDashboardCard, arrangeDashboard, clampChatPanelWidth, collapseChatPanel, completeDashboardLayout, createDefaultDashboardLayout, dashboardCardKey, expandChatPanel, isDashboardAnchorCard,
+  moveDashboardCard, openChatPanel, orderedDashboardCards, parseDashboardLayout, placeDashboardCards, readChatPanelState, readDashboardCard, readDashboardLayout, removeDashboardCard,
   renameDashboardCard, restoreDashboardLayout, serializeDashboardLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden,
-  setDashboardCardSpan, toggleChatPanel, visibleDashboardCards, withWidgetCards,
+  toggleChatPanel, visibleDashboardCards, withWidgetCards,
   type DashboardCard, type DashboardLayout,
 } from "./dashboardLayout.js";
+import { placeCards } from "./dashboardPlaces.js";
 
 const idsOf = (layout: DashboardLayout) => layout.cards.map((card) => card.id);
 const kindsOf = (layout: DashboardLayout) => layout.cards.map((card) => card.kind);
@@ -503,19 +504,6 @@ describe("editing cards", () => {
     expect(() => setDashboardCardHidden(hidden, "notes", "yes" as unknown as boolean)).toThrow(/hidden must be true or false/);
   });
 
-  it("resizes a card in the four columns and cuts a span that is the kind's default", () => {
-    const base = createDefaultDashboardLayout();
-    const wide = setDashboardCardSpan(base, "notes", 4);
-    expect(cardOf(wide, "notes").span).toBe(4);
-    expect(setDashboardCardSpan(wide, "notes", 1)).toEqual(base);
-    expect(cardOf(setDashboardCardSpan(base, "live-activity", 1), "live-activity").span).toBe(1);
-    expect(setDashboardCardSpan(base, "live-activity", 2)).toEqual(base);
-    expect(setDashboardCardSpan(base, "missing", 3)).toEqual(base);
-    for (const span of [0, 5, 1.5, Number.NaN, "2" as unknown as number]) {
-      expect(() => setDashboardCardSpan(base, "notes", span)).toThrow(/whole number from 1 to 4/);
-    }
-  });
-
   it("renames a card, and null or blank goes back to the catalog name", () => {
     const layout = createDefaultDashboardLayout();
     const renamed = renameDashboardCard(layout, "notes", "  Quick   notes ");
@@ -612,7 +600,7 @@ describe("editing the chat panel", () => {
     expect(addDashboardCard(layout, { kind: "onedb-board", boardId: "b-1" })).not.toEqual(layout);
     expect(removeDashboardCard(layout, "notes")).not.toEqual(layout);
     expect(setDashboardCardHidden(layout, "notes", true)).not.toEqual(layout);
-    expect(setDashboardCardSpan(layout, "notes", 3)).not.toEqual(layout);
+    expect(placeDashboardCards(layout, [{ id: "notes", x: 0, width: 0.7 }])).not.toEqual(layout);
     expect(renameDashboardCard(layout, "notes", "Memo")).not.toEqual(layout);
     expect(moveDashboardCard(layout, "notes", 0)).not.toEqual(layout);
     expect(setChatPanelMode(layout, "expanded").chat.mode).toBe("expanded");
@@ -711,5 +699,101 @@ describe("the order of each width", () => {
     expect(removed.narrowOrder).not.toContain("notes");
     const completed = completeDashboardLayout(removeDashboardCard(narrow, "notes"));
     expect(completed.narrowOrder!.at(-1)).toBe("notes");
+  });
+});
+
+describe("where a person has put the cards", () => {
+  const base = createDefaultDashboardLayout(), noSize = () => undefined;
+  const place = (id: string, x: number, width: number, height?: number) => ({ id, x, width, ...(height !== undefined && { height }) });
+  const mine = [place("usage", 0, 0.14, 44), place("live-activity", 0.2, 0.33), place("today-calendar", 0.53, 0.47, 300), place("onedb-board", 0, 0.5), place("notifications", 0.5, 0.25), place("notes", 0.75, 0.25), place("connections", 0, 1, 90)];
+
+  it("is written the same each time, and read strictly", () => {
+    const layout = placeDashboardCards(base, [{ ...mine[0]!, x: 1 / 3, width: 2 / 3, height: 44.4 }, ...mine.slice(1)]);
+    expect(layout.cards[0]).toEqual({ id: "usage", kind: "usage", span: 3, place: { x: 0.33333, width: 0.66667, height: 44 } });
+    expect(readDashboardLayout(JSON.parse(serializeDashboardLayout(layout)))).toEqual(layout);
+    expect(serializeDashboardLayout(readDashboardLayout(JSON.parse(serializeDashboardLayout(layout))))).toBe(serializeDashboardLayout(layout));
+    for (const [wrong, why] of [
+      ["left", /lace must be an object/], [{ x: -0.1, width: 0.5 }, /x must be a number from 0/], [{ x: 0, width: 0 }, /width must be a number from 0.02 to 1/], [{ x: 0.6, width: 0.5 }, /beyond the row/],
+      [{ x: 0, width: Number.NaN }, /width must be a number/], [{ width: 0.5 }, /x must be a number/], [{ x: 0, width: 0.5, height: 4001 }, /height must be a number from 40 to 4000/], [{ x: 0, width: 0.5, size: "huge" }, /size must be one of small, medium, large/],
+    ] as const) for (const field of ["place", "narrowPlace"]) expect(() => readDashboardCard({ id: "n", kind: "notes", [field]: wrong })).toThrow(why);
+  });
+
+  it("is left out alone when it cannot be read", () => {
+    const restored = restoreDashboardLayout({ ...base, cards: [{ id: "live-activity", kind: "live-activity", place: { x: 2, width: 1 } }, { id: "usage", kind: "usage", span: 3, place: { x: 0, width: 0.7 }, narrowPlace: { x: 0.25, width: 0.5, height: 80 } }] });
+    expect(restored).toMatchObject({ usedDefault: false, repaired: true, ignored: 0 });
+    expect(restored.layout.cards).toEqual([{ id: "live-activity", kind: "live-activity" }, { id: "usage", kind: "usage", span: 3, place: { x: 0, width: 0.7 }, narrowPlace: { x: 0.25, width: 0.5, height: 80 } }]);
+    expect(restoreDashboardLayout(placeDashboardCards(base, mine)).repaired).toBe(false);
+  });
+
+  it("leaves an app that knows no places the order and the nearest number of columns", () => {
+    const stored = JSON.parse(serializeDashboardLayout(placeDashboardCards(placeDashboardCards(base, mine), [...mine].reverse(), "narrow"))) as DashboardLayout;
+    // That app reads version 1, and of a card only the fields that it knows.
+    const older = readDashboardLayout({ ...stored, cards: stored.cards.map(({ place: _, narrowPlace: __, ...card }) => card) });
+    expect(older.version).toBe(1);
+    expect(older.cards.map(({ id, span }) => [id, span])).toEqual([["usage", undefined], ["live-activity", 1], ["today-calendar", undefined], ["onedb-board", undefined], ["notifications", undefined], ["notes", undefined], ["connections", 4]]);
+    expect(older.narrowOrder).toEqual(mine.map(({ id }) => id).reverse());
+  });
+
+  it("keeps a hidden card at its place in the order, and each width apart from the other", () => {
+    const hidden = setDashboardCardHidden(base, "onedb-board", true), shown = mine.filter(({ id }) => id !== "onedb-board");
+    const wide = placeDashboardCards(hidden, shown);
+    expect(idsOf(wide)).toEqual(["usage", "live-activity", "onedb-board", "today-calendar", "notifications", "notes", "connections"]);
+    expect(cardOf(wide, "onedb-board")).toEqual({ id: "onedb-board", kind: "onedb-board", hidden: true });
+    const both = placeDashboardCards(wide, [place("notes", 0, 1), ...shown.filter(({ id }) => id !== "notes")], "narrow");
+    expect(idsOf(both)).toEqual(idsOf(wide));
+    expect(both.narrowOrder).toEqual(["notes", "usage", "onedb-board", "live-activity", "today-calendar", "notifications", "connections"]);
+    expect([cardOf(both, "notes").place, cardOf(both, "notes").narrowPlace]).toEqual([{ x: 0.75, width: 0.25 }, { x: 0, width: 1 }]);
+  });
+
+  it("stands in a wide row as it was left, and below each other in a narrow one, which changes nothing that is kept", () => {
+    const layout = placeDashboardCards(base, mine), before = serializeDashboardLayout(layout);
+    expect(arrangeDashboard(layout, 1064, noSize)).toEqual({ width: "wide", cards: mine });
+    expect(arrangeDashboard(layout, 2400, noSize).cards).toEqual(arrangeDashboard(layout, 1064, noSize).cards);
+    // 0.14 of this row is 100 pixels. The height that a card was given stays.
+    const narrow = arrangeDashboard(layout, 700, noSize);
+    expect(narrow.width).toBe("narrow");
+    expect(narrow.cards.map(({ id, x, width, height }) => [id, x, width, height])).toEqual([["usage", undefined, 0.5, 44], ["live-activity", undefined, 0.5, undefined], ["today-calendar", undefined, 0.5, 300], ["onedb-board", undefined, 0.5, undefined], ["notifications", undefined, 0.5, undefined], ["notes", undefined, 0.5, undefined], ["connections", undefined, 1, 90]]);
+    expect(serializeDashboardLayout(layout)).toBe(before);
+  });
+
+  it("is what the person has arranged for a narrow row, as long as that one fits", () => {
+    const narrow = [place("usage", 0, 0.4, 60), place("live-activity", 0.4, 0.6), ...mine.slice(2).map(({ id }) => place(id, 0, 1))];
+    const layout = placeDashboardCards(placeDashboardCards(base, mine), narrow, "narrow");
+    expect(arrangeDashboard(layout, 700, noSize).cards.slice(0, 2)).toEqual(narrow.slice(0, 2));
+    expect(arrangeDashboard(layout, 1064, noSize).width).toBe("wide");
+    expect(arrangeDashboard(layout, 290, noSize).cards.every(({ x, width }) => x === undefined && width === 1)).toBe(true);
+    // One that came later finds its room among them.
+    const more = withWidgetCards(layout, ["w-1"]);
+    expect(arrangeDashboard(more, 700, () => "small").cards.at(-1)).toEqual({ id: "widget:w-1", width: 0.5 });
+  });
+
+  it("gives way to a size that somebody asks for later", () => {
+    const layout = placeDashboardCards(withWidgetCards(base, ["w-1"]), [...mine, { id: "widget:w-1", x: 0.6, width: 0.3, height: 120, size: "small" }]);
+    const last = (size: "small" | "medium" | "large") => arrangeDashboard(layout, 1064, () => size).cards.at(-1);
+    expect(last("small")).toEqual(place("widget:w-1", 0.6, 0.3, 120));
+    expect(last("medium")).toEqual(place("widget:w-1", 0.5, 0.5));
+    expect(last("large")).toEqual(place("widget:w-1", 0, 1));
+  });
+
+  it("shows what was arranged in columns before as the same picture", () => {
+    /** What `grid-auto-flow: dense` did with four columns, rows of one pixel, and a card that spans its height and the gap. */
+    const grid = (cards: { id: string; span: number; height: number }[]) => {
+      const taken = Array.from({ length: 4 }, () => new Set<number>()), found: Record<string, [number, number]> = {};
+      for (const { id, span, height } of cards) {
+        const fits = (row: number, column: number) => taken.slice(column, column + span).every((rows) => Array.from({ length: height + 14 }, (_, n) => row + n).every((n) => !rows.has(n)));
+        for (let row = 0; !found[id]; row++) for (let column = 0; column + span <= 4 && !found[id]; column++) if (fits(row, column)) {
+          found[id] = [column / 4, row];
+          for (const rows of taken.slice(column, column + span)) for (let n = 0; n < height + 14; n++) rows.add(row + n);
+        }
+      }
+      return found;
+    };
+    for (let n = 1; n <= 40; n++) {
+      const spans = base.cards.map((_, index) => 1 + (n * (index + 3) * 7 + index) % 4), heights = base.cards.map((_, index) => 30 + (n * 37 + index * 61) % 90);
+      const old = readDashboardLayout({ ...base, cards: base.cards.map((card, index) => ({ ...card, span: spans[index] })) });
+      const { width, cards } = arrangeDashboard(old, 1064, noSize), placed = placeCards(cards.map((card, index) => ({ ...card, height: heights[index]! })));
+      expect(width).toBe("wide");
+      expect(Object.fromEntries(placed.map(({ id, x, top }) => [id, [x, top]]))).toEqual(grid(base.cards.map(({ id }, index) => ({ id, span: spans[index]!, height: heights[index]! }))));
+    }
   });
 });

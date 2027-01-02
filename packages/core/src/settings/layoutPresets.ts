@@ -254,7 +254,8 @@ const SIDEBAR_TARGET_KEYS: Readonly<Record<SidebarTargetKind, readonly string[]>
   link: ["kind", "url"],
 };
 const DASHBOARD_LAYOUT_KEYS = ["version", "cards", "chat", "narrowOrder"] as const;
-const DASHBOARD_CARD_KEYS = ["id", "kind", "label", "span", "hidden", "boardId", "widgetId"] as const;
+const DASHBOARD_CARD_KEYS = ["id", "kind", "label", "span", "hidden", "boardId", "widgetId", "place", "narrowPlace"] as const;
+const DASHBOARD_PLACE_KEYS = ["x", "width", "height", "size"] as const;
 const DASHBOARD_CHAT_KEYS = ["mode", "width", "lastOpenMode"] as const;
 
 function assertSidebarKeys(layout: unknown): void {
@@ -285,6 +286,7 @@ function assertDashboardKeys(layout: unknown): void {
     layout.cards.forEach((card, index) => {
       if (!isRecord(card)) return;
       assertKeys(card, DASHBOARD_CARD_KEYS, `dashboard layout cards[${index}]`);
+      for (const width of ["place", "narrowPlace"]) if (isRecord(card[width])) assertKeys(card[width], DASHBOARD_PLACE_KEYS, `dashboard layout cards[${index}].${width}`);
     });
   }
   if (isRecord(layout.chat)) assertKeys(layout.chat, DASHBOARD_CHAT_KEYS, "dashboard layout chat");

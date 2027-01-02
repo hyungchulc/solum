@@ -16,6 +16,14 @@
  * #385/#478/#479 and never live here. The desktop app imports this file too, so nothing here may need Node at run time.
  */
 
+import type { WidgetSpec } from "../types.js";
+import { WIDGET_SIZES } from "../widgets/description.js";
+import { fitRow, inColumns, roundShare, type ArrangedCard } from "./dashboardPlaces.js";
+
+/**
+ * A new field comes into this version, and the version stays: an app that does not know the field leaves it out and keeps the rest,
+ * while it reads nothing of another version and would start over from the default.
+ */
 export const DASHBOARD_LAYOUT_VERSION = 1;
 
 /** Most of anything a layout can hold. Bounds what is stored and what an edit may add. */
@@ -32,6 +40,10 @@ export const DASHBOARD_LIMITS = {
   columns: 4,
   spanMin: 1,
   spanMax: 4,
+  /** What a person can give a card of their own: the least share of the row, and a height in CSS pixels. */
+  widthMin: 0.02,
+  heightMin: 40,
+  heightMax: 4000,
 } as const;
 
 /** The cards a landing dashboard can hold. Their names come from the app's text catalogs. */
@@ -58,6 +70,9 @@ export const DASHBOARD_CARD_DEFAULT_SPANS: Readonly<Record<DashboardCardKind, nu
   "usage": 1,
   "widget": 2,
 };
+
+/** The same for a card with a widget of the user's own, by the size that the widget asks for. */
+export const DASHBOARD_WIDGET_SPANS: Readonly<Record<WidgetSpec["size"], number>> = { small: 1, medium: 2, large: 4 };
 
 /** The order the default dashboard lays its cards out in: what is running first, so the screen is alive at a glance. */
 const DEFAULT_CARD_ORDER: readonly DashboardCardKind[] = [
@@ -96,6 +111,16 @@ export interface ChatPanelState {
   lastOpenMode?: ChatPanelOpenMode;
 }
 
+/** Where a person has put a card and how large they made it (#945). What the shares are of is in `dashboardPlaces.ts`. */
+export interface DashboardPlace {
+  x: number;
+  width: number;
+  /** In whole CSS pixels. Omitted for a card that is as high as its content. */
+  height?: number;
+  /** The size that the widget of the card had then. Once it is another one, somebody has asked for that later, and it counts instead. */
+  size?: WidgetSpec["size"];
+}
+
 export interface DashboardCard {
   /** Stable id; stays the same when the card is moved, renamed or resized. */
   id: string;
@@ -110,19 +135,23 @@ export interface DashboardCard {
   boardId?: string;
   /** The widget of the user's own that a `widget` card shows. Every `widget` card has one, and no other card. */
   widgetId?: string;
+  /** Omitted while nobody has put the card anywhere or resized it. Then it finds its place by its order and its span. */
+  place?: DashboardPlace;
+  /** The same for a row that is too narrow for `place`. Omitted while the cards just go below each other there. */
+  narrowPlace?: DashboardPlace;
 }
 
-/** The two widths the dashboard lays its cards out at: four columns, and the two columns of a narrow window. */
+/** The two widths the dashboard is arranged for: a row in which every card has a useful width, and a narrower one. */
 export const DASHBOARD_WIDTHS = ["wide", "narrow"] as const;
 export type DashboardWidth = typeof DASHBOARD_WIDTHS[number];
 
 export interface DashboardLayout {
   version: typeof DASHBOARD_LAYOUT_VERSION;
-  /** Cards in the order the dashboard shows them at the wide (four-column) width. */
+  /** Cards in the order the dashboard shows them at the wide width. */
   cards: DashboardCard[];
   /** The chat launcher and side chat panel: an entrance to the single conversation, never a second one. */
   chat: ChatPanelState;
-  /** Card ids in the order of the narrow (two-column) width, when that order differs from `cards`. Omitted when it is the same. */
+  /** Card ids in the order of the narrow width, when that order differs from `cards`. Omitted when it is the same. */
   narrowOrder?: string[];
 }
 
@@ -225,6 +254,24 @@ function readHiddenFlag(value: unknown, field: string): { hidden?: true } {
   return flag ? { hidden: true } : {};
 }
 
+function readNumber(value: unknown, field: string, least: number, most: number): number {
+  if (typeof value !== "number" || !(value >= least && value <= most)) throw new TypeError(`${field} must be a number from ${least} to ${most}.`);
+  return value;
+}
+
+/** A place of unknown origin, with its shares rounded, so that the same place is always written the same. */
+function readPlace(value: unknown, field: string): DashboardPlace | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new TypeError(`${field} must be an object.`);
+  const x = roundShare(readNumber(value.x, `${field}.x`, 0, 1 - DASHBOARD_LIMITS.widthMin));
+  const width = roundShare(readNumber(value.width, `${field}.width`, DASHBOARD_LIMITS.widthMin, 1));
+  if (roundShare(x + width) > 1) throw new TypeError(`${field} must not reach beyond the row.`);
+  const height = value.height === undefined ? undefined : Math.round(readNumber(value.height, `${field}.height`, DASHBOARD_LIMITS.heightMin, DASHBOARD_LIMITS.heightMax));
+  const size = WIDGET_SIZES.find((one) => one === value.size);
+  if (value.size !== undefined && !size) throw new TypeError(`${field}.size must be one of ${WIDGET_SIZES.join(", ")}.`);
+  return { x, width, ...(height !== undefined && { height }), ...(size && { size }) };
+}
+
 function readWidgetId(kind: DashboardCardKind, value: unknown, field: string): string | undefined {
   if (kind === "widget") return readText(value, `${field}.widgetId`, DASHBOARD_LIMITS.boardId);
   if (value !== undefined) throw new TypeError(`${field}.widgetId is only for a widget card.`);
@@ -250,7 +297,11 @@ export function readDashboardCard(value: unknown, field = "card"): DashboardCard
     boardId = readText(value.boardId, `${field}.boardId`, DASHBOARD_LIMITS.boardId);
   }
   const widgetId = readWidgetId(kind, value.widgetId, field);
-  return { id, kind, ...(label ? { label } : {}), ...(span !== undefined ? { span } : {}), ...hidden, ...(boardId ? { boardId } : {}), ...(widgetId ? { widgetId } : {}) };
+  const place = readPlace(value.place, `${field}.place`), narrowPlace = readPlace(value.narrowPlace, `${field}.narrowPlace`);
+  return {
+    id, kind, ...(label ? { label } : {}), ...(span !== undefined ? { span } : {}), ...hidden, ...(boardId ? { boardId } : {}), ...(widgetId ? { widgetId } : {}),
+    ...(place && { place }), ...(narrowPlace && { narrowPlace }),
+  };
 }
 
 /** Reads the chat panel state of unknown origin strictly. `lastOpenMode` belongs to a collapsed panel only. */
@@ -392,6 +443,16 @@ function restoreSpan(value: unknown, kind: DashboardCardKind): { span?: number; 
   return { ...(isDefault ? {} : { span: rounded }), changed };
 }
 
+/** A stored place, or nothing when it cannot be read. The card then finds one by its order and its span again. */
+function restorePlace(value: unknown): { place?: DashboardPlace; changed: boolean } {
+  try {
+    const place = readPlace(value, "place");
+    return { ...(place && { place }), changed: JSON.stringify(place) !== JSON.stringify(value) };
+  } catch {
+    return { changed: true };
+  }
+}
+
 /** An id for a card added without one: the card key while it fits and is free, otherwise `<kind>-<n>`. */
 function derivedCardId(key: string, used: ReadonlySet<string>): string {
   const limit = DASHBOARD_LIMITS.id;
@@ -439,7 +500,8 @@ function restoreCard(raw: unknown, cardIds: ReadonlySet<string>, keys: ReadonlyS
   const label = restoreLabel(raw.label, DASHBOARD_LIMITS.label);
   const span = restoreSpan(raw.span, kind);
   const hidden = restoreFlag(raw.hidden);
-  repaired = repaired || label.changed || span.changed || hidden.changed;
+  const place = restorePlace(raw.place), narrowPlace = restorePlace(raw.narrowPlace);
+  repaired = repaired || label.changed || span.changed || hidden.changed || place.changed || narrowPlace.changed;
   const card: DashboardCard = {
     id: cardId,
     kind,
@@ -448,6 +510,8 @@ function restoreCard(raw: unknown, cardIds: ReadonlySet<string>, keys: ReadonlyS
     ...(hidden.flag ? { hidden: true } : {}),
     ...(boardId ? { boardId } : {}),
     ...(widgetId ? { widgetId } : {}),
+    ...(place.place && { place: place.place }),
+    ...(narrowPlace.place && { narrowPlace: narrowPlace.place }),
   };
   return { card, ignored: false, repaired };
 }
@@ -493,6 +557,7 @@ function restoreChatPanel(value: unknown): RestoredChat {
  * - duplicate card ids and cards for the same thing are removed (the first one stays);
  * - a label too long is cut, control characters are cleaned, blank labels are left out;
  * - a span out of range is rounded and clamped, and a span that is the kind's default is left out;
+ * - a place that cannot be read is left out, and the card finds one by its order and its span;
  * - an unreadable chat mode or width falls back to collapsed and the default width, and a width out of range is
  *   clamped into CHAT_PANEL_WIDTH; `lastOpenMode` is kept only on a collapsed panel;
  * - a layout that lost the live-activity card gets it back at the top, with an id of its own when its usual one is
@@ -655,17 +720,6 @@ export function setDashboardCardHidden(layout: DashboardLayout, cardId: string, 
   return readDashboardLayout(current);
 }
 
-/** Sets how many of the four columns a card spans. Its kind's default span cuts the field again. */
-export function setDashboardCardSpan(layout: DashboardLayout, cardId: string, span: number): DashboardLayout {
-  const read = readSpan(span, "span");
-  const current = readDashboardLayout(layout);
-  const card = current.cards.find((candidate) => candidate.id === cardId);
-  if (!card) return current;
-  if (read === defaultSpanOf(card.kind)) delete card.span;
-  else card.span = read;
-  return readDashboardLayout(current);
-}
-
 /** Renames a card with a custom label. `null` or blank goes back to the kind's own name. */
 export function renameDashboardCard(layout: DashboardLayout, cardId: string, label: string | null): DashboardLayout {
   const current = readDashboardLayout(layout);
@@ -705,6 +759,51 @@ export function moveDashboardCard(layout: DashboardLayout, cardId: string, toInd
     current.narrowOrder = order;
   }
   return readDashboardLayout(current);
+}
+
+/**
+ * Keeps where the person has put the cards at one width, and how large they are. `places` are the cards on the screen in their order.
+ * A hidden card stays where it is in the order, and the other width as it is.
+ *
+ * An app from before #945 knows no places. The order and the nearest number of columns tell it nearly the same.
+ */
+export function placeDashboardCards(layout: DashboardLayout, places: readonly ({ id: string } & DashboardPlace)[], width: DashboardWidth = "wide"): DashboardLayout {
+  if (!(DASHBOARD_WIDTHS as readonly string[]).includes(width)) throw new TypeError(`width must be one of ${DASHBOARD_WIDTHS.join(", ")}.`);
+  const current = readDashboardLayout(layout);
+  const byId = new Map(current.cards.map((card) => [card.id, card])), placed = places.filter(({ id }) => byId.has(id));
+  const ids = new Set(placed.map(({ id }) => id)), next = placed.map(({ id }) => id);
+  const order = orderedDashboardCards(current, width).map(({ id }) => ids.has(id) ? next.shift()! : id);
+  for (const { id, ...place } of placed) {
+    const card = byId.get(id)!;
+    if (width === "narrow") { card.narrowPlace = place; continue; }
+    card.place = place;
+    card.span = Math.max(DASHBOARD_LIMITS.spanMin, Math.round(place.width * DASHBOARD_LIMITS.columns));
+  }
+  if (width === "wide") current.cards = order.map((id) => byId.get(id)!);
+  else current.narrowOrder = order;
+  return readDashboardLayout(current);
+}
+
+/** A card with its own place, or with the width of its span and no place yet. */
+function arranged(card: DashboardCard, place: DashboardPlace | undefined, size: WidgetSpec["size"] | undefined): ArrangedCard {
+  if (place && (!size || !place.size || place.size === size)) return { id: card.id, x: place.x, width: place.width, height: place.height };
+  const bySize = size && DASHBOARD_WIDGET_SPANS[size], span = (place ? bySize : card.span ?? bySize) ?? defaultSpanOf(card.kind), width = span / DASHBOARD_LIMITS.columns;
+  return { id: card.id, width, ...(place && { x: Math.min(place.x, 1 - width) }) };
+}
+
+/**
+ * The cards on the screen in a row of this many CSS pixels, and which of the two widths they are arranged for. Where they would become too
+ * narrow in the wide arrangement, they stand as the person has put them in a narrow one, or else below each other. That is only worked out,
+ * and never kept in place of the wide one. `sizeOf` says which size the widget of a card has.
+ */
+export function arrangeDashboard(layout: DashboardLayout, row: number, sizeOf: (card: DashboardCard) => WidgetSpec["size"] | undefined): { width: DashboardWidth; cards: ArrangedCard[] } {
+  const shown = (width: DashboardWidth) => orderedDashboardCards(layout, width).filter((card) => !card.hidden);
+  const wide = shown("wide").map((card) => arranged(card, card.place, sizeOf(card)));
+  if (fitRow(wide, row)) return { width: "wide", cards: wide };
+  const below = inColumns(shown("narrow").map((card) => arranged(card, card.narrowPlace ?? card.place, sizeOf(card))), row);
+  if (!shown("narrow").some((card) => card.narrowPlace)) return { width: "narrow", cards: below };
+  const narrow = shown("narrow").map((card, index) => card.narrowPlace ? arranged(card, card.narrowPlace, sizeOf(card)) : below[index]!);
+  return { width: "narrow", cards: fitRow(narrow, row) ? narrow : below };
 }
 
 /**
