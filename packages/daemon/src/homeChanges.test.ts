@@ -36,10 +36,10 @@ console.log(JSON.stringify({ type: "result", result: ${JSON.stringify(replies.ma
   return () => JSON.parse(readFileSync(asked, "utf8")) as string[];
 }
 const CONSIDER = { tool: "consider_change" };
-async function say(message: string) {
+async function say(message: string, more: object = {}) {
   const { data: { draft } } = await call("GET", "/api/home/conversation");
   const saved = await call("PATCH", "/api/home/draft", { value: message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: draft.revision });
-  return call("POST", "/api/home/ask", { message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: saved.data.draft.revision });
+  return call("POST", "/api/home/ask", { message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: saved.data.draft.revision, ...more });
 }
 const changeIn = (data: { tools?: ToolStep[] }) => data.tools!.find(({ change }) => change)!.change!;
 type Which = { recordId: string; receiptId: string };
@@ -261,6 +261,23 @@ it("reads a phone's wall times in the phone's zone when the computer is in anoth
     expect(plannedChange(ctx.db, "Call T16:00", JSON.stringify({ tool: "change_record", title: "Call", when: "T16:00" }), "America/New_York"))
       .toMatchObject({ made: "edit", patch: { startAt: "2027-01-05T21:00:00.000Z", endAt: "2027-01-05T22:00:00.000Z" } });
     expect(ctx.db.getRecord(id)!.startAt).toBe("2027-01-05T14:00:00.000Z");
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("keeps a time named for a place on that place's clock, and notes when a place is not one it knows", async () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  try {
+    // A phone in New York asks for 15:00 Berlin time while the computer is in Berlin: 14:00Z, not 20:00Z.
+    model(CONSIDER, { tool: "create_event", title: "Call with Ana", when: "2027-01-05T15:00", zone: "Europe/Berlin" });
+    const first = await say("Add Call with Ana on 5 January at 15:00 Berlin time", { timeZone: "America/New_York" });
+    const made = changeIn(first.data);
+    expect(ctx.db.getRecord(made.recordId)).toMatchObject({ type: "event", startAt: "2027-01-05T14:00:00.000Z", endAt: "2027-01-05T15:00:00.000Z" });
+    // A place that has no one known zone: the phone's clock is kept, and a note in the turn says on which clock the time went.
+    model(CONSIDER, { tool: "create_event", title: "Call with Bob", when: "2027-01-06T15:00", zone: "?" });
+    const fallback = await say("Add Call with Bob on 6 January at 15:00 Springfield time", { timeZone: "America/New_York" });
+    const change = changeIn(fallback.data);
+    expect(ctx.db.getRecord(change.recordId)).toMatchObject({ startAt: "2027-01-06T20:00:00.000Z", endAt: "2027-01-06T21:00:00.000Z" });
+    expect(fallback.data.tools).toContainEqual(expect.objectContaining({ tool: "change_record", text: expect.stringContaining("clock of America/New_York") }));
   } finally { vi.unstubAllEnvs(); }
 });
 

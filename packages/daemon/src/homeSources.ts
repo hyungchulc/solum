@@ -44,7 +44,7 @@ Every [R#] and [M#] leads the user to exactly that line, screen or second, so ci
 /** What the computer knows better than a model does: which day it is, the time and its zone, and which days the question means. */
 export function questionFacts(question: string, now = new Date(), timeZone = computerZone()): string {
   const dates = questionDates(question, now).map(({ said, since, until }) => `${JSON.stringify(said)} is ${since === until ? since : `${since} to ${until}`}`);
-  return `On the user's computer: ${localNowText(now, timeZone)}.${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""}`;
+  return `On the user's computer: ${localNowText(now, timeZone)}.${dates.length ? ` In the question, ${dates.join(", and ")}. Use exactly these days as since and until.` : ""} A time that the question gives for a named place ("15:00 Berlin time") is read on the clock of that place. If that place is unknown or could mean more than one time zone, do not guess one: read the time on the computer's clock and say in the answer that it went by the computer's clock.`;
 }
 
 /** How long ago, in words a person reads quickly: "12 minutes", "3 hours", "14 days". */
