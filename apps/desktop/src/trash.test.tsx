@@ -98,7 +98,7 @@ it('moves a record to the trash, and says that it can come back',async()=>{
   render(<RecordForm record={record} flagDirectives records={[record]} open={()=>{}} close={close} refresh={refresh}/>)
   fireEvent.click(button('Delete record'))
   expect(screen.getByText(/to the trash\? You can restore it there\./)).toBeTruthy()
-  fireEvent.click(button('Delete record'))
+  fireEvent.click(button('Move to trash'))
   await waitFor(()=>expect(close).toHaveBeenCalled())
   expect(remove).toHaveBeenCalledExactlyOnceWith('a')
 })
@@ -129,7 +129,7 @@ it('offers Undo in the history only for a change of an assistant, an agent or a 
   // Its own row says who made it, so there is no second line about that.
   expect(entries).toHaveLength(4); expect(entries[3]!.textContent).toContain('A paired device (“Phone”)')
   expect(entries[0]!.textContent).toContain('Your assistant, as you asked in the chat'); expect(entries[1]!.textContent).toMatch(/Solum, with the result of this task.*This was undone\./); expect(entries[2]!.textContent).toContain('An agent at the MCP address (“codex”)')
-  expect(entries.map(entry=>!!within(entry).queryByRole('button',{name:'Undo'}))).toEqual([true,false,false,true])
+  expect(entries.map(entry=>within(entry).queryAllByRole('button').map(one=>one.textContent))).toEqual([['Undo'],['Go back to before this'],[],['Undo','Go back to before this']])
   fireEvent.click(within(entries[0]!).getByRole('button',{name:'Undo'}))
   await waitFor(()=>expect(close).toHaveBeenCalled())
   expect(undo).toHaveBeenCalledExactlyOnceWith('a','r9')

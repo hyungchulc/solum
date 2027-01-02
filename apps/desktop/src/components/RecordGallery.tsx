@@ -10,7 +10,7 @@ import { ExampleBadge, isExample } from './Examples'
 import type { useUploads } from './uploads'
 import { ContextMenuArea, type ContextMenuItems } from '../contextMenu'
 
-const icons={task:CheckSquare,event:CalendarDays,project:Folder,note:FileText,artifact:Package,capture:Image,dashboard:LayoutDashboard} satisfies Record<RecordType,unknown>
+export const recordIcons={task:CheckSquare,event:CalendarDays,project:Folder,note:FileText,artifact:Package,capture:Image,dashboard:LayoutDashboard} satisfies Record<RecordType,unknown>
 const PAGE=48
 
 /** Reads the picture only while the card is near the screen: captures can be large, and there can be thousands. */
@@ -38,7 +38,7 @@ function Cover({record,thumbnail}:{record:OneDbRecord;thumbnail:ReturnType<typeo
     observer.observe(ref.current!)
     return ()=>{observer.disconnect();stop()}
   },[picture,thumbnail])
-  const Icon=icons[record.type]
+  const Icon=recordIcons[record.type]
   return <div ref={ref} className="h-32 bg-canvas grid place-content-center overflow-hidden text-tertiary">
     {picture&&source?.id===picture&&source.url?<img src={source.url} alt="" className="w-full h-32 object-cover" onError={()=>setSource({id:picture,url:''})}/>
       :<><Icon size={28} aria-hidden className="mx-auto"/>{picture&&source?.id===picture&&<span className="text-xs mt-2">{t('Picture not available')}</span>}</>}

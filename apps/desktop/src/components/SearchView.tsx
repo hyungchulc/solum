@@ -5,7 +5,7 @@ import { useApi } from '../workspace'
 import { formatDate, useI18n } from '../i18n'
 import { BookmarkButton } from './BookmarkButton'
 import { MemorySearchHits } from './MemorySearchHits'
-import { RecordForm, types } from './RecordForm'
+import { types } from './RecordForm'
 import { StillIndexing } from './StillIndexing'
 import { MEANING_PROBLEMS } from './meaningProblem'
 import type { MeaningProblem } from '../../../../packages/core/src/memory/meaningOptions'
@@ -26,7 +26,7 @@ export type SearchWords = {query:string}
  * Everything that the command palette has only the first of, with the searches of before. It asks no model, and has no place in the
  * sidebar, because nobody needs it to ask something. Stays mounted, so the results are still there after a look at one of them.
  */
-export function SearchView({data,refresh,visible,words,back,openMemory,openCapture}:ViewProps & {visible:boolean; words?:SearchWords; back?:()=>void; openMemory?:(hit:MemorySearchHit,instance:string)=>void; openCapture?:(hit:RecordSearchHit)=>void}) {
+export function SearchView({data,refresh,visible,words,back,openRecord,openMemory,openCapture}:ViewProps & {visible:boolean; words?:SearchWords; back?:()=>void; openRecord:(id:string)=>void; openMemory?:(hit:MemorySearchHit,instance:string)=>void; openCapture?:(hit:RecordSearchHit)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const [query,setQuery] = useState('')
@@ -36,7 +36,6 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
   const [busy,setBusy] = useState<'search'|''>('')
   const [failure,setFailure] = useState('')
   const [filtering,setFiltering] = useState(false)
-  const [editing,setEditing] = useState<OneDbRecord>()
   const field = useRef<HTMLInputElement>(null)
   const memory = data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
   const memoryScope = JSON.stringify([data.workspaceKey,data.activeMemorySystem,memory?.instance,memory?.rootDir,memory?.currentRevision,memory?.unavailableDir,memory?.problem])
@@ -168,18 +167,13 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
     const record = data.records.find(item=>item.id===hit.recordId) ?? others.find(item=>item.id===hit.recordId)
     return <li key={hit.recordId} className="card" tabIndex={-1}>
       <div className="flex items-start gap-2">
-        <button className="flex-1 text-left font-medium hover:text-accent break-words" disabled={!record} onClick={()=>setEditing(record)}>{hit.title}</button>
+        <button className="flex-1 text-left font-medium hover:text-accent break-words" disabled={!record} onClick={()=>openRecord(hit.recordId)}>{hit.title}</button>
         {record && <BookmarkButton record={record} busy={!!changing} run={run}/>}
       </div>
       <p className="muted flex flex-wrap items-center gap-1.5">{[t(recordTypes[hit.type]),hit.app,day(hit.at),hit.repeats&&t('Repeats')].filter(Boolean).join(' · ')}{record && isExample(record) && <ExampleBadge/>}</p>
       {hit.excerpt && <p className="mt-2 break-words">{hit.excerpt}</p>}
     </li>
   })}</ol>
-  /** A moment a record is linked to opens at its place in the Timeline, not in a form of One DB (issue 957). */
-  const openEditing=(next:OneDbRecord)=>{
-    if(next.type!=='capture'){ setEditing(next); return }
-    if(openCapture){ setEditing(undefined); openCapture({recordId:next.id,type:'capture',title:next.title,at:next.startAt??next.createdAt,excerpt:'',inText:false,score:0}) }
-  }
   /** A moment opens at its place in the Timeline; there is no record of it in One DB (issue 957). */
   const momentList = (hits:RecordSearchHit[]) => <ol className="search-hits">{hits.map(hit=>{
     const record = data.records.find(item=>item.id===hit.recordId) ?? others.find(item=>item.id===hit.recordId)
@@ -196,7 +190,7 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
   })}</ol>
   const bookmarks = data.records.filter(record=>record.bookmarkedAt).sort((a,b)=>b.bookmarkedAt!.localeCompare(a.bookmarkedAt!))
   /** A starred moment goes to the Timeline, as the other stars go to their record. */
-  const openBookmark = (record:OneDbRecord) => record.type!=='capture' ? ()=>setEditing(record)
+  const openBookmark = (record:OneDbRecord) => record.type!=='capture' ? ()=>openRecord(record.id)
     : openCapture ? ()=>openCapture({recordId:record.id,type:'capture',title:record.title,at:record.startAt??record.createdAt,excerpt:'',inText:false,score:0}) : undefined
 
   return <div className="page space-y-3" hidden={!visible}>
@@ -270,6 +264,5 @@ export function SearchView({data,refresh,visible,words,back,openMemory,openCaptu
         </li>})}</ul> : <p className="muted">{t('Mark a record with the star to find it here. Bookmarked captures are never deleted on their own.')}</p>}
       </section>
     </div>}
-    {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={openEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
   </div>
 }

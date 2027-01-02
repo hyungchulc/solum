@@ -104,8 +104,10 @@ it('makes, runs, changes, pauses and deletes a job of the user', async () => {
   expect(asked()).toContain('One kind sentence.')
   press('Past runs', job)
   fireEvent.click(await screen.findByRole('button', { name: /^What the run from .* did$/ }))
-  expect(await screen.findByText('Have a good day.')).toBeTruthy()
-  expect(screen.getByText('The answer')).toBeTruthy()
+  // Its answer first, and how that came about only behind "Details".
+  const ran = within(await screen.findByRole('dialog', { name: 'What this run did' }))
+  expect((await ran.findByText('Have a good day.')).closest('details')).toBeNull()
+  expect(ran.getByText('Details').closest('details')!.open).toBe(false)
   for (const close of screen.getAllByRole('button', { name: 'Close' }).reverse()) fireEvent.click(close)
 
   press('Edit', job)

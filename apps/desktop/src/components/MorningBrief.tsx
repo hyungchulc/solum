@@ -4,14 +4,14 @@ import type { Bootstrap, Brief, BriefItem } from '../api'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
 import { LineTitle } from './LineTitle'
-import { noticePage, useWords, type NoticePage } from './NoticeCenter'
+import { placeOf, pointAt, useWords } from './NoticeCenter'
 import { dateOf, errorMessage, shortDate } from './ui'
 import { modelName } from '../modelChoice'
 
 const parts = { today: 'Today', due: 'Due and overdue', waits: 'Waits for you', news: 'New since the last brief' } as const satisfies Record<BriefItem['part'], MessageKey>
 
 /** What the job of the morning has put together, at the top of the first screen for the day that it is for. Every line leads to what it is about. */
-export function MorningBrief({ data, open, go }: { data: Bootstrap; open: (recordId: string) => void; go: (page: NoticePage, recordId?: string) => void }) {
+export function MorningBrief({ data, open, go }: { data: Bootstrap; open: (recordId: string) => void; go: (...place: ReturnType<typeof placeOf>) => void }) {
   const { t, locale } = useI18n(), api = useApi(), words = useWords(data.activeMemorySystem)
   const [brief, setBrief] = useState<Brief | null>(null), [error, setError] = useState(''), asked = useRef(0)
   const load = async () => {
@@ -40,8 +40,7 @@ export function MorningBrief({ data, open, go }: { data: Bootstrap; open: (recor
   }
   const follow = ({ record, notice }: BriefItem) => {
     if (record) return open(record.id)
-    if (notice!.kind === 'task_ended' || notice!.kind === 'task_waiting') return open(notice!.recordId)
-    go(noticePage(notice!), notice!.kind === 'meeting_summary' ? notice!.recordId : notice!.kind === 'job_done' ? notice!.taskId : undefined)
+    pointAt(notice!); go(...placeOf(notice!))
   }
   return <section className="card first-card" style={{ gridColumn: '1 / -1' }} aria-label={t('This morning')}>
     <h3><Sunrise aria-hidden="true"/><span>{t('This morning')}</span></h3>

@@ -267,7 +267,7 @@ Taken while building it, not yet confirmed by the owner. The local way (a model 
 
 Decided by the owner after using the packaged app.
 
-- **An order is enough.** The message, or the press on **Do this**, is the permission, and the work begins with it. A page with the texts of each
+- **An order is enough.** The message, or the press on **Do it**, is the permission, and the work begins with it. A page with the texts of each
   request to read and to tick helped nobody: whoever gives an order has said what they want, and a worker can only read the web and write text. What
   went to whom stays readable behind **Details** and in **What leaves your computer**. Only what a job puts down waits for **Start**, because
   nobody sits in front of it, and what could not start because of a setting or a limit.

@@ -150,7 +150,7 @@ it('leads from the details of a Task to its record',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'Open activity: Fixture Task'}))
   // One worker of two has failed, so it is not simply finished.
   expect(await screen.findByText('Partly done')).toBeTruthy()
-  fireEvent.click(await screen.findByRole('button',{name:'Open task in One DB'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Open the task'}))
   expect(openRecord).toHaveBeenCalledExactlyOnceWith('rec');expect(screen.queryByRole('dialog')).toBeNull()
 })
 

@@ -42,16 +42,17 @@ export function RecordHistory({recordId,busy,revert,undo}:{recordId:string;busy:
     :receipt?.from.by==='device'?`${t('A paired device')} (“${receipt.from.name}”)`:receipt?.from.by==='plugin'?t('An import with the plugin “{name}”',{name:receipt.from.name}):receipt?.from.by==='home'?t('Your assistant, as you asked in the chat'):receipt?.from.by==='task'?t('Solum, with the result of this task'):receipt||actor==='desktop_ui'||actor==='import-undo'?t('You'):actor==='sync'?t('Another device'):actor
   if(failure) return <p role="alert">{failure}</p>
   if(!history) return <p role="status">{t('Loading…')}</p>
-  return <><p className="muted mb-3">{t('Earlier versions keep the old text, also after you change it. They go when the record is deleted for good.')}</p><ol className="space-y-3 max-h-72 overflow-y-auto" aria-label={t('History')}>
-    {history.changes.map(change=>{
-      const before=Object.entries(change.before) as [RecordField,unknown][]
+  return <><p className="muted">{t('Earlier versions keep the old text, also after you change it. They go when the record is deleted for good.')}</p><ol className="space-y-3" aria-label={t('History')}>
+    {history.changes.map((change,at)=>{
+      // For the newest change both lead to the same. To go back to before an older one also takes back what came after it.
+      const before=Object.entries(change.before) as [RecordField,unknown][], undoes=!!undo&&change.receipt?.state==='current', back=!!before.length&&!(undoes&&!at)
       return <li key={change.id} className="card !p-3 space-y-1">
         <p>{t(actions[change.action])} <span className="muted">· {who(change)} · {stamp(change.at,locale)}</span></p>
-        {!!before.length&&<>
-          <dl className="muted break-words whitespace-pre-wrap">{before.map(([field,value])=><div key={field}><dt className="inline font-medium">{t('{field} before',{field:t(fields[field])})}: </dt><dd className="inline">{shown(field,value)}</dd></div>)}</dl>
-          <button type="button" className="btn" disabled={busy} onClick={()=>revert(change)}>{t('Go back to before this')}</button>
-        </>}
-        {undo&&change.receipt?.state==='current'&&<button type="button" className="btn" disabled={busy} onClick={()=>undo(change.receipt!.id)}><Undo2/>{t('Undo')}</button>}
+        {!!before.length&&<dl className="muted break-words whitespace-pre-wrap">{before.map(([field,value])=><div key={field}><dt className="inline font-medium">{t('{field} before',{field:t(fields[field])})}: </dt><dd className="inline">{shown(field,value)}</dd></div>)}</dl>}
+        {(undoes||back)&&<div className="flex flex-wrap gap-2">
+          {undoes&&<button type="button" className="btn" disabled={busy} onClick={()=>undo(change.receipt!.id)}><Undo2/>{t('Undo')}</button>}
+          {back&&<button type="button" className="btn" disabled={busy} onClick={()=>revert(change)}>{t('Go back to before this')}</button>}
+        </div>}
         {change.receipt?.state==='undone'&&<p className="muted">{t('This was undone.')}</p>}
       </li>
     })}

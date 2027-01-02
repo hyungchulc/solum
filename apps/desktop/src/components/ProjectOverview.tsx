@@ -7,10 +7,10 @@ import { ProjectRulesForm } from './ProjectRulesForm'
 import { Disclosure, errorMessage, longDate, recordTypes } from './ui'
 import { ExampleBadge, isExample } from './Examples'
 
-const states = {
-  waiting: 'Not started', running: 'Running', finished: 'Task execution finished',
-  interrupted: 'Interrupted', cancelled: 'Cancelled',
-} as const satisfies Record<ProjectDetail['runs'][number]['state'], MessageKey>
+/** Said beside a Task that is not finished. What came of a finished one is in it. */
+const states: Partial<Record<ProjectDetail['runs'][number]['state'], MessageKey>> = {
+  waiting: 'Not started', running: 'Running', interrupted: 'Interrupted', cancelled: 'Cancelled',
+}
 
 /** What has happened in a project: its Tasks with their results, the messages that belong to it, and what their answers were given. */
 export function ProjectOverview({ record, records, open, goOn }: {
@@ -48,8 +48,8 @@ export function ProjectOverview({ record, records, open, goOn }: {
     </div>
     {detail && <ProjectRulesForm id={record.id} rules={detail.rules} others={records.filter(({ id, type }) => type === 'project' && id !== record.id)} changed={rules => setDetail(now => now && { ...now, rules })}/>}
     {detail?.runs.map(run => {
-      const title = detail.parts.find(({ id }) => id === run.recordId)?.title ?? '', task = find(run.recordId)
-      return <Disclosure key={run.runId} title={title + ' · ' + t(states[run.state])} onOpen={now => setShown(list => now ? [...list, run.runId] : list.filter(id => id !== run.runId))}>
+      const title = detail.parts.find(({ id }) => id === run.recordId)?.title ?? '', task = find(run.recordId), state = states[run.state]
+      return <Disclosure key={run.runId} title={title + (state ? ' · ' + t(state) : '')} onOpen={now => setShown(list => now ? [...list, run.runId] : list.filter(id => id !== run.runId))}>
         {shown.includes(run.runId) && <TaskReceipt proposal={{ runId: run.runId, recordId: run.recordId, title }} onOpenRecord={open && task ? () => open(task) : undefined}/>}
       </Disclosure>
     })}

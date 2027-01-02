@@ -65,7 +65,7 @@ describe('the brief of the morning', () => {
   it('opens what a line is about', async () => {
     await show(brief())
     fireEvent.click(screen.getByText('Pay the rent')); fireEvent.click(screen.getByText('Plan has an answer'))
-    expect([open.mock.calls, go.mock.calls]).toEqual([[['t1']], [['Scheduler', undefined]]])
+    expect([open.mock.calls, go.mock.calls]).toEqual([[['t1']], [['Scheduler', 'r1', 'own-1']]])
   })
 
   it('marks a task as done and drops what is not needed, and goes when nothing is left', async () => {
@@ -155,7 +155,44 @@ describe('the first screen', () => {
     const todo = card('Tasks').getByRole('region', { name: 'To Do' })
     expect([within(todo).getByRole('heading').textContent, within(todo).getAllByRole('listitem').length]).toEqual(['To Do 6', 4])
     fireEvent.click(card('Tasks').getByRole('button', { name: '2 more' }))
+    // All of them over the dashboard, each with its record over that, and the page that has them only by the button that says so.
+    const all = within(await screen.findByRole('dialog', { name: 'Tasks' })); expect(all.getAllByRole('listitem')).toHaveLength(6)
+    fireEvent.click(all.getByRole('button', { name: 'Five' })); fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit record' })).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1)); expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dashboard')
+    fireEvent.click(all.getByRole('button', { name: 'Open in One DB' }))
+    await screen.findByRole('heading', { name: 'One DB', level: 1 }); expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('opens what is pressed over the dashboard, and leaves that as it was', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: at(12) })
+    data.jobs = [job('Water the plants')]; data.nextRuns = { 'Water the plants': at(18).toISOString() }
+    vi.spyOn(api, 'ownJobs').mockResolvedValue([]); vi.spyOn(api, 'jobRuns').mockResolvedValue({ runs: [] } as never)
+    await open()
+    const dashboard = document.querySelector<HTMLElement>('.first-screen')!; dashboard.scrollTop = 90
+    const stays = () => expect([screen.getByRole('heading', { level: 1 }).textContent, document.querySelector('.first-screen') === dashboard, dashboard.scrollTop]).toEqual(['Dashboard', true, 90])
+    const closes: ((dialog: HTMLElement) => void)[] = [dialog => fireEvent.click(within(dialog).getByRole('button', { name: 'Close' })), dialog => fireEvent(dialog, new Event('cancel', { cancelable: true })), dialog => fireEvent.mouseDown(dialog)]
+    for (const [i, [part, line, name]] of ([['Tasks', 'Write the letter', 'Edit record'], ['Latest notes', 'Thoughts', 'Edit record'], ['Today', /Water the plants/, 'Job'], ['Usage', /Open usage dashboard/, 'Usage']] as const).entries()) {
+      fireEvent.click(card(part).getByRole('button', { name: line }))
+      const dialog = await screen.findByRole('dialog', { name }); stays()
+      // A press inside of it is none beside it.
+      fireEvent.mouseDown(within(dialog).getByRole('heading', { level: 2, name: name === 'Edit record' ? /Task|Note/ : name })); expect(dialog.isConnected).toBe(true)
+      closes[i % closes.length]!(dialog)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); stays()
+    }
+  })
+
+  it('goes to another page only by the button that says so', async () => {
+    await open()
+    fireEvent.click(card('Usage').getByRole('button', { name: /Open usage dashboard/ }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Usage' })).getByRole('button', { name: 'Open Usage' }))
+    await screen.findByRole('heading', { name: 'Usage', level: 1 }); expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Dashboard' }))
+    fireEvent.click((await screen.findByRole('region', { name: 'Tasks' })).querySelector('.first-list button')!)
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit record' })).getByRole('button', { name: 'Open in One DB' }))
     await screen.findByRole('heading', { name: 'One DB', level: 1 })
+    // There the same window stands over the list that it belongs to.
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }))
+    expect([dialog.queryByRole('button', { name: 'Open in One DB' }), dialog.getByRole('button', { name: 'Next record' })]).toEqual([null, expect.anything()])
   })
 
   it('has the whole of a long title where the pointer rests', async () => {
@@ -219,7 +256,7 @@ describe('the first screen', () => {
     expect(chosenIn('Provider')).toBe('Quota · Claude Code')
   })
 
-  it('reserves the workspace inspector for Home and still opens a dashboard task in One DB', async () => {
+  it('reserves the workspace inspector for Home, also while a task of the dashboard is open', async () => {
     data.settings.appearance.inspectorDefaultOpen = true
     await open()
     const inspector = document.getElementById('workspace-inspector')!
@@ -259,11 +296,16 @@ describe('the first screen', () => {
     await waitFor(() => expect(document.activeElement).toBe(shown))
   })
 
-  it('leads on to a task, and to where a notice is about', async () => {
-    vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'n1', kind: 'job_failed', at: '2026-12-30T00:00:00Z', seen: false, summary: '', job: { id: 'nightly', type: 'memory_reindex', name: 'Nightly index' } }] } as never)
+  it('shows what a notice is about over the dashboard: a run, a place, and every record of several', async () => {
+    const at = '2026-12-30T00:00:00Z', job = { id: 'nightly', type: 'memory_reindex', name: 'Nightly index' }, due = (at: number) => ({ id: data.records[at]!.id, type: 'task', due: '2026-12-30', title: data.records[at]!.title })
+    vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'n1', kind: 'job_failed', at, seen: false, summary: '', run: 'run-9', job }, { id: 'n2', kind: 'forest_ask', at, seen: true, agentId: 'a', agent: 'Camera' }, { id: 'n3', kind: 'due', when: 'now', at, seen: true, records: [due(0), due(1)] }] } as never)
+    const run = vi.spyOn(api, 'jobRun').mockResolvedValue({ detail: { id: 'run-9', startedAt: at, run: { id: 'run-9', jobId: job.id, jobName: job.name, jobType: job.type, owner: 'solum_daemon', startedAt: at, finishedAt: at, status: 'error', summary: 'It stopped.', metrics: {} }, steps: [] } } as never)
     await open()
-    fireEvent.click(await card('Notices').findByRole('button', { name: /Not seen yet/ }))
-    await screen.findByRole('heading', { name: 'Scheduler', level: 1 })
+    const shows = async (line: number, name: string) => { fireEvent.click((await card('Notices').findAllByRole('listitem'))[line]!.querySelector('button')!); const dialog = await screen.findByRole('dialog', { name }); expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dashboard'); return within(dialog) }
+    const closes = async (dialog: Awaited<ReturnType<typeof shows>>) => { fireEvent.click(dialog.getByRole('button', { name: 'Close' })); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()) }
+    const ran = await shows(0, 'What this run did'); expect(await ran.findByText('It stopped.')).toBeTruthy(); expect(run).toHaveBeenCalledWith('nightly', 'run-9'); await closes(ran)
+    await closes(await shows(1, 'Security'))
+    const several = await shows(2, '2 tasks and events are due'); expect(several.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Write the letter', 'Buy bread'])
   })
 
   it('opens the one task that a notice says is due', async () => {

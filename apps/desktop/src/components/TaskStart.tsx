@@ -1,16 +1,25 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {createPortal} from 'react-dom'
+import type {TaskExecutionTargetSpec,TaskRoutingReason} from '../../../../packages/core/src/db/taskRouting'
 import {type OneDbRecord,type RecordWork,type StartModel,type StartPlan} from '../api'
 import {useI18n} from '../i18n'
 import {useApi} from '../workspace'
 import {LiveActivityDetail} from './LiveActivityDetail'
 import {TaskReceipt} from './TaskReceipt'
-import {reasons} from './TaskRoutingControl'
+import {targetOf,WhoDoesIt} from './WhoDoesIt'
 import {errorMessage} from './ui'
 
 const open=['waiting','claimed','silent']
-interface Props {record:OneDbRecord; /** The choice as it is stored. Another one can mean somebody else. */ target:unknown; /** The form has changes that are not saved. */ blocked:boolean; busy:boolean; done:()=>void; /** What worked on it here has ended, so the record can have what came of it. */ ended:()=>Promise<unknown>}
-/** "Do this" is the order: the task starts at once, with whoever suits it best or whom the user has picked. What comes of it is shown here. */
-export function TaskStart({record,target,blocked,busy,done,ended}:Props) {
+/** The task stays on this computer, and nothing here can take it. */
+const stays:readonly TaskRoutingReason[]=['local_unavailable','requires_local','local_only','offline']
+interface Props {
+  record:OneDbRecord; /** The choice as it is stored. Another one can mean somebody else. */ target:unknown; /** Keeps another choice. */ choose:(target:TaskExecutionTargetSpec)=>void
+  /** Among the properties of the record: who does it, and the button that starts it. */ place:HTMLElement|null; files:boolean
+  /** The form has changes that are not saved. */ blocked:boolean; /** Saves them first, and then goes on. */ save:(then:()=>void)=>void
+  busy:boolean; done:()=>void; /** What worked on it here has ended, so the record can have what came of it. */ ended:()=>Promise<unknown>
+}
+/** "Do it" is the order: the task starts at once, with whoever suits it best or whom the user has picked. What comes of it is shown here. */
+export function TaskStart({record,target,choose,place,files,blocked,save,busy,done,ended}:Props) {
   const api=useApi(),{t}=useI18n(),chosen=JSON.stringify(target)
   const [work,setWork]=useState<RecordWork>(),[plan,setPlan]=useState<StartPlan>(),[picked,setPicked]=useState(''),[going,setGoing]=useState(false),[problem,setProblem]=useState(''),[readError,setReadError]=useState(''),[round,setRound]=useState(0)
   // Only the newest answer counts.
@@ -44,32 +53,31 @@ export function TaskStart({record,target,blocked,busy,done,ended}:Props) {
   const start=async()=>{
     if(!one||lock.current)return
     lock.current=true;setGoing(true);setProblem('')
-    try{const next=await api.startRecord(record.id,plan!.target==='cloud'?{agent:one.id}:{model:one.id});asked.current++;if(alive.current)setWork(next)}
+    try{const next=await api.startRecord(record.id,!picked?{}:plan!.target==='cloud'?{agent:one.id}:{model:one.id});asked.current++;if(alive.current)setWork(next)}
     catch(error){if(alive.current)setProblem(errorMessage(error));await look()}
     finally{lock.current=false;if(alive.current)setGoing(false)}
   }
   const where=({name,place}:{name:string;place?:StartModel['place']})=>!place?name:place.at==='here'?`${name} · ${t('This computer')}`:'name' in place&&place.name!==name?`${name} · ${place.name}`:name
   const shown=chat?.pending?chat.runId:work?.last==='run'?work.run?.runId:work?.last?undefined:chat?.runId, given=!chat?.pending&&work?.last==='agent'?work.agent:undefined
   const result=!running&&!reading&&(work?.last==='run'?work.run?.state==='done':given?.task.state==='done')&&record.status!=='done'&&record.status!=='archived'
-  return <section className="card !p-3 space-y-3" aria-label={t('Do this')}>
-    {given&&<><LiveActivityDetail key={given.task.id} item={{id:'inbox-'+given.task.id,kind:'inbox',agent:given.name,task:record.title,inboxTaskId:given.task.id,status:'running',startedAt:given.task.createdAt,...(given.task.finishedAt&&{finishedAt:given.task.finishedAt})}} modelName={id=>id}/>
-      {given.changed&&<p className="muted">{t('You have changed this task since then. The agent has the text from before.')}</p>}</>}
-    {shown&&<TaskReceipt key={shown} proposal={{runId:shown,recordId:record.id,title:record.title}} notes={running||reading?null:record.body} modelName={id=>plan?.models?.find(model=>model.id===id)?.name??id} blocked={blocked||busy||going}/>}
-    {result&&<div className="space-y-2"><p>{t('The result is here. The task stays open until you say that it is done.')}</p><button type="button" className="btn" disabled={blocked||busy} onClick={done}>{t('Mark as done')}</button></div>}
+  const again=!!(work?.last||chat), came=!!given||!!shown||result
+  const who=<>
+    <WhoDoesIt value={targetOf(target)} change={choose} people={people?.map(one=>({id:one.id,text:where(one)}))} picked={picked} pick={setPicked} cloud={plan?.reason!=='cloud_unavailable'} disabled={going||busy||running}>
+      {!running&&(one||!plan)&&<button type="button" className={again?'btn':'btn primary'} disabled={!one||going||busy} onClick={()=>save(()=>void start())}>{t(again?'Do it again':'Do it')}</button>}
+    </WhoDoesIt>
     {plan&&!running&&<>
-      {plan.target==='delegate'&&<p>{t('{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.',{name:plan.assignee??''})}</p>}
-      {plan.target==='manual_required'&&<p>{t(reasons[plan.reason])} {t('So nothing can start now. Choose somebody else for it, or change what is missing.')}</p>}
-      {plan.target==='local'&&!one&&<p>{t(plan.onlyHere?'No model on this computer can take it, and it may not leave this computer. Set up one under Models in the settings, or choose somebody else.':'No model can take it now. Set up one under Models in the settings.')}</p>}
-      {one&&<>
-        <div className="flex flex-wrap items-end gap-2">
-          <button type="button" className="btn primary" disabled={going||blocked||busy} onClick={()=>void start()}>{t(work?.last||chat?'Do this again':'Do this')}</button>
-          {people!.length>1&&<label className="flex-1 min-w-0">{t('Who does it')}<select className="field" value={one.id} disabled={going} onChange={event=>setPicked(event.target.value)}>{people!.map(who=><option key={who.id} value={who.id}>{where(who)}</option>)}</select></label>}
-        </div>
-        <p className="muted">{t(one.place?.at==='here'?'It gets the title and the text of this task, and they stay on this computer.':'It gets the title and the text of this task. Files, links and other notes do not go along.')}
-          {plan.target==='cloud'&&<> {t('{name} works in its own app. Solum neither sees nor limits what it does there, or what that costs. From Solum it can read and change only what you have allowed it.',{name:one.name})}</>}</p>
-        {blocked&&<p className="muted">{t('Save the other changes before you start it.')}</p>}
-      </>}
+      {plan.target==='delegate'&&<p className="muted">{t('{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.',{name:plan.assignee??''})}</p>}
+      {!one&&plan.target!=='delegate'&&<p className="muted">{t(plan.onlyHere||stays.includes(plan.reason)?'No model on this computer can take it, and it may not leave this computer. Set up one under Models in the settings, or choose somebody else.'
+        :targetOf(target).target==='cloud'?'No cloud agent is connected. Connect one under Connections, or choose somebody else.':'No model can take it now. Set up one under Models in the settings.')}</p>}
+      {one&&files&&<p className="muted">{t('It gets the title and the notes, not the files.')}</p>}
+      {one&&plan.target==='cloud'&&<p className="muted">{t('{name} works in its own app. Solum does not see what it does there, or what that costs.',{name:one.name})}</p>}
     </>}
     {(problem||readError)&&<p role="alert">{problem||readError} {(readError||!plan)&&<button type="button" className="btn" onClick={()=>{void look();setRound(value=>value+1)}}>{t('Retry')}</button>}</p>}
-  </section>
+  </>
+  return <>{place&&createPortal(who,place)}{came&&<section className="flex flex-col gap-4" aria-label={t('What came of it')}>
+    {given&&<><LiveActivityDetail key={given.task.id} item={{id:'inbox-'+given.task.id,kind:'inbox',agent:given.name,task:record.title,inboxTaskId:given.task.id,status:'running',startedAt:given.task.createdAt,...(given.task.finishedAt&&{finishedAt:given.task.finishedAt})}} modelName={id=>id}/>
+      {given.changed&&<p className="muted">{t('You have changed this task since then. The agent has the text from before.')}</p>}</>}
+    {shown&&<TaskReceipt key={shown} notes={running||reading?null:record.body} proposal={{runId:shown,recordId:record.id,title:record.title}} modelName={id=>plan?.models?.find(model=>model.id===id)?.name??id} blocked={blocked||busy||going}/>}
+    {result&&<div className="flex flex-wrap items-center gap-2"><p className="muted flex-1">{t('The result is here. The task stays open until you say that it is done.')}</p><button type="button" className="btn" disabled={blocked||busy} onClick={done}>{t('Mark as done')}</button></div>}
+  </section>}</>
 }

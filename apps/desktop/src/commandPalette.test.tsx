@@ -154,6 +154,8 @@ it('goes from the notice of a task that ended to its record, and says so when th
   await open(0)
   expect(await screen.findByRole('dialog', { name: 'Edit record' })).toBeTruthy()
   expect(screen.queryByText('This record is no longer there.')).toBeNull()
+  // The chat is still there behind it.
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
 })
 
 it('goes from the notice of a job to that run, with what it did and why it was not on time', async () => {
@@ -164,7 +166,7 @@ it('goes from the notice of a job to that run, with what it did and why it was n
   // A job without steps has no list of them, and is not asked for one.
   const steps = vi.spyOn(api, 'pipeline')
   await openApp()
-  fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click(await screen.findByRole('button', { name: 'Open Scheduler' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click(await screen.findByRole('button', { name: /^Open: / }))
   const dialog = await screen.findByRole('dialog', { name: 'What this run did' })
   expect(await within(dialog).findByText(/^Not on time\. Planned for .* Solum was not started until /)).toBeTruthy()
   expect(within(dialog).getByText('3 memory pages and 0 pending proposals.')).toBeTruthy()
@@ -182,12 +184,16 @@ it('goes from the answer of a job of the user to that run, which has no list of 
   vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...now, jobs: [...now.jobs, { ...job, schedule: '@once 2026-12-01T09:00', owner: 'solum_daemon', enabled: false, description: '' }] })
   vi.spyOn(api, 'ownJobs').mockResolvedValue([])
   await openApp()
-  fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click(await screen.findByRole('button', { name: 'Open Scheduler' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click(await screen.findByRole('button', { name: /^Open: / }))
   const dialog = await screen.findByRole('dialog', { name: 'What this run did' })
   expect(await within(dialog).findByText('THE ANSWER')).toBeTruthy()
   expect(within(dialog).getByText(/^Not on time\. Planned for .* Solum does not know why\.$/)).toBeTruthy()
   expect(within(dialog).queryByRole('alert')).toBeNull()
   expect(detail).toHaveBeenCalledWith('own-1', 'run-1'); expect(steps).not.toHaveBeenCalledWith('own-1')
+  // It lies over the page, and the way to all jobs is a button of its own.
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Open Scheduler' }))
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Scheduler'); expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 describe('command palette in the app', () => {
@@ -304,7 +310,7 @@ describe('command palette in the app', () => {
     expect(palette()).toBeNull()
   })
 
-  it('searches One DB records live without saving history, and opens the record', async () => {
+  it('searches One DB records live without saving history, and opens the record over the page', async () => {
     await openApp()
     await openPalette()
     fireEvent.change(input(), { target: { value: 'plan' } })
@@ -313,9 +319,8 @@ describe('command palette in the app', () => {
     const hit = await within(await screen.findByRole('group', { name: 'One DB records' })).findByRole('option', { name: /Weekly planning/ })
     fireEvent.click(hit)
     await waitFor(() => expect(palette()).toBeNull())
-    expect(await screen.findByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
-    expect(within(screen.getByRole('dialog')).getByDisplayValue('Weekly planning')).toBeTruthy()
+    expect(within(await screen.findByRole('dialog', { name: 'Edit record' })).getByDisplayValue('Weekly planning')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
   })
 
   it('reads local titles and tags, not every record body on each key', async () => {
@@ -390,7 +395,7 @@ describe('command palette in the app', () => {
     expect(selected().textContent).toContain('Planning gamma')
     fireEvent.keyDown(input(), { key: 'Enter' })
     await waitFor(() => expect(palette()).toBeNull())
-    expect(await screen.findByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
+    expect(within(await screen.findByRole('dialog', { name: 'Edit record' })).getByDisplayValue('Planning gamma')).toBeTruthy()
   })
 
   it.each(['unbound', 'unavailable', 'problem', 'custom'])('does not search %s memory from the navigation palette', async state => {
@@ -425,15 +430,15 @@ describe('command palette in the app', () => {
     expect(api.search).toHaveBeenCalledTimes(1)
   })
 
-  it('searches memory pages and opens the Memory view on the page', async () => {
+  it('searches memory pages and opens that one over the page', async () => {
     await openApp()
     await openPalette()
     fireEvent.change(input(), { target: { value: 'memo' } })
     const hit = await within(await screen.findByRole('group', { name: 'Memory pages' })).findByRole('option', { name: /Memory notes/ })
     fireEvent.click(hit)
-    expect(await screen.findByRole('heading', { name: 'Memory', level: 1 })).toBeTruthy()
     // That page, and not another one of the same title.
-    expect(await screen.findByRole('heading', { name: 'About memory', level: 3 })).toBeTruthy()
+    expect(await within(await screen.findByRole('dialog', { name: 'Memory' })).findByRole('heading', { name: 'About memory', level: 3 })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
     expect(api.memoryPage).toHaveBeenCalledExactlyOnceWith('f', 'wiki/memory.md')
   })
 
@@ -516,8 +521,8 @@ describe('command palette in the app', () => {
     await openPalette()
     fireEvent.change(input(), { target: { value: 'new record' } })
     fireEvent.keyDown(input(), { key: 'Enter' })
-    expect(await screen.findByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+    expect(await screen.findByRole('dialog', { name: 'New Record' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
   })
 
   it('runs an enabled scheduler job through the same route as the Scheduler view', async () => {

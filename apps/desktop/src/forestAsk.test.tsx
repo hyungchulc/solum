@@ -48,7 +48,7 @@ it('leads from the notice to the ask of that agent, and gives a yes for one fold
   const panel = screen.getByRole('region', { name: 'Notices' })
   expect(panel.textContent).toContain('An agent wants to read your memoryIt calls itself “claude-code”, and Solum cannot check that. It reads nothing until you allow it, and then only the pages that you choose.')
   expect(panel.textContent).toContain('“Pickle” comes in through the inbox, with the token that you gave it.')
-  fireEvent.click(within(panel).getAllByRole('button', { name: 'Open Security' })[0]!); await settle()
+  fireEvent.click(within(panel).getAllByRole('button', { name: 'Open: An agent wants to read your memory' })[0]!); await settle()
   expect(go).toHaveBeenCalledWith('Security')
   expect(document.activeElement!.textContent).toBe('claude-code'); expect(card().contains(document.activeElement)).toBe(true)
   expect(changes()).toEqual([])

@@ -29,7 +29,16 @@ const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_su
 const waitsForYes = (notice:Notice) => notice.kind==='proposal'||notice.kind==='forest_ask'||notice.kind==='task_waiting'||notice.kind==='job_done'&&!!notice.waits||notice.kind==='agent_change'&&!notice.expired&&!notice.unclear
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Capture:'Open the settings for it',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
+/** Where it leads, with the record or the run of a job that it is about. What is about several of them leads to the page that has them all. */
+export function placeOf(notice:Notice):[page:NoticePage,id?:string,jobId?:string] {
+  const page = pageOf(notice)
+  if (notice.kind==='due') return notice.records.length===1 ? [page,notice.records[0]!.id] : [page]
+  if (notice.kind==='meeting_summary'||notice.kind==='task_ended'||notice.kind==='task_waiting') return [page,notice.recordId]
+  if (notice.kind==='job_done'&&notice.taskId) return [page,notice.taskId]
+  if (notice.kind==='jobs_late') return notice.jobs.length===1 ? [page,notice.jobs[0].run,notice.jobs[0].id] : [page]
+  return 'run' in notice&&!('others' in notice&&notice.others?.length) ? [page,notice.run,notice.job.id] : [page]
+}
+const actions = {'One DB':'Open the record',Meetings:'Open',Scheduler:'Open',Memory:'Open',Usage:'Open',Security:'Open',Models:'Look at them',Connections:'Open',Capture:'Open the settings for it',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
 
 type Due = Extract<Notice,{kind:'due'}>
 /** What is due is told as it comes, and not when a window opens long after: then it is only behind the bell. */
@@ -144,7 +153,7 @@ export function pointAt(notice:Notice) {
 }
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again, and `ended` when work in the background has ended. */
-export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string,jobId?:string)=>void}) {
+export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(...place:ReturnType<typeof placeOf>)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const words = useWords(memory)
@@ -264,7 +273,8 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
   const tapped = useRef<(about:readonly string[])=>void>(undefined)
   tapped.current = about => {
     const notice = about.length===1 ? notices.find(({id})=>id===about[0]) : undefined
-    if (notice) follow(notice); else { setOpen(true); setPopup([]) }
+    // What somebody has open stays there, with all that is written in it.
+    if (notice&&!document.querySelector('dialog[open]')) follow(notice); else { setOpen(true); setPopup([]) }
     void showWindow()
   }
   useEffect(()=>nativeNotices.onTap(about=>tapped.current?.(about)),[])
@@ -308,25 +318,20 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
     if (notice.kind==='passwords_locked') { setOpen(true); setPopup([]); return }
     pointAt(notice)
     // Several that came together are in the list, each with a way to its record.
-    if (notice.kind==='due'&&!recordId) {
-      if (notice.records.length!==1) { setPopup([]);setOpen(true);return }
-      recordId=notice.records[0]!.id
-    }
-    setOpen(false); setPopup([]); if(recordId)go(pages[notice.kind],recordId)
-    else if(notice.kind==='meeting_summary'||notice.kind==='task_ended'||notice.kind==='task_waiting')go(pages[notice.kind],notice.recordId)
-    else if(notice.kind==='job_done'&&notice.taskId)go('One DB',notice.taskId)
-    // One run is what the notice is about. Several are in the list of the Scheduler.
-    else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
-    else if('run' in notice&&!('others' in notice&&notice.others?.length))go('Scheduler',notice.run,notice.job.id)
-    else go(pageOf(notice))
+    if (notice.kind==='due'&&notice.records.length!==1&&!recordId) { setPopup([]);setOpen(true);return }
+    setOpen(false); setPopup([])
+    if (recordId) go(pageOf(notice),recordId); else go(...placeOf(notice))
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
     // Before the settings are drawn, which look for it then.
     if (notice.kind==='new_models') openedModels.set()
   }
 
-  const action = (notice:Notice) => notice.kind==='passwords_locked' ? <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
-    : <button className="btn" onClick={()=>follow(notice)}>{t(notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)])}</button>
+  const action = (notice:Notice) => {
+    if (notice.kind==='passwords_locked') return <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
+    const name = notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)]
+    return <button className="btn" aria-label={name==='Open'?t('Open: {title}',{title:words(notice).title}):undefined} onClick={()=>follow(notice)}>{t(name)}</button>
+  }
   const unseen = notices.filter(notice=>!notice.seen)
   const asks = notices.filter(waitsForYes), news = notices.filter(notice=>!waitsForYes(notice))
   const list = (shown:Notice[]) => <ul>{shown.map(notice=>{
@@ -364,4 +369,3 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
 
 /** For the first screen, which shows the latest of them. */
 export { useWords }
-export const noticePage = (notice:Notice):NoticePage => notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]

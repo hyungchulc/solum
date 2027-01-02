@@ -345,8 +345,8 @@ describe('the shortcut of a meeting', () => {
     // Nobody is taken away from what they are doing by then.
     expect(screen.getByRole('heading', { name: 'Home', level: 1 })).toBeTruthy()
     fireEvent.click(within(screen.getByText('The recording of “Weekly” is kept.').parentElement!).getByRole('button', { name: 'Open' }))
-    expect(screen.getByRole('heading', { name: 'Meetings', level: 1 })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Weekly' })).toBeTruthy()
+    expect(within(screen.getByRole('dialog', { name: 'Meetings' })).getByRole('heading', { name: 'Weekly' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Home', level: 1 })).toBeTruthy()
   })
 })
 

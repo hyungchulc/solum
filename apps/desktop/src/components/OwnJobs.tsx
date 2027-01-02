@@ -182,8 +182,8 @@ const JobHistory = dialogPart(function JobHistory({ job, models, close }: { job:
   </Modal>{shown && <RunView jobId={job.id} runId={shown} catalog={[]} models={models} close={() => setShown(undefined)}/>}</>
 })
 
-/** The user's own jobs in the Scheduler. */
-export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refresh }: { jobs: SchedulerJob[]; models: Bootstrap['models']; timeZone: string; nextRuns: Bootstrap['nextRuns']; defaultModel: string; refresh: () => Promise<void> }) {
+/** The user's own jobs in the Scheduler, or one of them `alone`. */
+export function OwnJobs({ jobs, alone = false, models, timeZone, nextRuns, defaultModel, refresh }: { jobs: SchedulerJob[]; alone?: boolean; models: Bootstrap['models']; timeZone: string; nextRuns: Bootstrap['nextRuns']; defaultModel: string; refresh: () => Promise<void> }) {
   const api = useApi(), { t, locale } = useI18n(), { run, busy, error } = useAction(refresh)
   const [own, setOwn] = useState<OwnJob[]>([]), [failure, setFailure] = useState(''), [form, setForm] = useState<{ first: OwnJobSettings; of?: OwnJob }>(), [history, setHistory] = useState<OwnJob>(), [deleting, setDeleting] = useState<string>(), [looked, setLooked] = useState(0)
   // What the list of jobs says of them changes with every run and every change.
@@ -195,13 +195,13 @@ export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refres
   }, [api, known, looked])
   const chats = usePlaces(own.some(({ result }) => result.chat))?.chats
   return <section className="space-y-3" aria-label={t('Your own jobs')}>
-    <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('Your own jobs')} <span className="chip">{jobs.length}</span></h2>
-      <button type="button" className="btn" disabled={!!busy} onClick={() => setForm({ first: empty(defaultModel === LOCAL ? '' : jobModel(defaultModel)) })}><Plus/>{t('New job')}</button></div>
+    {!alone && <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('Your own jobs')} <span className="chip">{jobs.length}</span></h2>
+      <button type="button" className="btn" disabled={!!busy} onClick={() => setForm({ first: empty(defaultModel === LOCAL ? '' : jobModel(defaultModel)) })}><Plus/>{t('New job')}</button></div>}
     {!jobs.length && <p className="muted">{t('A prompt that runs by itself at the times that you choose or when something happens, such as a plan of the day at eight, or the next steps after a meeting. You can also ask for one in Home.')}</p>}
     {(failure || error) && <p role="alert">{failure || error}</p>}
     {jobs.map(job => {
       const one = own.find(({ id }) => id === job.id), running = busy === 'run/' + job.id
-      return <article key={job.id} className="card space-y-3" aria-label={job.name}>
+      return <article key={job.id} className={alone ? 'space-y-3' : 'card space-y-3'} aria-label={job.name}>
         <div className="flex items-center gap-2"><StatusDot label={t(job.lastStatus === 'error' ? 'Last run failed' : job.enabled ? 'On' : 'Off')} tone={job.lastStatus === 'error' ? 'destructive' : job.enabled ? 'success' : 'neutral'}/><h3 className="me-auto min-w-0 break-words">{job.name}</h3>
           <Toggle label={t('Enable {job}', { job: job.name })} checked={job.enabled} disabled={!!busy} onChange={enabled => void run('toggle/' + job.id, () => api.toggleJob(job.id, enabled))}/></div>
         {one && <Facts job={one} zoneName={one.timeZone || timeZone} nextRuns={nextRuns[job.id] ? [nextRuns[job.id]] : []} models={models} chat={chats?.find(({ id }) => id === one.result.chat)} answers={one.answers}/>}
@@ -220,7 +220,7 @@ export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refres
         </div>}
       </article>
     })}
-    {!!jobs.length && <p className="muted">{t('It runs only while this computer is awake and Solum runs. Of the times that it missed, only the latest runs, once Solum is there again.')} {t('It has no web and no tools: it writes its answer, and changes nothing else.')}</p>}
+    {!alone && !!jobs.length && <p className="muted">{t('It runs only while this computer is awake and Solum runs. Of the times that it missed, only the latest runs, once Solum is there again.')} {t('It has no web and no tools: it writes its answer, and changes nothing else.')}</p>}
     {form && <OwnJobForm {...form} models={models} timeZone={timeZone} saved={async () => { await refresh(); setLooked(count => count + 1) }} close={() => setForm(undefined)}/>}
     {history && <JobHistory job={history} models={models} close={() => setHistory(undefined)}/>}
   </section>

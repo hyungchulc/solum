@@ -73,7 +73,7 @@ it('shows in its record what happened, and puts it behind what is in the draft o
   vi.spyOn(api, 'project').mockResolvedValue(detail)
   const home = mockHome('key', { draft: { value: 'Half a thought', onDevice: false, attachmentIds: [], attachments: [], revision: 4 } }), openHome = vi.fn(), run = vi.spyOn(api, 'taskRun').mockRejectedValue(new Error('Not asked in this test.'))
   openProject(openHome)
-  expect(await screen.findByText('화면 그리기 · Task execution finished')).toBeTruthy()
+  expect(await screen.findByText('화면 그리기', { selector: 'summary' })).toBeTruthy()
   expect(screen.getByText('Messages (1)')).toBeTruthy(); expect(screen.getByText('정원 앱 만들자')).toBeTruthy()
   expect(screen.getByText('Sources (2)')).toBeTruthy(); expect(screen.getByText('Memory · garden.md')).toBeTruthy()
   // The result is read when it is looked at.
