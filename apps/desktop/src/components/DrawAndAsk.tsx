@@ -169,10 +169,11 @@ export function DrawAndAsk({ workspaceKey, policyLocalOnly, modelDefault, voice,
   const shut = async () => { if (!leaving.current) { await leave(); close() } }
   const goHome = async () => { if (!leaving.current) { await leave(); await Promise.resolve(toHome()).catch(close) } }
   /** One step back: what the pen is doing, then the question with its mark, then everything. The microphone comes before them and listens itself. */
+  /** Step by step, until something was asked. After that whoever presses Escape has read the answer and is done. */
   const back = () => {
     if (pen.current) lift()
     else if (box) setBox(undefined)
-    else if (lines.length) { question.drop(); question.setText(''); setLines([]); backToPen() }
+    else if (lines.length && !asked) { question.drop(); question.setText(''); setLines([]); backToPen() }
     else void shut()
   }
   const now = useRef({ back, undo, goHome, leave, text: '' }); now.current = { back, undo, goHome, leave, text: question.text }
