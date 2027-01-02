@@ -467,7 +467,8 @@ describe('device-local native timeline', () => {
     press(); expect(timeline()).toBeTruthy()
   })
   it('reports failed rebind and keeps the new local chord without touching active quick capture', async () => {
-    vi.stubGlobal('__TAURI_INTERNALS__',{})
+    // Only the key of the Timeline is taken by another app.
+    vi.stubGlobal('__TAURI_INTERNALS__',{invoke:async(command:string)=>{if(command==='set_freeze_shortcut')return {active:true,reason:'active'};throw new Error('Not in this test')}})
     setupTimeline()
     localStorage.setItem('solum.native-timeline.enabled','true')
     localStorage.setItem('solum.native-quick-capture.enabled','true')
