@@ -126,6 +126,12 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] After the shortcut of the Timeline the first picture comes without a black moment and fills the display below the menu bar,
   the picture goes through the layer at the bottom and is blurred towards the edge, the rail shows the icons of macOS, and
   VoiceOver reads it as a slider; see [native-timeline.md](native-timeline.md).
+- [ ] The first press for Timeline, Quick Ask or Draw and ask after the start is as quick as the next ones: the native log says
+  `warm=true` for it.
+- [ ] `Control+Shift+X` over another app, over a full-screen app, on a second display and with Solum itself in front: nothing on
+  the screen moves or flickers, one can draw at once, and `first_paint_ms` in the native log is under 300. The question takes
+  the keys and the microphone, an excluded app and a password field say why there is no picture, and after `Esc` the app from
+  before has the focus again.
 - [ ] Timeline opens (full-screen where implemented); meeting recording, live captions and playback work
   where the platform supports them, and unsupported platforms say so instead of crashing.
 - [ ] A workspace backup is written and restore lists it; the logged-in keychain items work after a restart.
