@@ -19,7 +19,7 @@ import { lookAtLimits } from "./limitWatch.js";
 import { ledgerOf } from "./namedChoices.js";
 import { askModel, checkSignIn, detectAvailableModels, placeOf } from "./providers.js";
 import { refreshQuotaStatus } from "./quotaStatus.js";
-import { answerChat, quotaOrder, reachOf, staysWithin, type ChatRequest } from "./routing.js";
+import { answerChat, programRooms, quotaOrder, reachOf, staysWithin, type ChatRequest } from "./routing.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
 import { STEPS, type StepCall } from "../scheduler/steps.js";
@@ -300,7 +300,10 @@ describe("Quota and limits", () => {
     const me = join(home, ".codex"), work = add("codex", "Work", { email: "work@example.com", used: 97, hours: 96 }), ranks = () => quotaOrder(db, ["claude", "codex"]).map(({ model, why }) => [model, why.params?.left ?? why.key]);
     const read = async () => new LimitChecks(db).read(await refreshQuotaStatus()), room = (...ids: string[]) => { order(...ids); return taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom; };
     signedIn(me, { email: "me@example.com", used: 10, hours: 36 }); signedIn(join(home, ".claude"), { email: "me@example.com", used: 40, hours: 120 });
-    order(work.id, "claude", "codex"); await read();
+    order("claude", "codex"); await read();
+    // An account is asked only once it is in the order, and what is left of it is shown all the same.
+    expect(programRooms(db, ["claude", "codex"]).map(({ model, left, off }) => [model, left, off])).toEqual([["codex", 90, undefined], ["claude", 60, undefined], [work.id, 3, true]]);
+    order(work.id, "claude", "codex");
     expect(ranks()).toEqual([["codex", 90], ["claude", 60], [work.id, "Only the {reserve}% that you keep is left."]]);
     expect((await chat("quota")).routing).toMatchObject({ reason: expect.stringMatching(/^90% of its weekly limit is left/) });
     // The choice says who is meant by the plain name. It moves no number from one to the other.

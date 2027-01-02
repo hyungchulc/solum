@@ -21,8 +21,8 @@ export function noteSignIn(scope: object, checks: readonly Check[]): void {
   evidence.set(scope, known);
 }
 
-/** The program said so the last time that it was asked. */
-export const wasSignedOut = (scope: object, id: string) => evidence.get(scope)?.get(loginKey(id))?.signedIn === false;
+/** What the program said the last time that it was asked. */
+export const signInOf = (scope: object, id: string): boolean | undefined => evidence.get(scope)?.get(loginKey(id))?.signedIn;
 
 /** Presence still counts as installation. Neither this inventory nor an unknown status starts the CLI. `toAsk`: an old no counts as unknown. */
 export function withSignIns(scope: object, models: ModelProviderInfo[], { toAsk = false, chosenLogin = atAccount } = {}): ModelProviderInfo[] {

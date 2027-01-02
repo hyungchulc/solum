@@ -4,7 +4,7 @@ import { chatModel, DEFAULT_RESERVE, defaultModelOf, getSettings, isChoosing, KN
 import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCategory, Tier } from "../types.js";
 import { knownAgyCatalog, namedChoice, namedModelRows, ledgerOf, providerOfChoice, type NamedChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
-import { accountLabel, atAccount, withAccounts } from "./aiAccounts.js";
+import { accountLabel, accounts, atAccount, withAccounts } from "./aiAccounts.js";
 import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
@@ -23,7 +23,7 @@ import { withModelUse } from "./modelDeletionGuard.js";
 import { ApiKeys } from "./apiKeys.js";
 import { PROGRAMS } from "./programNames.js";
 import { connectedPrograms, programOrder } from "./programOrder.js";
-import { noteSignIn, wasSignedOut, withSignIns } from "./signIns.js";
+import { noteSignIn, signInOf, withSignIns } from "./signIns.js";
 import { API_BILLING_TERMS, apiChoice } from "./apiVendors.js";
 import { CliStart } from "./cliStart.js";
 import { liveThrough } from "./liveAnswer.js";
@@ -322,12 +322,14 @@ export interface ProgramRoom extends Pick<Room, "state" | "left" | "resetsAt"> {
   model: string;
   why: SolumText;
   reserve: number;
+  /** Solum does not choose it by itself: the user has switched it off, or not put this account into the order. */
+  off?: true;
 }
 
-/** The order in which Quota would ask the connected programs now. It asks nobody anything. */
-export function quotaOrder(db: OneDb, connected: readonly string[] = PROGRAMS, now = new Date()): ProgramRoom[] {
-  const { models } = getSettings(db), { reserves, quotaTurns } = models;
-  const ids = throughAccounts(programOrder(models, connected).filter((id) => id === "opencode" || canAsk(id) && countsForCap(id)));
+const hasPlan = (id: string) => id === "opencode" || canAsk(id) && countsForCap(id);
+
+function roomsOf(db: OneDb, ids: string[], now: Date): ProgramRoom[] {
+  const { reserves, quotaTurns } = getSettings(db).models;
   const rows = byQuota(ids.map((id) => ({ id })), quotaState(db, ids, now)).map(({ id, room }) => {
     const reserve = reserves[ledgerOf(id)] ?? DEFAULT_RESERVE, over = overLimit(db, id, false, now), held = atLimit(db, { id, model: namesFor(db, id, false).standard }, room, now);
     return { place: over ? 2 : held ? 1 : 0, model: ledgerOf(id), reserve,
@@ -337,6 +339,17 @@ export function quotaOrder(db: OneDb, connected: readonly string[] = PROGRAMS, n
   });
   // Quota passes over one at a limit of its program, and over one at a limit of the user in any case.
   return rows.sort((a, b) => a.place - b.place).map(({ place: _, ...row }) => row);
+}
+
+/** The order in which Quota would ask the connected programs now. It asks nobody anything. */
+export const quotaOrder = (db: OneDb, connected: readonly string[] = PROGRAMS, now = new Date()): ProgramRoom[] =>
+  roomsOf(db, throughAccounts(programOrder(getSettings(db).models, connected).filter(hasPlan)), now);
+
+/** What is left of every connected program and of every account of it, those first that Quota takes. */
+export function programRooms(db: OneDb, connected: readonly string[], now = new Date()): ProgramRoom[] {
+  const taken = quotaOrder(db, connected, now), ids = [...connected, ...accounts().flatMap(({ id, program }) => connected.includes(program) ? [`${program}@${OWN_LOGIN}`, id] : [])];
+  const others = roomsOf(db, throughAccounts(ids.filter(hasPlan)), now).filter(({ model }) => !taken.some((row) => row.model === model));
+  return [...taken, ...others.map((row) => ({ ...row, off: true as const }))];
 }
 
 /** Thrown when something changed between the choice and the call, so nothing was sent. */
@@ -623,7 +636,7 @@ export async function runRouted(
     if (refused) { passOver(attempt, refused); continue; }
     // Only before its first answer and after a failure, and by the program's own word. It asks no model. Another request can have taken it
     // meanwhile, so the choice is made again.
-    if (!anyway && !signedIn.has(id) && (wasSignedOut(db, id) || usage.failedLast(ledgerOf(id)) || !usage.lastAnswered([ledgerOf(id)]))) {
+    if (!anyway && !signedIn.has(id) && (usage.failedLast(ledgerOf(id)) || !(signInOf(db, id) ?? usage.lastAnswered([ledgerOf(id)])))) {
       const check = await checkSignIn(id, { timeoutMs: 5000 });
       if (check) noteSignIn(db, [{ id, signedIn: check.signedIn }]);
       if (check?.signedIn === false) passOver(attempt, { reason: { key: "It is not signed in." } });

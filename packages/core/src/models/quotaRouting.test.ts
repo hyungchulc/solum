@@ -10,7 +10,7 @@ import { Harness } from "./harness.js";
 import { LimitLog } from "./limits.js";
 import { SentLog } from "./sentLog.js";
 import { checkSignIn } from "./providers.js";
-import { answerChat, classifyTask, quotaOrder, roleOf, runRouted, type ChatRequest, type RoutedCall } from "./routing.js";
+import { answerChat, classifyTask, programRooms, quotaOrder, roleOf, runRouted, type ChatRequest, type RoutedCall } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
@@ -315,6 +315,14 @@ describe("Quota", () => {
     new UsageLog(db).record({ at: now.toISOString(), model: "codex", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
     expect(quotaOrder(db, ["claude", "codex"], now).map(({ model, why }) => [model, why.key])).toEqual([["claude", "Only the {reserve}% that you keep is left."], ["codex", "Your limit of {limit} tokens a day for it is reached."]]);
     expect([calls("claude"), calls("codex")]).toEqual([[], []]);
+  });
+
+  it("shows what is left of one that it does not take, too, after the others", () => {
+    reported(95, 100);
+    models({ providersOff: ["claude"] });
+    expect(quotaOrder(db, ["claude", "codex", "ollama"], now).map(({ model }) => model)).toEqual(["codex"]);
+    expect(programRooms(db, ["claude", "codex", "ollama"], now)).toMatchObject([{ model: "codex", state: "unknown" }, { model: "claude", state: "reserve", left: 5, off: true }]);
+    expect(programRooms(db, ["claude", "codex"], now)[0]).not.toHaveProperty("off");
   });
 });
 

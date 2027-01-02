@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ModelProviderInfo } from "../types.js";
-import { noteSignIn, wasSignedOut, withSignIns } from "./signIns.js";
+import { noteSignIn, signInOf, withSignIns } from "./signIns.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -23,8 +23,8 @@ it("separates an installed but signed-out program from the models and accounts i
   // A request looks again after a while, and what somebody sees stays until the program says something else.
   const now = performance.now();
   vi.spyOn(performance, "now").mockReturnValue(now + 5 * 60_000);
-  expect([withSignIns(scope, models, { ...primary, toAsk: true })[0], withSignIns(scope, models, primary)[0]!.available, wasSignedOut(scope, "codex/fixture")]).toEqual([codex, false, true]);
+  expect([withSignIns(scope, models, { ...primary, toAsk: true })[0], withSignIns(scope, models, primary)[0]!.available, signInOf(scope, "codex/fixture")]).toEqual([codex, false, false]);
   noteSignIn(scope, [{ id: "codex", signedIn: true }]);
   expect(withSignIns(scope, models, primary).map(row => row.available)).toEqual([true, true, true, true]);
-  expect(wasSignedOut(scope, "codex")).toBe(false);
+  expect([signInOf(scope, "codex"), signInOf(scope, "codex@12345678")]).toEqual([true, undefined]);
 });
