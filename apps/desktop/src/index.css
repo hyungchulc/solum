@@ -212,6 +212,8 @@
   :disabled { opacity: 0.42; cursor: not-allowed; }
   /* Focus belongs to the actual control, not its label. Only visually hidden file inputs need a visible surrogate. */
   :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+  /* The ring is for the keyboard, so there is none while the pointer is used (focusRing.ts), whatever else a rule says. A field for text keeps its edge. */
+  [data-pointer] :focus-visible:not(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea, [contenteditable]) { outline: none !important; }
   /* A heading that only takes the focus for screen readers has no box. Everything that can be pressed keeps its one box. */
   :is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus-visible { outline: none; }
   label:has(input.sr-only[type="file"]:focus-visible) { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-control); }
@@ -1178,7 +1180,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .setup-provider[data-disabled="false"]:hover,.setup-agent:enabled:hover { border-color:var(--accent); }
 .setup-program-notes { display:grid; gap:8px; margin-block-start:12px; }
 .setup-program-notes dt { font:var(--type-headline); }
-.setup-provider:focus-within { outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }
+.setup-provider:has(:focus-visible) { outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }
 .setup-provider-mark { flex:0 0 32px; width:32px; height:32px; display:grid; place-items:center; }
 .setup-provider-mark > svg { width:24px; height:24px; }
 .setup-provider-content { display:flex; flex:1; flex-direction:column; gap:4px; min-width:0; overflow-wrap:anywhere; }
@@ -1196,7 +1198,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .setup-routing-option span { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
 .setup-routing-option strong { font:var(--type-body); }
 .setup-routing-option .muted { font:var(--type-caption); }
-.setup-routing-option:focus-within { outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }
+.setup-routing-option:has(:focus-visible) { outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }
 .setup-routing-option[data-disabled="true"] { cursor:default; color:var(--label-secondary); }
 /* A maker's logo, unchanged: one file for a light background and one for a dark one. */
 .program-mark { display:inline-grid; place-items:center; flex-shrink:0; }
@@ -1232,7 +1234,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .setup-memory fieldset,.setup-memory .memory-choice > span { min-width:0; }
 .setup-memory .memory-choice { padding:10px 12px; border-color:var(--separator); border-radius:12px; }
 .setup-memory .memory-choice:has(input:checked) { background:var(--accent-soft); border-color:var(--accent); }
-.setup-memory .memory-choice:focus-within { outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }
+.setup-memory .memory-choice:has(:focus-visible) { outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }
 .setup-memory .memory-choice .muted { font:var(--type-caption); margin-block-start:2px; }
 .setup-memory .disclosure-content > .flex { flex-wrap:wrap; }
 .setup-memory .disclosure-content > .flex > label.flex-1 { min-width:min(100%,200px); }
@@ -1525,7 +1527,7 @@ button.done-card-title:hover, .done-card-link:hover { color:var(--accent); }
 .chat-answer-warning { margin-block-start:6px; font:var(--type-caption); color:var(--label-primary); border-inline-start:2px solid var(--separator); padding-inline-start:7px; }
 /* As tall as its letters, so that a line with a mark is as tall as every other. */
 .chat-citation { color:var(--accent); text-decoration:underline; text-underline-offset:2px; font:inherit; line-height:1; }
-.chat-answer-detail-body [data-chat-citation]:focus { outline:var(--focus-width) solid var(--focus-ring); outline-offset:2px; }
+.chat-answer-detail-body [data-chat-citation]:focus { background:var(--accent-soft); border-radius:4px; }
 .timeline-conversation-turn {gap:10px}
 .timeline-conversation-log {gap:18px}
 

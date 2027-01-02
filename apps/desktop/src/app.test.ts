@@ -272,6 +272,7 @@ describe('HIG design contracts', () => {
     expect(css).toContain('label input.sr-only[type="file"]:focus-visible { outline: none; }');
     expect(css).toContain(':focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
     expect(css).toContain('.field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }');
+    expect(css).toMatch(/\[data-pointer\] :focus-visible:not\(input:not\([^)]*\), select, textarea, \[contenteditable\]\) \{ outline: none !important; \}/);
     expect(css).not.toContain('.composer:focus-within');
     expect(css).not.toContain('.command-palette-input:has(input:focus)');
     for (const selector of ['.composer:has(textarea:focus)', '.command-palette-input input:focus-visible', '.quick-capture-text:focus']) {

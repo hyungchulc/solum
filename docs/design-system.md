@@ -130,7 +130,8 @@ The `data-accent` attribute on the root selects one of 6 accents. Each has a lig
 
 - **Icons:** `lucide-react` line icons (`16px`, `stroke-width: 1.75`) matching SF Symbols optical weight. No emoji in UI chrome.
 - **Controls:**
-  - **Primary button:** `28–32px` height, `rounded-[7px]`, accent fill with crisp contrast and focus ring.
+  - **Primary button:** `28–32px` height, `rounded-[7px]`, accent fill with crisp contrast.
+  - **Focus:** The blue ring is for the keyboard. What is clicked never gets one, and neither does what a script gives the focus to after a click, such as the first control of a dialog (`data-pointer` on the root, `focusRing.ts`). Only a field for text shows its edge at all times. A dialog gives the focus to the first field of its form, when that is one for text. What is chosen has a fill, not a blue line.
   - **Secondary button:** Elevated surface with hairline border and subtle hover fill.
   - **Segmented control:** macOS-style pill track (`--fill-subtle`) with elevated active segment and subtle shadow.
   - **Disclosure:** Collapsible macOS disclosure triangle + label hiding technical details (raw logs, provenance metadata, MCP JSON config).

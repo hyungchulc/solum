@@ -99,6 +99,7 @@ export function MemoryGraph({list, groups, kind, branch, choose, filter, search,
     if (!expanded) return
     const element = dialog.current!
     element.showModal()
+    canvas.current?.focus({preventScroll: true})
     return () => element.close()
   }, [expanded])
   useLayoutEffect(() => {

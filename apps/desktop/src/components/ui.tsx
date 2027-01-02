@@ -106,6 +106,9 @@ export function Modal({title,children,close,busy=false}:{title:string; children:
   useLayoutEffect(()=>{
     const dialog=ref.current!
     dialog.showModal()
+    // React has given `autoFocus` its focus before the dialog was open, where nothing can have it.
+    const first=dialog.querySelector<HTMLElement>('form .field')
+    if(first&&!first.matches('select')) first.focus()
     return ()=>dialog.close()
   },[])
   return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault(); if(!busy) close()}}>
