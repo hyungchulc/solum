@@ -187,6 +187,9 @@ for ten minutes, and everything from before is under **Earlier**. The tray of th
 
 A Task that is part of a project is shown with it. Without such a link, the longest title of a project that the title of the Task names counts.
 
+The app looks at the bell again as soon as something in the background has ended, so the notice comes with the result and not up to a minute later. It stays
+over the page for twelve seconds, and as long as somebody points at it. After that it is behind the bell.
+
 ## After a stop of Solum
 
 `task_api_starts.state = 'running'` only says that a Task was started once. What drives it is the solumd that holds the lock of the workspace

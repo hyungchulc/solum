@@ -104,6 +104,20 @@ it('says how a task in the background ended, and leads to its record',async()=>{
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })
 
+it('tells of ended work as soon as it has ended, and does not stay over the page',async()=>{
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})
+  const view=(ended:string)=><NoticeCenter fresh={1} ended={ended} popups memory="llm-wiki" go={go}/>
+  const {rerender}=render(view('')); await settle()
+  get.mockResolvedValue({notices:[{id:'task:1',at,seen:false,kind:'task_ended',recordId:'r',title:'Compare the offers',outcome:'done'}],unchecked:[]})
+  rerender(view('task-1')); await settle()
+  const shown=()=>screen.getByRole('status').textContent
+  expect(shown()).toContain('Compare the offers')
+  // Whoever points at it can read on.
+  fireEvent.mouseEnter(screen.getByRole('status').firstElementChild!); act(()=>{ vi.advanceTimersByTime(30_000) }); expect(shown()).toContain('Compare the offers')
+  fireEvent.mouseLeave(screen.getByRole('status').firstElementChild!); act(()=>{ vi.advanceTimersByTime(12_000) }); expect(shown()).toBe('')
+  expect(button('Notices, 1 new')).toBeTruthy()
+})
+
 it('names what a crash has cut off in one line, and leads to it, or only to the log',async()=>{
   const stopped=(work:Extract<Notice,{kind:'stopped'}>['work']):Notice=>({id:'stop:'+work.length,at,seen:false,kind:'stopped',work})
   vi.spyOn(api,'notices').mockResolvedValue({notices:[stopped([{kind:'home',title:'What is due?'},{kind:'import',what:'reprise'},{kind:'job',job:{id:'nightly_maintenance',type:'nightly_maintenance',name:'Nightly Memory Maintenance'}}]),stopped([])],unchecked:[]})

@@ -19,6 +19,8 @@ import { openedAsk } from '../openedAsk'
 import { openedConnection } from '../openedConnection'
 
 const EVERY = 60_000
+/** How long a new one stays over the page. After that it is behind the bell. */
+const POPUP_FOR = 12_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Capture'|'Storage'|'Stop'|'Log'|'Dashboard'
@@ -140,8 +142,8 @@ export function pointAt(notice:Notice) {
   if (notice.kind==='connection_stopped') openedConnection.set({source:notice.source,account:notice.account})
 }
 
-/** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
-export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string,jobId?:string)=>void}) {
+/** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again, and `ended` when work in the background has ended. */
+export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string,jobId?:string)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const words = useWords(memory)
@@ -149,6 +151,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const [unchecked,setUnchecked] = useState<NoticeList['unchecked']>([])
   const [open,setOpen] = useState(false)
   const [popup,setPopup] = useState<string[]>([])
+  /** The pointer or the keyboard is on it, so it stays. */
+  const [held,setHeld] = useState(false)
   const [error,setError] = useState('')
   /** The keychain is asked once more, and the person may have to answer it. */
   const [asking,setAsking] = useState(false)
@@ -247,6 +251,12 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
+  useEffect(()=>{
+    if (!popup.length) { setHeld(false); return }
+    if (held) return
+    const leave = setTimeout(()=>setPopup([]),POPUP_FOR)
+    return ()=>clearTimeout(leave)
+  },[popup,held])
   // The system notification says nothing of the notice, but this window knows which ones it was shown for. One that is still
   // there is opened at once. For several, or one that is over or of another workspace, the list is.
   const tapped = useRef<(about:readonly string[])=>void>(undefined)
@@ -256,7 +266,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     void showWindow()
   }
   useEffect(()=>nativeNotices.onTap(about=>tapped.current?.(about)),[])
-  useEffect(()=>{ void load() },[fresh])
+  useEffect(()=>{ void load() },[fresh,ended])
   useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current; clearTimeout(timer.current) } },[])
   // When the connection comes back after a failed look, try again at once instead of waiting out the backoff.
   useEffect(()=>{
@@ -341,7 +351,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       {asks.length>0 && <><h3>{t('Waits for your yes')}</h3>{list(asks)}{news.length>0 && <h3>{t('News')}</h3>}</>}
       {notices.length ? news.length>0&&list(news) : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>, document.body)}
-    {createPortal(<div role="status">{first && <div className="notice-popup">
+    {createPortal(<div role="status">{first && <div className="notice-popup" onMouseEnter={()=>setHeld(true)} onMouseLeave={()=>setHeld(false)} onFocus={()=>setHeld(true)} onBlur={()=>setHeld(false)}>
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>
         {popup.length>1 && <p className="muted">{t('And {count} more',{count:popup.length-1})}</p>}</div>
       {action(first)}
