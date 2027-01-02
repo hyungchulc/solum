@@ -82,7 +82,7 @@ import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packa
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
 import type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
-import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
+import type { MemoryPageListing, MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
@@ -190,6 +190,7 @@ import type { ModelReferenceSummary } from '../../../packages/core/src/models/mo
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { SpeechSetup } from '../../../packages/core/src/models/speechModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
+import type { FileState, FileWords } from '../../../packages/core/src/files/state'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
@@ -574,7 +575,7 @@ export interface MemoryPageList {
   instance:string; readOnly:boolean
   /** False when the memory does not give out its list. */
   listed:boolean
-  pages:(Pick<MemoryPageOutline,'path'|'title'|'layer'>&{updatedAt?:string})[]
+  pages:MemoryPageListing['pages']
   /** Directed pairs of indices into this list only, once titles are ready. */
   graph?:{edges:[number,number][]; truncated:boolean}
   /** So many pages were not read yet, and go by the name of their file. Whoever asks again gets more titles. */
@@ -1158,7 +1159,11 @@ export const api = {
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
   /** `discarded` for an incognito one. */
   deleteConversation: (key:string) => request<{deleted:boolean;discarded?:Discarded}>('conversations/'+id(key),'DELETE'),
-  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string, incognito?:boolean) =>
+  /** A file that is larger than a request. Its pieces follow, and then something is made of it by this id. */
+  beginFile: (name:string,bytes:number,incognito?:boolean,signal?:AbortSignal) => request<{id:string}>('upload/pieces','POST',{name,bytes,...(incognito&&{incognito})},signal),
+  addToFile: (file:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<unknown>('upload/pieces/'+id(file),'POST',{offset,contentBase64},signal),
+  dropFile: (file:string) => request<unknown>('upload/pieces/'+id(file),'DELETE'),
+  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64?:string;/** What is called so has come in pieces. */pieces?:string}, recordId?:string, incognito?:boolean) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId,...(incognito&&{incognito})}),
   /** One that was attached for an incognito chat and not sent. */
   dropUpload: (key:string) => request<{removed:boolean}>('upload/'+id(key),'DELETE'),
@@ -1176,9 +1181,8 @@ export const api = {
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput,scope?:RepeatScope) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen}),...(scope&&{scope})}),
   /** Leaves this one time of a task out. `next` is the one after it, when there is one. */
   skipTask: (key:string) => post<{record:OneDbRecord;next:OneDbRecord|null}>('records/'+id(key)+'/skip'),
-  /** `part` is or is no longer part of `whole`. */
-  taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
   saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,
+  /** `part` is or is no longer part of `whole`. */
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
   /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
   timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {
@@ -1199,7 +1203,7 @@ export const api = {
   /** Whether this window is the one that shows a message about what is due. */
   claimNotice: (notice:string)=>post<{claimed:boolean}>('notices/claim',{id:notice}),
   /** Whether this Mac recognizes the language by itself, or why not. No sound is needed for that. */
-  checkSpoken: (language:string)=>request<{reason?:SpeechFailure}>('speech/language','POST',{language},undefined,ASKED),
+  checkSpoken: (language:string)=>request<{reason?:SpeechFailure;languages?:string[]}>('speech/language','POST',{language},undefined,ASKED),
   /** What was said into a message, recognized on this Mac. solumd keeps nothing of the sound. */
   recognizeSpoken: (language:string,wavBase64:string,signal:AbortSignal)=>request<SpokenWords>('speech','POST',{language,wavBase64},signal,ASKED),
   /** Quick write (#185): what its window needs to know at a press, the texts that a model writes for it, and the list of what was inserted. */
@@ -1223,6 +1227,8 @@ export const api = {
   addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal,mixed?:{others:true;behind:number;resumed?:boolean}) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number;others?:OthersState}>('recording/audio','POST',{lease,offset,contentBase64,...mixed},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
+  /** A meeting of a sound or film that was recorded elsewhere. `changedAt` is when its file was changed last. */
+  addRecordedFile: (file:{pieces:string;title:string;changedAt:number;language?:string},signal?:AbortSignal) => request<{record:OneDbRecord}>('recording/file','POST',file,signal,ASKED),
   /** What was said around a moment, or on one side of a line. */
   timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
     const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined
@@ -1230,8 +1236,14 @@ export const api = {
     return request<TimelineLines>('timeline/lines?'+new URLSearchParams(line ? {['until' in place?'until':'from']:time,id:line.id} : {at:time}))
   },
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>(isNativeTimelineWindow()?'timeline/picture/'+id(attachment):'attachments/'+id(attachment)+'/image','GET',undefined,signal),
-  /** The picture of an attachment of the draft, in every window (the one above reads capture pictures in the timeline window). */
+  /** The picture of a file of a message, in every window (the one above reads capture pictures in the timeline window). */
   attachedPicture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  /** How far Solum is with a file of a message. Whoever asks wants it read, so that begins it. */
+  fileReading: (attachment:string,signal?:AbortSignal) => request<FileState>('attachments/'+id(attachment)+'/reading','GET',undefined,signal),
+  /** Once more, such as after the yes of macOS, or because something else is spoken in it than was heard. */
+  readFileAgain: (attachment:string,language?:string,signal?:AbortSignal) => request<FileState>('attachments/'+id(attachment)+'/reading','POST',language?{language}:{},signal),
+  stopFileReading: (attachment:string) => request<{stopped:true}>('attachments/'+id(attachment)+'/reading','DELETE'),
+  fileText: (attachment:string,signal?:AbortSignal) => request<FileWords>('attachments/'+id(attachment)+'/text','GET',undefined,signal),
   /** The pictures of the open question about sending a picture of the screen to a model outside this computer (#520): only while that question waits. The whole screen comes too when it goes out beside the marked part (#954). */
   pictureQuestion: (call:string,signal?:AbortSignal) => request<{dataUrl:string;wholeDataUrl?:string}>('home/calls/'+id(call)+'/picture','GET',undefined,signal,ASKED),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
@@ -1312,6 +1324,11 @@ export const api = {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,...(instance&&{instance})}),'GET',undefined,signal,ASKED)
     return hits
   },
+  /** The pages with these words in their text, without the model that compares by meaning. */
+  async pagesWith(q:string,instance:string,signal:AbortSignal) {
+    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,instance,words:'true',limit:'200'}),'GET',undefined,signal,ASKED)
+    return hits
+  },
   /** Settings → Memory → Search by meaning: the state, and the estimate for the model and places asked about (or the stored ones). */
   meaning: (model:string|undefined,sources?:string[]) => request<MeaningReply>('memory/meaning?'+new URLSearchParams({...(model&&{model}),...(sources?.length?{sources:sources.join(',')}:{})}),'GET'),
   channelChats:(channel:ChannelAdapterInfo['id'],login:ChannelLogin) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
@@ -1336,8 +1353,10 @@ export const api = {
   /** With `soon` it does not wait until each page of a large memory was read for its title, see `reading`. */
   memoryPages: (instance:string,soon=false) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance,...(soon&&{soon:'true'})}),'GET',undefined,undefined,ASKED),
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
-  /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
-  saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
+  /** `seen` comes from the page as it was read, or is null for a new one, and the answer has that of the new text. When another text is there by now, the error has it in `page`. */
+  saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{path:string;seen:string}>('memory/page',input),
+  /** It gets a place by its heading, or by what it says first. `layer` is where it goes in a Memory Forest. */
+  addMemoryPage: (input:{instance:string;content:string;layer?:MemorySearchHit['layer']}) => post<{path:string;seen:string}>('memory/page',input),
   pageVersions: (instance:string,path:string,limit:number) => request<PageVersionList&{instance:string}>('memory/versions?'+new URLSearchParams({instance,path,limit:String(limit)}),'GET',undefined,undefined,ASKED),
   pageVersion: (instance:string,path:string,revision:string) => request<MemoryPageVersion>('memory/versions/one?'+new URLSearchParams({instance,path,revision}),'GET',undefined,undefined,ASKED),
   /** Without `seen` only when the page is still as that change left it. Otherwise the error has the page as it is now in `page`. */

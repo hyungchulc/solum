@@ -183,11 +183,10 @@ describe("answers that are made side by side", () => {
     const { reply } = await desk.ask("Plan a trip", { attachmentIds: [file] });
     await until(() => times("Plan a trip"));
     const tents = await slow(TENTS), [trip] = await running();
-    expect(trip).toMatchObject({ message: "Plan a trip", phase: "running" });
-    expect(trip!.files).toBeUndefined();
+    expect(trip).toMatchObject({ message: "Plan a trip", phase: "running", files: [{ id: file, name: "list.txt" }] });
     desk.go(TRIP.when);
     await reply;
-    expect((await running())[0]).toMatchObject({ id: trip!.id, message: "Plan a trip", phase: "interrupted", files: [file] });
+    expect((await running())[0]).toMatchObject({ id: trip!.id, message: "Plan a trip", phase: "interrupted", files: [{ id: file, name: "list.txt" }] });
     expect((await desk.send("POST", "/api/home/cancel", { id: trip!.id })).status).toBe(200);
     expect((await desk.state()).turns).toMatchObject([{ message: "Plan a trip", reply: "", unfinished: "interrupted", files: [{ id: file, name: "list.txt" }] }]);
     expect((await running()).map(({ id, phase }) => [id, phase])).toEqual([[tents.id, "running"]]);

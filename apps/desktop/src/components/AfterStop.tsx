@@ -19,11 +19,11 @@ export function workName(work:StoppedWork,t:(key:MessageKey)=>string) {
   }
 }
 const hints = {
-  home:'It was not sent again. You find it in Home.',task:'Look how far it came before you start it again.',recording:'What was recorded until then is kept.',
+  home:'It was not sent again. You find it in Home.',task:'Open the task and press “Do it again” for the rest. What came until then is kept.',recording:'What was recorded until then is kept.',
   import:'Start it again if you still want it. What is there already is not taken twice.',job:'It runs again at its next time, or when you start it.',
 } as const satisfies Record<StoppedWork['kind'],MessageKey>
 const hintOf = (work:StoppedWork):MessageKey => work.kind==='job'&&work.over ? 'It had only this one time. Give it a new one if you still want it.' : hints[work.kind]
-const actions = {Home:'Open Home','One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Import:'Open Settings'} as const satisfies Record<WayOn,MessageKey>
+const actions = {Home:'Open Home','One DB':'Open the record',Meetings:'Open',Scheduler:'Open',Import:'Open Settings'} as const satisfies Record<WayOn,MessageKey>
 function wayOn(work:StoppedWork):WayOn {
   switch (work.kind) {
     case 'home': return 'Home'

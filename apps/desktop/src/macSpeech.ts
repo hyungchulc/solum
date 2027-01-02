@@ -30,16 +30,17 @@ export const TAKEN: Record<MicrophoneEnd, SpeechProblem> = {
 }
 
 /** The Mac app with the helper that recognizes speech. Not there anywhere else. */
-export interface Mac { api: Pick<Api, 'checkSpoken' | 'recognizeSpoken'>; incognito: boolean }
+export interface Mac { api: Pick<Api, 'checkSpoken' | 'recognizeSpoken'>; incognito: boolean; /** What it listens for: a language, or `auto`, because it can find out by itself which one is spoken. */ language: string }
 
 /**
  * Who recognizes a message now: this Mac by itself (`mac`), else the engine of the window, on this computer (`here`) or maybe somewhere
  * else (`away`). Asked again before every press, and by the settings. Whoever gets `away` has to say so, with `why` it is not this Mac.
+ * `language` is for that engine, which has to be told one.
  */
-export async function whereNow(language: string, mac: Mac | undefined, engine: { supported: () => boolean; staysHere: (language: string) => Promise<boolean> }): Promise<{ by: 'mac' | 'here' | 'away' | 'none'; why?: WhyNot }> {
+export async function whereNow(language: string, mac: Mac | undefined, engine: { supported: () => boolean; staysHere: (language: string) => Promise<boolean> }): Promise<{ by: 'mac' | 'here' | 'away' | 'none'; why?: WhyNot; languages?: readonly string[] }> {
   // The helper needs a file, and in incognito nothing of the user gets on the disk.
-  const why = !mac ? undefined : mac.incognito ? 'incognito' : await mac.api.checkSpoken(language).then(({ reason }) => reason && (KIND[reason] ?? 'failed'), () => 'failed' as const)
-  if (mac && !why) return { by: 'mac' }
+  const { why, languages } = !mac ? {} : mac.incognito ? { why: 'incognito' as const } : await mac.api.checkSpoken(mac.language).then(({ reason, languages }) => ({ why: reason && (KIND[reason] ?? 'failed'), languages }), () => ({ why: 'failed' as const, languages: undefined }))
+  if (mac && !why) return { by: 'mac', languages }
   if (await engine.staysHere(language)) return { by: 'here', why }
   // macOS has one permission for both, so the other engine could not listen either.
   return { by: !engine.supported() || why === 'permission' || why === 'denied' || why === 'restricted' ? 'none' : 'away', why }

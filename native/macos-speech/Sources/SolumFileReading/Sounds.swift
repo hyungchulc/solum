@@ -18,7 +18,8 @@ enum Sounds {
             return try otherwise(path, seconds: most, about: about, give: give)
         }
         let length = (try? await asset.load(.duration).seconds) ?? 0
-        try about(FileReading.Facts(seconds: length.isFinite ? length : 0, film: film))
+        let made = try? await asset.load(.creationDate)?.load(.dateValue)
+        try about(FileReading.Facts(seconds: length.isFinite ? length : 0, film: film, made: made))
         guard let reader = try? AVAssetReader(asset: asset) else { throw FileReading.Unread.unreadable }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,

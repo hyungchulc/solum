@@ -40,7 +40,7 @@ matches the built-in seven-day summary. The card menu lets you edit the name, si
 | --- | --- |
 | `version` | `1` |
 | `title` | Its name, at most 60 characters |
-| `size` | `small`, `medium` or `large`: a quarter, half or all of the width of the first screen |
+| `size` | `small`, `medium` or `large`: a quarter, half or all of the width of the first screen, until somebody gives the card another size there. A change of `size` gives it this width again |
 | `parts` | 1 to 6 parts, shown one below the other |
 
 Every part has a `kind`. It can have a `title`, and a `tone`: `neutral`, `info`, `success`, `warning` or `destructive`. Those are the states that

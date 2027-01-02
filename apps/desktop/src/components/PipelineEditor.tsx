@@ -15,7 +15,9 @@ import { ModelOptions, OnDeviceSwitch } from './ModelPicker'
 import { useRowDrag, type RowPlace } from './rowDrag'
 import { formatBytes } from './StoragePanel'
 import { dialogPart } from './Part'
-import { ChangedLines, errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
+import { Markdown } from './Markdown'
+import { OpenPage } from './PageWindow'
+import { ChangedText, Disclosure, errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
 
 const POLL = 2000
 const LOCAL = 'solum-local'
@@ -63,11 +65,26 @@ const changes: Record<PageChange['change'], MessageKey> = { added: 'New', change
 function Pages({ pages }: { pages: PageChange[] }) {
   const { t } = useI18n()
   return <ul className="space-y-1" aria-label={t('Pages')}>{pages.map(({ path, change, diff }) => <li key={path}><details><summary><span className="chip">{t(changes[change])}</span> <span className="break-all">{path}</span></summary>
-    <ChangedLines diff={diff}/></details></li>)}</ul>
+    <div className="pipeline-text" tabIndex={0}><ChangedText diff={diff}/></div></details></li>)}</ul>
 }
 
+function StepItem({ step, index, info, models, open, told }: { step: RunDetail['steps'][number]; index: number; info?: StepInfo; models: Bootstrap['models']; open: boolean; /** Its answer stands above already. */ told: boolean }) {
+  const { t, locale } = useI18n()
+  return <li className="py-3 space-y-2">
+    <div className="flex flex-wrap items-center gap-2"><strong className="font-medium me-auto">{index + 1}. {step.name ?? (info ? t(info.title) : step.kind)}</strong>
+      {step.startedAt && step.finishedAt && <span className="muted tabular-nums">{duration(step.startedAt, step.finishedAt, locale)}</span>}<StatePill state={step.state}/></div>
+    {step.waits && <p className="muted">{waitText(step.waits, t, locale)}</p>}
+    <Outcome run={step}/>
+    {info && <Counts info={info} run={step}/>}
+    {step.prompt && <details><summary className="muted">{t('The prompt, for {model}', { model: modelName(models, step.prompt.modelId, t) })}</summary><pre className="pipeline-text">{step.prompt.prompt}</pre></details>}
+    {!!step.pages?.length && <Pages pages={step.pages}/>}
+    {step.log !== undefined && !told && <details open={open}><summary className="muted">{t(step.kind === 'prompt' ? 'The answer' : 'Log')}</summary><pre className="pipeline-text">{step.log}</pre></details>}
+  </li>
+}
+
+interface RunOf { jobId: string; runId: string; catalog?: StepInfo[]; models: Bootstrap['models'] }
 /** Every step of one run as it was then, with its log. Reads again while the run goes on. */
-export const RunView = dialogPart(function RunView({ jobId, runId, catalog, models, close }: { jobId: string; runId: string; catalog?: StepInfo[]; models: Bootstrap['models']; close: () => void }) {
+export function RunDetails({ jobId, runId, catalog, models }: RunOf) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [detail, setDetail] = useState<RunDetail>()
@@ -88,8 +105,9 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
     void load()
     return () => { gone = true; clearTimeout(timer) }
   }, [api, jobId, runId])
-  const run = detail?.run
-  return <Modal title={t('What this run did')} close={close}>
+  const run = detail?.run, answer = detail?.steps.length === 1 && detail.steps[0]!.kind === 'prompt' ? detail.steps[0]!.log : undefined
+  const steps = detail && <ol className="divide-y">{detail.steps.map((step, index) => <StepItem key={index} step={step} index={index} info={kinds?.find(({ kind }) => kind === step.kind)} models={models} told={answer !== undefined} open={detail.steps.filter(({ hasLog }) => hasLog).length === 1}/>)}</ol>
+  return <>
     {error && <p role="alert">{error}</p>}
     {!detail ? !error && <p role="status">{t('Loading…')}</p> : <div className="space-y-4">
       <p className="flex flex-wrap items-center gap-2">
@@ -97,21 +115,14 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
         <span className="muted">{t('Began: {date}', { date: stamp(detail.startedAt, locale) })}{run && ' · ' + duration(run.startedAt, run.finishedAt, locale)}</span></p>
       {run?.late && <p className="muted">{t('Not on time.')} {lateText(run.late, t, locale)}</p>}
       {run && !detail.steps.length && <p className="whitespace-pre-line break-words">{summaryText(run, locale)}</p>}
-      <ol className="divide-y">{detail.steps.map((step, index) => {
-        const info = kinds?.find(({ kind }) => kind === step.kind)
-        return <li key={index} className="py-3 space-y-2">
-          <div className="flex flex-wrap items-center gap-2"><strong className="font-medium me-auto">{index + 1}. {step.name ?? (info ? t(info.title) : step.kind)}</strong>
-            {step.startedAt && step.finishedAt && <span className="muted tabular-nums">{duration(step.startedAt, step.finishedAt, locale)}</span>}<StatePill state={step.state}/></div>
-          {step.waits && <p className="muted">{waitText(step.waits, t, locale)}</p>}
-          <Outcome run={step}/>
-          {info && <Counts info={info} run={step}/>}
-          {step.prompt && <details><summary className="muted">{t('The prompt, for {model}', { model: modelName(models, step.prompt.modelId, t) })}</summary><pre className="pipeline-text">{step.prompt.prompt}</pre></details>}
-          {!!step.pages?.length && <Pages pages={step.pages}/>}
-          {step.log !== undefined && <details open={detail.steps.filter(({ hasLog }) => hasLog).length === 1}><summary className="muted">{t(step.kind === 'prompt' ? 'The answer' : 'Log')}</summary><pre className="pipeline-text">{step.log}</pre></details>}
-        </li>
-      })}</ol>
+      {answer === undefined ? steps : <><Markdown text={answer}/><Disclosure title={t('Details')}>{steps}</Disclosure></>}
     </div>}
-  </Modal>
+  </>
+}
+/** `toScheduler` is the way to the page of the jobs, where something else led to the run. */
+export const RunView = dialogPart(function RunView({ toScheduler, close, ...run }: RunOf & { toScheduler?: () => void; close: () => void }) {
+  const { t } = useI18n()
+  return <Modal size="record" reading title={t('What this run did')} close={close} actions={<OpenPage page="Scheduler" go={toScheduler}/>}><div className="page"><RunDetails {...run}/></div></Modal>
 })
 
 /** What the form is about: a new prompt, a copy of one, or one that is there. */

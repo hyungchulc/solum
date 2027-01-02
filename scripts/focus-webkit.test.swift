@@ -29,7 +29,7 @@ let html = """
 <button class="source-row" id="home-nav" aria-current="page">Home</button>
 <div class="settings-sidebar"><button role="tab" aria-selected="true" id="settings-nav">Appearance</button></div>
 <div class="help-nav"><button aria-current="page" id="help-nav">Help</button></div>
-<button class="memory-page-item" aria-current="page" id="memory-nav">Memory</button>
+<button class="memory-row" aria-current="page" id="memory-nav">Memory</button>
 <button class="meeting-row" aria-current="page" id="meeting-nav">Meeting</button>
 <ul class="chat-list"><li data-current="true" id="chat-row"><button class="chat-open" id="chat-nav">Chat</button></li></ul>
 <div class="command-palette-option" aria-selected="true" id="command-row">Command</div>

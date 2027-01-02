@@ -556,11 +556,17 @@ routes in `app.ts`): `GET` returns the stored layout restored safely with `usedD
 `updatedAt`; `PUT` validates it strictly and refuses with 400 a wrong shape or version or a layout that removes a
 protected sidebar page (Home, Connections, Security) or the dashboard's live-activity card — hiding either is kept
 and accepted; `DELETE` removes the stored row so the default applies again. The desktop app arranges the sidebar in
-Settings → Appearance and the dashboard under **Arrange the first screen**, both with `PUT`. It never removes a
+Settings → Appearance and the dashboard on its cards, both with `PUT`. It never removes a
 dashboard card of Solum's own, so a kind that a stored layout does not have is one of a later version and is shown at its usual place
 (`completeDashboardLayout`; hidden when the layout has only the live-activity card, as `minimal`). A card of the kind `widget` names a widget of the
 user's own by `widgetId`. Whether that widget is there is said only by `dashboards` (below): the app leaves out a card of
-one that is gone and puts one without a card at the end (`withWidgetCards`), so a reset hides or loses no widget. Slice 3 adds:
+one that is gone and puts one without a card at the end (`withWidgetCards`), so a reset hides or loses no widget.
+
+Once somebody has moved or resized a card (#945), each card has a `place`: how far across the row it stands and how wide it is, as shares
+of the row, and its height in pixels if it has one of its own. How far down it stands follows from the order. `narrowPlace` is the same
+for a window that is too narrow for the first arrangement, and is there only when somebody has arranged the cards in such a window. The
+version is still 1. An app from before that leaves both out when it reads the layout and shows the cards in the same order, each with the
+nearest number of columns. What somebody changes there is kept without the places. Slice 3 adds:
 
 - `GET /api/layouts/presets` (`packages/core/src/settings/layoutPresets.ts`): read-only. Every built-in preset of
   both kinds — `default`, `minimal` (sidebar: only Home, Connections and Security; dashboard: the live-activity card

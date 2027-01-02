@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const css = readFileSync(new URL('./index.css', import.meta.url), 'utf8')
+const memory = readFileSync(new URL('./components/memoryPages.css', import.meta.url), 'utf8')
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 
 describe('locked app shell scrolling', () => {
@@ -57,11 +58,12 @@ describe('locked app shell scrolling', () => {
   })
 
   it('removes bounce on independent dialog and overlay panes without disabling scrolling', () => {
-    for (const selector of ['notice-panel','chat-list','settings-sidebar','memory-browser','command-palette-list','timeline-panel','transcript','captions','captions-answers','native-quick-capture-window']) {
+    for (const selector of ['notice-panel','chat-list','settings-sidebar','command-palette-list','timeline-panel','transcript','captions','captions-answers','native-quick-capture-window','record-main','record-side']) {
       const rule = css.match(new RegExp('\\.'+selector+'\\s*\\{([^}]*)\\}'))?.[1]
       expect(rule,selector).toMatch(/overflow(?:-y)?:\s*auto/)
       expect(rule,selector).toMatch(/overscroll-behavior:\s*none/)
     }
     expect(css).toMatch(/dialog\s*\{[^}]*overflow:\s*auto[^}]*overscroll-behavior:\s*none/)
+    for (const selector of ['memory-list','memory-page-body','memory-editor-text.field','memory-waiting-text']) expect(memory,selector).toMatch(new RegExp('\\.'+selector+'\\s*\\{[^}]*overflow-y:auto;[^}]*overscroll-behavior:none'))
   })
 })

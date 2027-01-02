@@ -30,9 +30,10 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(
 
 const models = (patch: SettingsPatch["models"]) => updateSettings(db, { models: patch });
 /** A stand-in that writes down each call with its arguments. `body` runs for a request, and `signedIn` answers a question about the sign-in. */
-function install(command: string, body: string, signedIn = true) {
+function install(command: string, body: string, signedIn = true, help = "") {
   writeFileSync(join(dir, command), `#!${process.execPath}
     const fs = require("node:fs"), args = process.argv.slice(2);
+    ${help && `if (args.includes("--help")) { console.log(${JSON.stringify(help)}); process.exit(0); }`}
     if (["auth", "login"].includes(args[0])) process.exit(${signedIn ? 0 : 1});
     fs.appendFileSync(${JSON.stringify(join(dir, `${command}.log`))}, args.join(" ") + "\\n"); fs.readFileSync(0);
     const say = (line) => console.log(JSON.stringify(line));
@@ -40,10 +41,10 @@ function install(command: string, body: string, signedIn = true) {
   runnable(join(dir, command));
 }
 const window = (hours: number, utilization: number) => ({ utilization, resetsAt: Math.floor(inHours(hours).getTime() / 1000), status: "allowed" });
-const claude = (windows: object = {}) => install("claude", `
+const claude = (windows: object = {}, help = "") => install("claude", `
   say({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: ${JSON.stringify(windows)} } });
-  say({ type: "result", is_error: false, result: "From Claude", usage: { input_tokens: 10, output_tokens: 5 } });`);
-const codex = () => install("codex", 'say({ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }); say({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } });');
+  say({ type: "result", is_error: false, result: "From Claude", usage: { input_tokens: 10, output_tokens: 5 } });`, true, help);
+const codex = (help = "") => install("codex", 'say({ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }); say({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } });', true, help);
 const calls = (command: string) => existsSync(join(dir, `${command}.log`)) ? readFileSync(join(dir, `${command}.log`), "utf8").trim().split("\n") : [];
 /** Ollama on this computer. Returns the models that it was asked for. */
 const ollama = (tags: object) => {
@@ -338,6 +339,64 @@ describe("Quota", () => {
     expect(why("codex/gpt-6-mini")).toEqual({ key: "Your limit of {limit} tokens a day for it is reached.", params: { limit: "100" } });
     models({ dailyTokenLimits: {}, monthlyBudgetUsd: 2 });
     expect([why("codex"), why("ollama/small", true)]).toEqual([{ key: "This month's budget of ${limit} is used up.", params: { limit: 2 } }, undefined]);
+  });
+});
+
+describe("a message with pictures", () => {
+  /** What the help of each says when it takes pictures. */
+  const CLAUDE = '  --input-format <format>  Input format: "text" (default), or "stream-json"', CODEX = "  -i, --image <FILE>...\n          Optional image(s) to attach to the initial prompt";
+  const photo = { mimeType: "image/jpeg" as const, dataBase64: Buffer.from("\xff\xd8\xff\xe0 a made-up photo", "latin1").toString("base64"), name: "harbour.jpg" };
+  const asked: string[] = [];
+  /** As the daemon gives them: only who sees pictures gets one. */
+  const withPhoto = (seeing: string[]): Partial<ChatRequest> => ({ pictures: true, attached: async (id) => { asked.push(id); return { texts: [`Attached image: harbour.jpg`], ...(seeing.includes(id) && { images: [photo] }) }; } });
+  beforeEach(() => { asked.length = 0; });
+
+  it("goes to one that sees them while that has something left, and else to one that gets only the text", async () => {
+    codex(CODEX);
+    // What is left of this one would expire first.
+    reported(38, 9);
+    expect((await chat()).modelUsed).toBe("claude");
+    const { modelUsed, routing } = await chat(withPhoto(["codex"]));
+    expect([modelUsed, asked]).toEqual(["codex", ["codex"]]);
+    expect(routing!.why!.at(-1)).toEqual({ key: "It can look at the picture." });
+    new LimitLog(db).save("codex", [{ window: "seven_day", usedPct: 95, reached: false, resetsAt: inHours(100).toISOString() }], { answered: false, now });
+    // Only what the user keeps is left there.
+    expect((await chat(withPhoto(["codex"]))).modelUsed).toBe("claude");
+    expect(asked).toEqual(["codex", "claude"]);
+  });
+
+  it("stays on this computer when it has to, with one here that sees them first", async () => {
+    vi.stubGlobal("fetch", async (url: URL, init?: { body?: string }) => {
+      const model = init?.body && (JSON.parse(init.body) as { model: string }).model;
+      if (url.pathname === "/api/tags") return new Response(JSON.stringify({ models: [{ name: "blind:1b" }, { name: "seer:1b" }] }));
+      if (url.pathname === "/api/show") return new Response(JSON.stringify({ capabilities: model === "seer:1b" ? ["completion", "vision"] : ["completion"] }));
+      return new Response(JSON.stringify({ message: { content: `From ${model}` } }));
+    });
+    claude({}, CLAUDE); install("ollama", "");
+    models({ providerPriority: ["claude", "ollama/blind:1b", "ollama/seer:1b"] });
+    expect((await chat({ onDevice: true })).reply).toBe("From blind:1b");
+    expect((await chat({ onDevice: true, ...withPhoto(["ollama/seer:1b"]) })).reply).toBe("From seer:1b");
+    expect(calls("claude")).toEqual([]);
+  });
+
+  it("gives what was attached by hand whatever is chosen for pictures of the screen, and writes down its name", async () => {
+    claude({}, CLAUDE);
+    updateSettings(db, { privacy: { pictureOutside: "never" } });
+    await chat({ modelId: "claude", ...withPhoto(["claude"]) });
+    expect(calls("claude")).toHaveLength(1);
+    expect(new SentLog(db).list().entries[0]!.parts).toContainEqual({ kind: "pictures", count: 1, names: ["harbour.jpg"] });
+    // One of the screen has no name, and keeps to the choice.
+    const { name: _, ...ofTheScreen } = photo;
+    await expect(chat({ modelId: "claude", images: [ofTheScreen], ...withPhoto(["claude"]) })).rejects.toThrow("This model cannot take the picture, so nothing was sent.");
+    expect(calls("claude")).toHaveLength(1);
+  });
+
+  it("gives none to anybody outside in private mode, because nothing can be taken out of it", async () => {
+    claude({}, CLAUDE);
+    updateSettings(db, { privacy: { privateMode: true, privateLocalOnly: false } });
+    await expect(chat({ modelId: "claude", ...withPhoto(["claude"]) })).rejects.toThrow("This model cannot take the picture, so nothing was sent.");
+    expect(calls("claude")).toEqual([]);
+    expect((await chat({ modelId: "claude", ...withPhoto([]) })).reply).toBe("From Claude");
   });
 });
 

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Trash2, Undo2 } from 'lucide-react'
-import type { DeletedPage, MemoryForgetPlan, MemoryPage, MemoryPageVersion, PageVersion, VersionAuthor } from '../api'
+import type { DeletedPage, MemoryForgetPlan, MemoryPageVersion, PageVersion, VersionAuthor } from '../api'
 import { useApi } from '../workspace'
 import { formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
-import { ChangedLines, Disclosure, errorMessage, stamp, useAction } from './ui'
+import { Markdown } from './Markdown'
+import { agentName } from './memoryLayers'
+import { ChangedText, errorMessage, stamp, useAction } from './ui'
 
-const PART = 20, LINKS_SHOWN = 10
+const PART = 20
 const actions = {created:'Created',changed:'Changed',deleted:'Deleted',restored:'Went back to an earlier version',imported:'Imported'} satisfies Record<PageVersion['action'],MessageKey>
 /** What Solum's own work is called here. */
 const jobs:Record<string,MessageKey> = {highlights:'Nightly highlights',earlier_talks:'Earlier conversations',notes:'Imported notes',captures:'Screen captures'}
@@ -18,11 +20,11 @@ type Reading = {reading:unknown}
 
 function useWho() {
   const {t} = useI18n()
-  return ({by,name,approved}:VersionAuthor) => (by==='user'?t('You'):by==='agent'?name!:by==='job'?t(jobs[name!]??'Solum’s own work'):t('Nobody gave a name'))+(approved?', '+t('approved by you'):'')
+  return ({by,name,approved}:VersionAuthor) => (by==='user'?t('You'):by==='agent'?agentName(name!):by==='job'?t(jobs[name!]??'Solum’s own work'):t('Nobody gave a name'))+(approved?', '+t('approved by you'):'')
 }
 
 const Text = ({label,text,none}:{label:string;text:string|null;none:string}) => <div className="space-y-1">
-  <h4>{label}</h4>{text===null?<p className="muted">{none}</p>:<pre className="max-h-64 overflow-auto" tabIndex={0} aria-label={label}>{text}</pre>}</div>
+  <h4>{label}</h4>{text===null?<p className="muted">{none}</p>:<div className="memory-kept-text" tabIndex={0} role="group" aria-label={label}><Markdown text={text}/></div>}</div>
 
 /** The page now and the earlier text, one above the other. Nothing is put back before the user has them here. */
 function Compare({instance,path,revision,close,putBack,refresh}:{instance:string;path:string;revision:string;close:()=>void;putBack:PutBack;refresh:Refresh}) {
@@ -69,50 +71,47 @@ function Difference({instance,path,revision}:{instance:string;path:string;revisi
   if (!found) return <p role="status">{t('Loading…')}</p>
   if (found.diff===undefined) return <><p className="muted">{t('Another program changed the page right after this, so only the text from before is known.')}</p>
     <Text label={t('Before this change')} text={found.before} none={t('There was no page before this change.')}/></>
-  return found.diff?<ChangedLines diff={found.diff} label={t('What was different')}/>
+  return found.diff?<div className="memory-kept-text" tabIndex={0} role="group" aria-label={t('What was different')}><ChangedText diff={found.diff}/></div>
     :<p className="muted">{t('The text is the same.')}</p>
 }
 
 /** What a page was before each change, and the way back. `comparing` is one that the page has moved on from. */
-export function PageVersions({instance,path,reading,seen,comparing,putBack,refresh}:Reading&{instance:string;path:string;seen:string|null;comparing?:string;putBack:PutBack;refresh:Refresh}) {
+function PageVersions({instance,path,title,reading,seen,comparing,putBack,refresh}:Reading&{instance:string;path:string;title:string;seen:string|null;comparing?:string;putBack:PutBack;refresh:Refresh}) {
   const api = useApi(), {t,locale} = useI18n(), who = useWho()
-  const [opened,setOpened] = useState(comparing!==undefined)
   const [limit,setLimit] = useState(PART)
   const [found,setFound] = useState<{versions:PageVersion[];total:number}>()
   const [failure,setFailure] = useState('')
   const [comparison,setComparison] = useState(comparing)
-  useEffect(()=>{ if (comparing!==undefined) {setComparison(comparing);setOpened(true)} },[comparing])
+  useEffect(()=>{ if (comparing!==undefined) setComparison(comparing) },[comparing])
   const [open,setOpen] = useState<string>()
   const {busy,error,run} = useAction()
   useEffect(()=>{
-    if (!opened) return
     let gone = false
     api.pageVersions(instance,path,limit).then(list=>{ if (!gone) {setFound(list);setFailure('')} },error=>{ if (!gone) setFailure(errorMessage(error)) })
     return ()=>{ gone = true }
-  },[api,instance,path,seen,reading,opened,limit])
+  },[api,instance,path,seen,reading,limit])
   const back = ({revision,isNow}:PageVersion) => {
     if (!isNow) return setComparison(revision)
     void run('back',()=>putBack({path,revision}).catch(error=>{ if ((error as {page?:unknown}).page) setComparison(revision); else throw error }))
   }
-  return <Disclosure title={t('Earlier versions')} defaultOpen={opened} onOpen={setOpened}>
-    <div className="space-y-3">
-      {(failure||error)&&<p role="alert">{failure||error}</p>}
-      {comparison&&<Compare key={comparison} instance={instance} path={path} revision={comparison} close={()=>setComparison(undefined)} putBack={putBack} refresh={refresh}/>}
-      {!found?!failure&&<p role="status">{t('Loading…')}</p>:!found.total?<p className="muted">{t('No earlier versions.')}</p>:<>
-        <p className="muted">{t('What you take out of a page stays in its earlier versions, until you remove them here or Solum does after the days in Settings, Advanced.')}</p>
-        <ol className="space-y-3" aria-label={t('Changes of this page')}>{found.versions.map(version=><li key={version.revision} className="card !p-3 space-y-2">
-          <p>{t(actions[version.action])} <span className="muted">· {who(version)} · {stamp(version.at,locale)}</span></p>
-          {version.changedOutside&&<p className="muted">{t('After this, something else changed the page.')}</p>}
-          <div className="flex flex-wrap items-center gap-2"><button type="button" className="btn" aria-expanded={open===version.revision} onClick={()=>setOpen(open===version.revision?undefined:version.revision)}>{t('What was different')}</button>
-            {version.sameAsNow?<span className="muted">{t('The page has the text from before this now.')}</span>
-              :<button type="button" className="btn" disabled={!!busy} onClick={()=>back(version)}><Undo2/>{t(version.there?'Put back the text from before this':'Take the page out again')}</button>}</div>
-          {open===version.revision&&<Difference instance={instance} path={path} revision={version.revision}/>}
-        </li>)}</ol>
-        {found.total>found.versions.length&&<button type="button" className="btn" onClick={()=>setLimit(limit+PART*5)}>{t('Show more')}</button>}
-      </>}
-      {found&&<Forget instance={instance} path={path} refresh={refresh} available={!failure&&found.total>0}/>}
-    </div>
-  </Disclosure>
+  return <section className="space-y-3">
+    <h3>{t('Earlier versions of “{title}”',{title})}</h3>
+    {(failure||error)&&<p role="alert">{failure||error}</p>}
+    {comparison&&<Compare key={comparison} instance={instance} path={path} revision={comparison} close={()=>setComparison(undefined)} putBack={putBack} refresh={refresh}/>}
+    {!found?!failure&&<p role="status">{t('Loading…')}</p>:!found.total?<p className="muted">{t('No earlier versions.')}</p>:<>
+      <ol aria-label={t('Changes of this page')}>{found.versions.map(version=><li key={version.revision} className="memory-version">
+        <p>{t(actions[version.action])} <span className="muted">· {who(version)} · {stamp(version.at,locale)}</span></p>
+        {version.changedOutside&&<p className="muted">{t('After this, something else changed the page.')}</p>}
+        <div className="flex flex-wrap items-center gap-2"><button type="button" className="btn" aria-expanded={open===version.revision} onClick={()=>setOpen(open===version.revision?undefined:version.revision)}>{t('What was different')}</button>
+          {version.sameAsNow?<span className="muted">{t('The page has the text from before this now.')}</span>
+            :<button type="button" className="btn" disabled={!!busy} onClick={()=>back(version)}><Undo2/>{t(version.there?'Put back the text from before this':'Take the page out again')}</button>}</div>
+        {open===version.revision&&<Difference instance={instance} path={path} revision={version.revision}/>}
+      </li>)}</ol>
+      {found.total>found.versions.length&&<button type="button" className="btn" onClick={()=>setLimit(limit+PART*5)}>{t('Show more')}</button>}
+      <p className="muted">{t('What you take out of a page stays in its earlier versions, until you remove them here or Solum does after the days in Settings, Advanced.')}</p>
+    </>}
+    {found&&<Forget instance={instance} path={path} refresh={refresh} available={!failure&&found.total>0}/>}
+  </section>
 }
 
 function hasHistory(plan:MemoryForgetPlan) {
@@ -155,30 +154,9 @@ function Forget({instance,path,refresh,available=true,button='Clear this page’
   </div>
 }
 
-/** Asks before a page goes to the trash of its memory, and says which pages link to it. */
-export function DeletePage({page,close,remove,refresh}:{page:MemoryPage;close:()=>void;remove:()=>Promise<void>;refresh:Refresh}) {
-  const {t} = useI18n(), {busy,error,run} = useAction()
-  const linking = [...new Map(page.backlinks.map(link=>[link.path,link.title])).entries()]
-  return <div role="group" aria-label={t('Delete this page')} className="warning rounded-lg p-3 space-y-2">
-    <p>{t('Delete “{title}”? You can bring it back under “Deleted pages and earlier versions”, for as long as the trash is kept.',{title:page.title})}</p>
-    {!page.listed?<p>{t('This memory does not list its pages, so Solum cannot tell which ones link to it.')}</p>:!!linking.length&&<>
-      <p>{t('These pages link to it, and their links will lead nowhere: {count}',{count:linking.length+(page.backlinkCount>page.backlinks.length?'+':'')})}</p>
-      <ul className="list-disc ps-5">{linking.slice(0,LINKS_SHOWN).map(([path,title])=><li key={path}>{title} <span className="muted break-all">{path}</span></li>)}</ul>
-      {linking.length>LINKS_SHOWN&&<p className="muted">{t('Only the first {count} are shown.',{count:LINKS_SHOWN})}</p>}</>}
-    {error&&<p role="alert">{error}</p>}
-    <div className="flex gap-2"><button type="button" className="btn" disabled={!!busy} onClick={close}>{t('Cancel')}</button>
-      {/* After a refusal the page on the screen is another one, so the question is over. */}
-      {!error&&<button type="button" className="btn danger" disabled={!!busy} onClick={()=>void run('delete',async()=>{
-        try { await remove() }
-        catch (failure) { if ((failure as {status?:number}).status===409) await refresh(); throw failure }
-      })}>{t('Delete')}</button>}</div>
-  </div>
-}
-
-/** The trash of this memory, and the earlier versions of all its pages. */
-export function KeptPages({instance,reading,busy:locked,putBack,refresh}:Reading&{instance:string;busy:boolean;putBack:PutBack;refresh:Refresh}) {
+/** The trash of this memory, and the way to clear the earlier versions of all its pages. */
+function DeletedPages({instance,reading,busy:locked,putBack,refresh}:Reading&{instance:string;busy:boolean;putBack:PutBack;refresh:Refresh}) {
   const api = useApi(), {t,locale} = useI18n(), who = useWho()
-  const [opened,setOpened] = useState(false)
   const [pages,setPages] = useState<DeletedPage[]>(), [failure,setFailure] = useState('')
   const [available,setAvailable] = useState(false)
   const request = useRef(0)
@@ -199,22 +177,33 @@ export function KeptPages({instance,reading,busy:locked,putBack,refresh}:Reading
     }
   }
   useEffect(()=>{
-    if (opened) void load()
+    void load()
     return ()=>{ request.current++ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[api,instance,opened,reading])
+  },[api,instance,reading])
   const after = async() => { await refresh(); await load() }
-  return <Disclosure title={t('Deleted pages and earlier versions')} onOpen={setOpened}>
-    <div className="space-y-3">
-      {(failure||error)&&<p role="alert">{failure||error}</p>}
-      {!pages?!failure&&<p role="status">{t('Loading…')}</p>:!pages.length?<p className="muted">{t('No deleted pages.')}</p>
-        :<ul className="space-y-2" aria-label={t('Deleted pages')}>{pages.map(page=><li key={page.revision} className="card !p-3 space-y-2">
-          <div className="flex flex-wrap items-center gap-2"><div className="flex-1 min-w-40 break-words"><p className="font-medium">{page.title}</p>
-            <p className="muted wrap-anywhere">{page.path} · {t('Deleted {date}',{date:stamp(page.at,locale)})} · {who(page)}</p></div>
-            <button type="button" className="btn" disabled={!!busy||locked} aria-label={t('Restore {title}',{title:page.title})} onClick={()=>void run('restore',async()=>{ await putBack({path:page.path,revision:page.revision}); await load() })}>{t('Restore')}</button></div>
-          <Forget instance={instance} path={page.path} refresh={after} button="Delete permanently"/>
-        </li>)}</ul>}
-      {pages&&<Forget instance={instance} refresh={after} available={available} button="Clear all page history…"/>}
-    </div>
-  </Disclosure>
+  return <section className="space-y-3">
+    <h3>{t('Deleted pages')}</h3>
+    {(failure||error)&&<p role="alert">{failure||error}</p>}
+    {!pages?!failure&&<p role="status">{t('Loading…')}</p>:!pages.length?<p className="muted">{t('No deleted pages.')}</p>
+      :<ul aria-label={t('Deleted pages')}>{pages.map(page=><li key={page.revision} className="memory-version">
+        <p>{page.title} <span className="muted">· {t('Deleted {date}',{date:stamp(page.at,locale)})} · {who(page)}</span></p>
+        <div className="flex flex-wrap items-center gap-2"><button type="button" className="btn" disabled={!!busy||locked} aria-label={t('Restore {title}',{title:page.title})} onClick={()=>void run('restore',async()=>{ await putBack({path:page.path,revision:page.revision}); await load() })}><Undo2/>{t('Restore')}</button>
+          <Forget instance={instance} path={page.path} refresh={after} button="Delete permanently"/></div>
+      </li>)}</ul>}
+    {pages&&<Forget instance={instance} refresh={after} available={available} button="Clear all page history…"/>}
+  </section>
+}
+
+/** What the page that is open was before, and the pages that were deleted. */
+export function MemoryHistory({page,...rest}:Reading&{
+  instance:string; page?:{path:string;title:string;seen:string|null}; comparing?:string
+  /** Nothing can be brought back while something else is saved or not saved yet. */
+  busy:boolean
+  putBack:PutBack; refresh:Refresh
+}) {
+  return <div className="memory-history">
+    {page&&<PageVersions key={page.path} {...rest} {...page}/>}
+    <DeletedPages {...rest}/>
+  </div>
 }

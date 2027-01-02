@@ -425,7 +425,7 @@ it.skipIf(!python)('adds a pass in the forest only by a yes to what is shown, an
   fireEvent.click(within(card('File the daily record of the forest')).getByRole('button', { name: /^Log of/ }))
   const run = within(await screen.findByRole('dialog', { name: 'What this run did' })), pages = within(await run.findByRole('list', { name: 'Pages' }))
   expect(pages.getAllByRole('listitem').map(item => item.querySelector('summary')!.textContent)).toEqual(['New 03 mtm/board.md', 'Changed 04 stm/kiln.md'])
-  expect([...pages.getAllByRole('listitem')[1]!.querySelectorAll('.diff-line')].map(line => [line.getAttribute('data-mark'), line.textContent])).toEqual([['@', 'Line 1\n'], ['-', 'Blue.\n'], ['+', 'Red.\n']])
+  expect([...pages.getAllByRole('listitem')[1]!.querySelectorAll('del, ins')].map(({ tagName, textContent }) => [tagName, textContent])).toEqual([['DEL', 'Blue.'], ['INS', 'Red.']])
   expect(run.getByText('I filed it.')).toBeTruthy()
   fireEvent.click(run.getByRole('button', { name: /close/i }))
 

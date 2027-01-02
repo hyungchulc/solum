@@ -77,11 +77,11 @@ describe.each(['Home','Timeline'] as const)('something long in %s',place=>{
     await waitFor(()=>expect(within(strip()!).getByRole<HTMLButtonElement>('button',{name:'Stop: Second long one'}).disabled).toBe(true),soon);expect(within(strip()!).getByText('Stopping…')).toBeTruthy()
   })
   it('opens with a press: what was asked, what was added and what there is of the answer',async()=>{
-    mockHomeNext({beside:[beside('Look for venues\nin the centre',{additions:[{id:'a',message:'Also a hotel',device:'My phone'}],partial:'Up to now **two',startedAt:new Date(Date.now()-125_000).toISOString()})]});render(view(place))
+    mockHomeNext({beside:[beside('Look for venues\nin the centre',{files:[{id:'file-1',name:'venues.pdf'}],additions:[{id:'a',message:'Also a hotel',device:'My phone'}],partial:'Up to now **two',startedAt:new Date(Date.now()-125_000).toISOString()})]});render(view(place))
     const at=await line(/^Look for venues in the centre Also a hotel/),button=at.getByRole('button',{name:/^Look for venues/})
     expect([button.getAttribute('aria-expanded'),at.getByText('Answering… · 2 minutes')]).toEqual(['false',expect.anything()]);expect(at.queryByText('two')).toBeNull()
     fireEvent.click(button)
-    expect(button.getAttribute('aria-expanded')).toBe('true');expect(at.getByText('two').tagName).toBe('STRONG');expect(at.getByText('Asked on My phone')).toBeTruthy()
+    expect(button.getAttribute('aria-expanded')).toBe('true');expect(at.getByText('two').tagName).toBe('STRONG');expect(at.getByText('Asked on My phone')).toBeTruthy();at.getByRole('button',{name:'venues.pdf'})
     expect(document.getElementById(button.getAttribute('aria-controls')!)).toBeTruthy()
     fireEvent.click(button);expect(at.queryByText('two')).toBeNull()
   })
@@ -99,7 +99,7 @@ describe.each(['Home','Timeline'] as const)('something long in %s',place=>{
   })
   it('says why it has no answer until it is put away, and can be asked again with its files',async()=>{
     const problem={key:'The weekly limit of Claude is reached.'} as unknown as NonNullable<HomeActive['problem']>
-    const daemon=mockHomeNext({active:activeFixture('Short one'),beside:[beside('Look for venues',{phase:'interrupted',problem,files:['file-1'],additions:[{id:'a',message:'Also a hotel'}]})]});render(view(place))
+    const daemon=mockHomeNext({active:activeFixture('Short one'),beside:[beside('Look for venues',{phase:'interrupted',problem,files:[{id:'file-1',name:'venues.pdf'}],additions:[{id:'a',message:'Also a hotel'}]})]});render(view(place))
     const at=await line(/^Look for venues/)
     expect(at.getByRole('status').textContent).toMatch(/^Interrupted · ./)
     fireEvent.click(at.getByRole('button',{name:'Ask again'}))

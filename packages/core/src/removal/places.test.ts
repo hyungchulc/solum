@@ -526,7 +526,11 @@ describe("what this list goes by", () => {
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       // The download of an update, in the folder `updates` of the workspace, and what is known of updates there (#134).
       "packages/core/src/updates/updateFetch.ts",
-      "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
+      // A recording from elsewhere, and a large file that comes from a window in pieces, in the folder incoming of the workspace.
+      "packages/daemon/src/addedMeeting.ts",
+      "packages/daemon/src/app.ts", "packages/daemon/src/comingFiles.ts", "packages/daemon/src/daemonOwnership.ts",
+      // Opens what somebody has attached for its start; writes nothing.
+      "packages/daemon/src/fileReading.ts",
       // Puts the model for speech into the folder speech-models of the workspace after a yes, and takes it away again (#828).
       "packages/daemon/src/localSpeech.ts",
       // Only tests use this stand-in for the helper that records the screen. It writes into the folder of the test.
@@ -541,6 +545,8 @@ describe("what this list goes by", () => {
       // Only removes the copy that the program below has made, in the folder incoming of the workspace (#771).
       "packages/daemon/src/spokenNotes.ts",
       "packages/daemon/src/updates.ts",
+      // Opens a sound that somebody has attached; writes nothing.
+      "packages/daemon/src/waveFile.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -593,10 +599,10 @@ describe("what this list goes by", () => {
       "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
+      // The program of the Mac app that reads in attached files and single frames of a movie. It writes nothing (#131).
+      "packages/daemon/src/helperRun.ts",
       // netstat and arp of macOS, route and arp of Windows, to see which network this is. They write nothing (#774).
       "packages/daemon/src/homeNetwork.ts",
-      // The program of the Mac app that reads single frames of a movie. It writes nothing (#131).
-      "packages/daemon/src/movieFrames.ts",
       "packages/daemon/src/nativeCapture.testPrograms.ts",
       // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       "packages/daemon/src/nativeCaptureOwner.ts",
@@ -611,8 +617,8 @@ describe("what this list goes by", () => {
       "packages/daemon/src/whisper.ts",
     ]);
     // The keychain has its own line in the list.
-    // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts and its texts in other languages only have a text key called provider.codex.
-    expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([
+    // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts and its texts in other languages only have a text key called provider.codex. PROGRAM_NAMES.codex is its name.
+    expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|(?<!PROGRAM_NAMES)\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([
       // Only reads the history folders of Claude Code and Codex (transcripts and sessions); never ~/.claude.json, config.toml, auth.json or any credential file (#622).
       "packages/core/src/agentHistory/records.ts", "packages/core/src/agentHistory/sources.ts",
       "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts",

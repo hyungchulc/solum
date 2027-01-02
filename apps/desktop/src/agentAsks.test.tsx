@@ -104,7 +104,7 @@ it('says in the log what an agent only says of itself, in each language, and lea
   await open(<NoticeCenter fresh={2} popups memory="memory-forest" go={go}/>)
   await click(/Notices, 2 new/); expect(text()).toContain('An agent wants to change somethingIt calls itself “codex”. Nothing is changed before your yes.')
   expect(text()).toContain('A job for an agent was cut offIt has given no name. Solum was stopped')
-  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Open Security' })[0]!) }); expect(go).toHaveBeenCalledWith('Security')
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open: An agent wants to change something' })) }); expect(go).toHaveBeenCalledWith('Security')
   for (const [locale, words] of [['ko', '이번만 허락: 기록 추가'], ['ja', '今回だけ許可: レコードの追加']] as const) { cleanup(); act(() => initializeI18n().setPreference(locale)); await open(); screen.getByRole('button', { name: words }) }
 })
 
@@ -174,5 +174,5 @@ it('leads from the bell to what an agent of the inbox asks for', async () => {
   send.mockImplementationOnce(async () => Response.json({ unchecked: [], notices: [{ id: 'agent-ask:c', at, seen: false, kind: 'agent_change', agent: 'Pickle', viaInbox: true, tool: 'connections_request' }] }))
   const go = vi.fn(); await open(<NoticeCenter fresh={1} popups={false} memory="llm-wiki" go={go}/>); fireEvent.click(screen.getByRole('button', { name: /Notices/ }))
   expect(text()).toContain('An agent wants to use a connection'); expect(text()).toContain('“Pickle” comes in through the inbox, with the token that you gave it. It gets nothing before your yes.')
-  await click('Open Security'); expect(go).toHaveBeenCalledWith('Security')
+  await click('Open: An agent wants to use a connection'); expect(go).toHaveBeenCalledWith('Security')
 })

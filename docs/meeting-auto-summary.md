@@ -12,6 +12,11 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
   and enabled setting enrolls a durable `meeting_completion` receipt. A
   recovered/abandoned recording, a generic Meeting record or a generic record
   edit does not enroll. No existing meeting is backfilled.
+- A sound or a film that was recorded elsewhere (**Add a recording**, `POST /api/recording/file`)
+  becomes the same kind of recording. Solum makes the WAV of its own recordings of it on this
+  computer, with the helper of the Mac app or, without that, of a WAV only. The meeting, its
+  sound and its enrollment are one transaction (`addRecording`), and the original is not kept.
+  Four hours are the most, as for a recording.
 - The receipt binds the record's ID/end time, attachment identity and
   size, actual physical sealed-file identity, workspace generation and a
   durable policy generation. Settings changes (including Off→On), restore,
@@ -54,8 +59,11 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
   **Allow speech recognition** (asks macOS, after a press; the microphone button of Home has the only other one, for a [spoken message](meeting-automation.md#speaking-a-message-184)),
   **Try again**, or another spoken language. Every start is of this one recording
   and only while the status says `canAsk`. A record without a completion row,
-  such as an old one, gets no such offer. The window sends the language that is
-  spoken (the one of the captions, else of the app) when a recording ends. The bell contains one
+  such as an old one, gets no such offer. The window sends the language that was
+  chosen for captions or for voice input when a recording ends. Without one, Solum finds
+  out: the helper recognizes the first words in up to three languages, those that the Mac
+  prefers and the one of the app, and the one that it understands best is kept for the rest
+  while that stays so. The bell contains one
   durable notice ID only after a successful summary commit. A separate atomic
   claim allows at most one popup/OS announcement attempt across windows and
   restarts; OS delivery remains best effort and obeys existing device-local
@@ -101,8 +109,8 @@ helper of the Mac: the private copy, its note, pieces of at most a minute, the c
   proxy, no key and no address. It works on local files only; Solum does not cut it off from the network by force.
 - **Time.** A piece has ten minutes, the claim is renewed meanwhile, and all of it twelve times the length of the recording, but eight hours
   at most. A piece that fails is tried once more without the graphics card. For a piece of nothing but silence nothing is started.
-- **Language.** The one that somebody chose, for the captions or for this recording. The language of the app is only a guess, so then
-  whisper.cpp finds out by itself, for each piece.
+- **Language.** The one that somebody chose, for captions, for voice input or for this recording. Without one, whisper.cpp finds out by
+  itself, for each piece.
 - **The end.** Stop, incognito, another workspace and the end of `solumd` end the program with all that it has started. When `solumd` itself
   is killed, the program still ends its piece, and the next start removes the copy after that.
 - Spoken messages and Quick write do not use it: they need an answer at once.

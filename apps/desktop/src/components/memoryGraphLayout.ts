@@ -1,5 +1,5 @@
 import type { MemoryPage, MemoryPageList, MemorySystemKind } from '../api'
-import { forestLayers } from './MemoryStructure'
+import { forestLayers, groupOf } from './memoryLayers'
 
 type Page = MemoryPageList['pages'][number]
 export type Point = {x: number; y: number}
@@ -139,21 +139,21 @@ const forestRadii: Record<Page['layer'], number> = {xltm: 20, ltm: 14, mtm: 8, s
  * enter the model. No node limit, file-system traversal or page body fetch. */
 export function memoryGraph(list: MemoryPageList, visible: Page[], kind: MemorySystemKind, current?: MemoryPage) {
   const forest = kind === 'memory-forest'
-  const branchOf = (page: Page) => forest ? page.layer : page.path.includes('/') ? page.path.split('/', 1)[0] : ''
   const counts = new Map<string, number>()
   for (const page of list.pages) {
-    const key = branchOf(page)
+    if (page.starter) continue
+    const key = groupOf(page, forest)
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   const keys = forest ? [...forestLayers] : [...counts.keys()].filter(Boolean)
   const colors = new Map(keys.map((key, i) => [key, i % 6]))
   if (kind === 'llm-wiki') { colors.set('topics', 1); colors.set('entities', 2) }
   if (kind === 'custom:mem0') colors.set('mem0', 5)
-  const branches = keys.map(key => ({key, count: counts.get(key) ?? 0, color: colors.get(key)!}))
+  const branches = keys.flatMap(key => counts.has(key) ? [{key, count: counts.get(key)!, color: colors.get(key)!}] : [])
   const byPath = new Map<string, PageNode>()
   const paths = new Set(visible.map(page => page.path))
   for (const page of list.pages) {
-    const branch = branchOf(page)
+    const branch = groupOf(page, forest)
     if (!paths.has(page.path)) continue
     byPath.set(page.path, {x: 0, y: 0, page, branch, color: colors.get(branch) ?? 0,
       radius: forest ? forestRadii[page.layer] : 5, incoming: [], outgoing: []})
@@ -169,11 +169,12 @@ export function memoryGraph(list: MemoryPageList, visible: Page[], kind: MemoryS
     to.incoming.push(from)
     edges.push({from, to})
   }
+  for (const [i, j] of list.graph?.edges ?? []) link(list.pages[i]?.path, list.pages[j]?.path)
+  // Last, so that the dots stay where they are when another page is opened.
   if (current && current.instance === list.instance && byPath.has(current.path)) {
     for (const {path} of current.links) link(current.path, path)
     for (const {path} of current.backlinks) link(path, current.path)
   }
-  for (const [i, j] of list.graph?.edges ?? []) link(list.pages[i]?.path, list.pages[j]?.path)
   const nodes = [...byPath.values()]
   if (!forest) for (const node of nodes) {
     const index = kind === 'llm-wiki' && node.page.path === 'index.md'

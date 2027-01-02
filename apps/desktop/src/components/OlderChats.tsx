@@ -5,6 +5,7 @@ import { useI18n } from '../i18n'
 import { errorText } from '../i18n/said'
 import { inEnglish } from '../../../../packages/core/src/texts'
 import { useApi } from '../workspace'
+import { FileWindows, SentFiles } from './AttachedFiles'
 import { ChatAnswer } from './ChatAnswer'
 import { ChatImport, chatOrigins, dayOf } from './ChatImport'
 import { ConversationList } from './ConversationList'
@@ -64,19 +65,19 @@ function ReadChat({ id, turn, data, back }: { id: string; /** Where to begin, in
   useEffect(() => { first.current?.scrollIntoView?.({ block: 'start' }) }, [at])
   const nameOf = (model: string) => data.models.find(({ id }) => id === model)?.name ?? model
   const { conversation, turns = [], queue = [] } = chat ?? {}, shown = Math.max(count, at + 1)
-  return <section aria-label={conversation?.title ?? t('Older chats')}>
+  return <FileWindows><section aria-label={conversation?.title ?? t('Older chats')}>
     {back && <button type="button" className="btn" autoFocus onClick={back}><ArrowLeft/>{t('Back')}</button>}
     {failed && <p role="alert">{failed}</p>}
     {conversation && <div className="chat-thread-inner">
       <h3 className="break-words">{conversation.title}</h3>
       <p className="muted">{conversation.importedFrom ? `${chatOrigins[conversation.importedFrom]} · ${dayOf(conversation.updatedAt, locale)}` : stamp(conversation.updatedAt, locale)}{back && ' · ' + t('This chat can only be read. To go on with something from it, copy it to Home.')}</p>
       {turns.slice(0, shown).map((turn, index) => <div key={turn.id ?? index} ref={index === at ? first : undefined} className="space-y-4">
-        {(turn.message || !!turn.files.length) && <div className="message-user">{turn.message}{turn.files.map((file, at) => <div key={at} className="muted mt-1">{file.name}</div>)}</div>}
+        {(turn.message || !!turn.files.length) && <div className="message-user">{turn.message}<SentFiles files={turn.files}/></div>}
         {(!turn.imported || turn.reply || !!turn.context.length) && <ChatAnswer answer={turn} modelName={nameOf} models={data.models} records={data.records}/>}
       </div>)}
       {turns.length > shown && <button type="button" className="btn" onClick={() => setCount(shown + AT_ONCE)}>{t('Show more')}</button>}
       {turns.length <= shown && queue.map(({ id, message, files, state, reason }) => <div key={'queued-' + id}>
-        <div className="message-user">{message}{files.map(file => <div key={file.id} className="muted mt-1">{file.name}</div>)}</div>{state === 'held' && <p className="muted">{t('Not sent: {reason}', { reason: typeof reason === 'object' ? errorText(inEnglish(reason), reason, locale) : reason ?? '' })}</p>}</div>)}
+        <div className="message-user">{message}<SentFiles files={files}/></div>{state === 'held' && <p className="muted">{t('Not sent: {reason}', { reason: typeof reason === 'object' ? errorText(inEnglish(reason), reason, locale) : reason ?? '' })}</p>}</div>)}
     </div>}
-  </section>
+  </section></FileWindows>
 }

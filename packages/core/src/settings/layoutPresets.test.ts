@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CHAT_PANEL_WIDTH, createDefaultDashboardLayout, DASHBOARD_ANCHOR_KIND, DASHBOARD_CARD_DEFAULT_SPANS, DASHBOARD_CARD_KINDS,
-  DASHBOARD_LAYOUT_VERSION, moveDashboardCard, readDashboardLayout, serializeDashboardLayout, setDashboardCardHidden, setChatPanelMode,
+  DASHBOARD_LAYOUT_VERSION, moveDashboardCard, placeDashboardCards, readDashboardLayout, serializeDashboardLayout, setDashboardCardHidden, setChatPanelMode,
   visibleDashboardCards, type DashboardLayout,
 } from "./dashboardLayout.js";
 import { hasDashboardAnchorCard, missingProtectedSidebarPages } from "./layoutStore.js";
@@ -210,6 +210,7 @@ describe("version-safe layout export and import", () => {
     const dashboardCases: [string, unknown, RegExp][] = [
       ["layout key", dashboardWith({ ...dashboard, columns: 6 }), /dashboard layout has an unknown key "columns"/],
       ["card key", dashboardWith({ ...dashboard, cards: [{ ...card, color: "blue" }, ...dashboard.cards.slice(1)] }), /cards\[0\] has an unknown key "color"/],
+      ["place key", dashboardWith({ ...dashboard, cards: [{ ...card, place: { x: 0, width: 1, y: 3 } }, ...dashboard.cards.slice(1)] }), /cards\[0\]\.place has an unknown key "y"/],
       ["chat key", dashboardWith({ ...dashboard, chat: { ...dashboard.chat, pinned: true } }), /dashboard layout chat has an unknown key "pinned"/],
     ];
     for (const [label, raw, pattern] of dashboardCases) expect(() => validateLayoutImport("dashboard", raw), label).toThrow(pattern);
@@ -280,8 +281,8 @@ describe("version-safe layout export and import", () => {
 });
 
 describe("the narrow order of a dashboard", () => {
-  it("goes through an export and import, and a broken one is refused", () => {
-    const layout = moveDashboardCard(createDefaultDashboardLayout(), "usage", 0, "narrow");
+  it("goes through an export and import with the places of the cards, and a broken one is refused", () => {
+    const layout = placeDashboardCards(moveDashboardCard(createDefaultDashboardLayout(), "usage", 0, "narrow"), [{ id: "notes", x: 0.1, width: 0.35, height: 90 }]);
     const document = exportLayout("dashboard", layout);
     expect(validateLayoutImport("dashboard", JSON.parse(JSON.stringify(document)))).toEqual(layout);
     expect(() => validateLayoutImport("dashboard", { ...document, layout: { ...layout, narrowOrder: "usage" } })).toThrow(/narrowOrder must be a list/);

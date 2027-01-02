@@ -2,7 +2,7 @@ import { appleConnectionClient } from '../appleConnections'
 import { DevicePermissionLink } from './DevicePermissions'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, LoaderCircle, Square } from 'lucide-react'
-import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
+import { ANY_LANGUAGE, CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
 import { clockOf } from '../../../../packages/core/src/meetings/transcript'
 import type { SpeechFailure } from '../../../../packages/core/src/meetings/meetingCompletion'
 import type { MeetingSpeechState, OneDbRecord } from '../api'
@@ -31,7 +31,7 @@ const WHY = {
 } as const satisfies Record<string, MessageKey>
 
 /** Makes the transcript of a recording by itself, and says how far it is or what is missing. Shows nothing once there is a transcript. */
-export function MeetingSpeech({ meeting, hasTranscript, spoken, visible, refresh }: { meeting: OneDbRecord; hasTranscript: boolean; spoken: string; visible: boolean; refresh: () => Promise<unknown> }) {
+export function MeetingSpeech({ meeting, hasTranscript, visible, refresh }: { meeting: OneDbRecord; hasTranscript: boolean; visible: boolean; refresh: () => Promise<unknown> }) {
   const { t, locale } = useI18n(), api = useApi()
   const wanted = !!meeting.endAt && visible
   // The same record ID can reappear after restoring/switching workspaces.
@@ -114,7 +114,7 @@ export function MeetingSpeech({ meeting, hasTranscript, spoken, visible, refresh
   const state=view?.scope===scope?view.state:undefined
   const { completion,speech }=state??{}
   const why=completion?.state==='failed'?refused??KIND[completion.reason!]??'failed':undefined
-  const chosen=language||completion?.language||spoken
+  const chosen=language||completion?.language||ANY_LANGUAGE
   const start=()=>run(async mine=>{
     if(alive(mine)&&!hasTranscript&&speech?.canAsk)return api.retryAutoSummary(meeting.id,chosen)
   })
@@ -143,6 +143,7 @@ export function MeetingSpeech({ meeting, hasTranscript, spoken, visible, refresh
   const asks = why === 'permission' || why === 'denied' || why === 'restricted'
   const picker = <label className="flex items-center gap-2">{t('Spoken language')}
     <select className="field !w-auto" value={chosen} disabled={busy} onChange={event => setLanguage(event.target.value)}>
+      <option value={ANY_LANGUAGE}>{t('Automatic')}</option>
       {([...CAPTION_LANGUAGES,...(!CAPTION_LANGUAGES.some(code=>code===chosen)&&/^[a-z]{2,3}-[A-Z]{2}$/.test(chosen)?[chosen]:[])]).map(code => <option key={code} value={code}>{names.of(code) ?? code}</option>)}</select></label>
   return <section className="space-y-2" aria-label={t('Transcribe the recording')}>
     {working || waiting ? <div className="flex flex-wrap items-center gap-2">

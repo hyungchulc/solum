@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { History, Link2, X } from 'lucide-react'
 import { type OneDbRecord } from '../api'
 import { useApi } from '../workspace'
@@ -15,10 +15,14 @@ export function RollupText({value}:{value:Rollup}) {
 }
 
 /** What a record is part of, and what is part of it. Each change is saved at once, apart from the form around it. */
-export function RecordLinks({record,records,busy,run,open}:{
+export function RecordLinks({record,records,busy,run,open,project,children}:{
   record:OneDbRecord; records:OneDbRecord[]; busy:boolean; run:ReturnType<typeof useAction>['run']
   /** Left out while the form has changes that opening another record would lose. */
   open?:(record:OneDbRecord)=>void
+  /** The one that stands among the properties already. */
+  project?:string
+  /** Beside the button that links a record. */
+  children?:ReactNode
 }) {
   const api=useApi()
   const {t}=useI18n()
@@ -29,9 +33,9 @@ export function RecordLinks({record,records,busy,run,open}:{
   const linked=records.filter(({type})=>type!=='capture')
   // A record made from a moment is part of it; the moment comes with the records the app holds (newest, starred and linked ones).
   const byId=new Map(records.map(other=>[other.id,other]))
-  const wholes=(linked.find(({id})=>id===record.id)?.partOf??[]).flatMap(id=>byId.get(id)??[])
+  const wholes=(linked.find(({id})=>id===record.id)?.partOf??[]).flatMap(id=>id!==project&&byId.get(id)||[])
   const parts=partsOf(linked).get(record.id)??[]
-  const taken=new Set([record.id,...wholes.map(({id})=>id),...parts.map(({id})=>id)])
+  const taken=new Set([record.id,project,...wholes.map(({id})=>id),...parts.map(({id})=>id)])
   const text=query.trim().normalize('NFC').toLowerCase()
   const found=linked.filter(other=>!taken.has(other.id)&&other.title.normalize('NFC').toLowerCase().includes(text))
   const link=(other:OneDbRecord,included:boolean,on:boolean)=>run('link',()=>included?api.linkRecord(other.id,record.id,on):api.linkRecord(record.id,other.id,on))
@@ -43,8 +47,8 @@ export function RecordLinks({record,records,busy,run,open}:{
     <button type="button" className="icon" disabled={busy} aria-label={t('Remove the link to {title}',{title:other.title})} onClick={()=>void link(other,included,false)}><X/></button>
   </li>})}</ul>
   return <section className="space-y-3" aria-label={t('Linked records')}>
-    {!!wholes.length&&<div><h3 className="!text-sm mb-1">{t('Part of')}</h3>{list(wholes,false)}</div>}
-    {!!parts.length&&<div><h3 className="!text-sm mb-1">{t('Includes')} <span className="muted font-normal"><RollupText value={rollup(parts)}/></span></h3>{list(parts,true)}</div>}
+    {!!wholes.length&&<div><h3 className="mb-1">{t('Part of')}</h3>{list(wholes,false)}</div>}
+    {!!parts.length&&<div><h3 className="mb-1">{t('Includes')} <span className="muted font-normal"><RollupText value={rollup(parts)}/></span></h3>{list(parts,true)}</div>}
     {adding?<div className="card !p-3 space-y-2">
       <div className="flex gap-2"><select className="field !w-auto" aria-label={t('Kind of link')} value={including?'includes':'part'} onChange={e=>setIncluding(e.target.value==='includes')}>
         <option value="part">{t('This is part of')}</option><option value="includes">{t('This includes')}</option></select>
@@ -54,6 +58,7 @@ export function RecordLinks({record,records,busy,run,open}:{
       <ul className="max-h-48 overflow-y-auto">{found.slice(0,SHOWN).map(other=><li key={other.id}><button type="button" className="w-full text-left p-1.5 rounded-md hover:bg-accent-soft break-words" disabled={busy}
         onClick={async()=>{if(await link(other,including,true)) setQuery('')}}>{other.title}{isExample(other)&&<ExampleBadge/>} <span className="muted">{t(recordTypes[other.type])}</span></button></li>)}</ul>
       {!found.length?<p className="muted">{t('No matching records')}</p>:found.length>SHOWN&&<p className="muted">{t('{count} more. Type to narrow it down.',{count:found.length-SHOWN})}</p>}
-    </div>:<button type="button" className="btn" disabled={busy} onClick={()=>setAdding(true)}><Link2/>{t('Link a record')}</button>}
+    </div>:null}
+    <div className="flex flex-wrap gap-2">{children}{!adding&&<button type="button" className="btn" disabled={busy} onClick={()=>setAdding(true)}><Link2/>{t('Link a record')}</button>}</div>
   </section>
 }

@@ -281,7 +281,7 @@ export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonic
     sendAgain:(item:HomeNext)=>act(item,()=>api.sendHomeNext(item.id)),
     use:(words:KeptWords)=>{put(words);setKept(list=>list.filter(item=>item!==words));setError('')},
     /** A question without an answer, with all that was added to it. Nothing is sent before the user sends it. */
-    askAgain:({message,additions=[],onDevice,files=[],privateMode}:HomeActive)=>put({message:[message,...additions.map(item=>item.message)].join('\n\n'),onDevice,files,...(privateMode&&{privateMode})}),
+    askAgain:({message,additions=[],onDevice,files=[],privateMode}:HomeActive)=>put({message:[message,...additions.map(item=>item.message)].join('\n\n'),onDevice,files:files.map(file=>file.id),...(privateMode&&{privateMode})}),
     drop:(words:KeptWords)=>{setKept(list=>list.filter(item=>item!==words));setError('')},
     /** Before the window goes away, because only the draft outlives it. */
     putAll:()=>{

@@ -3,6 +3,7 @@ import Foundation
 /// One explicit native caller-owned file request, with no provider selection or
 /// permission request. The transport does not establish ownership of the file:
 /// its trusted caller must maintain the file's consent, identity and lifetime.
+/// The other request names no file: which languages this Mac recognizes by itself.
 @MainActor
 public enum LocalSpeechFileBridge {
     public nonisolated static let maximumRequestBytes = 8 * 1024
@@ -29,6 +30,17 @@ public enum LocalSpeechFileBridge {
             }
         }
     }
+    private struct LanguagesRequest: Decodable {
+        /// Those that the caller knows of. The ones that the user prefers on this Mac come after them.
+        let wanted: [String]
+        init(from decoder: Decoder) throws {
+            var fields = try decoder.unkeyedContainer()
+            guard try fields.decode(Int.self) == 1,
+                  try fields.decode(String.self) == "spokenLanguages" else { throw InvalidRequest.invalid }
+            wanted = try fields.decode([String].self)
+            guard fields.isAtEnd, wanted.count <= 8, wanted.allSatisfy(LocalSpeechSession.validLocale) else { throw InvalidRequest.invalid }
+        }
+    }
     private enum InvalidRequest: Error { case invalid }
 
     private struct Response: Encodable {
@@ -36,10 +48,16 @@ public enum LocalSpeechFileBridge {
         let status: String
         let code: String?
         let text: String?
-        init(_ status: String, code: String? = nil, text: String? = nil) {
+        let confidence: Double?
+        let spokenMs: Int?
+        let languages: [String]?
+        init(_ status: String, code: String? = nil, text: String? = nil, sureness: LocalSpeechSureness? = nil, languages: [String]? = nil) {
             self.status = status
             self.code = code
             self.text = text
+            confidence = sureness.map { ($0.confidence * 1000).rounded() / 1000 }
+            spokenMs = sureness?.spokenMillis
+            self.languages = languages
         }
     }
 
@@ -47,10 +65,16 @@ public enum LocalSpeechFileBridge {
     /// local transcript contains text. No error includes caller paths or OS text.
     /// The optional session is the same policy-gated LocalSpeechSession (its
     /// alternative backend initializer remains internal, only for tests).
-    public static func handle(_ bytes: Data, session: LocalSpeechSession? = nil) async -> Data {
+    public static func handle(_ bytes: Data, session: LocalSpeechSession? = nil,
+                              preferred: [String] = Locale.preferredLanguages) async -> Data {
         guard !bytes.isEmpty, bytes.count <= maximumRequestBytes,
-              !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil,
-              let request = try? JSONDecoder().decode(Request.self, from: bytes) else {
+              !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil else {
+            return encoded(Response("failed", code: "invalidRequest"))
+        }
+        if let request = try? JSONDecoder().decode(LanguagesRequest.self, from: bytes) {
+            return languages(request.wanted + preferred, session ?? LocalSpeechSession())
+        }
+        guard let request = try? JSONDecoder().decode(Request.self, from: bytes) else {
             return encoded(Response("failed", code: "invalidRequest"))
         }
         let url = URL(fileURLWithPath: request.filePath, isDirectory: false)
@@ -59,11 +83,18 @@ public enum LocalSpeechFileBridge {
         let result = await speech.transcribe(fileURL: url, localeIdentifier: request.localeIdentifier,
                                               timeout: .milliseconds(request.timeoutMillis))
         switch result {
-        case .transcribed(let text): return encoded(Response("transcribed", text: text))
+        case .transcribed(let text, let sureness): return encoded(Response("transcribed", text: text, sureness: sureness))
         case .failed(let error): return encoded(Response("failed", code: failureCode(error)))
         case .cancelled: return encoded(Response("cancelled"))
         case .timedOut: return encoded(Response("timedOut"))
         }
+    }
+
+    private static func languages(_ wanted: [String], _ speech: LocalSpeechSession) -> Data {
+        let authorization = speech.authorization
+        guard authorization == .authorized else { return encoded(Response("failed", code: failureCode(.authorization(authorization)))) }
+        let found = speech.languages(wanted)
+        return encoded(found.isEmpty ? Response("failed", code: failureCode(.onDeviceUnsupported)) : Response("languages", languages: found))
     }
 
     private static func encoded(_ response: Response) -> Data {

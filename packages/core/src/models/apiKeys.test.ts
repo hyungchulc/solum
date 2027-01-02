@@ -301,7 +301,7 @@ describe("pictures for a model whose company's list says it takes them (#520)", 
   const pictureRefused = async (modelId: string, images: readonly ModelImage[] = [picture]) => {
     const before = companies.asks().length;
     const error = await failure(chat({ modelId, images }));
-    expect([error.message, error.unsent]).toEqual(["The picture of the marked part cannot be used.", true]);
+    expect([error.message, error.unsent]).toEqual(["This model cannot take the picture, so nothing was sent.", true]);
     expect(companies.asks(), modelId).toHaveLength(before);
   };
 

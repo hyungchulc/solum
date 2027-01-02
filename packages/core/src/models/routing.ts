@@ -12,7 +12,7 @@ import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } 
 import { hasRecentGroups, LimitChecks, quotaLimits } from "./limitChecks.js";
 import { outgoingCover, privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { ANNOTATION_CROP_MARKER, decideAnnotationCropDelivery } from "../capture/annotationCropDelivery.js";
-import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelPictureSupport, type ModelRequest } from "./providers.js";
+import { askModel, canAsk, checkSignIn, cliPictureSupport, detectAvailableModels, effortsOf, forgets, ModelError, noPicture, OLLAMA_PREFIX, ollamaPictureSupport, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelImage, type ModelPictureSupport, type ModelRequest } from "./providers.js";
 import { hiddenPart, SentLog, type SentPart, type SentPlace, type SentUse, type SentYes } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { bareReasonOf, inEnglish, reword, textOf, told, withText, type SolumText } from "../texts.js";
@@ -44,10 +44,19 @@ export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Where the user is, as they allowed it for this message. A search of the web gets it too. `findings` has it already. */
   place?: { text: string; hide: (text: string) => string };
   /**
-   * The files of the message, as much of them as this model can take. They go in front of `contextSnippets`. Asked right before each
-   * attempt, because the next model that is asked can have a much smaller window.
+   * The files of the message, as much of them as this model can take. Their texts go in front of `contextSnippets`, and their pictures
+   * behind those in `images`. Asked right before each attempt, because the next model that is asked can have a much smaller window or
+   * see no pictures.
    */
-  attached?: (modelId: string) => Promise<string[]>;
+  attached?: (modelId: string) => Promise<FilesFor>;
+  /** See RoutedCall. */
+  pictures?: boolean;
+}
+
+/** What one model gets of the files of a message. Each picture has the name of its file, because attaching that was the yes to it. */
+export interface FilesFor {
+  texts: string[];
+  images?: readonly (ModelImage & { name: string })[];
 }
 
 /** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
@@ -117,6 +126,8 @@ type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & {
   /** It is incognito. */
   secret?: boolean;
   agy?: { catalog: readonly NamedChoice[]; effort?: Effort };
+  /** Those that see pictures, when there are some. */
+  sees?: ReadonlySet<string>;
 };
 
 /** The names of the models of a program, by the user or else by its maker. None for one that Solum cannot tell which one to use. */
@@ -144,6 +155,22 @@ function listed(db: OneDb, { task, role = task, onDevice, work }: Asked, models:
 const working = new WeakMap<OneDb, Map<string, number>>();
 const busyOf = (db: OneDb) => working.get(db) ?? working.set(db, new Map()).get(db)!;
 
+/** Whether a model can be given pictures, and whether it runs here. Its own metadata is asked right now. `noFile`: one that reads them from a file cannot. */
+export async function pictureSupport(db: OneDb, modelId: string, { noFile = false } = {}): Promise<ModelPictureSupport> {
+  if (modelId.startsWith(OLLAMA_PREFIX)) return ollamaPictureSupport(modelId.slice(OLLAMA_PREFIX.length));
+  const api = apiChoice(modelId);
+  if (api) return { seesPictures: new ApiKeys(db).list().find(({ slot }) => slot === api.slot)?.models.find(({ id }) => id === api.model)?.seesPictures === true, onThisComputer: false };
+  return cliPictureSupport(modelId, { noFile });
+}
+
+/** Who of those that may be asked sees pictures. */
+async function prepareSight(db: OneDb, asked: Asked, models: ModelProviderInfo[]) {
+  const { chosen, order } = listed(db, asked, models);
+  const seen = await Promise.all([...new Set([...chosen, ...order])].map(async (id) => models.find((model) => model.id === id)?.available && (!asked.onDevice || isOnDevice(id, models))
+    && (await pictureSupport(db, id, { noFile: asked.secret })).seesPictures ? id : []));
+  asked.sees = new Set(seen.flat());
+}
+
 /** No account catalog lookup for private work or an unlisted program. */
 async function prepareGroups(db: OneDb, asked: Asked, need: Need | undefined, models: ModelProviderInfo[], now: Date, picked?: Effort) {
   if (asked.onDevice || asked.secret || !models.some((model) => model.id === "agy" && model.available)) return;
@@ -164,12 +191,15 @@ function quotaState(db: OneDb, ids: string[], now: Date, asked?: Asked): QuotaSt
 /** The models that may be asked, best first. It never adds one that is not connected or that the user has switched off. */
 function candidates(db: OneDb, asked: Asked, need: Need | undefined, models: ModelProviderInfo[], now: Date): Attempt[] {
   const { settings, chosen, order, range } = listed(db, asked, models), quota = quotaState(db, order, now, asked);
-  const list = attempts({
+  const ordered = attempts({
     picked: chosen, order, isOnDevice: (id) => isOnDevice(id, models),
     tier: within(need?.tier ?? "standard", range), range, names: Object.fromEntries([...chosen, ...order].map((id) => [id, namesFor(db, id, asked.work)])),
     quota,
   });
-  for (const attempt of list) if (attempt.id === "agy" && quota.agyModel) attempt.model = quota.agyModel;
+  for (const attempt of ordered) if (attempt.id === "agy" && quota.agyModel) attempt.model = quota.agyModel;
+  // One that cannot see the picture could only say so, so those that can come first. What the user keeps is not used for that.
+  const sees = ({ id, room }: Attempt) => asked.sees?.has(id) && room?.state !== "reserve" && room?.state !== "used";
+  const list = [...ordered.filter(sees), ...ordered.filter((attempt) => !sees(attempt))];
   // Those at their limit are passed over. Where the user wants no fallback they are asked all the same, but only after what runs here.
   if (settings.autoFallbackOnRateLimit) return list;
   const usedUp = ({ picked, room }: Attempt) => !picked && room?.state === "used";
@@ -201,6 +231,7 @@ function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined
     attempt.picked ? asked.onDevice ? { key: "Your choice for messages that stay on this computer." } : { key: "Your choice for {task}.", params: { task: (picked ?? asked.task).replace("_", " ") } }
       : attempt.room ? roomText(attempt.room, settings.reserves[ledgerOf(attempt.id)] ?? DEFAULT_RESERVE, settings.quotaTurns, now)
         : { key: "It runs on this computer and uses up no subscription." },
+    ...(asked.sees?.has(attempt.id) ? [{ key: "It can look at the picture." as const }] : []),
     ...(!attempt.tier && !attempt.model && wanted !== "standard" ? [{ key: "It has no {tier} here, so it uses its own choice." as const, params: { tier } }]
       : attempt.tier && attempt.tier !== wanted ? [{ key: "No other could answer as a {wanted}, so this is a {tier}." as const, params: { wanted: tier, tier: TIER_TEXTS[attempt.tier] } }] : []),
   ];
@@ -397,6 +428,8 @@ export interface RoutedCall {
   because?: string;
   /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
   bare?: boolean;
+  /** There are pictures to look at, so one that sees them comes first when Solum chooses. */
+  pictures?: boolean;
   /** It belongs to an incognito chat. */
   incognito?: boolean;
   /** Takes out of the log what goes to the model and is written down nowhere, such as where the user is. */
@@ -420,7 +453,7 @@ const KEEPS: SolumText = { key: "Its program can keep a history of its own, and 
 /** Makes one call with the chosen model, or with the one that Solum chooses, and records it. Then, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, hide = (text) => text, cover: preparedCover, coveredTail, run }: RoutedCall,
+  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, pictures, incognito, hide = (text) => text, cover: preparedCover, coveredTail, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
@@ -472,16 +505,21 @@ export async function runRouted(
       // A local-only place is proven by askModel on its exact destination — verified on this computer right before the call —
       // before the final callback runs. Unknown, changed and remote-only destinations are refused there.
       const place = localOnly ? { at: "here" as const } : await placeOf(modelId);
-      // A picture of a marked part is looked at again right before the body leaves (#520): what the model is shown to
-      // support and where it runs as of that moment, the user's choice as it is now, and private mode.
-      const pictureCheck = request.images?.length ? (support: ModelPictureSupport): void => {
+      // Pictures are looked at again right before the body leaves (#520): what the model is shown to support and where it
+      // runs as of that moment, private mode, and for one of the screen the user's choice as it is now. One with a name is
+      // a file that the user has attached, and that was the yes.
+      const seen = request.images ?? [], files = [...new Set(seen.flatMap(({ name }) => name ?? []))];
+      const pictureCheck = seen.length ? (support: ModelPictureSupport): void => {
         const { privacy } = getSettings(db);
+        // Nothing can be taken out of a picture, so in private mode it goes to nobody else.
+        if (!support.seesPictures || !support.onThisComputer && privateMode(db).on) throw noPicture();
+        if (seen.every(({ name }) => name !== undefined)) return;
         const decision = decideAnnotationCropDelivery({
           modelSeesPictures: support.seesPictures, modelOnThisComputer: support.onThisComputer,
           incognito: isIncognito(db), homeLocalOnly: privacy.homeLocalOnly === true, privateMode: privateMode(db).on,
           offline: false, pictureReadable: true, choice: privacy.pictureOutside, oneTime: request.pictureOnce === true,
         });
-        if (!decision.sendPicture) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+        if (!decision.sendPicture) throw noPicture();
       } : undefined;
       // Only the text of a marked part goes (the picture was left out or could not be given): the choice "only an AI
       // on this computer" is looked at again right before the call, with what is sent now, and holds back that text too.
@@ -526,7 +564,7 @@ export async function runRouted(
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
         const rules = start?.system(system) ?? system;
         went += rules + prompt;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: !!request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, ...(level && levels.includes(level) && { effort: level }), ...(place.at !== "here" && { allowed: [...yes, ...(start?.raised ? [{ yes: `cli_${start.raised.preset}` as const, version: start.raised.version }] : [])] }), parts: [...about, ...(files.length ? [{ kind: "pictures" as const, count: seen.filter(({ name }) => name !== undefined).length, names: files }] : []), ...(cover && (privateNow.on || Object.keys(cover.counts).length) ? [hiddenPart(cover)] : [])], web: !!request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).finally(() => shown?.doing(undefined)).catch((error: unknown) => {
@@ -625,6 +663,7 @@ export async function runRouted(
     reasons.push({ key: "{name}: {reason}", params: { name: modelLabel(model), reason } });
   };
   await prepareGroups(db, asked, need(), models, now(), picked ?? undefined);
+  if (pictures) await prepareSight(db, asked, models);
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), signedIn = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
   /** Those that were passed over only because of a limit of their program, with when it ends. */
   const held: (Attempt & { until: string })[] = [];
@@ -698,12 +737,13 @@ export async function answerChat(
   let snippets = contextSnippets;
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
-    modelId: chatModel(request.modelId),
+    modelId: chatModel(request.modelId), pictures: request.pictures,
     onDevice: request.onDevice, effort: request.effort, pinnedName: request.pinnedName, because: request.because, task, role, incognito: options.incognito, hide: request.place?.hide,
     textLength: () => request.message.length + snippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: async (modelId, standing, send) => {
-      snippets = [...await request.attached?.(modelId) ?? [], ...contextSnippets];
-      return generateAssistantReply({ ...request, ...standing, modelId, contextSnippets: snippets, personalTouches }, (asked) => send(asked, options));
+      const files = await request.attached?.(modelId);
+      snippets = [...files?.texts ?? [], ...contextSnippets];
+      return generateAssistantReply({ ...request, ...standing, modelId, contextSnippets: snippets, images: [...request.images ?? [], ...files?.images ?? []], personalTouches }, (asked) => send(asked, options));
     },
   }, { now });
 }

@@ -1,6 +1,6 @@
 # Tasks: work that Solum has done
 
-Ask for real work in Home, or press **Do this** in a task of One DB, and Solum has it done. One or several programs work on it in
+Ask for real work in Home, or press **Do it** in a task of One DB, and Solum has it done. One or several programs work on it in
 the background, and what comes of it is in the chat and in the task. This page says how that goes and what holds for it. Why it is
 like this is in [decisions.md](decisions.md#work-that-is-given-in-the-chat-2027-01-02).
 
@@ -13,12 +13,12 @@ like this is in [decisions.md](decisions.md#work-that-is-given-in-the-chat-2027-
 | Start, stop, run again, state | `packages/daemon/src/taskLifecycle.ts` |
 | The answer in the chat | `packages/daemon/src/taskAnswers.ts`, `packages/core/src/scheduler/taskAnswer.ts` |
 | What the record keeps, and when it is done | `packages/core/src/scheduler/homeTaskClose.ts` |
-| **Do this** | `packages/daemon/src/recordStart.ts` |
+| **Do it** | `packages/daemon/src/recordStart.ts` |
 | The card | `apps/desktop/src/components/TaskReceipt.tsx`, `TaskStart.tsx` |
 
 ## An order is enough
 
-The message, or the press on **Do this**, is the permission. Nothing is asked after it, and there is nothing to read first. The
+The message, or the press on **Do it**, is the permission. Nothing is asked after it, and there is nothing to read first. The
 workers start in the same moment in which the Task is stored.
 
 That can be so because a worker only returns text. It gets the message of the user and its own part of the work beside a fixed
@@ -110,7 +110,9 @@ the title and in the instructions, and `due` becomes the due time of the record.
 ## The card
 
 Title, one line for each worker with its role, its program and how it stands, and the time. While it works: "Working · 2 of 3 done · 0:24"
-and **Cancel**. What a worker returned is behind its line, as formatted text. The card writes in the language of the message.
+and **Cancel**. What a worker returned is behind its line, as formatted text. A task that the user had before has one worker, so all of it is in the
+line below the title: "Claude · Working · 0:24". The card writes in the language of the message. In the window of its record it has no title and no box, and
+**Do it again** beside **Who does it** takes the place of **Run again**.
 
 | The card says | Because | What can be done |
 | --- | --- | --- |
@@ -155,7 +157,7 @@ once, below what was there, with the heading "Result" and the date, in the langu
 
 - **A Task of the chat** keeps the answer as it stands in the chat, with the line about what is missing. Its record has the message as its text.
 - **When no model put the results together**, or the chat has been cleared since, the notes have the whole result of each worker.
-- **"Do this" and a Task of a job** keep what their worker returned.
+- **"Do it" and a Task of a job** keep what their worker returned.
 
 Then the record is done, when nothing is left of it:
 
@@ -163,7 +165,7 @@ Then the record is done, when nothing is left of it:
 | --- | --- | --- |
 | A Task of the chat or of a job, and every worker returned a result | get the result | done |
 | A worker did not | get what came | stays open |
-| A task that the user had before ("Do this"), and its worker says that nothing is left for the user | get the result | done |
+| A task that the user had before ("Do it"), and its worker says that nothing is left for the user | get the result | done |
 | The same, and something is left, such as a call, or the worker does not say | get the result | stays open, with **Mark as done** |
 | Nothing came back | stay as they were | stays open |
 | Stopped by the user | stay as they were | archived, when the chat made it. A task that the user had stays open |
@@ -177,13 +179,16 @@ The decision is kept in `home_task_closures`, so a Task that the user opens agai
 that turn, because the answer may have read the record (`TaskAnswers` looks again every 250 ms). A Task from before this was there is decided the same
 way, once, at the start of solumd.
 
-## "Do this": a task that the user has
+## "Do it": a task that the user has
 
-The choice who does a task is made on the record: Auto, this computer, a cloud agent or a person (`taskRoutingChoice.ts`). The record then offers
-**Do this**, and a list of everybody who could, best first. The press is the order.
+The row **Who does it** in the window of the record says who does the task and starts it. Its list has **Solum chooses**, everybody who could begin now,
+best first, and the ways that are kept with the task: only on this computer, cloud agents or a person (`taskRoutingChoice.ts`). Somebody of those who
+could begin now is picked for the next start only. The press on **Do it** is the order. What is not saved yet is saved first. Afterwards the button says
+**Do it again**, and there is no other one: when Solum chooses, a Task of the chat of which something is missing goes on with that, as with
+**Run again** in the chat, and is answered there. Everything else begins anew.
 
-- **Auto** and **this computer** lead to one worker, the same way as above. This computer means an Ollama model. Programs such as Claude run here too,
-  but what they are told leaves the computer. When the task may not leave, Auto takes only a model that is here.
+- **Solum chooses** and **Only on this computer** lead to one worker, the same way as above. This computer means an Ollama model. Programs such as Claude
+  run here too, but what they are told leaves the computer. When the task may not leave, Solum takes only a model that is here.
 - **A cloud agent** gets the text in its inbox. Solum neither sees nor limits what it does with it. In private mode there is no such choice,
   because nothing would be taken out of the text.
 - **A person** gets nothing. It is a note for the user.
@@ -265,7 +270,7 @@ All of them are for the managed app only, with `X-Solum-Workspace` and `X-Solum-
 | `POST /api/task-runs/:id/cancel` | Stops it |
 | `GET /api/task-runs/for/:record` | What has come of a task in One DB |
 | `GET /api/task-runs/for/:record/plan` | Who could do it. Starts nothing |
-| `POST /api/task-runs/for/:record/start` | **Do this**, with `{ model }` or `{ agent }` for the one that was picked |
+| `POST /api/task-runs/for/:record/start` | **Do it**, with `{ model }` or `{ agent }` for the one that was picked |
 
 A phone that is let in orders a Task like the app, see [devices.md](devices.md).
 
@@ -278,4 +283,6 @@ Every database of an older version opens. Columns and rows stay and are read lik
 - A run that was `uncertain` is interrupted, or cancelled when the user had stopped it. Nothing has to be reviewed.
 - A Task that waited for a yes waits for **Start**, also one that had been held because a setting or its record had changed since.
 - `properties.taskMissing`, which once said what was missing, is not shown and goes with the next result. The notes say it now.
+- After a restore, and in a copy of the workspace, a Task from before is shown as it ended. It does not start or run again there, because it can
+  have gone on since the backup or in the other place.
 - A reply in the chat that says that a Task waits for a review stays as it was said. It is only shown in the language of its message.

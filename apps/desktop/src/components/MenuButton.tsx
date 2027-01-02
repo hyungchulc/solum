@@ -45,7 +45,8 @@ export function MenuButton({ id, label, value, entries, onChoose, icon, mark, di
   id?: string
   /** What is chosen here. A screen reader says it before the value. */
   label: string
-  value: string
+  /** Missing where nothing is chosen, and the button only opens what can be done. Then it shows its children alone. */
+  value?: string
   entries: readonly MenuEntry[]
   onChoose: (id: string) => void
   icon?: ReactNode
@@ -59,13 +60,14 @@ export function MenuButton({ id, label, value, entries, onChoose, icon, mark, di
   const [open, setOpen] = useState(false), button = useRef<HTMLButtonElement>(null), menuId = useId()
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
   const close = (focus = true) => { setOpen(false); if (focus) button.current?.focus({ preventScroll: true }) }
+  const chooses = value !== undefined, name = chooses ? `${label}: ${value}` : label
   return <>
-    <button ref={button} id={id} type="button" className={`menu-button ${className}`} aria-label={`${label}: ${value}`} title={`${label}: ${value}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={disabled}
+    <button ref={button} id={id} type="button" className={chooses ? `menu-button ${className}` : className} aria-label={name} title={name} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={disabled}
       onClick={() => setOpen(was => !was)} onKeyDown={event => {
         if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || event.metaKey || event.ctrlKey || event.altKey) return
         event.preventDefault(); event.stopPropagation(); setOpen(true)
       }}>
-      {icon}<span className="menu-button-value">{children ?? value}</span>{mark}<ChevronDown className="menu-button-arrow" aria-hidden="true"/>
+      {chooses ? <>{icon}<span className="menu-button-value">{children ?? value}</span>{mark}<ChevronDown className="menu-button-arrow" aria-hidden="true"/></> : children}
     </button>
     {open && <Menu id={menuId} label={label} entries={entries} button={button} close={close} choose={chosen => { close(); onChoose(chosen) }}/>}
   </>

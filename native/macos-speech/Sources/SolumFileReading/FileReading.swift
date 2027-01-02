@@ -74,6 +74,8 @@ public enum FileReading {
         var looked: Bool?
         var seconds: Double?
         var film: Bool?
+        /// When it was recorded, as far as the file says so.
+        var made: Date?
         /// Comes last: `done`, or why not. Without it the answer was cut off.
         var end: String?
     }
@@ -93,7 +95,9 @@ public enum FileReading {
             part.append(content)
             try give(part)
         }
-        func facts(_ facts: Facts) throws { try part("F", JSONEncoder().encode(facts)) }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        func facts(_ facts: Facts) throws { try part("F", encoder.encode(facts)) }
         do {
             switch asked {
             case .picture(let bounds, let words):

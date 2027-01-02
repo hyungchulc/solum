@@ -49,7 +49,7 @@ describe('the brief of the morning', () => {
   const rent = { item: 'record:t1', part: 'due' as const, when: 'overdue' as const, record: { id: 't1', type: 'task' as const, title: 'Pay the rent', dueAt: '2026-12-01' } }
   const failed = { item: 'notice:run:r1', part: 'news' as const, notice: { id: 'run:r1', at: '2026-12-30T00:00:00Z', seen: false, kind: 'job_done' as const, run: 'r1', job: { id: 'own-1', type: 'own' as const, name: 'Plan' } } }
   const brief = (extra: Partial<Brief> = {}): Brief => ({ day, at: `${day}T08:00:00`, items: [review, rent, failed], more: { due: 3 }, told: 6, ...extra })
-  const data = { activeMemorySystem: 'memory-forest', models: [{ id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }] } as unknown as Bootstrap
+  const data = { activeMemorySystem: 'memory-forest', settings: { general: {} }, models: [{ id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }] } as unknown as Bootstrap
   const open = vi.fn(), go = vi.fn()
   const show = async (first: Brief | null) => { const get = vi.spyOn(api, 'brief').mockResolvedValue(first); const { rerender } = render(<MorningBrief data={data} open={open} go={go}/>); await act(async () => {}); return { get, again: async () => { rerender(<MorningBrief data={{ ...data }} open={open} go={go}/>); await act(async () => {}) } } }
   beforeEach(() => { open.mockClear(); go.mockClear(); act(() => initializeI18n().setPreference('en')) })
@@ -65,7 +65,7 @@ describe('the brief of the morning', () => {
   it('opens what a line is about', async () => {
     await show(brief())
     fireEvent.click(screen.getByText('Pay the rent')); fireEvent.click(screen.getByText('Plan has an answer'))
-    expect([open.mock.calls, go.mock.calls]).toEqual([[['t1']], [['Scheduler', undefined]]])
+    expect([open.mock.calls, go.mock.calls]).toEqual([[['t1']], [['Scheduler', 'r1', 'own-1']]])
   })
 
   it('marks a task as done and drops what is not needed, and goes when nothing is left', async () => {
@@ -127,7 +127,7 @@ describe('the first screen', () => {
 
   it('opens first, with what goes on, what today has, and what waits', async () => {
     await open()
-    expect(card('Connections').getByText('AI that can answer: Claude Code')).toBeTruthy()
+    expect(card('Connections').getAllByText('Claude Code').map(line => line.textContent)).toContain('AI that can answer: Claude Code')
     for (const name of ['What Solum is doing', 'Today', 'Tasks', 'Notices', 'Latest notes', 'Connections']) expect(card(name)).toBeTruthy()
     expect(card('Tasks').getByRole('button', { name: 'Write the letter' })).toBeTruthy()
     expect(card('Latest notes').getByRole('button', { name: 'Thoughts' })).toBeTruthy()
@@ -149,13 +149,46 @@ describe('the first screen', () => {
     expect([card('Tasks').queryByText('No open tasks.'), card('Tasks').queryByText('Over')]).toEqual([null, null])
   })
 
-  it('counts all that a list of tasks stands for, and says how many more there are', async () => {
+  it('counts all that a list of tasks stands for, and opens the others in the card', async () => {
     data.records = [...['One', 'Two', 'Three', 'Four', 'Five'].map(title => record(title, { type: 'task' })), record('From the examples', { type: 'task', properties: { demo: true } })]
     await open()
     const todo = card('Tasks').getByRole('region', { name: 'To Do' })
-    expect([within(todo).getByRole('heading').textContent, within(todo).getAllByRole('listitem').length]).toEqual(['To Do 6', 4])
+    expect([within(todo).getByRole('heading').textContent, within(todo).getAllByRole('listitem').filter(entry => !entry.hasAttribute('data-extra')).length]).toEqual(['To Do 6', 4])
     fireEvent.click(card('Tasks').getByRole('button', { name: '2 more' }))
+    expect(card('Tasks').getByRole('button', { name: 'Show less' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeTruthy()
+  })
+
+  it('opens what is pressed over the dashboard, and leaves that as it was', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: at(12) })
+    data.jobs = [job('Water the plants')]; data.nextRuns = { 'Water the plants': at(18).toISOString() }
+    vi.spyOn(api, 'ownJobs').mockResolvedValue([]); vi.spyOn(api, 'jobRuns').mockResolvedValue({ runs: [] } as never)
+    await open()
+    const dashboard = document.querySelector<HTMLElement>('.first-screen')!; dashboard.scrollTop = 90
+    const stays = () => expect([screen.getByRole('heading', { level: 1 }).textContent, document.querySelector('.first-screen') === dashboard, dashboard.scrollTop]).toEqual(['Dashboard', true, 90])
+    const closes: ((dialog: HTMLElement) => void)[] = [dialog => fireEvent.click(within(dialog).getByRole('button', { name: 'Close' })), dialog => fireEvent(dialog, new Event('cancel', { cancelable: true })), dialog => fireEvent.mouseDown(dialog)]
+    for (const [i, [part, line, name]] of ([['Tasks', 'Write the letter', 'Edit record'], ['Latest notes', 'Thoughts', 'Edit record'], ['Today', /Water the plants/, 'Job'], ['Usage', /Open usage dashboard/, 'Usage']] as const).entries()) {
+      fireEvent.click(card(part).getByRole('button', { name: line }))
+      const dialog = await screen.findByRole('dialog', { name }); stays()
+      // A press inside of it is none beside it.
+      fireEvent.mouseDown(within(dialog).getByRole('heading', { level: 2, name: name === 'Edit record' ? /Task|Note/ : name })); expect(dialog.isConnected).toBe(true)
+      closes[i % closes.length]!(dialog)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); stays()
+    }
+  })
+
+  it('goes to another page only by the button that says so', async () => {
+    await open()
+    fireEvent.click(card('Usage').getByRole('button', { name: /Open usage dashboard/ }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Usage' })).getByRole('button', { name: 'Open Usage' }))
+    await screen.findByRole('heading', { name: 'Usage', level: 1 }); expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Dashboard' }))
+    fireEvent.click((await screen.findByRole('region', { name: 'Tasks' })).querySelector('.first-list button')!)
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit record' })).getByRole('button', { name: 'Open in One DB' }))
     await screen.findByRole('heading', { name: 'One DB', level: 1 })
+    // There the same window stands over the list that it belongs to.
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }))
+    expect([dialog.queryByRole('button', { name: 'Open in One DB' }), dialog.getByRole('button', { name: 'Next record' })]).toEqual([null, expect.anything()])
   })
 
   it('has the whole of a long title where the pointer rests', async () => {
@@ -219,7 +252,7 @@ describe('the first screen', () => {
     expect(chosenIn('Provider')).toBe('Quota · Claude Code')
   })
 
-  it('reserves the workspace inspector for Home and still opens a dashboard task in One DB', async () => {
+  it('reserves the workspace inspector for Home, also while a task of the dashboard is open', async () => {
     data.settings.appearance.inspectorDefaultOpen = true
     await open()
     const inspector = document.getElementById('workspace-inspector')!
@@ -259,11 +292,16 @@ describe('the first screen', () => {
     await waitFor(() => expect(document.activeElement).toBe(shown))
   })
 
-  it('leads on to a task, and to where a notice is about', async () => {
-    vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'n1', kind: 'job_failed', at: '2026-12-30T00:00:00Z', seen: false, summary: '', job: { id: 'nightly', type: 'memory_reindex', name: 'Nightly index' } }] } as never)
+  it('shows what a notice is about over the dashboard: a run, a place, and every record of several', async () => {
+    const at = '2026-12-30T00:00:00Z', job = { id: 'nightly', type: 'memory_reindex', name: 'Nightly index' }, due = (at: number) => ({ id: data.records[at]!.id, type: 'task', due: '2026-12-30', title: data.records[at]!.title })
+    vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'n1', kind: 'job_failed', at, seen: false, summary: '', run: 'run-9', job }, { id: 'n2', kind: 'forest_ask', at, seen: true, agentId: 'a', agent: 'Camera' }, { id: 'n3', kind: 'due', when: 'now', at, seen: true, records: [due(0), due(1)] }] } as never)
+    const run = vi.spyOn(api, 'jobRun').mockResolvedValue({ detail: { id: 'run-9', startedAt: at, run: { id: 'run-9', jobId: job.id, jobName: job.name, jobType: job.type, owner: 'solum_daemon', startedAt: at, finishedAt: at, status: 'error', summary: 'It stopped.', metrics: {} }, steps: [] } } as never)
     await open()
-    fireEvent.click(await card('Notices').findByRole('button', { name: /Not seen yet/ }))
-    await screen.findByRole('heading', { name: 'Scheduler', level: 1 })
+    const shows = async (line: number, name: string) => { fireEvent.click((await card('Notices').findAllByRole('listitem'))[line]!.querySelector('button')!); const dialog = await screen.findByRole('dialog', { name }); expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dashboard'); return within(dialog) }
+    const closes = async (dialog: Awaited<ReturnType<typeof shows>>) => { fireEvent.click(dialog.getByRole('button', { name: 'Close' })); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()) }
+    const ran = await shows(0, 'What this run did'); expect(await ran.findByText('It stopped.')).toBeTruthy(); expect(run).toHaveBeenCalledWith('nightly', 'run-9'); await closes(ran)
+    await closes(await shows(1, 'Security'))
+    const several = await shows(2, '2 tasks and events are due'); expect(several.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Write the letter', 'Buy bread'])
   })
 
   it('opens the one task that a notice says is due', async () => {
@@ -278,7 +316,7 @@ describe('the first screen', () => {
     const made = { id: 'w-1', widget: bills(), createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }
     mockWidgets([made]); vi.mocked(api.dashboardLayout).mockResolvedValue({ layout: createDefaultDashboardLayout() })
     await open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Card options for Bills' })); fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit Bills' })); fireEvent.click(screen.getByRole('button', { name: 'Change it in the chat' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Card options for Bills' })); fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' })); fireEvent.click(screen.getByRole('button', { name: 'Change it in the chat' }))
     await waitFor(() => expect(document.activeElement).toBe(field()))
     expect(screen.getByText('Changes “Bills”')).toBeTruthy()
     fireEvent.change(field(), { target: { value: 'smaller' } }); fireEvent.keyDown(field(), { key: 'Enter' })
@@ -297,29 +335,25 @@ describe('the first screen', () => {
     await waitFor(() => expect(field().value).toBe('Half a thought\n\nWhat is next?')); expect(home.ask).not.toHaveBeenCalled()
   })
 
-  it('gives a card on a right click Hide, Smaller and Larger, and saves what was chosen', async () => {
+  it('gives a card the same menu on a right click as its button, and saves what was chosen', async () => {
     const stop = installContextMenu({ development: false, onRefresh: vi.fn() })
     try {
       vi.spyOn(api, 'dashboardLayout').mockResolvedValue({ layout: createDefaultDashboardLayout() })
       const save = vi.spyOn(api, 'saveDashboardLayout').mockImplementation(async layout => ({ layout }))
       render(<><App/><ContextMenuLayer/></>)
+      const today = () => screen.getByRole('region', { name: 'Today' }), items = () => screen.getAllByRole('menuitem').map(item => item.textContent)
       await screen.findByRole('region', { name: 'Today' })
-      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
-      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Hide', 'Smaller', 'Larger'])
-      const cardIn = (call: number) => (save.mock.calls[call]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.find(item => item.id === 'today-calendar')!
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Smaller' }))
+      fireEvent.click(await card('Today').findByRole('button', { name: 'Card options for Today' }))
+      const offered = items(); expect(offered).toEqual(['Move up', 'Move down', 'Fit to content', 'Hide', 'Reset the dashboard'])
+      fireEvent.click(card('Today').getByRole('button', { name: 'Card options for Today' }))
+      fireEvent.contextMenu(today()); expect(items()).toEqual(offered)
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' }))
       await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
-      expect(cardIn(0).span).toBe(1)
-      // One step larger brings it back to the span of its kind, which is no longer written out.
-      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Larger' }))
-      await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
-      expect(cardIn(1).span).toBeUndefined()
+      expect((save.mock.calls[0]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.map(({ id }) => id).slice(0, 3)).toEqual(['live-activity', 'onedb-board', 'today-calendar'])
       // Hide takes it off the screen, and the layout keeps it as hidden.
-      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
+      fireEvent.contextMenu(today()); fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
       await waitFor(() => expect(screen.queryByRole('region', { name: 'Today' })).toBeNull())
-      expect(cardIn(2).hidden).toBe(true)
+      expect((save.mock.calls[1]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.find(({ id }) => id === 'today-calendar')!.hidden).toBe(true)
     } finally { stop() }
   })
 })

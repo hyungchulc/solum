@@ -49,8 +49,8 @@ it('listens to no event of the native side that nothing there sends, and lets ea
 it('lets files that are dropped reach the page, and nothing that is dropped beside it open in the place of Solum',()=>{
   const [main]=JSON.parse(read('tauri.conf.json')).app.windows
   // Without this the window takes every drop for itself, and the page hears of none.
-  expect(main).toMatchObject({label:'main',dragDropEnabled:false})
-  expect(page.filter(([,text])=>/dropProps/.test(text)).map(([name])=>name)).toEqual(expect.arrayContaining(['HomeView.tsx','OneDbView.tsx']))
+  expect(main).toMatchObject({label:'main',dragDropEnabled:false});expect(read('src/native_timeline.rs')).toContain('.disable_drag_drop_handler()')
+  expect(page.filter(([,text])=>/dropProps/.test(text)).map(([name])=>name)).toEqual(expect.arrayContaining(['HomeView.tsx','OneDbView.tsx','TimelineConversation.tsx','MeetingsView.tsx']))
   stop=refuseStrayDrops()
   function Page(){const uploads=useUploads();return <><div data-testid="takes" {...uploads.dropProps()}/><div data-testid="beside"/><textarea data-testid="field"/><input type="file" data-testid="chooser"/></>}
   const {getByTestId}=render(<Page/>)

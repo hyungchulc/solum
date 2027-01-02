@@ -314,8 +314,10 @@ describe('provider, model and thinking beside each other',()=>{
     expect(kept.details!.textContent).toContain('except the ones that you kept on this computer')
     kept.page.unmount()
     // With a picture of your screen.
-    const picture=file('pic','image','Screen.jpg')
-    expect(await summary({draft:draft({attachmentIds:['pic'],attachments:[picture]})})).toBe('With a picture of your screen')
+    const picture=file('pic','image','Screen.jpg'),words={...file('words','file','Screen.txt'),mimeType:'text/plain'}
+    expect(await summary({draft:draft({attachmentIds:['pic','words'],attachments:[picture,words]})})).toBe('With a picture of your screen · 1 file goes to Codex')
+    // One that was attached by hand is a file like any other.
+    expect(await summary({draft:draft({attachmentIds:['pic'],attachments:[picture]})})).toBe('1 file goes to Codex')
     // Files that go along, with the model by name.
     const docs=[file('a','file','a.pdf'),file('b','file','b.pdf')]
     expect(await summary({draft:draft({attachmentIds:['a','b'],attachments:docs})},{defaultModel:'claude'})).toBe('2 files go to Claude')

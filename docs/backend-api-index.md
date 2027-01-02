@@ -214,14 +214,19 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | DELETE | `/api/records/:id/bookmark` | — | write | — | — | Clears the bookmark flag |
 | PUT | `/api/records/:id/part-of/:whole` | — | write | — | — | Links record `:id` as part of `:whole` |
 | DELETE | `/api/records/:id/part-of/:whole` | — | write | — | — | Removes that link |
-| GET | `/api/attachments/:id/image` | — | read | — | — | Attachment image bytes |
+| GET | `/api/attachments/:id/image` | — | read | — | — | Attached picture as a data URL. One that a window cannot show, such as HEIC, is made anew by the packaged Mac app |
+| GET | `/api/attachments/:id/reading` | — | write | — | — | How far Solum is with reading the file, and begins it: `kind`, `reading`, `doneMs`/`totalMs` of a long sound, `why` when nothing of it can be read |
+| POST | `/api/attachments/:id/reading` | — | write | — | — | Reads it once more, such as a sound in another `language` |
+| DELETE | `/api/attachments/:id/reading` | — | write | — | — | Stops reading it |
+| GET | `/api/attachments/:id/text` | — | write | — | — | All that was read in the file (`kind`, `text`, `why`, `cut`, `seconds`, `language`), once that is done |
 | GET | `/api/attachments/:id/audio` | — | read | — | — | Attachment audio bytes |
 | GET | `/api/recording` | — | read | — | — | `{ recording }` state |
 | POST | `/api/recording` | — | write | — | — | Starts a recording (`title`, optional `lease`). `own` is the call for one that begins by itself, and is checked again. `others` in the answer: solumd puts the sound of the call app under it |
 | POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording. With `others`, `behind` says how much sound fits between the end of the piece and now, and `resumed` that a pause was before it; the answer says whose sound is in it |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
-| POST | `/api/speech` | yes (managed) | pure | — | #184, #954 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else. Draw and ask in the overlay sends these two fields only |
-| POST | `/api/speech/language` | yes (managed) | pure | — | #184, #954 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito. Draw and ask in the overlay sends this one field only |
+| POST | `/api/recording/file` | yes | write | — | — | Makes a meeting of a sound or film that was recorded elsewhere: `pieces` (see `/api/upload/pieces`), `title`, optional `changedAt` in milliseconds and `language`. `{ record }`, with transcript and summary to come as after a recording. 409 in incognito |
+| POST | `/api/speech` | yes (managed) | pure | — | #184, #954 | Recognizes a spoken message on this Mac: `language` (or `auto`) and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }`, with `auto` also `heard`, the language that it was, or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else. Draw and ask in the overlay sends these two fields only |
+| POST | `/api/speech/language` | yes (managed) | pure | — | #184, #954 | In which languages this Mac would recognize speech by itself: of `language`, which can be `auto`, `{ languages }` or `{ reason }`. Starts the helper without any sound; 409 in incognito. Draw and ask in the overlay sends this one field only |
 | GET | `/api/speech/setup` | yes (app) | pure | — | #828 | What a computer without a speech recognition of its own needs for a transcript: `{ setup }` with `ready`, the program whisper.cpp, the models, the free space and a running download. `setup` is `null` in the Mac app. Looks for the program by its files and starts nothing |
 | POST | `/api/speech/program` | yes (app) | write | — | #828 | The yes to the whisper.cpp that was found: `path` and `digest` as they were shown (409 otherwise). Starts it for its help. In the audit log and in the list of permissions |
 | DELETE | `/api/speech/program` | yes (app) | write | — | #828 | Takes that back. What runs with it ends |
@@ -255,7 +260,10 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | GET | `/api/timeline/lines` | — | read | — | — | Timeline lines (`query`) |
 | GET | `/api/timeline/context` | — | read | — | #385, #954 | Timeline context for the assistant, and what Draw and ask needs to listen: `voice` with `language`, `elsewhere`, `privateMode`, `speaksHere`, `sendOnRelease` and `incognito` |
 | GET | `/api/timeline/picture/:id` | — | read | — | #385 | Timeline frame image bytes |
-| POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
+| POST | `/api/upload` | — | write | — | — | Keeps a file for a record (`recordId`) or for a message: `name`, `mimeType`, `kind` and `contentBase64`, or `pieces` where it has come in pieces |
+| POST | `/api/upload/pieces` | — | write | — | — | Begins a file that is larger than a request can be: `name`, `bytes`. `{ id }`. 507 when it does not fit on the disk, 409 in incognito |
+| POST | `/api/upload/pieces/:id` | — | write | — | — | The next piece of it: `offset`, which is the end of the piece before, and `contentBase64`. A file whose next piece does not come within a minute is removed |
+| DELETE | `/api/upload/pieces/:id` | — | write | — | — | Removes what has come of it |
 | GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |
 | POST | `/api/dashboards` | — | write | — | — | Creates a dashboard |
 | GET | `/api/widgets` | — | read | — | #768 | The widgets of the user's own with what they show. Those in `?hidden=id,id` come without it |
@@ -282,7 +290,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | GET | `/api/tasks/routing/summary` | — | read | no secrets | #517 · #579 | Selector counts (`delegate`/`auto`/`local`/`cloud`/`unassigned`/`invalid`), 24h/7d audit counts by resolved target, and the workspace's own routing conditions now (`environment` snapshot; quota headroom `"unknown"` without a fresh signal). Writes nothing, creates no table, no task title/body/path/token |
 | GET | `/api/task-runs/for/:id` | yes | read | app only | #517 | What has come of this One DB task: the Task of a chat that works on it, the last run or the last task of an agent |
 | GET | `/api/task-runs/for/:id/plan` | yes | read | app only | #517 | Who could do the task now, best first. Starts nothing |
-| POST | `/api/task-runs/for/:id/start` | yes | write | app only | #517 | **Do this**: has it done at once by the one that was picked (`{ model }` or `{ agent }`), or by the first of the plan. 409 when that one cannot, or when it is being worked on |
+| POST | `/api/task-runs/for/:id/start` | yes | write | app only | #517 | **Do it**: has it done at once by the one that was picked (`{ model }` or `{ agent }`), or by the first of the plan. 409 when that one cannot, or when it is being worked on |
 | POST | `/api/tasks/routing/plan` | — | pure / write | no secrets | #517 · #549 | Routes the waiting tasks together under one condition set (`ids`, `environment`, `needs`, optional `record: true`). Without `record` nothing is written; with `record: true` each decision is kept in the audit log (`recorded` count) |
 | GET | `/api/tasks/:id/routing` | — | read* | — | #517 · #549 | The task's selector (Auto + `defaulted: true` when none stored) and its current routing decision; any condition/need may be asked in the query as a "what if" (`?offline=true&requiresLocal=true` …). 404 unknown, 400 not a task; private mode still forces `privateOnly`/`localOnly` |
 | PUT | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Sets the selector (`{ target: "delegate", assignee }` / `{ target: "auto" }` / `local` / `cloud`), resolved under current conditions; kept on the record as `desktop_ui` and recorded in `task_routing_audit`. Returns `{ routing, audit }` |
@@ -375,7 +383,7 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/memory/status` | — | read | — | — | Memory adapters' status, active kind, proposals, vectors |
-| GET | `/api/memory/search` | yes | read | — | — | Searches the active memory |
+| GET | `/api/memory/search` | yes | read | — | — | Searches the active memory. With `words=true` only by the words that the pages have, without the model that compares by meaning |
 | GET | `/api/memory/read` | yes | read | — | — | Reads a memory page |
 | GET | `/api/memory/timeline` | yes | read | — | — | Memory timeline |
 | GET | `/api/memory/recent` | yes | read | — | — | Recent memory changes |
@@ -388,9 +396,9 @@ The three `/api/telemetry*` routes (#170 Slice 1) are registered through the `TE
 | POST | `/api/memory/propose` | — | write | — | — | Proposes a memory change |
 | POST | `/api/memory/commit` | — | write | — | — | Commits a pending memory proposal |
 | POST | `/api/memory/reject` | — | write | — | — | Rejects a pending memory proposal |
-| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`). With `soon=true` it does not wait for the titles: `reading` says how many pages go by their file names, and asking again gives more |
+| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`). With `soon=true` it does not wait for the titles: `reading` says how many pages go by their file names, and asking again gives more. Each page has its `first` sentence and when it was changed. `upkept` is one that Solum keeps by itself, and `starter` the greeting of a new memory |
 | GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
-| POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
+| POST | `/api/memory/page` | — | write | — | — | Saves what the user wrote, at once and in every layer. 409 with the page as it is now when that is not the one that was `seen`. Without `path`, a new page gets its place by its heading and, in a Memory Forest, by `layer` |
 | GET | `/api/memory/versions` | yes | read | — | #744 | What happened to a page, newest first (`instance`, `path`, `limit`) |
 | GET | `/api/memory/versions/one` | yes | read | — | #744 | One change: the text before it, what was different, and the page now (`revision`) |
 | POST | `/api/memory/versions/put-back` | — | write | — | #744 | Gives a page the text from before a change. 409 with the page as it is now when that has changed and `seen` does not fit |

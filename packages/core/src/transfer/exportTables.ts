@@ -308,6 +308,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "home_task_closures",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
+  // What Solum has read in the files, which are in the export themselves. It is read again from them.
+  "attachment_texts",
   // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).
   "forest_read_grants", "forest_read_prompts",
   // The review queue of Memory Forest proposals from agents with a propose grant: it waits for the user on this device, and a restore

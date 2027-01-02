@@ -258,8 +258,8 @@ const docs: DocsText = {
           id: "proposals",
           h: "Writes wait for your approval",
           p: [
-            "Every agent writes into the same pages, and each entry shows who wrote it. When an agent proposes a memory, the proposal waits until you approve it; once approved, the entry is tagged with the agent, its model, and its session, and the memory timeline can show one author alone. Writes to the upper layers of the forest always go through an approval queue.",
-            "Nothing reaches a page before you approve it. When a page has changed since an earlier version was taken, both texts are shown before one is put back.",
+            "Every agent writes into the same pages, and each entry shows who wrote it. When an agent proposes a memory, the proposal waits until you approve it; once approved, the entry is tagged with the agent, its model, and its session, and By date in Memory can show one author alone. What an agent or the nightly summary wants to write into the upper layers of the forest always waits for you. What you write yourself is saved at once.",
+            "Nothing of a proposal reaches a page before you approve it. When a page has changed since an earlier version was taken, both texts are shown before one is put back.",
           ],
         },
         {

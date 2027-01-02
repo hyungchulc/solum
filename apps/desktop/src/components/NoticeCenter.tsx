@@ -15,6 +15,7 @@ import { formatBytes, SpaceUsed } from './StoragePanel'
 import { FIRST_CAPTURE, NEEDS_PERMISSION, SCREEN_HOW } from './ScreenRecording'
 import { useOnline } from './OfflineNotice'
 import { workName } from './AfterStop'
+import { askedBy, wishes } from './memoryLayers'
 import { openedAsk } from '../openedAsk'
 import { openedConnection } from '../openedConnection'
 
@@ -29,7 +30,16 @@ const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_su
 const waitsForYes = (notice:Notice) => notice.kind==='proposal'||notice.kind==='forest_ask'||notice.kind==='task_waiting'||notice.kind==='job_done'&&!!notice.waits||notice.kind==='agent_change'&&!notice.expired&&!notice.unclear
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Capture:'Open the settings for it',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
+/** Where it leads, with the record or the run of a job that it is about. What is about several of them leads to the page that has them all. */
+export function placeOf(notice:Notice):[page:NoticePage,id?:string,jobId?:string] {
+  const page = pageOf(notice)
+  if (notice.kind==='due') return notice.records.length===1 ? [page,notice.records[0]!.id] : [page]
+  if (notice.kind==='meeting_summary'||notice.kind==='task_ended'||notice.kind==='task_waiting') return [page,notice.recordId]
+  if (notice.kind==='job_done'&&notice.taskId) return [page,notice.taskId]
+  if (notice.kind==='jobs_late') return notice.jobs.length===1 ? [page,notice.jobs[0].run,notice.jobs[0].id] : [page]
+  return 'run' in notice&&!('others' in notice&&notice.others?.length) ? [page,notice.run,notice.job.id] : [page]
+}
+const actions = {'One DB':'Open the record',Meetings:'Open',Scheduler:'Open',Memory:'Open',Usage:'Open',Security:'Open',Models:'Look at them',Connections:'Open',Capture:'Open the settings for it',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
 
 type Due = Extract<Notice,{kind:'due'}>
 /** What is due is told as it comes, and not when a window opens long after: then it is only behind the bell. */
@@ -56,7 +66,8 @@ export async function showWindow() {
 /** A minute, or less when something is due before that. */
 const untilNext = ({nextAt}:NoticeList) => nextAt?Math.max(1000,Math.min(EVERY,Date.parse(nextAt)-Date.now())):EVERY
 
-function useWords(memory:MemorySystemKind) {
+/** `assistant` is what the assistant is called. */
+function useWords(memory:MemorySystemKind,assistant='') {
   const {t,locale} = useI18n()
   return (notice:Notice):{title:string;detail:string} => {
     switch (notice.kind) {
@@ -95,7 +106,7 @@ function useWords(memory:MemorySystemKind) {
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'case_failed': return {title:t('Saved cases that failed: {failed} of {count}',{failed:formatNumber(locale,notice.failed),count:formatNumber(locale,notice.cases)}),detail:t('{job} has asked the questions again that you saved from rated answers.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
-      case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
+      case 'proposal': return {title:t(wishes[notice.change],{name:askedBy(notice,assistant||'Solum')||t('An agent'),page:notice.title}),detail:t('Nothing is changed before your yes.')
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
       case 'agent_change': if(notice.expired) return {title:t(notice.expired>1?'Questions of agents were not answered in time: {count}':'A question of an agent was not answered in time',{count:notice.expired}),
         // Of several without one name, nothing is said about who they are by.
@@ -144,10 +155,10 @@ export function pointAt(notice:Notice) {
 }
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again, and `ended` when work in the background has ended. */
-export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string,jobId?:string)=>void}) {
+export function NoticeCenter({fresh,ended,popups,memory,assistant,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; assistant?:string; go:(...place:ReturnType<typeof placeOf>)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
-  const words = useWords(memory)
+  const words = useWords(memory,assistant)
   const [notices,setNotices] = useState<Notice[]>([])
   const [unchecked,setUnchecked] = useState<NoticeList['unchecked']>([])
   const [open,setOpen] = useState(false)
@@ -264,7 +275,8 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
   const tapped = useRef<(about:readonly string[])=>void>(undefined)
   tapped.current = about => {
     const notice = about.length===1 ? notices.find(({id})=>id===about[0]) : undefined
-    if (notice) follow(notice); else { setOpen(true); setPopup([]) }
+    // What somebody has open stays there, with all that is written in it.
+    if (notice&&!document.querySelector('dialog[open]')) follow(notice); else { setOpen(true); setPopup([]) }
     void showWindow()
   }
   useEffect(()=>nativeNotices.onTap(about=>tapped.current?.(about)),[])
@@ -308,25 +320,20 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
     if (notice.kind==='passwords_locked') { setOpen(true); setPopup([]); return }
     pointAt(notice)
     // Several that came together are in the list, each with a way to its record.
-    if (notice.kind==='due'&&!recordId) {
-      if (notice.records.length!==1) { setPopup([]);setOpen(true);return }
-      recordId=notice.records[0]!.id
-    }
-    setOpen(false); setPopup([]); if(recordId)go(pages[notice.kind],recordId)
-    else if(notice.kind==='meeting_summary'||notice.kind==='task_ended'||notice.kind==='task_waiting')go(pages[notice.kind],notice.recordId)
-    else if(notice.kind==='job_done'&&notice.taskId)go('One DB',notice.taskId)
-    // One run is what the notice is about. Several are in the list of the Scheduler.
-    else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
-    else if('run' in notice&&!('others' in notice&&notice.others?.length))go('Scheduler',notice.run,notice.job.id)
-    else go(pageOf(notice))
+    if (notice.kind==='due'&&notice.records.length!==1&&!recordId) { setPopup([]);setOpen(true);return }
+    setOpen(false); setPopup([])
+    if (recordId) go(pageOf(notice),recordId); else go(...placeOf(notice))
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
     // Before the settings are drawn, which look for it then.
     if (notice.kind==='new_models') openedModels.set()
   }
 
-  const action = (notice:Notice) => notice.kind==='passwords_locked' ? <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
-    : <button className="btn" onClick={()=>follow(notice)}>{t(notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)])}</button>
+  const action = (notice:Notice) => {
+    if (notice.kind==='passwords_locked') return <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
+    const name = notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)]
+    return <button className="btn" aria-label={name==='Open'?t('Open: {title}',{title:words(notice).title}):undefined} onClick={()=>follow(notice)}>{t(name)}</button>
+  }
   const unseen = notices.filter(notice=>!notice.seen)
   const asks = notices.filter(waitsForYes), news = notices.filter(notice=>!waitsForYes(notice))
   const list = (shown:Notice[]) => <ul>{shown.map(notice=>{
@@ -364,4 +371,3 @@ export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ende
 
 /** For the first screen, which shows the latest of them. */
 export { useWords }
-export const noticePage = (notice:Notice):NoticePage => notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]

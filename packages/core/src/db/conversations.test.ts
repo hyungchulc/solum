@@ -26,6 +26,15 @@ const turn = (message: string, extra: Partial<NewTurn> = {}): NewTurn =>
   ({ message, reply: `Re: ${message}`, modelUsed: "claude", onDevice: false, context: [], files: [], ...extra });
 
 describe("Conversations", () => {
+  it("knows what was attached to the last messages, and keeps what stays here from everybody else", () => {
+    const file = (name: string) => ({ id: name, name, mimeType: "image/png", kind: "image" as const, sizeBytes: 1, relativePath: name, uploadedAt: "" });
+    let id: string | undefined;
+    for (const [message, extra] of [["A", { files: [file("a")] }], ["B", { files: [file("b"), file("c")], onDevice: true }], ["C", {}], ["D", { files: [file("d")] }]] as const) id = chats.add(id, turn(message, extra as Partial<NewTurn>))!.id;
+    const names = (onDevice: boolean, last: number) => chats.attached(id!, onDevice, last).map((files) => files.map(({ name }) => name).join(""));
+    expect(names(true, 4)).toEqual(["d", "", "bc", "a"]); expect(names(true, 2)).toEqual(["d", ""]);
+    expect(names(false, 4)).toEqual(["d", "", "a"]);
+  });
+
   it("gives the end of a chat that has gone on for long, and more before it when that is asked for", () => {
     let id: string | undefined;
     for (let i = 1; i <= 10; i++) id = chats.add(id, turn(`Q${i}`, { onDevice: i === 2 }))!.id;

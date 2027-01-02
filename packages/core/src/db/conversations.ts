@@ -251,6 +251,12 @@ export class Conversations {
     return { turns: sqlite.prepare(`SELECT * ${OF} AND id >= ? AND id < ? ORDER BY id`).all(id, first, before).map(toTurn), earlier: { count, here: here === 1 } };
   }
 
+  /** What was attached to the last messages, the newest first and the files of each together. Those of a turn that stays here only for one that does, too. */
+  attached(id: string, onDevice: boolean, last: number): ConversationTurn["files"][] {
+    return this.db.sqlite.prepare("SELECT files FROM conversation_turns WHERE conversation_id = ? AND imported = 0 AND (? = 1 OR on_device = 0) ORDER BY id DESC LIMIT ?")
+      .all(id, Number(onDevice), last).map((row) => JSON.parse(row.files as string) as ConversationTurn["files"]);
+  }
+
   /** The number of the answer that came last. */
   lastTurn(id: string): number | undefined {
     return this.db.sqlite.prepare("SELECT max(id) AS id FROM conversation_turns WHERE conversation_id = ?").get(id)?.id as number | undefined;
@@ -347,10 +353,10 @@ export class Conversations {
 export const replyFor = (reply: string, unfinished?: unknown) => (unfinished ? `${reply}${reply && "\n"}[This answer was ${unfinished === "stopped" ? "stopped by the user" : "interrupted"} before it was complete.]` : reply);
 
 /**
- * For a model that gets a message again as an earlier one. The text of its files went along only then, so it is told that there were
- * some. Otherwise a question like "and in which clause is that?" is answered as if nobody had ever attached anything.
+ * For a model that gets a message again as an earlier one. What is in its files goes along again only when that is needed, so it is told
+ * that there were some. Otherwise a question like "and in which clause is that?" is answered as if nobody had ever attached anything.
  */
-export const messageFor = (message: string, files: readonly { name: string }[] = []) => (files.length ? `${message}\n[Attached to this message then: ${files.slice(0, 20).map(({ name }) => JSON.stringify(name)).join(", ")}. The text of it is not here any more. When the answer needs it, ask the user to attach it again, and do not guess.]` : message);
+export const messageFor = (message: string, files: readonly { name: string }[] = []) => (files.length ? `${message}\n[Attached to this message then: ${files.slice(0, 20).map(({ name }) => JSON.stringify(name)).join(", ")}. What is in it is here only where this request has it again. Do not guess it.]` : message);
 
 /** `Conversations.history` of turns that are at hand. */
 export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): EarlierMessage[] {

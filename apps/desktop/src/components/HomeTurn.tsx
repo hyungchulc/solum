@@ -7,6 +7,7 @@ import {isImeEvent} from '../commandPalette'
 import {pressed} from '../shortcuts'
 import type {DecisionOf,NextMessagesOf,Why} from '../useHomeTurn'
 import type {Identity} from './AssistantIdentity'
+import {SentFiles} from './AttachedFiles'
 import {PartialAnswer} from './ChatAnswer'
 import {AllowCall,ToolsUsed,type Decision} from './ChatTools'
 import {CopyButton} from './Markdown'
@@ -29,6 +30,7 @@ const nowText=({phase,end}:HomeActive,{partial,doing}:Live,t:ReturnType<typeof u
   :doing?.kind==='web'?t('Searching the web…')
   :doing?.kind==='tool'?doing.name?t('Using {name}…',{name:doing.name}):t('Using a tool…')
   :doing?.kind==='reading'?doing.count?t('Reading sources ({count})…',{count:doing.count}):doing.name?t('Reading {name}…',{name:doing.name}):t('Reading…')
+  :doing?.kind==='hearing'?doing.name?t('Writing down what is said in {name}…',{name:doing.name}):t('Writing down what is said…')
   :t(partial?'Answering…':'Thinking…')
 
 interface TurnProps {
@@ -70,7 +72,7 @@ export function HomeTurn({active,live,several,steps,stopping=false,cancel,stop,m
   const problem=phase==='interrupted'&&homeReason(active.problem,locale)
   return <>
     {!answerOnly&&<>
-      <ContextMenuArea className="message-user" data-answering="" items={()=>messageMenu?.(active.message)??[]}>{active.message}{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></ContextMenuArea>
+      <ContextMenuArea className="message-user" data-answering="" items={()=>messageMenu?.(active.message)??[]}>{active.message}<SentFiles files={active.files}/>{active.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={active.device}/></ContextMenuArea>
       {active.additions?.map(item=><ContextMenuArea key={item.id} className="message-user" items={()=>messageMenu?.(item.message)??[]}>{item.message}<AskedOn device={item.device}/></ContextMenuArea>)}
     </>}
     <TurnAnswer turn={active} partial={partial} steps={steps} {...answer}/>
@@ -124,7 +126,7 @@ function BesideTurn({turn,decision,stop,stopping=false,next,...answer}:BesidePro
         :<button type="button" className="btn" disabled={stopping||phase==='cancelling'} aria-label={t('Stop: {request}',{request:short(message)})} onClick={leave(()=>stop(turn))}>{t('Stop')}</button>}
     </div>
     {shown&&<div id={body} className="beside-body">
-      {turn.privateMode&&<div className="muted">{t('Private mode')}</div>}<AskedOn device={turn.device}/>
+      <SentFiles files={turn.files}/>{turn.privateMode&&<div className="muted">{t('Private mode')}</div>}<AskedOn device={turn.device}/>
       {additions.map(item=><div key={item.id}><p className="whitespace-pre-wrap" dir="auto">{item.message}</p><AskedOn device={item.device}/></div>)}
       <TurnAnswer {...answer} turn={turn} partial={partial} model={turn.modelId?answer.nameOf(turn.modelId):answer.model} deciding={decision.deciding(turn)} decide={chosen=>void decision.decide(turn,chosen)}/>
       {failed&&partial&&<p className="muted">{t('This answer is not complete.')}</p>}
@@ -148,7 +150,7 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
   useEffect(()=>{if(editing)began.current=true;else if(began.current&&!busy){began.current=false;edit.current?.focus()}},[editing,busy])
   const save=()=>void next.save(item)
   return <div className="message-queued" role="group" aria-labelledby={words}>
-    <div id={words} className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}<AskedOn device={item.device}/></div>
+    <div id={words} className="message-user">{item.message}<SentFiles files={item.files}/><AskedOn device={item.device}/></div>
     {editing&&<form className="space-y-2 mt-2" onSubmit={event=>{event.preventDefault();save()}}>
       <textarea className="field" rows={3} maxLength={16000} autoFocus aria-label={t('Edit')} value={editing.text} onChange={event=>next.change(event.target.value)} onKeyDown={event=>{
         if(isImeEvent(event))return

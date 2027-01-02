@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, ExternalLink, Inbox, X } from 'lucide-react'
 import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
 import { formatMoment, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText } from '../i18n/said'
+import { plainText } from '../../../../packages/core/src/markdown'
+import { wordDiff } from '../../../../packages/core/src/memory/lineDiff'
 import type { SolumText } from '../../../../packages/core/src/texts'
 
 export interface ViewProps {
@@ -23,6 +25,23 @@ export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(va
 /** With the year, and the time to the second when there is one. */
 export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})
 export const stamp = (value:string,locale:SupportedLocale='en') => formatMoment(locale,value)
+const ELEVEN_MONTHS = 330*86_400_000
+/** With the year only where the day alone could be another one. */
+const nearDay = (date:Date):Intl.DateTimeFormatOptions => ({month:'short',day:'numeric',...(Math.abs(Date.now()-date.getTime())>ELEVEN_MONTHS&&{year:'numeric'})})
+/** For a list of what has happened: of today only the time. */
+export const shortMoment = (value:string,locale:SupportedLocale='en') => {
+  const date = new Date(value)
+  return date.toLocaleString(intlLocale(locale),dayKey(date)===dayKey(new Date())?{hour:'numeric',minute:'2-digit'}:nearDay(date))
+}
+/** For days under each other. */
+export const weekdayDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intlLocale(locale),{weekday:'short',...nearDay(dateOf(value))})
+
+/** The time of day, here or in another zone. Its seconds stand apart, so that a small card can leave them out. */
+export function ClockTime({now,zone,className}:{now:Date;zone?:string;className?:string}) {
+  const {locale}=useI18n(),parts=new Intl.DateTimeFormat(intlLocale(locale),{hour:'numeric',minute:'numeric',second:'numeric',timeZone:zone}).formatToParts(now)
+  const at=parts.findIndex(({type})=>type==='second'),said=(from:number,to?:number)=>parts.slice(from,to).map(({value})=>value).join('')
+  return <time className={className}>{said(0,at-1)}<span className="clock-seconds">{said(at-1,at+1)}</span>{said(at+1)}</time>
+}
 /** For the user. `error.message` itself stays as solumd sent it, for code that goes by it. */
 export const errorMessage = (error:unknown) => error instanceof Error ? errorText(error.message,(error as {text?:SolumText}).text) : String(error)
 
@@ -99,7 +118,17 @@ export function Mark({width=24}:{width?:number}) {
   </svg>
 }
 
-export function Modal({title,children,close,busy=false}:{title:string; children:ReactNode; close:()=>void; busy?:boolean}) {
+interface ModalProps {
+  title:string; children:ReactNode; close:()=>void; busy?:boolean
+  /** What was pressed on a page opens over that page in one of these: a list, a record with its two columns, or a whole other page. A press beside it closes it too. */
+  size?:'list'|'record'|'page'
+  /** What its header shows in place of the title, and the buttons there. */
+  heading?:ReactNode; actions?:ReactNode
+  /** It is opened to read what is there, so no text field takes the focus. */
+  reading?:boolean
+  onKeyDown?:(event:KeyboardEvent<HTMLDialogElement>)=>void
+}
+export function Modal({title,children,close,busy=false,size,heading=title,actions,reading=false,onKeyDown}:ModalProps) {
   const {t}=useI18n()
   const ref=useRef<HTMLDialogElement>(null)
   // A layout effect, so that it closes while it is still in the page. A modal dialog that is only taken out gives the focus back to nothing.
@@ -107,13 +136,16 @@ export function Modal({title,children,close,busy=false}:{title:string; children:
     const dialog=ref.current!
     dialog.showModal()
     // React has given `autoFocus` its focus before the dialog was open, where nothing can have it.
-    const first=dialog.querySelector<HTMLElement>('form .field')
+    const first=reading?dialog:dialog.querySelector<HTMLElement>('form .field')
     if(first&&!first.matches('select')) first.focus()
     return ()=>dialog.close()
   },[])
-  return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault(); if(!busy) close()}}>
-    <div className="flex items-center justify-between mb-5"><h2 className="sheet-title">{title}</h2>
-    <button className="icon" disabled={busy} aria-label={t('Close')} onClick={close}><X/></button></div>
+  // The rest of such a press would take the focus again that closing has just given back.
+  const beside=(e:MouseEvent)=>{if(e.target===e.currentTarget&&!e.button&&!busy) {e.preventDefault();close()}}
+  return <dialog ref={ref} aria-label={title} className={size&&'window'} data-size={size} tabIndex={reading?-1:undefined} onKeyDown={onKeyDown} onCancel={e=>{e.preventDefault(); if(!busy) close()}}
+    onMouseDown={size&&beside}>
+    <div className={size?'window-header':'flex items-center justify-between mb-5'}><h2 className={size?undefined:'sheet-title'}>{heading}</h2>{actions}
+    <button type="button" className="icon" disabled={busy} aria-label={t('Close')} onClick={close}><X/></button></div>
     {children}
   </dialog>
 }
@@ -131,10 +163,40 @@ export function GuideLink({file}:{file:string}) {
   return <a className="inline-flex items-center gap-1 text-accent hover:underline" href={`https://github.com/hyungchulc/solum/blob/main/docs/${file}`} target="_blank" rel="noreferrer">{t('Open the guide on GitHub')}<ExternalLink/></a>
 }
 
-/** What `lineDiff` has found in a page. The mark of a line stands before its words and is none of them. */
-export function ChangedLines({diff,label}:{diff:string;label?:string}) {
-  const {t} = useI18n()
-  return <pre className="pipeline-text" tabIndex={0} aria-label={label}>{diff.split('\n').map((line,index)=><span key={index} className="diff-line" data-mark={line[0]}>{(line[0]==='@'?t('Line {line}',{line:line.slice(2)}):line.slice(1))+'\n'}</span>)}</pre>
+const NEAR = 90
+/** What stays the same next to a change. Of a long text, only that much of it. */
+function beside(text:string,after:boolean,before:boolean) {
+  const letters = [...text]
+  if (letters.length<=2*NEAR) return text
+  const start = after?letters.slice(0,NEAR).join('').replace(/\s+\S{0,20}$/,''):'', end = before?letters.slice(-NEAR).join('').replace(/^\S{0,20}\s+/,''):''
+  return start+(start&&end?' … ':'…')+end
+}
+
+/** What has changed in a page, as it reads: what goes away is crossed out, and what is new is marked. `diff` is that of `lineDiff`. */
+export function ChangedText({diff}:{diff:string}) {
+  const parts:{kind:string;was:string;now:string}[] = []
+  for (const line of diff.split('\n')) {
+    const mark = line[0]!, kind = mark==='-'||mark==='+'?'change':mark
+    let part = parts.at(-1)
+    if (part?.kind!==kind) parts.push(part = {kind,was:'',now:''})
+    if (mark!=='+') part.was += line.slice(1)+'\n'
+    if (mark!=='-') part.now += line.slice(1)+'\n'
+  }
+  const changes = (index:number) => parts[index]?.kind==='change'
+  return <div className="changed-text">{parts.map(({kind,was,now},index)=>{
+    if (kind==='@') return !!index&&<p key={index} className="muted">…</p>
+    if (kind!=='change') {
+      const same = plainText(now.replace(/^# .*\n/gm,'')).trim()
+      return same&&<p key={index} className="muted">{beside(same,changes(index-1),changes(index+1))}</p>
+    }
+    if (!(was+now).trim()) return null
+    const before = plainText(was).trim(), after = plainText(now).trim()
+    // Of a new page, all is new.
+    if (!was&&parts.length===2) return <p key={index}>{after}</p>
+    // The same words can have other marks around them, such as a heading of another size.
+    const words = before===after?wordDiff(was.trim(),now.trim()):wordDiff(before,after)
+    return <p key={index}>{words.map(([mark,text],at)=>mark==='-'?<del key={at}>{text}</del>:mark==='+'?<ins key={at}>{text}</ins>:beside(text,at>0,at<words.length-1))}</p>
+  })}</div>
 }
 
 /** A command, a key or an address, which stands in the letters of code unless it is `words`. */

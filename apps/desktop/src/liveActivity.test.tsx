@@ -38,6 +38,11 @@ describe('Live activity', () => {
     expect(screen.getByRole('heading', { name: 'Not in a project' })).toBeTruthy()
   })
 
+  it('says of a job for which Solum chooses the program that it does', () => {
+    render(<LiveActivity models={models} activity={assembleLiveActivity([{ id: '1', kind: 'job', agent: 'Solum', model: 'auto', task: 'Synthetic summary', status: 'running', startedAt: '2026-12-29T00:00:00Z' }], [], [])}/>)
+    expect(screen.getByText('Solum chooses · Running')).toBeTruthy()
+  })
+
   it('says of an incognito chat only that it is one', () => {
     render(<LiveActivity models={models} activity={assembleLiveActivity([{ id: '1', kind: 'chat', agent: 'claude', model: 'claude', task: '', incognito: true, status: 'running', startedAt: '2026-12-29T00:00:00Z' }], [], [{ id: 'p1', title: 'Website refresh' }])}/>)
     expect(screen.getByText('Incognito').parentElement!.textContent).toBe('IncognitoClaude · Running')
@@ -150,7 +155,7 @@ it('leads from the details of a Task to its record',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'Open activity: Fixture Task'}))
   // One worker of two has failed, so it is not simply finished.
   expect(await screen.findByText('Partly done')).toBeTruthy()
-  fireEvent.click(await screen.findByRole('button',{name:'Open task in One DB'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Open the task'}))
   expect(openRecord).toHaveBeenCalledExactlyOnceWith('rec');expect(screen.queryByRole('dialog')).toBeNull()
 })
 
