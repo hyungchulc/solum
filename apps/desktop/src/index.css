@@ -986,7 +986,9 @@ span.timeline-app { border-radius: 5px; background: var(--app); color: #fff; fon
 .timeline-day > button { gap: 8px; height: 32px; padding-inline: 13px; border-radius: 16px; font: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .timeline-day > button > svg { width: 11px; height: 11px; stroke-width: 3; color: var(--label-secondary); }
 .timeline-day > .timeline-calendar { position: absolute; z-index: 7; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); }
-.timeline-rail { position: relative; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+/* The color of an app without an icon is dark enough for its white letters. Its bar has to be seen on the layer, so it gets this much black or white. */
+.timeline-rail { --letter-bar: #000 30%; position: relative; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+[data-theme="dark"] .timeline-rail { --letter-bar: #fff 60%; }
 .timeline-rail:active { cursor: grabbing; }
 .timeline-rail > :is(svg, img, .timeline-app, .timeline-rail-now) { position: absolute; pointer-events: none; }
 .timeline-rail > svg { inset: 0; }

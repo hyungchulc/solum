@@ -186,7 +186,7 @@ describe('TimelineRail', () => {
     expect([safari!.tagName, safari!.getAttribute('src'), safari!.getAttribute('alt')]).toEqual(['IMG', known['com.apple.Safari']!.icon, ''])
     expect([notes!.tagName, notes!.textContent]).toEqual(['SPAN', 'N'])
     const colors = [...container.querySelectorAll('linearGradient')].map(one => [...one.querySelectorAll('stop')].map(stop => stop.getAttribute('stop-color')))
-    expect(colors).toEqual([['rgb(1 2 3)', 'rgb(4 5 6)'], ['#806d36', '#806d36']])
+    expect(colors).toEqual([['rgb(1 2 3)', 'rgb(4 5 6)'], Array(2).fill('color-mix(in srgb, #806d36, var(--letter-bar))')])
   })
 
   it('keeps the cursor inside the slider values when it is beyond the entries', () => {

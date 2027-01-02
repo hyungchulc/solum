@@ -61,7 +61,7 @@ export function TimelineRail({
   const tickFormat = useMemo(() => new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }), [locale])
   const colorsOf = ({ appName, bundleID }: TimelineSegment) => {
     const own = artwork?.(bundleID)?.colors
-    return own?.length ? own : [appLook(appName, bundleID).color]
+    return own?.length ? own : [`color-mix(in srgb, ${appLook(appName, bundleID).color}, var(--letter-bar))`]
   }
 
   const drag = useRef<{ x: number; origin: number; far: number } | undefined>(undefined)
