@@ -73,7 +73,7 @@ try {
 
   const daemon = spawnLogged(process.execPath, [path.join(repo, "packages/daemon/dist/server.js")], {
     cwd: repo,
-    env: { ...process.env, HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(DAEMON_PORT) },
+    env: { ...process.env, HOME: home, USERPROFILE: home, SOLUM_CREDENTIALS: "file", SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(DAEMON_PORT) },
     stdio: ["ignore", "ignore", "pipe"],
   }, "solumd");
   const vite = spawnLogged(path.join(repo, "apps/desktop/node_modules/.bin/vite"), ["--port", "1420", "--host", "127.0.0.1"], {
@@ -111,19 +111,36 @@ try {
 
     const firstPage = async () => {
       await patchSettings({ general: { onboardingCompleted: false, memoryChoiceOffered: false } });
+      writes.length = 0;
       await page.goto(APP_URL, { waitUntil: "load" });
       await page.locator(".setup-frame").waitFor({ timeout: 25_000 });
-      await page.getByRole("heading", { name: "Models and agents" }).waitFor();
+      await page.getByRole("heading", { name: "Welcome to Solum" }).waitFor();
+      await page.getByRole("button", { name: "Get started" }).click();
+      await page.locator('.setup-scroll[data-step="models"]').waitFor();
       const next = page.getByRole("button", { name: "Next" });
       await waitFor(() => next.isEnabled(), { timeout: 15_000, label: "Next enabled" });
-      await page.waitForTimeout(150);
-      writes.length = 0;
+      await page.waitForTimeout(400);
     };
-    const secondPageShown = async label => {
+    const checkPage = async (id, label) => {
+      await page.locator(`.setup-scroll[data-step="${id}"]`).waitFor({ timeout: 5_000 });
+      const frame = await page.evaluate(() => {
+        const footer = document.querySelector(".setup-footer .primary")?.getBoundingClientRect();
+        const step = document.querySelector(".setup-progress [aria-current]")?.getBoundingClientRect();
+        return !!footer && !!step && step.top >= 0 && footer.bottom <= innerHeight && footer.right <= innerWidth;
+      });
+      check(frame, `${engine}/${label}: progress or the primary action is outside the window`);
+      await page.waitForTimeout(450);
+      check(await page.locator(`.setup-scroll[data-step="${id}"]`).isVisible(), `${engine}/${label}: a second step was taken`);
+      check(writes.length === 0, `${engine}/${label}: a request saved something: ${writes.join(", ")}`);
+      check(!(await stateNow()).settings.general.onboardingCompleted, `${engine}/${label}: setup finished early`);
+    };
+    const secondPageShown = label => checkPage("agents", label);
+    const memoryPageShown = async label => {
+      await checkPage("memory", label);
       await page.getByRole("heading", { name: "Workspace & Memory" }).waitFor({ timeout: 5_000 });
       await page.getByRole("button", { name: "Finish setup" }).waitFor({ timeout: 5_000 });
       await page.waitForTimeout(900); // longer than the 205 ms a submit of the old button took
-      check(await page.getByRole("heading", { name: "Workspace & Memory" }).isVisible(), `${engine}/${label}: second page is not shown`);
+      check(await page.getByRole("heading", { name: "Workspace & Memory" }).isVisible(), `${engine}/${label}: memory page is not shown`);
       check(await page.locator(".first-screen").count() === 0, `${engine}/${label}: Setup closed and the Dashboard is on the screen`);
       check(writes.length === 0, `${engine}/${label}: a request saved something: ${writes.join(", ")}`);
       const state = await stateNow();
@@ -137,7 +154,21 @@ try {
     const nameField = page.getByLabel("Assistant name");
     check(await nameField.isVisible(), `${engine}/single press: Assistant name is not shown`);
     check(await nameField.isEnabled(), `${engine}/single press: Assistant name is disabled`);
-    check(await page.getByRole("button", { name: "Finish setup" }).isVisible(), `${engine}/single press: Finish setup is not shown`);
+    await nameField.fill("가온");
+    await nameField.press("Enter");
+    await checkPage("agents", "typed name");
+    await page.getByRole("button", { name: "Back" }).click();
+    await checkPage("models", "Back");
+    await page.getByRole("button", { name: "Next" }).click();
+    await secondPageShown("revisit");
+    check(await nameField.inputValue() === "가온", `${engine}: the name was lost after Back`);
+    const permissions = async () => {
+      await page.getByRole("button", { name: "Next" }).click();
+      await checkPage("permissions", "permission choices");
+    };
+    await permissions();
+    await page.getByRole("button", { name: "Later" }).click();
+    await memoryPageShown("skip permissions");
 
     // 2. A double press on Next stays on the second page: the second press must not finish Setup.
     await firstPage();
@@ -180,14 +211,33 @@ try {
     await page.keyboard.press("Space");
     await secondPageShown("Space");
 
-    // 5. An explicit press of Finish setup on the second page finishes Setup, and that new workspace never gets the line.
-    const forest = page.getByRole("radio", { name: /^Memory Forest/ });
-    if (!await forest.isChecked()) await forest.check();
+    // The last Next and Finish occupy the same position. Exercise the actual pointer transition.
+    await page.setViewportSize({ width: 860, height: 660 });
+    await permissions();
+    const last = await page.getByRole("button", { name: "Next" }).boundingBox();
+    if (!last) throw new Error(`${engine}: the last Next has no box`);
+    await page.mouse.dblclick(last.x + last.width / 2, last.y + last.height / 2);
+    await memoryPageShown("double press before Finish");
+    await page.getByRole("button", { name: "Back" }).click();
+    await checkPage("permissions", "return to permissions");
+    await page.getByRole("button", { name: "Next" }).press("Enter");
+    await page.keyboard.press("Enter");
+    await memoryPageShown("repeated Enter before Finish");
     const finish = page.getByRole("button", { name: "Finish setup" });
+    const choice = page.getByRole("radio", { name: /^Memory Forest/ });
+    const selected = page.locator('input[name="memory"]:checked');
+    if (await selected.count() === 0) {
+      check(await finish.isDisabled(), `${engine}: Finish enabled without a memory choice`);
+      await choice.check();
+    }
+    check(await selected.count() === 1, `${engine}: the memory choice is ambiguous`);
+    check(writes.length === 0, `${engine}: picking a memory wrote before Finish`);
     await waitFor(() => finish.isEnabled(), { timeout: 5_000, label: "Finish setup enabled" });
     await finish.click();
     await page.locator(".first-screen").waitFor({ timeout: 20_000 });
     const completed = await stateNow();
+    check(writes.filter(request => request === "PATCH /api/settings").length === 1, `${engine}: expected one settings patch, saw ${writes.join(", ")}`);
+    await page.setViewportSize({ width: 1280, height: 900 });
     check(completed.settings.general.onboardingCompleted === true, `${engine}/finish: onboardingCompleted is not true`);
     check(completed.settings.general.memoryChoiceOffered === true, `${engine}/finish: memoryChoiceOffered is not true`);
     await page.waitForTimeout(300);

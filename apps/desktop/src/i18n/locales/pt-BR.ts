@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
+  "Welcome to Solum": "Boas-vindas ao Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "Este é o atalho para congelar a tela. Escolha outro.",
   "Freeze shortcut": "Atalho para congelar a tela",
   "Freezes the screen to draw on it and ask about a part of it, from any app.": "Congela a tela para desenhar nela e perguntar sobre uma parte, de qualquer app.",

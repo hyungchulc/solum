@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setupTo } from './setupTestFlow'
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
@@ -55,6 +56,7 @@ function open() {
   const complete = vi.fn(), refresh = async () => { data = await api.bootstrap(); view.rerender(ui()) }
   const ui = () => <WorkspaceApi value={api}><OnboardingModal data={data} refresh={refresh} defaultModel="solum-local" firstRun close={() => {}} complete={complete}/></WorkspaceApi>
   const view = render(ui())
+  setupTo('models')
   return { complete, view }
 }
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
@@ -97,8 +99,9 @@ it('goes on with a model of the company whose key was put in, and has the key no
   expect(tile(/^gpt-4o/)).toBeNull(); expect(models.value).toBe('gpt-6.3-astra')
   expect(companies.got.map(({ method, path }) => [method, path])).toEqual([['GET', '/v1/models']])
   await waitFor(() => expect(button('Next').disabled).toBe(false))
-  fireEvent.click(button('Next'))
-  fireEvent.click(screen.getByRole('radio', { name: /^Memory Forest/ }))
+  setupTo('memory')
+  const memory = screen.getByRole<HTMLInputElement>('radio', { name: /^Memory Forest/ })
+  if (!memory.checked) fireEvent.click(memory)
   await waitFor(() => expect(button('Finish setup').disabled).toBe(false)); fireEvent.click(button('Finish setup'))
   await waitFor(() => expect(complete).toHaveBeenCalled(), { timeout: 10_000 })
   const now = await api.bootstrap()

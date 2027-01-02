@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setupTo } from './setupTestFlow'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -205,7 +206,7 @@ it('is offered once in Setup, and does nothing there', async () => {
   const complete = vi.fn()
   HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }
   render(<OnboardingModal data={setup} refresh={async () => {}} defaultModel="solum-local" firstRun close={() => {}} complete={complete}/>)
-  await press('Next')
+  setupTo('memory')
   fireEvent.click(screen.getByRole('checkbox', { name: /show me how earlier conversations can come into the memory/ }))
   await press('Finish setup')
   await waitFor(() => expect(complete).toHaveBeenCalledExactlyOnceWith(done, true))

@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
+  "Welcome to Solum": "欢迎使用 Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "这是冻结屏幕的快捷键。请选择其他快捷键。",
   "Freeze shortcut": "冻结屏幕快捷键",
   "Freezes the screen to draw on it and ask about a part of it, from any app.": "冻结屏幕以便在上面绘制并询问所选部分，可在任何应用中使用。",

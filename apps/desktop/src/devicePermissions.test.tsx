@@ -67,6 +67,22 @@ describe('Mac authorization', () => {
     expect(invoke.mock.calls.every(([command]) => ['device_permission_status', 'quick_write_accessibility', 'apple_connection_permissions', 'check_apple_mail_read_permission', 'check_apple_notes_read_permission'].includes(command))).toBe(true)
   })
 
+  it('shows all five device permissions on first setup and offers the separate optional connections without starting them', async () => {
+    render(<DevicePermissions selection={{ chosen: new Set(), change: vi.fn() }}/>)
+    const items = await screen.findAllByRole('article')
+    expect(items).toHaveLength(5)
+    for (const name of ['Screen & System Audio Recording', 'Microphone', 'Speech Recognition', 'Device Control and Data Access', 'System notifications']) {
+      expect(row(name).getByRole('checkbox')).toBeTruthy()
+    }
+    expect(screen.getByText(/Accessibility ·/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Connections/ }))
+    expect(row('Calendar').getByRole<HTMLInputElement>('checkbox').checked).toBe(false)
+    expect(row('Apple Notes').getByText('Open Notes to check access.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /This computer/ }))
+    expect(screen.getAllByRole('article')).toHaveLength(5)
+    expect(invoke.mock.calls.some(([command]) => command.startsWith('request_'))).toBe(false)
+  })
+
   it('checks Notes separately and only requests its Automation permission on an explicit press', async () => {
     let granted = false
     vi.spyOn(appleConnectionClient, 'notesPreflight').mockImplementation(async () => granted ? 'event-permitted' : 'consent-required')

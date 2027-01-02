@@ -1,5 +1,5 @@
 import { onWindowFocus } from '../windowFocus'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 import { appleConnectionClient } from '../appleConnections'
 import { useComputer } from '../computer'
 import { readDevicePermissions, type PermissionState } from '../devicePermissions'
@@ -37,20 +37,73 @@ function UnsupportedStatus() {
 interface PermissionPage {
   disabled?: boolean
   reopen?: ReactNode
+  restartSelected?: boolean
   feature?: (id: PermissionId) => ReactNode
+  selection?: { chosen: ReadonlySet<PermissionId>; change: (next: ReadonlySet<PermissionId>) => void }
 }
 
-function MacPermissions({ disabled = false, reopen, feature }: PermissionPage) {
+function MacPermissions({ disabled = false, reopen, restartSelected, feature, selection }: PermissionPage) {
   const { t } = useI18n()
   const id = useId()
   const page = usePermissionChecks(disabled)
-  const [chosen, setChosen] = useState<ReadonlySet<PermissionId>>(() => new Set(initialPermissions))
+  const [local, setLocal] = useState<ReadonlySet<PermissionId>>(() => new Set(initialPermissions))
+  const { chosen, change: setChosen } = selection ?? { chosen: local, change: setLocal }
   const order = requestOrder(page.rows, chosen, page.asked)
   const busy = disabled || !!page.active
   const current = page.rows.find(row => row.id === page.active)
-  return <div className="space-y-3 p-3">
+  const [services, setServices] = useState(false)
+  const core = (id: PermissionId) => initialPermissions.some(key => key === id)
+  const device = page.rows.filter(row => core(row.id))
+  const connections = page.rows.filter(row => !core(row.id))
+  const showServices = connections.length > 0 && (current ? !core(current.id) : services)
+  const rows = page.rows.map((row, i) => {
+    const selectable = canRequest(row)
+    const granted = row.state === 'granted'
+    const settings = opensSettings(row, page.asked)
+    const description = id + '-' + row.id
+    const waiting = row.pending || page.active === row.id
+    const needsRestart = row.id === 'screen' && (restartSelected || page.restart || page.asked && !granted)
+    return <article aria-labelledby={description + '-name'} key={row.id} className="permission-row border-b py-2 space-y-1 [overflow-wrap:anywhere]">
+      {!selection && i === initialPermissions.length && <h4 className="mb-2">{t('Connections')}</h4>}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 min-w-0 flex-1 basis-40">
+          <input type="checkbox" aria-describedby={description} disabled={busy || !selectable}
+            checked={granted || chosen.has(row.id) && (selectable || !!waiting)}
+            onChange={event => {
+              const next = new Set(chosen)
+              if (event.target.checked) next.add(row.id)
+              else next.delete(row.id)
+              setChosen(next)
+            }}/>
+          <strong id={description + '-name'}>{t(row.name)}</strong>
+        </label>
+        <span role="status"><StatusPill tone={granted ? 'success' : row.state === 'denied' ? 'warning' : 'neutral'}>
+          {t(row.status ?? permissionStatus[row.state])}
+        </StatusPill></span>
+        {(selectable || row.state === 'limited') && <button type="button" className="btn" disabled={busy || waiting}
+          aria-describedby={description + '-name'} onClick={() => void page.start([row.id])}>{t(settings ? 'Open System Settings' : 'Allow')}</button>}
+      </div>
+      <p id={description} className="muted">{row.id === 'accessibility' && row.name !== 'Accessibility' && t('Accessibility') + ' · '}{t(row.purpose)} {row.help && t(row.help)}</p>
+      {page.error === row.id && <p role="alert">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
+      {needsRestart && reopen && <div className="flex flex-wrap items-center gap-2">
+        <span className="muted">{t('If you already switched Solum on in System Settings, open Solum again.')}</span>
+        {!busy && reopen}
+      </div>}
+      {!selection && granted && feature?.(row.id)}
+    </article>
+  })
+  return <div className={selection ? "setup-permissions" : "space-y-3 p-3"}>
     <p className="muted">{t('Allow all asks for the selected permissions one at a time. You can skip any of them. Recording stays off until you turn it on.')}</p>
-    <div className="flex flex-wrap gap-2 items-center">
+    <div className={selection ? 'setup-permission-tools' : 'flex flex-wrap gap-2 items-center'}>
+      {selection && connections.length > 0 && <div className="setup-permission-groups" role="group" aria-label={t('Permissions of this computer')}>
+        {([false, true] as const).map(group => {
+          const items = group ? connections : device
+          return <button type="button" key={String(group)} aria-pressed={showServices === group} disabled={busy}
+            title={items.map(item => t(item.name)).join(', ')} onClick={() => setServices(group)}>
+            {t(group ? 'Connections' : 'This computer')}<small>{items.length}</small>
+          </button>
+        })}
+      </div>}
       {current ? <>
         <button type="button" className="btn" onClick={page.stop}>{t('Stop')}</button>
         {page.external && <button type="button" className="btn" onClick={page.resume}>{t('Continue')}</button>}
@@ -60,42 +113,12 @@ function MacPermissions({ disabled = false, reopen, feature }: PermissionPage) {
         <button type="button" className="btn" disabled={busy} onClick={page.recheck}>{t('Check again')}</button>
       </>}
     </div>
-    {page.rows.map((row, i) => {
-      const selectable = canRequest(row)
-      const granted = row.state === 'granted'
-      const settings = opensSettings(row, page.asked)
-      const description = id + '-' + row.id
-      const waiting = row.pending || page.active === row.id
-      const needsRestart = row.id === 'screen' && (page.restart || page.asked && !granted)
-      return <article aria-labelledby={description + '-name'} key={row.id} className="border-b py-2 space-y-1 [overflow-wrap:anywhere]">
-        {i === initialPermissions.length && <h4 className="mb-2">{t('Connections')}</h4>}
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 min-w-0 flex-1 basis-40">
-            <input type="checkbox" aria-describedby={description} disabled={busy || !selectable}
-              checked={granted || chosen.has(row.id) && (selectable || !!waiting)}
-              onChange={event => {
-                const next = new Set(chosen)
-                if (event.target.checked) next.add(row.id)
-                else next.delete(row.id)
-                setChosen(next)
-              }}/>
-            <strong id={description + '-name'}>{t(row.name)}</strong>
-          </label>
-          <span role="status"><StatusPill tone={granted ? 'success' : row.state === 'denied' ? 'warning' : 'neutral'}>
-            {t(row.status ?? permissionStatus[row.state])}
-          </StatusPill></span>
-          {(selectable || row.state === 'limited') && <button type="button" className="btn" disabled={busy || waiting}
-            aria-describedby={description + '-name'} onClick={() => void page.start([row.id])}>{t(settings ? 'Open System Settings' : 'Allow')}</button>}
-        </div>
-        <p id={description} className="muted">{row.id === 'accessibility' && row.name !== 'Accessibility' && t('Accessibility') + ' · '}{t(row.purpose)} {row.help && t(row.help)}</p>
-        {page.error === row.id && <p role="alert">{t('Apple permission or access check could not be completed. Check again in System Settings.')}</p>}
-        {needsRestart && reopen && <div className="flex flex-wrap items-center gap-2">
-          <span className="muted">{t('If you already switched Solum on in System Settings, open Solum again.')}</span>
-          {!busy && reopen}
-        </div>}
-        {granted && feature?.(row.id)}
-      </article>
-    })}
+    {selection ? <>
+      {rows.filter((_, i) => core(page.rows[i]!.id) !== showServices)}
+      {!showServices && feature && <div className="setup-feature-list">{device.map(row =>
+        row.state === 'granted' && <Fragment key={row.id}>{feature(row.id)}</Fragment>
+      )}</div>}
+    </> : rows}
   </div>
 }
 

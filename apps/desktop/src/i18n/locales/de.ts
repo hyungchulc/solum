@@ -2,6 +2,7 @@
 import type { LoadedTexts } from '../index'
 
 export const de: LoadedTexts = {
+  "Welcome to Solum": "Willkommen bei Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "Dies ist das Tastenkürzel fürs Einfrieren des Bildschirms. Wähle ein anderes.",
   "Freeze shortcut": "Tastenkürzel fürs Einfrieren des Bildschirms",
   "Freezes the screen to draw on it and ask about a part of it, from any app.": "Friert den Bildschirm ein, um darauf zu zeichnen und nach einem Teil davon zu fragen – aus jeder App.",
