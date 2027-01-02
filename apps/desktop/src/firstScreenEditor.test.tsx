@@ -28,7 +28,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
-const show = async () => { render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={() => {}} openModelSettings={() => {}} chooseMemory={() => {}}/>); await act(async () => {}) }
+const show = async (go: (place: string) => void = () => {}) => { render(<FirstScreen data={data} activity={activity} refresh={refresh} open={() => {}} go={go} openModelSettings={() => {}} chooseMemory={() => {}}/>); await act(async () => {}) }
 const cards = () => [...document.querySelectorAll<HTMLElement>('[data-card-id]')]
 const shown = () => cards().map(card => card.getAttribute('aria-label'))
 const cardOf = (name: string) => cards().find(card => card.getAttribute('aria-label') === name)!
@@ -228,6 +228,10 @@ describe('with the pointer', () => {
     expect(boxOf('Connections').left).toBe(left + 4); expect(document.querySelector('.first-line')).toBeNull()
     await act(async () => { pointer('up', window, left + 14, 238, { ctrlKey: true }) })
     expect(boxOf('Connections').left).toBe(left + 4)
+    // Command can be down before the press.
+    const { top } = boxOf('Connections'), held = { metaKey: true }
+    await act(async () => { pointer('down', cardOf('Connections').querySelector('h3')!, left + 14, top + 10, held); pointer('move', window, left + 7, top + 10, held); pointer('up', window, left + 7, top + 10, held) })
+    expect(boxOf('Connections').left).toBe(left - 3)
   })
 
   it.each([
@@ -273,15 +277,29 @@ describe('with the pointer', () => {
     expect(api.saveDashboardLayout).not.toHaveBeenCalled()
   })
 
-  it('preserves card controls, modified text selection, touch scrolling and secondary clicks', async () => {
+  it('moves a card by a button or a line in it, which is a click only while the pointer hardly moves', async () => {
+    const go = vi.fn(); await show(go)
+    const before = boxes(), button = within(cardOf('Today')).getByRole('button', { name: 'Connect a calendar' })
+    const hold = (x: number, y: number) => act(async () => { pointer('down', button, 600, 50); pointer('move', window, x, y) })
+    /** A browser sends the click right after the press has ended. */
+    const letGo = async (x: number, y: number) => { await act(async () => { pointer('up', window, x, y); fireEvent.click(button, { detail: 1 }); await new Promise(done => setTimeout(done)) }); return go.mock.calls.length }
+    // A hand that slips.
+    await hold(604, 55); expect(await letGo(604, 55)).toBe(1); expect(boxes()).toEqual(before)
+    await hold(600, 270); expect(await letGo(600, 270)).toBe(1); expect(boxOf('Today').top).toBe(114)
+    await press('Undo'); expect(boxes()).toEqual(before)
+    // Broken off, it is no click either, and the next press is one again.
+    await hold(600, 270); await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) }); expect(boxes()).toEqual(before)
+    expect(await letGo(600, 270)).toBe(1); await hold(600, 50); expect(await letGo(600, 50)).toBe(2); expect(boxes()).toEqual(before)
+  })
+
+  it('leaves fields, modified text selection, touch scrolling and secondary clicks alone', async () => {
     await show()
     const before = boxes(), today = cardOf('Today'), body = today.querySelector('.first-clock')!
-    const field = document.createElement('input'), link = document.createElement('a'), editable = document.createElement('span')
-    link.href = '#fixture'; editable.setAttribute('contenteditable', 'true')
-    today.append(field, link, editable)
-    const controls = [field, link, editable, within(today).getByRole('button', { name: 'Connect a calendar' }), within(today).getByRole('button', { name: 'Card options for Today' })]
+    const field = document.createElement('input'), editable = document.createElement('span'), scrolls = document.createElement('div')
+    editable.setAttribute('contenteditable', 'true'); scrolls.tabIndex = 0
+    today.append(field, editable, scrolls)
     await act(async () => {
-      for (const control of controls) { pointer('down', control, 600, 50); pointer('move', window, 600, 270); pointer('up', window, 600, 270) }
+      for (const control of [field, editable, scrolls]) { pointer('down', control, 600, 50); pointer('move', window, 600, 270); pointer('up', window, 600, 270) }
       for (const options of [{ shiftKey: true }, { altKey: true }, { pointerType: 'touch' }, { pointerType: 'pen' }, { button: 2 }]) {
         pointer('down', body, 600, 50, options); pointer('move', window, 600, 270, options); pointer('up', window, 600, 270, options)
       }

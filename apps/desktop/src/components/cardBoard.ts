@@ -4,12 +4,14 @@ import { acrossRow, CARD_GAP, exchangeCards, inReadingOrder, makeRoom, placeCard
 import { keepsNativeMenu } from '../contextMenu'
 import { scrollAtEdges } from './edgeScroll'
 
-/** How near to the edge of another card an edge is pulled to it, and how far the pointer goes before a press moves or resizes a card. */
-const PULL = 6, STARTS = { move: 5, size: 3 }
+/** How near to the edge of another card an edge is pulled to it, and how far the pointer goes before a press moves or resizes a card: further on a line or a button, because a hand that slips there still means to click it. */
+const PULL = 6, STARTS = { move: 5, clicked: 8, size: 3 }
 /** As long as the cards glide to their places (see `data-glide` in index.css). */
 const GLIDE_MS = 180
 /** A press on one of these is meant for it, and not for the card. */
-const CONTROLS = 'button, a, input, select, textarea, label, summary, dialog, pre, code, [contenteditable], [tabindex], [draggable="true"], [role="menu"], [role="button"], [role="link"]'
+const CONTROLS = 'input, select, textarea, label, dialog, pre, code, [contenteditable], [draggable="true"], [role="menu"]'
+/** A press on one of these clicks it, and moves the card once the pointer goes. */
+const CLICKED = 'button, a, summary, [role="button"], [role="link"]'
 /** What somebody holds of a card: all of it, or the edge that changes its size. */
 export type Grip = 'move' | 'end' | 'bottom' | 'corner'
 export interface Arrangement { width: DashboardWidth; cards: ArrangedCard[] }
@@ -66,6 +68,14 @@ function linesOf(marks: readonly Mark[], own: Box, cards: readonly PlacedCard[],
     else for (const box of [own, other]) lines.push(line === 'wide' ? { left: box.left, top: box.top - middle, width: box.width, height: 0 } : { left: box.left - middle, top: box.top, width: 0, height: box.height })
   }
   return lines
+}
+
+/** A press that has moved something does not click it as well, also when it was broken off and the button is still down. */
+function dropClick() {
+  const press = new AbortController(), { signal } = press
+  // The click of a key has no detail.
+  window.addEventListener('click', click => { if (click.detail) { click.preventDefault(); click.stopPropagation() } }, { signal, capture: true })
+  for (const kind of ['pointerup', 'pointercancel', 'pointerdown']) window.addEventListener(kind, () => setTimeout(() => press.abort()), { signal, capture: true })
 }
 
 /** The part of the board that works on the page. `arrange` and `tell` are asked when they are needed, so they say what is true then. */
@@ -155,31 +165,36 @@ function openBoard({ grid, marks, arrange, tell, onWidth, onGlide }: {
   /** Follows one press until it is let go, or broken off. `begin` is asked for what to do with each move once it has gone far enough. */
   function follow(event: ReactPointerEvent<HTMLElement>, grip: Grip, begin: () => (at: Pointer) => void, end: (kept: boolean) => void) {
     const { pointerId, buttons, clientX, clientY } = event, stop = new AbortController(), { signal } = stop
+    const clicks = grip === 'move' && event.target instanceof Element && !!event.target.closest(CLICKED), starts = clicks ? STARTS.clicked : STARTS[grip === 'move' ? 'move' : 'size']
     let at: Pointer = { x: clientX, y: clientY, free: false }, move: ((at: Pointer) => void) | undefined
     session = stop
-    // WebKit can start a text selection before the first pointermove.
-    event.preventDefault()
+    // WebKit can start a text selection before the first pointermove. What is clicked has no text to select, and gets the focus by its press.
+    if (!clicks) event.preventDefault()
     const finish = (kept: boolean) => {
       if (signal.aborted) return
       stop.abort(); session = undefined
       grid.removeAttribute('data-held')
-      if (move) end(kept)
+      // Nothing was laid out during the press.
+      if (move) end(kept); else lay()
     }
     const go = (next: PointerEvent) => {
       at = { x: next.clientX, y: next.clientY, free: next.metaKey || next.ctrlKey }
       if (!move) {
-        if (Math.hypot(at.x - clientX, at.y - clientY) < STARTS[grip === 'move' ? 'move' : 'size']) return
+        if (Math.hypot(at.x - clientX, at.y - clientY) < starts) return
         const selection = window.getSelection()
         if (selection?.anchorNode && grid.contains(selection.anchorNode)) selection.removeAllRanges()
         grid.setAttribute('data-held', grip)
+        // Before this, the click would go to the board, and not to what was pressed.
+        grid.setPointerCapture?.(pointerId)
+        dropClick()
         move = begin()
       }
       move(at)
     }
-    grid.setPointerCapture?.(pointerId)
     signal.addEventListener('abort', () => { if (grid.hasPointerCapture?.(pointerId)) grid.releasePointerCapture(pointerId) }, { once: true })
-    grid.addEventListener('lostpointercapture', gone => { if (gone.pointerId === pointerId) finish(false) }, { signal })
-    document.addEventListener('selectstart', select => select.preventDefault(), { signal })
+    // A finger has been captured by what it touched, which loses it to the board.
+    grid.addEventListener('lostpointercapture', gone => { if (gone.target === grid && gone.pointerId === pointerId) finish(false) }, { signal })
+    for (const kind of ['selectstart', 'dragstart']) document.addEventListener(kind, start => start.preventDefault(), { signal })
     window.addEventListener('pointermove', next => {
       if (next.pointerId !== pointerId) return
       // WebKit can report a primary press and its drag with an empty buttons mask.
@@ -230,17 +245,16 @@ function openBoard({ grid, marks, arrange, tell, onWidth, onGlide }: {
   const cardOf = (id: string) => session ? undefined : placed.find(one => one.id === id)
   return {
     lay,
-    /** Whether the person has given the card a height. */
-    isSized: (id: string) => heights.get(id) !== undefined,
     /** A press on a card that moves it once the pointer goes. */
     grab(event: ReactPointerEvent<HTMLElement>, id: string) {
-      // Touch and pen scroll the page. With a modifier, the person selects text on the card.
-      if (event.defaultPrevented || event.button !== 0 || event.pointerType !== 'mouse' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      // Touch and pen scroll the page. With Shift or Option, the person selects text on the card, and with Control a press opens its menu on a Mac.
+      if (event.defaultPrevented || event.button !== 0 || event.pointerType !== 'mouse' || event.ctrlKey || event.shiftKey || event.altKey) return
       const { target, currentTarget } = event
       // The menu of the card is not in it on the page, and its presses come here all the same.
       if (!(target instanceof Element) || !currentTarget.contains(target) || keepsNativeMenu(event.nativeEvent)) return
       const control = target.closest(CONTROLS)
-      if (control && currentTarget.contains(control)) return
+      // What scrolls in the card can be pressed on its scroll bar.
+      if (control && currentTarget.contains(control) || target.matches('[tabindex]') && !target.matches(CLICKED)) return
       const card = cardOf(id), element = elements().get(id)
       if (!card || !element) return
       const before = placed, height = grid.offsetHeight, others = before.filter(one => one !== card), alone = placeCards(inReadingOrder(others))
@@ -260,7 +274,7 @@ function openBoard({ grid, marks, arrange, tell, onWidth, onGlide }: {
         element.removeAttribute('data-dragging')
         draw()
         if (kept && !samePicture(next, before)) keep(id, 'moved', next)
-        else paint(before)
+        else lay()
       })
     },
     /** A press on an edge or on the corner of a card, which changes its size with the pointer. */
