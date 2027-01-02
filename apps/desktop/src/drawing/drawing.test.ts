@@ -36,6 +36,9 @@ const apart = (a: Rect, b: Rect) => a.right <= b.left || b.right <= a.left || a.
 const along = (points: readonly Point[]) => points.slice(1).flatMap(([x, y], at) => { const [px, py] = points[at]!, steps = Math.ceil(Math.hypot(x - px, y - py) / 2); return Array.from({ length: steps + 1 }, (_, step): Point => [px + (x - px) * step / (steps || 1), py + (y - py) * step / (steps || 1)]) })
 const inside = ({ left, top, right, bottom }: Rect, [x, y]: Point, by = 0) => x > left + by && x < right - by && y > top + by && y < bottom - by
 const round = (x: number, y: number, r: number) => Array.from({ length: 33 }, (_, at): Point => [x + r * Math.cos(at * Math.PI / 16), y + r * Math.sin(at * Math.PI / 16)])
+const toSegment = ([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) => { const dx = bx - ax, dy = by - ay, at = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - ax - at * dx, y - ay - at * dy) }
+/** Whether a point is in what these closed lines hold, without what lies in a hole of it. */
+const holds = (outline: readonly (readonly Point[])[], [x, y]: Point) => outline.reduce((sum, line) => sum + line.filter(([ax, ay], at) => { const [bx, by] = line[(at || line.length) - 1]!; return ay > y !== by > y && x < ax + (bx - ax) * (y - ay) / (by - ay) }).length, 0) % 2 === 1
 /** Every line that is seen of a part. An area has none. */
 const edges = (form?: Form): readonly (readonly Point[])[] => !form || form.is === 'area' ? [] : form.is === 'line' ? [form.points] : form.is === 'lines' ? form.lines : form.is === 'circle' ? [round(form.x, form.y, form.r)] : form.is === 'dots' ? form.points.map(([x, y]) => round(x, y, form.r))
   : [[[form.x, form.y], [form.x + form.width, form.y], [form.x + form.width, form.y + form.height], [form.x, form.y + form.height], [form.x, form.y]]]
@@ -158,6 +161,16 @@ describe('what a hand draws', () => {
     expect(hand.within.map(outline => inkOf(outline.map(points => ({ points }))))).toEqual([edge])
     expect(hand.grounds).toHaveLength(1)
   })
+  it('leaves no gap between the rows of its marker, whatever it colours in', () => {
+    const coloured = Object.values(ANSWERS).flatMap(drawing => placed(drawing)).map((part, index) => handOf(part, index)).filter(({ within }) => within.length)
+    expect(coloured.length).toBeGreaterThan(20)
+    for (const { strokes, marker, within } of coloured) {
+      const rows = strokes.filter(({ pen }) => pen === 'marker').map(({ points }) => points), { left, top, right, bottom } = around(within[0]!.flat())
+      for (let x = left + 1; x < right; x += 3) for (let y = top + 1; y < bottom; y += 3) if (within.every(outline => holds(outline, [x, y])))
+        expect(Math.min(...rows.flatMap(points => points.slice(1).map((to, at) => toSegment([x, y], points[at]!, to))))).toBeLessThanOrEqual(marker / 2)
+    }
+  })
+
   it('colours nothing in where the picture behind it is to be seen, except what only fills a space', () => {
     const [glass, air] = arrange(lines('picture', 'box glass 10,10 20x20 sky', 'area air 50,10 20x20 gray'), { width: 1000, height: 600 }, 18)
     expect(handOf(glass!, 0, false).strokes.map(({ pen }) => pen)).toEqual(['line'])

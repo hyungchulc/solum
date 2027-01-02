@@ -65,7 +65,7 @@ describe('the screen as it was, with a pen over it', () => {
     window.history.replaceState({}, '', '/?timeline=window&freeze=1&generation=1&at=640,400')
     const svg = await open()
     expect(api.freezeScreen).toHaveBeenCalledExactlyOnceWith(false, { x: 640, y: 400 })
-    expect(document.activeElement).toBe(svg)
+    await waitFor(() => expect(document.activeElement).toBe(svg))
     expect(document.querySelector<HTMLImageElement>('.draw-ask-picture > img')!.src).toBe('data:image/jpeg;base64,/9j/AAAA')
     expect(screen.getByText('Draw around what you want to ask about')).toBeTruthy()
     expect(screen.getAllByRole('button').map(one => one.getAttribute('aria-label'))).toEqual(['Undo', 'Close'])
