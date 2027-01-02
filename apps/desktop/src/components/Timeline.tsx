@@ -4,7 +4,7 @@ import type { CaptureStatus } from '../../../../packages/core/src/capture/captur
 import {TimelineConversation} from './TimelineConversation'
 import { TimelineSearch } from './TimelineSearch'
 import {TimelineDraw,type Drawing} from './TimelineDraw'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { ArrowRightToLine, Bookmark, ChevronDown, ChevronLeft, ChevronRight, MessageSquareQuote, ScanText, Search, SkipBack, SkipForward, Snowflake, X, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
 import { frameOfDay, nearestFrame, type SpacePause, type TimelineFrame, type TimelineLines, type TimelineWindow } from '../../../../packages/core/src/timeline/timeline'
 import { matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
@@ -36,6 +36,9 @@ import { clampTimelineDate, scrollOffset, type RailGapMark } from '../repriseTim
 import { AppMark } from './AppMark'
 import { useRecorder } from './RecordingBar'
 import { recorder } from '../recorder'
+
+/** It is large and mostly closed, so it is not drawn again at every step of the wheel. */
+const Conversation = memo(TimelineConversation)
 
 /** More is loaded when the capture that is shown is this near to an end. And this many are held at most. */
 const MARGIN = 60, KEPT = 1500
@@ -339,6 +342,11 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   })
   const atNewest = !newer && index === frames.length - 1
   useEffect(() => { if (workspaceKey && current) noteTimelineMoment(workspaceKey, atNewest ? undefined : { id: current.id, time: current.at }) }, [workspaceKey, current?.id, current?.at, atNewest])
+  /** The rail has the keys. There is none before a capture is there. */
+  const focusTimeline = useCallback((how?: FocusOptions) => {
+    const find = (what: string) => dialog.current?.querySelector<HTMLElement>(what)
+    ;(find('[data-timeline-rail]') ?? find('[data-timeline-close]'))?.focus(how)
+  }, [])
   useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))focusTimeline(QUIETLY)},[!!current])
 
   const goToCapture = useCallback(({ id, at, spoken }: Moment) => goTo(at, found => {
@@ -349,7 +357,15 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   // After the effect that goes to the newest one, so that this is the one that counts.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (start) goToCapture(start) }, [start])
-  const door: SourceDoor = { open: place => place.kind === 'capture' ? goToCapture(place) : openSource ? openSource(place) : onExpandHome?.(), here: place => place.kind === 'capture' || !!openSource }
+  const door = useMemo<SourceDoor>(() => ({ open: place => place.kind === 'capture' ? goToCapture(place) : openSource ? openSource(place) : onExpandHome?.(), here: place => place.kind === 'capture' || !!openSource }), [goToCapture, openSource, onExpandHome])
+  const here = useRef<Moment>(undefined)
+  here.current = current && (heard ?? { id: current.id, at: current.at })
+  const foundMoment = useCallback((hit: RecordSearchHit) => {
+    if (here.current) beforeSearch.current = here.current
+    setPanels(all => all.filter(one => one !== 'conversation'))
+    focusTimeline()
+    goToCapture(momentOf(hit))
+  }, [focusTimeline, goToCapture])
 
   // The next part comes before its end is reached. After one that failed, the next one is only tried when somebody asks for it.
   useEffect(() => {
@@ -460,15 +476,6 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
 
   /** The moments the calendar marks. */
   const recorded = useMemo(() => rail.captures.map(({ at }) => at), [rail.captures])
-  const foundMoment=(hit:RecordSearchHit)=>{
-    if(current)beforeSearch.current=heard??{id:current.id,at:current.at}
-    setPanels(all=>all.filter(one=>one!=='conversation'))
-    focusTimeline()
-    goToCapture(momentOf(hit))
-  }
-  const focusTimeline = (how?: FocusOptions) => {
-    dialog.current?.querySelector<HTMLElement>(current ? '[data-timeline-rail]' : '[data-timeline-close]')?.focus(how)
-  }
   const back=()=>{
     if(drawing){setDrawing(false);return}
     const previous=beforeSearch.current
@@ -516,14 +523,16 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
     if (act) { event.preventDefault(); acts[act]?.() }
   }
 
-  const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
-  const clock = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
-  const full = new Intl.DateTimeFormat(locale, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+  const { time, clock, full, moment } = useMemo(() => ({
+    time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }),
+    clock: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }),
+    full: new Intl.DateTimeFormat(locale, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }),
+    moment: new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+  }), [locale])
   const span = (ms: number) => {
     const [amount, unit] = ms < 3_600_000 ? [ms / 60_000, 'minute'] : ms < 86_400_000 ? [ms / 3_600_000, 'hour'] : [ms / 86_400_000, 'day']
     return new Intl.NumberFormat(locale, { style: 'unit', unit: unit as string, unitDisplay: 'long', maximumFractionDigits: 0 }).format(amount as number)
   }
-  const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
   const pauseLabel = ({ reason }: SpacePause) => t(reason === 'permission' ? 'No screen recording permission' : reason === 'paused' ? 'Capture paused' : reason === 'incognito' ? 'Incognito' : 'Disk almost full')
   const pausedText = ({ from, until, reason }: SpacePause) => reason
     ? until === undefined ? t('No captures since {from} ({reason}).', { from: moment.format(from), reason: pauseLabel({ from, reason }) })
@@ -544,6 +553,7 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
   /** The conversation reads a lot when it begins, so it waits until the first picture has come. */
   const talking = useRef(false)
   talking.current ||= hasChat || preview.arrived || firstFrame
+  const asking = useMemo(() => display && { id: display.id, text: !!display.text.trim(), picture: shown === display.id, name: [time.format(display.at), display.app].filter(Boolean).join(' · ') }, [display, shown, time])
 
   return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); if (calendarOpen) { setCalendarOpen(false); dayButton.current?.focus(); return } back() }}>
     {/* The picture lies over the whole window. Everything else lies over it and takes no room from it. */}
@@ -588,10 +598,10 @@ export function Timeline({ shortcut, close, onFirstFrame, onFreeze, openRecord, 
       {display?.text.trim() ? <><div className="timeline-text">{display.text}</div><CopyTextButton text={display.text}/></> : <p className="muted">{t('No text')}</p>}
     </section>}
     <div className="timeline-conversation-panel" data-timeline-panel hidden={!hasChat}>
-      {chatHere?talking.current&&<TimelineConversation workspaceKey={workspaceKey!} onExpandHome={onExpandHome!} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} pictureChoice={pictureChoice}
+      {chatHere?talking.current&&<Conversation workspaceKey={workspaceKey!} onExpandHome={onExpandHome!} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} pictureChoice={pictureChoice}
         visible={hasChat} go={foundMoment} openRecord={nativeOverlay?undefined:openRecord} openSource={door}
         takeMark={takeMark} drawing={drawing} onDraw={setDrawing}
-        moment={display&&{id:display.id,text:!!display.text.trim(),picture:shown===display.id,name:[time.format(display.at),display.app].filter(Boolean).join(' · ')}} onAsking={setAnswering}/>:hasChat&&<TimelineSearch go={foundMoment}/>}
+        moment={asking} onAsking={setAnswering}/>:hasChat&&<TimelineSearch go={foundMoment}/>}
     </div>
     {/* A part of the picture that is marked can lie under the controls. */}
     <div className="timeline-dock" hidden={drawing}>
