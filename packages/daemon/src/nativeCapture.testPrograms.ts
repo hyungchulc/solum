@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import type { CaptureChild } from "./nativeCaptureOwner.js";
 
-/** Invented. Three bytes of a JPEG, and something behind them; the frozen screen of #954 keeps this format. */
+/** Invented. Three bytes of a JPEG, and something behind them; the picture of a question (#954) has this format. */
 export const PICTURE = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200_000, 9)]);
 /** Invented. A HEIC header, as a stored capture has had since #955. */
 export const HEIC_PICTURE = Buffer.concat([Buffer.from("\0\0\0\x18ftypheic", "latin1"), Buffer.alloc(200_000, 9)]);
@@ -23,9 +23,11 @@ export interface Screen {
   still: boolean;
   picture: boolean;
   /** How it behaves against the rules. */
-  fault: "" | "ungranted" | "lost" | "other-window" | "dead" | "noise" | "silent" | "secure-later";
+  fault: "" | "ungranted" | "lost" | "other-window" | "dead" | "noise" | "silent" | "secure-later" | "refused-text";
   /** How long it works on a picture after the grant. */
   ms: number;
+  /** How often another window comes to the front between the first look and the pixels of a question. */
+  switches?: number;
   holdWarm?: boolean;
 }
 
@@ -40,7 +42,7 @@ export function captureHelper(dir: string, first: Partial<Screen> = {}) {
 const fs = require("node:fs"), [state, log, picture, heic] = ${JSON.stringify([state, log, picture, heic])};
 const screen = () => JSON.parse(fs.readFileSync(state, "utf8")), note = (what) => fs.appendFileSync(log, what + "\\n");
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
-let shown = false, last = 0, now, wantPicture = "heic";
+let shown = false, last = 0, now, question, switched = 0;
 note("start");
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const p = JSON.parse(line), s = screen(), id = p.id, permitted = s.allowed;
@@ -53,12 +55,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     return ready();
   }
   if (p.type === "ask") { note("ask"); fs.writeFileSync(state, JSON.stringify({ ...s, allowed: s.answer })); return send({ type: "asked", id, permitted: s.answer }); }
-  if (p.type === "prepare") { now = s.window; if (!permitted) return send({ type: "prepared", id, permitted }); note("prepare"); return send({ type: "prepared", id, permitted, ...(now && { context: now }) }); }
+  if (p.type === "prepare") { now = s.window; if (!permitted) return send({ type: "prepared", id, permitted }); question = p.question; note(question ? "question " + JSON.stringify(question) : "prepare"); return send({ type: "prepared", id, permitted, ...(now && { context: now }) }); }
   const at = new Date().toISOString();
   const sample = (more) => ({ type: "sample", id, permitted: true, sample: { context: now, text: s.text, capturedAt: at, ...more } });
   if (p.type === "capture") {
-    wantPicture = p.picture === "jpeg" ? "jpeg" : "heic";
     if (p.fresh) shown = false;
+    if (question && switched < (s.switches ?? 0)) { switched++; return send({ type: "sample", id, permitted }); }
     if (s.fault === "ungranted") return send(sample());
     return send({ type: "revalidate", id, permitted, context: s.fault === "other-window" ? { ...now, windowIdentity: "fixture:2" } : now });
   }
@@ -66,16 +68,17 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (!p.allowed) return send({ type: "sample", id, permitted });
   note("pixels");
   // The picture goes at once, before the text is ready; a screen that did not change sends neither. HEIC for a stored
-  // capture (or its JPEG fallback); JPEG for the frozen screen, as the daemon asked in the capture request.
-  const same = s.still && shown;
-  if (!same && s.picture) send({ type: "frame", id, permitted, frame: { context: now, capturedAt: at, picture: fs.readFileSync(wantPicture === "jpeg" ? picture : heic).toString("base64") } });
+  // capture (or its JPEG fallback); JPEG for a question, which leaves alone what the Timeline remembers.
+  const same = !question && s.still && shown;
+  if (!same && s.picture) send({ type: "frame", id, permitted, frame: { context: now, capturedAt: at, picture: fs.readFileSync(question ? picture : heic).toString("base64") } });
   const finish = () => {
     if (s.fault === "dead") process.exit(1);
     if (s.fault === "noise") return process.stdout.write("something else\\n");
     if (s.fault === "lost") return send({ ...sample(), permitted: false });
     if (s.fault === "secure-later") return send(sample({ context: { ...now, secureFieldActive: true } }));
     if (same) return send({ type: "sample", id, permitted, unchanged: true });
-    shown = true; send(sample());
+    if (s.fault === "refused-text") return send({ type: "sample", id, permitted });
+    shown ||= !question; send(sample());
   };
   if (s.ms === 0) return finish();
   setTimeout(finish, s.ms);

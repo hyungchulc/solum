@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureInterruptions, delayedCapture, pauseCapture, beginIncognito, CAPTURE_CONSENT_KEY, captureChoice, chooseCapture, endIncognito, mayCapture, OneDb, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import { captureHelper, type Screen } from "./nativeCapture.testPrograms.js";
+import { captureHelper, WINDOW, type Screen } from "./nativeCapture.testPrograms.js";
 import { NativeCaptureOwner } from "./nativeCaptureOwner.js";
 import { NativeCaptureRuntime, PERMISSION_MS, trayCapture } from "./nativeCaptureRuntime.js";
 
@@ -182,6 +182,38 @@ describe("when it records", () => {
     expect(now!.ms).toBe(3_000);
     updateSettings(db, { connections: { captureIntervalSec: 5 } }); runtime.follow();
     expect(now!.ms).toBe(5_000);
+  });
+
+  it("takes the picture of a question with the helper that is there, and starts another one only while that reads", async () => {
+    begin(); chooseCapture(db, true); runtime.follow(); await next();
+    const taken = await runtime.freeze(false, { x: 1, y: 2 });
+    expect(taken.state === "frozen" && await taken.text).toBe("synthetic nightjar 예산안");
+    expect([helper.count("start"), helper.count('question {"x":1,"y":2}'), stored()]).toEqual([1, 1, 1]);
+    // In the middle of a screen of its own.
+    helper.put({ ms: 1_000 });
+    const { run } = now!; now = undefined; run();
+    await vi.waitFor(() => expect(helper.count("pixels")).toBe(3), { timeout: 5000 });
+    helper.put({ ms: 0 });
+    const beside = await runtime.freeze();
+    expect([beside.state, helper.count("start")]).toEqual(["frozen", 2]);
+    await vi.waitFor(() => expect(stored()).toBe(2), { timeout: 5000 });
+    expect(runtime.status().state).toBe("recording");
+  });
+
+  it("starts a helper for a question while nothing is recorded, which ends when the text is read or Solum quits", async () => {
+    begin({ ms: 300 });
+    const ports: NativeCaptureOwner[] = [];
+    runtime.attach((authorized) => { const port = new NativeCaptureOwner(db, helper.launch, authorized); ports.push(port); return port; });
+    const taken = await runtime.freeze();
+    expect([taken.state, ports[0]!.alive]).toEqual(["frozen", true]);
+    expect(taken.state === "frozen" && await taken.text).toBe("synthetic nightjar 예산안");
+    expect(ports[0]!.alive).toBe(false);
+    helper.put({ window: null });
+    expect([await runtime.freeze(), ports[1]!.alive]).toEqual([{ state: "refused", reason: "excluded" }, false]);
+    helper.put({ window: WINDOW, ms: 5_000 });
+    const last = await runtime.freeze();
+    await runtime.close();
+    expect([last.state === "frozen" && await last.text, ports[2]!.alive, stored()]).toEqual(["", false, 0]);
   });
 
   it("ends an attempt in the middle when Solum quits", async () => {

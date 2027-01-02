@@ -53,7 +53,7 @@ import { mayKeepProjects } from "./homeProjects.js";
 import { changeProjectRules,placeInProject,projectRulesAsFile,projectView,readProjectRules } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
-import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
+import { computerAbilities, SCRUB_WAITS, type KeepAwake, type ScreenPoint, type WorkspaceFilesystem } from "@solum/core";
 import { purgeTelemetryFiles, removeCutOff, unknownUnfinished, type MacProgram } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
 import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
@@ -149,7 +149,7 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   /** Records the screen. Only the Mac app gives it the part that can look at it. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
-  /** Screens frozen for a mark a moment ago, kept in memory only until the question about them is made (#954). */
+  /** The screens that somebody draws on, kept in memory only until the question about them is made (#954). */
   pendingFreezes?: PendingFreezes;
   nativeMeetingRuntime?: NativeMeetingRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
@@ -1336,10 +1336,11 @@ async function pictureQuestionImage({ ctx, params }: RouteCall) {
 
 function timelineContext({ctx}:RouteCall) {
   const settings=getSettings(ctx.db);
-  // The narrow voice fields of the frozen screen (#954): which language to speak, whether the sound may go to a speech engine that
-  // leaves this computer, whether this Mac writes speech down by itself, private mode and incognito. Nothing else of the settings.
+  // The narrow voice fields of the screen that somebody draws on (#954): which language to speak, whether the sound may go to a speech
+  // engine that leaves this computer, whether the words are sent at once, whether this Mac writes speech down by itself, private mode
+  // and incognito. Nothing else of the settings.
   return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models),pictureOutside:settings.privacy.pictureOutside,
-    voice:{language:settings.general.voiceLanguage,elsewhere:settings.general.voiceElsewhere,privateMode:settings.privacy.privateMode,speaksHere:ctx.nativeSpeech?.hears===true,incognito:isIncognito(ctx.db)}};
+    voice:{language:settings.general.voiceLanguage,elsewhere:settings.general.voiceElsewhere,sendOnRelease:settings.general.voiceSendOnRelease,privateMode:settings.privacy.privateMode,speaksHere:ctx.nativeSpeech?.hears===true,incognito:isIncognito(ctx.db)}};
 }
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
@@ -2074,19 +2075,19 @@ function homePrivateMode(call:RouteCall) {
   owner.store.setPrivate(on);
   return {privateMode:on};
 }
-/** Much more than the JPEG that the app cuts out of a picture, which is at most 1280 pixels long. */
-const MAX_MARK_BYTES = 1_500_000;
+/** Where on the screens the question is asked, when the app says so. */
+function screenPoint(body: Input): ScreenPoint | undefined {
+  const at = body.at as Partial<ScreenPoint> | null | undefined;
+  if (at === undefined || at === null) return undefined;
+  if (typeof at !== "object" || !Number.isFinite(at.x) || !Number.isFinite(at.y)) throw new InputError("at must be a point with x and y.");
+  return { x: at.x!, y: at.y! };
+}
 /**
- * One moment of the timeline as files for the shared draft, because the user asked about it: its text and, when they marked a part of
- * its picture, that part. They are copies, so the answer keeps what it was about when the capture is deleted. Nothing goes to a model
- * before the user sends the draft, and then the text does, with the picture of the marked part only when the chosen model positively
- * takes pictures and the privacy gates allow it, see `attachmentSnippets`. So the text says where the marked part is.
- */
-/**
- * Freezes the screen now for a mark to draw on it (#954). The user's own ask is the consent for this one picture, so
+ * The screen of this moment for a mark to draw on it (#954). The user's own ask is the consent for this one picture, so
  * recording may be off; the helper still leaves out excluded apps and titles, a password field, and refuses while
- * Solum is incognito, the disk is almost full or macOS does not allow recording. Nothing is stored: the picture stays
- * in memory for a few minutes under an id that `home/moment` reads when the person asks about a part of it.
+ * Solum is incognito, the disk is almost full or macOS does not allow recording. Nothing is stored: the picture goes to
+ * the overlay as soon as it is there, and only the text stays in memory, under an id that `home/moment` reads when the
+ * person asks about a part of it.
  */
 async function freezeScreen(call: RouteCall) {
   const { ctx, body } = call;
@@ -2095,22 +2096,26 @@ async function freezeScreen(call: RouteCall) {
     ctx.pendingFreezes?.clear();
     return { freeze: { state: "refused" as const, reason: "incognito" as const } };
   }
-  const ask = optBoolean(body, "ask") === true;
-  const answer = await (ctx.nativeCaptureRuntime?.freeze(ask) ?? Promise.resolve({ state: "refused" as const, reason: "unsupported" as const }));
+  const answer = await (ctx.nativeCaptureRuntime?.freeze(optBoolean(body, "ask") === true, screenPoint(body)) ?? Promise.resolve({ state: "refused" as const, reason: "unsupported" as const }));
   if (answer.state !== "frozen") return { freeze: answer };
-  const picture = decodeBase64(answer.picture);
-  if (!picture.length || picture.length > MAX_CAPTURE_PICTURE_BYTES || picture[0] !== 0xff || picture[1] !== 0xd8 || picture[2] !== 0xff) {
-    return { freeze: { state: "refused" as const, reason: "helper" as const } };
-  }
-  const frame = ctx.pendingFreezes?.keep({ at: answer.at, app: answer.app, title: answer.title, text: answer.text, picture });
+  const { state, at, app, title, picture, text } = answer;
+  const frame = picture.length <= MAX_CAPTURE_PICTURE_BYTES && picture[0] === 0xff && picture[1] === 0xd8 && picture[2] === 0xff
+    ? ctx.pendingFreezes?.keep({ at, app, title, text }) : undefined;
   if (!frame) return { freeze: { state: "refused" as const, reason: "helper" as const } };
-  return { freeze: { ...answer, id: frame.id } };
+  return { freeze: { state, id: frame.id, at, app, title, picture: picture.toString("base64") } };
 }
-/** Forgets a frozen screen at once when the overlay closed without a question. */
+/** Forgets one at once when the overlay closed or went on to another screen. */
 function releaseFreeze(call: RouteCall) {
   return { released: call.ctx.pendingFreezes?.release(call.params[0]!) === true };
 }
-/** Without a frozen screen of this id, the id is a capture record. */
+/** Much more than the JPEG that the app cuts out of a picture, which is at most 1280 pixels long. */
+const MAX_MARK_BYTES = 1_500_000;
+/**
+ * One moment of the timeline as files for the shared draft, because the user asked about it: its text and, when they marked a part of
+ * its picture, that part. They are copies, so the answer keeps what it was about when the capture is deleted. Nothing goes to a model
+ * before the user sends the draft, and then the text does, with the picture of the marked part only when the chosen model positively
+ * takes pictures and the privacy gates allow it, see `attachmentSnippets`. So the text says where the marked part is.
+ */
 function momentFiles(ctx: SolumContext, source: { at: Date; app: string; title: string; text: string; anchor: { kind: "screen"; at: number } | { kind: "frame"; recordId: string; at: number } }, body: Input) {
   const at = source.at, two = (value: number) => String(value).padStart(2, "0");
   const region = body.region === undefined ? undefined : readAnnotation({ version: ANNOTATION_VERSION, anchor: source.anchor, region: body.region, marks: [] }).region;
@@ -2136,15 +2141,24 @@ function momentFiles(ctx: SolumContext, source: { at: Date; app: string; title: 
     ...(part && whole && { whole: ctx.db.addAttachment({ name: annotationWholeName(`${name}.jpg`), mimeType: "image/jpeg", bytes: whole }) }),
   };
 }
-function homeMoment(call:RouteCall) {
+/** Somebody who asks does not wait longer than this for the text of the screen. */
+const SCREEN_TEXT_MS = 1_000;
+/** The id of a screen that somebody draws on, or else of a capture record. */
+async function homeMoment(call:RouteCall) {
   const {ctx,body}=call;
   assertNotIncognito(ctx.db);
   canonicalOwner(call);
   const id=reqString(body,"id"),frozen=ctx.pendingFreezes?.get(id);
   if(frozen){
     const at=new Date(frozen.at);
-    if(!Number.isFinite(at.getTime()))throw refuse(409,"This question is no longer open, so nothing was done. Ask again.");
-    return momentFiles(ctx,{at,app:frozen.app,title:frozen.title,text:frozen.text,anchor:{kind:"screen",at:at.getTime()}},body);
+    let timer:NodeJS.Timeout|undefined;
+    const text=await Promise.race([frozen.text,new Promise<string>(done=>{timer=setTimeout(done,SCREEN_TEXT_MS,"");})]);
+    clearTimeout(timer);
+    if(text===undefined)throw refuse(409,"Something on this screen is left out by your privacy rules, so nothing was sent.");
+    // The overlay may have closed, or a session may have begun, while the text was read.
+    assertNotIncognito(ctx.db);
+    if(!ctx.pendingFreezes?.get(id))throw refuse(409,"This question is no longer open, so nothing was done. Ask again.");
+    return momentFiles(ctx,{at,app:frozen.app,title:frozen.title,text,anchor:{kind:"screen",at:at.getTime()}},body);
   }
   const record=found(ctx.db.getRecord(id),"Capture"),{properties}=record;
   if(record.type!=="capture"||properties.kind==="transcript"||!record.body.trim())throw refuse(409,"This moment has no text to ask about.");

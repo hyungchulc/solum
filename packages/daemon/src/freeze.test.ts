@@ -20,19 +20,22 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const REGION = { x: 0.2, y: 0.2, width: 0.4, height: 0.4 };
 
-describe("frozen screens held in memory", () => {
-  it("keeps one under an id, lets the question read it again, and forgets it when released or expired", () => {
+describe("the screens that somebody draws on, in memory", () => {
+  it("keeps one under an id, lets the question read it again, and forgets it when released or expired", async () => {
     let now = 1_000;
     const freezes = new PendingFreezes(() => now);
-    const frame = freezes.keep({ at: "2027-01-02T01:30:00.000Z", app: "Browser", title: "Page", text: "Words", picture: Buffer.from([0xff, 0xd8, 0xff]) });
+    const screen = { at: "2027-01-02T01:30:00.000Z", app: "Browser", title: "Page", text: Promise.resolve("Words" as string | undefined) };
+    const frame = freezes.keep(screen);
     expect(frame.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(freezes.get(frame.id)).toEqual(frame);
+    expect([await frame.text, await freezes.keep({ ...screen, text: Promise.resolve(undefined) }).text, await freezes.keep({ ...screen, text: Promise.reject(new Error("lost")) }).text]).toEqual(["Words", undefined, ""]);
+    freezes.clear(); Object.assign(frame, freezes.keep(screen));
     expect(freezes.size).toBe(1);
     now += FREEZE_TTL_MS;
     expect(freezes.get(frame.id)).toBeUndefined();
     expect(freezes.size).toBe(0);
     // A newer one puts out the oldest, so a held picture cannot pile up.
-    const kept = Array.from({ length: 5 }, () => freezes.keep({ at: "2027-01-02T01:30:00.000Z", app: "Browser", title: "Page", text: "Words", picture: Buffer.from([0xff]) }));
+    const kept = Array.from({ length: 5 }, () => freezes.keep(screen));
     expect(freezes.size).toBe(4);
     expect(freezes.get(kept[0]!.id)).toBeUndefined();
     expect(freezes.release(kept[4]!.id)).toBe(true);
@@ -40,7 +43,7 @@ describe("frozen screens held in memory", () => {
   });
 });
 
-describe("freezing the screen over HTTP", () => {
+describe("drawing on the screen over HTTP", () => {
   let ctx: SolumContext, server: http.Server, base: string;
   const ASKED = { "X-Solum-Request": "1" };
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { ...ASKED, "X-Solum-Workspace": ctx.workspaceKey }) => {
@@ -67,15 +70,39 @@ describe("freezing the screen over HTTP", () => {
     expect(data.freeze.at).toEqual(expect.any(String));
     expect(typeof data.freeze.picture).toBe("string");
     expect(data.freeze.picture.startsWith("/9j/")).toBe(true);
-    expect(data.freeze.text).toContain("예산안");
-    // Recording stays off, and the freeze itself wrote no capture record and no attachment.
+    // What was read on it stays here until somebody asks.
+    expect(Object.keys(data.freeze).sort()).toEqual(["app", "at", "id", "picture", "state", "title"]);
+    // Recording stays off, and it wrote no capture record and no attachment.
     expect(captureChoice(ctx.db).on).toBe(false);
     expect(ctx.db.countRecords({ type: "capture" })).toBe(0);
     expect(ctx.db.listAttachments()).toEqual([]);
     expect(helper.log()).toContain("pixels");
   });
 
-  it("hands the marked part to the same home/moment files as a Timeline frame, with the frozen screen's text", async () => {
+  it("answers before the text is read, on the display that is meant, and a question waits about a second for it", async () => {
+    helper.put({ ms: 400 });
+    const { data } = await call("POST", "/api/capture/freeze", { ask: false, at: { x: 720, y: 450 } });
+    expect(helper.log()).toContain('question {"x":720,"y":450}');
+    const text = async (answer: { data: { attachment: { id: string } } }) => readFileSync(join(workspaceDir, ctx.db.listAttachments().find(item => item.id === answer.data.attachment.id)!.relativePath), "utf8");
+    expect(await text(await call("POST", "/api/home/moment", { id: data.freeze.id, region: REGION }))).toContain("예산안");
+    // One that takes long goes along without it, and not later than that.
+    helper.put({ ms: 20_000 });
+    const slow = await call("POST", "/api/capture/freeze", { ask: false }), before = performance.now();
+    const asked = await call("POST", "/api/home/moment", { id: slow.data.freeze.id, region: REGION });
+    expect(performance.now() - before).toBeLessThan(3_000);
+    expect(await text(asked)).toMatch(/Window: Invented window\nMarked by the user[^\n]+\n\n$/);
+    for (const at of ["here", { x: 1 }, { x: 1, y: "2" }]) expect((await call("POST", "/api/capture/freeze", { ask: false, at })).status).toBe(400);
+  });
+
+  it("sends nothing of a screen whose text the user's rules refuse", async () => {
+    helper.put({ fault: "refused-text" });
+    const { data } = await call("POST", "/api/capture/freeze", { ask: false });
+    const asked = await call("POST", "/api/home/moment", { id: data.freeze.id, region: REGION });
+    expect([asked.status, asked.data.error]).toEqual([409, "Something on this screen is left out by your privacy rules, so nothing was sent."]);
+    expect(ctx.db.listAttachments()).toEqual([]);
+  });
+
+  it("hands the marked part to the same home/moment files as a Timeline frame, with the text of the screen", async () => {
     const { data } = await call("POST", "/api/capture/freeze", { ask: false });
     const id = data.freeze.id as string;
     const part = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString("base64");
@@ -90,9 +117,9 @@ describe("freezing the screen over HTTP", () => {
     expect(text).toContain("Window: Invented window");
     expect(text).toContain("Marked by the user: a part of this screen,");
     expect(text).toContain("예산안");
-    // No capture record appeared: the frozen screen lives only in memory under its id.
+    // No capture record appeared: the screen lives only in memory under its id.
     expect(ctx.db.countRecords({ type: "capture" })).toBe(0);
-    // A next question on the same frozen screen uses it again.
+    // A next question on the same screen uses it again.
     const again = await call("POST", "/api/home/moment", { id, region: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 } });
     expect(again.status).toBe(200);
     expect(again.data.picture).toBeUndefined();
@@ -128,13 +155,13 @@ describe("freezing the screen over HTTP", () => {
     // Nothing to take: an excluded app or private window is in front, or no ordinary window is on screen.
     helper.put({ window: null });
     expect((await call("POST", "/api/capture/freeze", { ask: false })).data.freeze).toEqual({ state: "refused", reason: "excluded" });
-    // A password field is left out of the picture, and the whole freeze is refused with it.
+    // A password field is left out of the picture, and the whole picture with it.
     helper.put({ window: { ...WINDOW, secureFieldActive: true } });
     expect((await call("POST", "/api/capture/freeze", { ask: false })).data.freeze).toEqual({ state: "refused", reason: "secure" });
     expect(ctx.pendingFreezes!.size).toBe(0);
   });
 
-  it("says so on a computer that cannot freeze the screen", async () => {
+  it("says so on a computer that cannot take the picture", async () => {
     await shut();
     ctx = await createSolumContext({ workspaceDir, port: 0 });
     server = createSolumServer(ctx);

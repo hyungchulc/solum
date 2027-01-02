@@ -1,5 +1,5 @@
-import { captureDelay, noteInterruption, awaitingCaptureScope, captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type FreezeOutcome, type OneDb } from "@solum/core";
-import type { NativeCapturePort } from "./nativeCaptureOwner.js";
+import { captureDelay, noteInterruption, awaitingCaptureScope, captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb, type ScreenPoint } from "@solum/core";
+import type { FreezeOutcome, NativeCapturePort } from "./nativeCaptureOwner.js";
 
 type Timer = ReturnType<typeof setTimeout>;
 interface Clock { after: (delay: number, callback: () => void) => Timer; cancel: (timer: Timer) => void }
@@ -216,26 +216,26 @@ export class NativeCaptureRuntime {
   }
 
   /**
-   * One picture of the screen now, for the freeze-and-draw overlay (#954). It does not need recording to be on: the
+   * One picture of the screen now, for somebody who draws on it and asks (#954). It does not need recording to be on: the
    * user's own ask for this one picture is the consent. What stands in the way of recording in Solum (incognito, a
-   * full disk) refuses it, and the helper keeps every other rule. Nothing is stored and the helper is closed again.
+   * full disk) refuses it, and the helper keeps every other rule. Nothing is stored. The helper of the recording takes it
+   * when it is there and not reading a screen of its own; otherwise one is started for it, which ends when the text is read.
    */
-  async freeze(ask = false): Promise<FreezeOutcome> {
+  async freeze(ask = false, at?: ScreenPoint): Promise<FreezeOutcome> {
     if (!this.launch || this.closed) return { state: "refused", reason: "unsupported" };
     const blocked = this.blocked();
     if (blocked) return { state: "refused", reason: blocked === "incognito" ? "incognito" : "disk" };
-    let port: NativeCapturePort;
-    try { port = this.launch(() => true); } catch { return { state: "refused", reason: "helper" }; }
-    if (!port.freeze) { port.close(); return { state: "refused", reason: "unsupported" }; }
-    this.looks.add(port);
+    const running = this.port?.alive ? await this.port.freeze?.(ask, at) : undefined;
+    if (running) return running;
+    let port: NativeCapturePort | undefined, taken: FreezeOutcome | undefined;
+    const done = () => { this.looks.delete(port!); port!.close(); };
     try {
-      return await port.freeze(ask);
-    } catch {
-      return { state: "refused", reason: "helper" };
-    } finally {
-      this.looks.delete(port);
-      port.close();
-    }
+      this.looks.add(port = this.launch(() => true));
+      taken = await port.freeze?.(ask, at);
+    } catch { /* Such as a helper that is not the one of this app. */ }
+    if (taken?.state === "frozen") void taken.text.finally(done);
+    else if (port) done();
+    return taken ?? { state: "refused", reason: "helper" };
   }
 
   async close(): Promise<void> {

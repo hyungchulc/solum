@@ -25,6 +25,19 @@ import SolumAXTrust
         }
     }
 
+    func testSolumInFrontIsNoPasswordFieldUnlessSecureInputIsOn() async {
+        let solum = Probe.App(pid: 9, bundleID: DisplayChooser.solumBundleID)
+        for scope in [SolumAXTrust.some, .allowed] {
+            func read(secure: @escaping () -> Bool) -> NativeSecureFieldState {
+                Probe.read(secureInput: secure, trust: { bundle in XCTAssertNil(bundle); return scope }, front: { solum },
+                           focus: { _ in XCTFail("its web view may be too slow to answer"); return .noAnswer })
+            }
+            XCTAssertEqual(read { false }, .clear)
+            var asked = 0
+            XCTAssertEqual(read { asked += 1; return asked > 1 }, .secure, "a password field of its own")
+        }
+    }
+
     func testPartialGrantNeedsAPositiveAnswerFromTheSameApp() async {
         for scope in [SolumAXTrust.some, .allowed] {
             var allowed = true

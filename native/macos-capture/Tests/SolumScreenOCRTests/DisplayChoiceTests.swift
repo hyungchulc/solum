@@ -18,9 +18,9 @@ final class DisplayChoiceTests: XCTestCase {
         ScreenWindowInfo(id: id, pid: pid, name: app.name, bundleID: app.bundleID, title: title, bounds: rect)
     }
     private func choose(_ windows: [ScreenWindowInfo], displays: [ScreenDisplayInfo]? = nil, pointer: CGPoint = CGPoint(x: -50, y: -50),
-                        typed: Double = 1, pointed: Double = 10) -> DisplayCaptureChoice? {
+                        typed: Double = 1, pointed: Double = 10, for purpose: CapturePurpose = .timeline) -> DisplayCaptureChoice? {
         DisplayChooser.choose(windows: windows, displays: displays ?? [first], pointer: pointer, secondsSinceTyped: typed,
-                              secondsSincePointer: pointed, privacy: privacy, ownPID: 900, epoch: 7, mainDisplayID: 1)
+                              secondsSincePointer: pointed, privacy: privacy, ownPID: 900, epoch: 7, purpose: purpose, mainDisplayID: 1)
     }
 
     func testWindowsSideBySideAndBehindAreAllInOnePicture() throws {
@@ -72,7 +72,7 @@ final class DisplayChoiceTests: XCTestCase {
         XCTAssertNil(choose(onFirst + [window(4, bank, pid: 103, "Private Browsing", CGRect(x: 100, y: 100, width: 200, height: 200))]))
     }
 
-    func testSolumIsNeverInThePicture() throws {
+    func testSolumIsNeverInAPictureOfTheTimeline() throws {
         XCTAssertNil(choose([window(1, solum, pid: 104, "Solum", CGRect(x: 50, y: 50, width: 600, height: 400))]))
         let beside = try XCTUnwrap(choose([
             window(1, editor, pid: 101, "Plan", CGRect(x: 50, y: 50, width: 600, height: 400)),
@@ -81,6 +81,77 @@ final class DisplayChoiceTests: XCTestCase {
         XCTAssertEqual(beside.visibleApps, [editor])
         XCTAssertEqual(beside.visibleWindowTitles, ["Plan"])
         XCTAssertEqual(beside.cutOutPIDs, [104])
+        XCTAssertTrue(beside.solumWindowIDs.isEmpty)
+    }
+
+    func testAQuestionMayBeAboutSolumItself() throws {
+        let inFront = try XCTUnwrap(choose([
+            window(2, solum, pid: 104, "Solum", CGRect(x: 50, y: 50, width: 900, height: 700)),
+            window(1, editor, pid: 101, "Plan", CGRect(x: 700, y: 50, width: 600, height: 400)),
+        ], for: .question()))
+        XCTAssertEqual(inFront.activeApp, solum)
+        XCTAssertEqual(inFront.windowTitle, "Solum")
+        XCTAssertEqual(inFront.visibleApps, [solum, editor])
+        XCTAssertEqual(inFront.solumWindowIDs, [2])
+        XCTAssertTrue(inFront.cutOutPIDs.isEmpty)
+        // Beside another app it is in the picture too, because nothing on the screen may jump when the picture takes its place.
+        let beside = try XCTUnwrap(choose([
+            window(1, editor, pid: 101, "Plan", CGRect(x: 50, y: 50, width: 600, height: 400)),
+            window(2, solum, pid: 104, "Solum", CGRect(x: 700, y: 50, width: 500, height: 400)),
+        ], for: .question()))
+        XCTAssertEqual(beside.activeApp, editor)
+        XCTAssertEqual(beside.solumWindowIDs, [2])
+        // Only its windows on the display that is taken.
+        let elsewhere = try XCTUnwrap(choose([
+            window(1, editor, pid: 101, "Plan", CGRect(x: 50, y: 50, width: 600, height: 400)),
+            window(2, solum, pid: 104, "Solum", CGRect(x: 1700, y: 50, width: 500, height: 400)),
+        ], displays: [first, second], for: .question(at: CGPoint(x: 720, y: 450))))
+        XCTAssertTrue(elsewhere.solumWindowIDs.isEmpty)
+    }
+
+    func testTheRulesHoldForAQuestionToo() throws {
+        let plan = window(1, editor, pid: 101, "Plan", CGRect(x: 50, y: 50, width: 600, height: 400))
+        let accounts = window(4, bank, pid: 103, "Accounts", CGRect(x: 700, y: 50, width: 500, height: 400))
+        XCTAssertNil(choose([accounts, plan], for: .question()), "an excluded app in front")
+        let beside = try XCTUnwrap(choose([plan, accounts], for: .question()))
+        XCTAssertEqual(beside.visibleApps, [editor])
+        XCTAssertEqual(beside.cutOutPIDs, [103])
+        XCTAssertNil(choose([plan, window(2, notes, pid: 102, "Private Browsing - Shop", CGRect(x: 700, y: 50, width: 500, height: 400))], for: .question()),
+                     "a private window behind another one")
+        let hidden = ScreenCapturePrivacy(enabled: true, excludedApps: ["Solum"], excludedTitles: [], excludedNotificationApps: [], excludedNotificationKeywords: [])
+        XCTAssertNil(DisplayChooser.choose(windows: [window(2, solum, pid: 104, "Solum", CGRect(x: 50, y: 50, width: 600, height: 400))], displays: [first],
+            pointer: .zero, secondsSinceTyped: 1, secondsSincePointer: 10, privacy: hidden, ownPID: 900, epoch: 7, purpose: .question(), mainDisplayID: 1))
+    }
+
+    func testAQuestionIsAboutTheDisplayWhereItIsAsked() throws {
+        let displays = [first, second]
+        let windows = [
+            window(1, editor, pid: 101, "Plan", CGRect(x: 50, y: 50, width: 600, height: 400)),
+            // It reaches over the edge and is not the one on top of the first display.
+            window(3, bank, pid: 103, "Accounts", CGRect(x: 1400, y: 500, width: 400, height: 300)),
+            window(2, notes, pid: 102, "Feed", CGRect(x: 1640, y: 50, width: 600, height: 500)),
+        ]
+        // The key was pressed in the editor, and the overlay opens where the pointer is.
+        let pointer = CGPoint(x: 1900, y: 700)
+        let under = choose(Array(windows[0...0] + windows[2...2]), displays: displays, pointer: pointer, for: .question())
+        XCTAssertEqual(under?.displayID, 2)
+        XCTAssertEqual(under?.activeApp, notes)
+        // The display that the overlay was opened on counts more than where the pointer went since.
+        let said = try XCTUnwrap(choose(windows, displays: displays, pointer: pointer, for: .question(at: CGPoint(x: 720, y: 450))))
+        XCTAssertEqual(said.displayID, 1)
+        XCTAssertEqual(said.activeApp, editor)
+        XCTAssertEqual(said.cutOutPIDs, [103])
+        // A display that is gone meanwhile.
+        XCTAssertEqual(choose(windows, displays: [first], pointer: CGPoint(x: 9, y: 9), for: .question(at: CGPoint(x: 5000, y: 5000)))?.displayID, 1)
+    }
+
+    func testAnEmptyDesktopCanBeAskedAbout() throws {
+        XCTAssertNil(choose([]))
+        let desktop = try XCTUnwrap(choose([], for: .question()))
+        XCTAssertEqual(desktop.displayID, 1)
+        XCTAssertEqual(desktop.activeApp, CaptureApp(name: "Finder", bundleID: "com.apple.finder"))
+        XCTAssertNil(desktop.anchorBounds, "nothing covers the menu bar")
+        XCTAssertTrue(desktop.visibleApps.isEmpty)
     }
 
     func testNotificationCenterIsAlwaysCutOutAndNeverDecidesTheFrontApp() throws {
