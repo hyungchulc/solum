@@ -6,6 +6,7 @@ import {
 import { handOf, wordsOf } from '../drawing/hand'
 import { drawnUntil, path, planOf, usePen, type Plan } from '../drawing/pen'
 import { arrange, cardOf, layersOf, type Area, type Part } from '../drawing/place'
+import type { Rect } from '../drawing/sheet'
 import { useI18n, type MessageKey } from '../i18n'
 import { pictureBoxOf, type PictureBox } from '../pictureAnswer'
 
@@ -138,16 +139,16 @@ const colorsOf = ({ form, color }: Part): { color?: string; tint?: string } => c
   : form?.is === 'circle' || form?.is === 'lines' ? { ...(form.is === 'circle' && { color: ACCENT }), tint: 'var(--accent-soft)' } : form?.is === 'area' ? { tint: 'var(--tint-gray)' } : form?.is === 'line' && form.head ? { color: ACCENT } : {}
 
 /** What the pen draws in this area, and how far it is. All names are over all parts. */
-function useDrawn(drawing: Drawing, { width, height }: Area, letters: number, live: boolean) {
+function useDrawn(drawing: Drawing, { width, height }: Area, letters: number, live: boolean, covered?: readonly Rect[]) {
   const all = JSON.stringify(drawing), onCard = drawing.place === 'card'
   // The same text comes again with each new piece of the answer, mostly without a new part.
   const { parts, plans, order } = useMemo(() => {
-    const parts = arrange(JSON.parse(all) as Drawing, { width, height }, letters)
+    const parts = arrange(JSON.parse(all) as Drawing, { width, height }, letters, covered)
     return { parts, plans: planOf([...parts.map((part, index) => handOf(part, index, onCard)), ...parts.map((part, index) => wordsOf(part, index))]), order: [...layersOf(parts), ...parts.map((_, index) => parts.length + index)] }
-  }, [all, width, height, letters, onCard])
+  }, [all, width, height, letters, onCard, covered])
   const now = usePen(plans.at(-1)?.end ?? 0, live, JSON.stringify([drawing.place, drawing.height, drawing.shapes[0]]))
   return (look: Look) => order.map(index => {
-    const plan = plans[index]!, part = parts[index % parts.length]!, { color, tint } = index < parts.length ? colorsOf(part) : colorsOf({ color: part.words?.color })
+    const plan = plans[index]!, part = parts[index % parts.length]!, { color, tint } = index < parts.length ? colorsOf(part) : colorsOf({ color: part.words?.color ?? (onCard ? undefined : part.color) })
     return <Drawn key={index < parts.length ? index : `words ${index - parts.length}`} plan={plan} color={color} tint={tint} look={look} now={Math.min(Math.max(now, plan.start), plan.end)}/>
   })
 }
@@ -199,17 +200,27 @@ function usePictureBox(node: RefObject<HTMLDivElement | null>): PictureBox {
   return box ?? UNMEASURED
 }
 
+/** Under a finished answer comes a row of buttons, and its card is that much higher then. */
+const MORE = 44
+/** Where these lie on the picture, in units of its box. It can be zoomed, so all of them are measured as they are shown. */
+function coveredBy(over: readonly RefObject<Element | null>[], picture: Element, { width }: PictureBox): Rect[] {
+  const all = picture.getBoundingClientRect(), by = width / all.width
+  return over.flatMap(({ current }) => { const at = current?.getBoundingClientRect(); return at?.width && all.width ? [{ x: (at.left - all.left) * by, y: (at.top - all.top - MORE) * by, width: at.width * by, height: (at.height + 2 * MORE) * by }] : [] })
+}
+
 const ON_PICTURE: Look = { ...PICTURE, ink: ACCENT, onCard: false }, ITS_EDGE: Look = { ...ON_PICTURE, edge: true }
 /**
  * A drawn answer placed on the picture itself (`place: "picture"`): the shapes lie over the whole shown
  * picture (the full capture as it is displayed, not the cropped part sent to the model), in the picture's own
  * 0–1 coordinates as the mark does, inside a box that fills the picture and lets every pointer event through
  * to it. It is hidden from screen readers (the parts are read from the answer card with `AnswerDrawingParts`),
- * loads nothing, and is removed with the card that shows it.
+ * loads nothing, and is removed with the card that shows it. No name is written where something of `over` lies.
  */
-export function PictureAnswerDrawing({ drawing, live = false }: { drawing: Drawing; live?: boolean }) {
-  const overlay = useRef<HTMLDivElement>(null), box = usePictureBox(overlay), [scale] = useState(textScale)
-  const drawn = useDrawn(drawing, box, PICTURE.letters * scale, live)
+export function PictureAnswerDrawing({ drawing, live = false, over }: { drawing: Drawing; live?: boolean; over?: readonly RefObject<Element | null>[] }) {
+  const overlay = useRef<HTMLDivElement>(null), box = usePictureBox(overlay), [scale] = useState(textScale), [covered, setCovered] = useState<Rect[]>(), { open } = drawing
+  // Once, when the names come: a name that has its place keeps it.
+  useLayoutEffect(() => { if (!open && over) setCovered(coveredBy(over, overlay.current!, box)) }, [open, over, box])
+  const drawn = useDrawn(drawing, box, PICTURE.letters * scale, live, covered)
   return <div ref={overlay} className="answer-on-picture" data-answer-on-picture="" aria-hidden="true"
     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1, pointerEvents: 'none' }}>
     <svg viewBox={`0 0 ${box.width} ${box.height}`} preserveAspectRatio="none" aria-hidden="true" focusable="false"

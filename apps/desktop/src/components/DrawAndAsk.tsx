@@ -77,6 +77,7 @@ export function DrawAndAsk({ workspaceKey, policyLocalOnly, modelDefault, voice,
   const [lines, setLines] = useState<readonly Line[]>([]), [line, setLine] = useState<Line>(), [box, setBox] = useState<AnnotationRect>()
   const question = useMarkQuestion(workspaceKey, { shown, policyLocalOnly, modelDefault })
   const image = useRef<HTMLImageElement>(null), surface = useRef<SVGSVGElement>(null), field = useRef<HTMLTextAreaElement>(null), microphone = useRef<DictateControl>(undefined)
+  const card = useRef<HTMLFormElement>(null), pill = useRef<HTMLDivElement>(null), [over] = useState([card, pill])
   const taking = useRef(0), pen = useRef<{ id: number; x: number; y: number; line: Line }>(undefined), files = useRef<{ lines: readonly Line[]; ids: string[] }>(undefined), leaving = useRef(false)
 
   const take = async (ask: boolean) => {
@@ -214,16 +215,16 @@ export function DrawAndAsk({ workspaceKey, policyLocalOnly, modelDefault, voice,
         {line && <Lines lines={[line]} {...size}/>}
         {box && <rect x={box.x * size.width} y={box.y * size.height} width={box.width * size.width} height={box.height * size.height}/>}
       </svg>}
-      {about && drawn.drawing?.place === 'picture' && <PictureAnswerDrawing drawing={drawn.drawing} live/>}
+      {about && drawn.drawing?.place === 'picture' && <PictureAnswerDrawing drawing={drawn.drawing} live over={over}/>}
     </div>}
     {size && <>
       <div className="draw-ask-line" aria-hidden="true"/>
       <p id={hint} className="sr-only">{t('Draw around what you want to ask about. By keyboard: the arrow keys move a box, with Shift they change its size, and Enter uses it.')}</p>
       <p role="status" className="sr-only">{region && !drawing ? t('Marked: {left}% to {right}% from the left, {top}% to {bottom}% from the top.', {
         left: percent(region.x), right: percent(region.x + region.width), top: percent(region.y), bottom: percent(region.y + region.height) }) : ''}</p>
-      {drawable && marked && <DrawQuestion question={question} drawn={drawn} place={besideMark(marked, size, display, edges)} away={drawing} field={field} microphone={microphone} voice={host}
+      {drawable && marked && <DrawQuestion question={question} drawn={drawn} place={besideMark(marked, size, display, edges)} away={drawing} card={card} field={field} microphone={microphone} voice={host}
         ask={text => void question.ask(text, attach)} toHome={() => void goHome()}/>}
-      <div className="draw-ask-pill">
+      <div ref={pill} className="draw-ask-pill">
         <p aria-hidden="true">{t('Draw around what you want to ask about')}</p>
         <button type="button" className="icon" disabled={!box && (asked || !lines.length)} aria-label={t('Undo')} title={t('Undo') + ' (' + fixedKey('undoMark') + ')'} onClick={undo}><Undo2 aria-hidden="true"/></button>
         {shutButton}

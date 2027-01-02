@@ -135,6 +135,9 @@ whether it passed and on which build; anything not checked is left unchecked.
   the screen moves or flickers, one can draw at once, and `first_paint_ms` in the native log is under 300. The question takes
   the keys and the microphone, an excluded app and a password field say why there is no picture, and after `Esc` the app from
   before has the focus again.
+- [ ] "How does this work?" about a part of a real page there: the first word comes within about 3 s and the drawing begins within
+  about 5 s, stroke by stroke and in colours, no name lies on a line or on another name, and the recording of the screen goes on
+  behind it. "Which part is the …?" draws on the page itself, and the card covers no name.
 - [ ] In Quick Ask and over the Timeline, **Attach files** opens the window of macOS and the overlay stays open behind it and
   has the keys again after it; `Cmd+V` takes a screenshot and files that were copied in the Finder; a photo of a phone, a PDF
   and a voice memo are read, and the answer is about what is in them. The voice memo is written down in its own language with

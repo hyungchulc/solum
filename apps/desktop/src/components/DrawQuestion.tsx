@@ -31,6 +31,7 @@ interface Props {
   drawn: ParsedDrawnAnswer
   place: Place
   away: boolean
+  card: RefObject<HTMLFormElement | null>
   field: RefObject<HTMLTextAreaElement | null>
   microphone: RefObject<DictateControl | undefined>
   voice: VoiceHost
@@ -38,7 +39,7 @@ interface Props {
   toHome: () => void
 }
 /** The question beside what was marked, and its answer. Nothing else is there: no earlier messages, no model as long as it works, and no details before there is an answer. */
-export function DrawQuestion({ question, drawn, place, away, field, microphone, voice, ask, toHome }: Props) {
+export function DrawQuestion({ question, drawn, place, away, card, field, microphone, voice, ask, toHome }: Props) {
   const { t, locale } = useI18n(), { text, setText, active, waiting, done, doing, sending, busy, blocked, choice, problem } = question
   const [speech] = useState(() => createVoice()), spoken = useSyncExternalStore(speech.watch, speech.get), speaks = spoken.step !== 'off', hold = useRef<ReturnType<typeof setTimeout>>(undefined), held = useRef(false)
   useEffect(() => { field.current?.focus({ preventScroll: true }) }, [field])
@@ -84,7 +85,7 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
   // Where the answer is longer than its room, what is drawn is in sight.
   const answer = useRef<HTMLDivElement>(null), onCard = picture?.place === 'card'
   useEffect(() => { if (onCard && busy) answer.current?.querySelector('figure')?.scrollIntoView?.({ block: 'nearest' }) }, [onCard, place.height])
-  return <form className="draw-question" aria-label={t('Ask about the marked part')} data-away={away || undefined} data-up={place.top === undefined || undefined} onSubmit={submit}
+  return <form ref={card} className="draw-question" aria-label={t('Ask about the marked part')} data-away={away || undefined} data-up={place.top === undefined || undefined} onSubmit={submit}
     style={{ width: place.width, left: place.left, top: place.top, bottom: place.bottom, maxHeight: place.height }}>
     <div className="draw-question-field" data-seen={spoken.note === 'The words are in the message.' || undefined}>
       <textarea ref={field} rows={1} maxLength={16000} spellCheck={false} aria-label={t('Ask about the marked part')} placeholder={t(more ? 'Ask more about it' : 'Explain the part that I marked.')} readOnly={sending}
