@@ -18,6 +18,7 @@ const calendar = (...events: string[]) => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRO
 
 /** A CalDAV server as RFC 4791, 5397, 6578 and 6764 say, with one calendar of events and one of tasks. `/feed.ics` is a subscription. */
 class FakeServer {
+  display = "Work &amp; more";
   files = new Map<string, { etag: string; text: string; at: number }>();
   feed = calendar(ics("f1", "Feed"));
   asked: string[] = [];
@@ -47,7 +48,7 @@ class FakeServer {
     if (path === "/dav/") return multi(one(path, "<d:current-user-principal><d:href>/p/ann/</d:href></d:current-user-principal>"));
     if (path === "/p/ann/") return multi(one(path, "<cal:calendar-home-set><d:href>/c/</d:href></cal:calendar-home-set>"));
     const type = "<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>";
-    if (path === "/c/") return multi(one("/c/", "<d:resourcetype><d:collection/></d:resourcetype>") + one("/c/work/", `${type}<d:displayname>Work &amp; more</d:displayname><cal:supported-calendar-component-set><cal:comp name="VEVENT"/></cal:supported-calendar-component-set>`)
+    if (path === "/c/") return multi(one("/c/", "<d:resourcetype><d:collection/></d:resourcetype>") + one("/c/work/", `${type}<d:displayname>${this.display}</d:displayname><cal:supported-calendar-component-set><cal:comp name="VEVENT"/></cal:supported-calendar-component-set>`)
       + one("/c/tasks/", `${type}<d:displayname>Tasks</d:displayname><cal:supported-calendar-component-set><cal:comp name="VTODO"/></cal:supported-calendar-component-set>`));
     if (path !== "/c/work/") return send(404);
     const etags = (files: [string, { etag: string }][]) => files.map(([href, { etag }]) => one(href, `<d:getetag>${etag}</d:getetag><d:resourcetype/>`)).join("");
@@ -382,6 +383,91 @@ it("goes on with a workspace of an earlier version, which has no names of events
   calendars = open();
   fake.put("a.ics", calendar(ics("a", "Fine"), ics("d", "No date", "", "DTSTART:20260230T010000Z")));
   expect(calendars.get(await connect())!.calendars[0]).toMatchObject({ unread: 1, unreadNames: [{ title: "No date" }] });
+});
+
+const listen = async (display: string) => { const one = new FakeServer(); one.display = display; await new Promise<void>((resolve) => { one.server.listen(0, "127.0.0.1", resolve); }); return one; };
+const stop = async (one: FakeServer) => { one.server.closeAllConnections(); await new Promise((resolve) => { one.server.close(resolve); }); };
+
+it("keeps one appointment that two calendars have as one record named after both, while either calendar still has it", async () => {
+  const home = await listen("Home");
+  try {
+    fake.put("a.ics", calendar(ics("shared", "Dentist")));
+    home.put("x.ics", calendar(ics("shared", "Dentist")));
+    const work = await connect();
+    const atHome = await calendars.add({ kind: "caldav", address: home.url, username: "ann", password: PASSWORD }, signal);
+    await calendars.choose(atHome.id, atHome.calendars[0]!.id, true);
+    await calendars.sync(atHome.id);
+    const [one] = records();
+    expect(records()).toMatchObject([{ id: one!.id, title: "Dentist", properties: { calendar: "Home, Work & more", calendarEvent: "shared" } }]);
+    // Both read again: still one record, and it does not flip between the two names.
+    await again(atHome.id); await again(work);
+    expect(records().map(({ id, properties }) => [id, properties.calendar])).toEqual([[one!.id, "Home, Work & more"]]);
+    // Gone from one calendar, it stays under the name of the one that still has it.
+    fake.drop("a.ics");
+    await again(work);
+    expect([records().map(({ id, properties }) => [id, properties.calendar]), trash()]).toEqual([[[one!.id, "Home"]], []]);
+    // Gone from both, it goes to the trash, and comes back as the same record when a calendar has it again.
+    home.drop("x.ics");
+    await again(atHome.id);
+    expect([records(), trash()]).toEqual([[], [["Dentist", "calendar"]]]);
+    home.put("x.ics", calendar(ics("shared", "Dentist")));
+    await again(atHome.id);
+    expect(records().map(({ id, properties }) => [id, properties.calendar])).toEqual([[one!.id, "Home"]]);
+    expect(trash()).toEqual([]);
+  } finally { await stop(home); }
+});
+
+it("keeps appointments of different UIDs apart, though they have the same title and time in two calendars", async () => {
+  const home = await listen("Home");
+  try {
+    fake.put("a.ics", calendar(ics("one", "Call")));
+    home.put("b.ics", calendar(ics("two", "Call")));
+    await connect();
+    const atHome = await calendars.add({ kind: "caldav", address: home.url, username: "ann", password: PASSWORD }, signal);
+    await calendars.choose(atHome.id, atHome.calendars[0]!.id, true);
+    await calendars.sync(atHome.id);
+    expect(records().map(({ title, properties }) => [title, properties.calendar, properties.calendarEvent]).sort()).toEqual([["Call", "Home", "two"], ["Call", "Work & more", "one"]]);
+  } finally { await stop(home); }
+});
+
+it("keeps each time of a repeating appointment that two calendars have as one record, and only trashes a time that neither has", async () => {
+  const home = await listen("Home");
+  try {
+    const series = (more = "") => ics("s", "Standup", `RRULE:FREQ=WEEKLY;COUNT=3${more}`, "DTSTART;TZID=Asia/Seoul:20260302T090000");
+    fake.put("s.ics", calendar(series()));
+    home.put("s.ics", calendar(series()));
+    const work = await connect();
+    const atHome = await calendars.add({ kind: "caldav", address: home.url, username: "ann", password: PASSWORD }, signal);
+    await calendars.choose(atHome.id, atHome.calendars[0]!.id, true);
+    await calendars.sync(atHome.id);
+    const ids = records().map((one) => one.id), days = records().map(({ startAt }) => startAt!.slice(0, 10));
+    expect([days, records().map(({ properties }) => properties.calendar)]).toEqual([["2026-03-02", "2026-03-09", "2026-03-16"], ["Home, Work & more", "Home, Work & more", "Home, Work & more"]]);
+    // One time is taken out of the first calendar: the other calendar still has it, so that time stays.
+    fake.put("s.ics", calendar(series("\r\nEXDATE;TZID=Asia/Seoul:20260309T090000")));
+    await again(work);
+    expect(records().map(({ id, startAt, properties }) => [id, startAt!.slice(0, 10), properties.calendar])).toEqual([[ids[0], "2026-03-02", "Home, Work & more"], [ids[1], "2026-03-09", "Home"], [ids[2], "2026-03-16", "Home, Work & more"]]);
+    // The second calendar loses the whole row: the time neither has goes to the trash; the other two stay.
+    home.drop("s.ics");
+    await again(atHome.id);
+    expect([records().map(({ id, properties }) => [id, properties.calendar]), trash()]).toEqual([[[ids[0], "Work & more"], [ids[2], "Work & more"]], [["Standup", "calendar"]]]);
+  } finally { await stop(home); }
+});
+
+it("keeps a record another calendar still has when an account is removed, and names only that calendar", async () => {
+  const home = await listen("Home");
+  try {
+    fake.put("a.ics", calendar(ics("shared", "Dentist")));
+    home.put("x.ics", calendar(ics("shared", "Dentist")));
+    const work = await connect();
+    const atHome = await calendars.add({ kind: "caldav", address: home.url, username: "ann", password: PASSWORD }, signal);
+    await calendars.choose(atHome.id, atHome.calendars[0]!.id, true);
+    await calendars.sync(atHome.id);
+    const [one] = records();
+    await calendars.remove(work, false);
+    expect([records().map(({ id, properties }) => [id, properties.calendar]), trash()]).toEqual([[[one!.id, "Home"]], []]);
+    await calendars.remove(atHome.id, false);
+    expect([records(), trash()]).toEqual([[], [["Dentist", "desktop_ui"]]]);
+  } finally { await stop(home); }
 });
 
 it("keeps the records of a calendar that is removed or puts them into the trash, and knows kept ones when it comes again", async () => {

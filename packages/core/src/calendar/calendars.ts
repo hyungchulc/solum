@@ -553,9 +553,13 @@ export class Calendars {
       this.db.sqlite.prepare("DELETE FROM due_sources WHERE id IN (SELECT id FROM calendars WHERE account_id = ?1 UNION SELECT id FROM calendar_task_lists WHERE account_id = ?1)").run(id);
       // An event that was made here has the id of its record as its UID. It did not come from there, and stays.
       const records = this.db.sqlite.prepare("SELECT DISTINCT record_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id = ? AND e.uid <> e.record_id").all(id) as Row[];
-      if (!keep) for (const record of [...records.map(({ record_id: event }) => event as string), ...this.taskLists.cameFrom(id)]) this.trash.put(record, "desktop_ui");
+      if (!keep) for (const record of [...records.map(({ record_id: event }) => event as string), ...this.taskLists.cameFrom(id)]) {
+        // What another calendar still has stays, named after that one.
+        if (!this.db.sqlite.prepare("SELECT 1 FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE e.record_id = ? AND e.gone = 0 AND c.account_id <> ? LIMIT 1").get(record, id)) this.trash.put(record, "desktop_ui");
+      }
       this.taskLists.releaseAccount(id);
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
+      for (const { record_id: record } of records) this.nameCalendars(record as string);
     });
     // The sign-in at Google belongs to Connections and stays, and what macOS allows is asked for and taken back there.
     if (row.kind !== "google" && row.kind !== "mac") await this.credentials.forget(row.secret_file as string);
@@ -776,8 +780,27 @@ export class Calendars {
   }
 
   private toTrash({ calendar_id: calendar, uid, day, record_id: record }: Row, keep = false) {
+    const { sqlite } = this.db, gone = () => sqlite.prepare("UPDATE calendar_events SET gone = 1 WHERE calendar_id = ? AND uid = ? AND day = ?").run(calendar!, uid!, day!);
+    // Another calendar still has this appointment: it stays as one record, named after the calendars that still have it.
+    const others = sqlite.prepare("SELECT 1 FROM calendar_events WHERE record_id = ? AND gone = 0 AND NOT (calendar_id = ? AND uid = ? AND day = ?) LIMIT 1").get(record, calendar, uid, day);
+    if (others) { gone(); this.nameCalendars(record as string); return; }
     // The user can have done that before, and then it stays theirs.
-    if (keep || this.trash.put(record as string, CALENDAR_ACTOR)) this.db.sqlite.prepare("UPDATE calendar_events SET gone = 1 WHERE calendar_id = ? AND uid = ? AND day = ?").run(calendar!, uid!, day!);
+    if (keep || this.trash.put(record as string, CALENDAR_ACTOR)) gone();
+  }
+
+  /** The names of the calendars that still have this record, comma separated in a stable order. `extra` is one about to be noted. Empty when none does. */
+  private calendarNames(record: string, extra?: string | null): string {
+    const rows = this.db.sqlite.prepare("SELECT c.name FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE e.record_id = ? AND e.gone = 0").all(record) as Row[];
+    const names = rows.map((row) => String(row.name));
+    if (extra) names.push(extra);
+    return [...new Set(names)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(", ");
+  }
+
+  /** Writes the calendars that still have the record into it. With none left, the name it had stays. */
+  private nameCalendars(record: string) {
+    const name = this.calendarNames(record), one = name ? this.db.getRecord(record) : null;
+    if (!one || one.properties.calendar === name) return;
+    this.db.updateOwnRecord(record, { properties: { ...one.properties, calendar: name } }, CALENDAR_ACTOR);
   }
 
   /** Makes the record or changes it, only where the calendar has something else than last time. So a change of the user stays until that very field changes there, and then the history has it. */
@@ -795,10 +818,15 @@ export class Calendars {
       record = trashed ? this.trash.restore(trashed.id as number, CALENDAR_ACTOR) : null;
     }
     if (!link && !record) {
+      // The same appointment in another calendar: the same event with the same UID and day is one record, named after both.
+      const siblings = sqlite.prepare("SELECT record_id FROM calendar_events WHERE uid = ? AND day = ? AND gone = 0 ORDER BY record_id").all(at.uid, at.day) as Row[];
+      const shared = siblings.find((row) => sqlite.prepare("SELECT 1 FROM records WHERE id = ?").get(row.record_id)) ?? siblings[0];
       // One that was made here has the id of its record there. It is known by that when its connection was forgotten, or when another device has put it there.
-      const before = kept.get(fields.calendarEvent!) ?? (at.day ? undefined : sqlite.prepare("SELECT id FROM records WHERE id = ? AND type = 'event' AND id NOT IN (SELECT record_id FROM calendar_events)").get(at.uid)?.id as string | undefined);
+      const before = kept.get(fields.calendarEvent!) ?? (at.day ? undefined : sqlite.prepare("SELECT id FROM records WHERE id = ? AND type = 'event' AND id NOT IN (SELECT record_id FROM calendar_events)").get(at.uid)?.id as string | undefined) ?? shared?.record_id as string | undefined;
       kept.delete(fields.calendarEvent!);
       record = before ? this.db.getRecord(before) : null;
+      // The user has deleted this appointment here, and it stays deleted although the other calendar still has it.
+      if (before && !record && sqlite.prepare("SELECT 1 FROM trash WHERE json_extract(record, '$.id') = ?").get(before)) { note(before); return link ? "known" : "new"; }
       if (!record && !room) return "full";
     }
     if (!record) {
@@ -809,11 +837,14 @@ export class Calendars {
       return link ? "known" : "new";
     }
     const patch: UpdateRecordInput = {}, properties = { ...record.properties };
-    for (const name of names.filter((one) => digest(fields[one]) !== seen[one])) {
+    for (const name of names.filter((one) => one !== "calendar" && digest(fields[one]) !== seen[one])) {
       const value = fields[name]!;
       if (COLUMNS.includes(name)) { if ((record[name as "title"] ?? null) !== value) Object.assign(patch, { [name]: value }); }
       else if ((properties[name] ?? null) !== value) { if (value === null) delete properties[name]; else properties[name] = value; patch.properties = properties; }
     }
+    // The record names every calendar that has it now, whichever one was read last. One that is the person's own stays theirs, without a name of a calendar.
+    const label = typeof properties.calendar === "string" ? this.calendarNames(record.id, fields.calendar) : "";
+    if (label && properties.calendar !== label) { properties.calendar = label; patch.properties = properties; }
     // From now on it has words that somebody else can have written, so it is not only the user's own any more. It never goes the other way.
     if (record.provenance !== "web" && (patch.title ?? patch.body ?? patch.properties) !== undefined) sqlite.prepare("UPDATE records SET provenance = 'web' WHERE id = ?").run(record.id);
     if (Object.keys(patch).length) this.db.updateOwnRecord(record.id, patch, CALENDAR_ACTOR);
