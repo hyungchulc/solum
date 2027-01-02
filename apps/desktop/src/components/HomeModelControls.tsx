@@ -38,10 +38,11 @@ function useRoomFor(names: string) {
       }
     }
     fit()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(fit)
-    observer.observe(node)
-    return () => observer.disconnect()
+    // Until the fonts have come, another one is measured.
+    document.fonts?.addEventListener('loadingdone', fit)
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit)
+    observer?.observe(node)
+    return () => { document.fonts?.removeEventListener('loadingdone', fit); observer?.disconnect() }
   }, [names])
   return row
 }
