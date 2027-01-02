@@ -103,7 +103,7 @@ describe('the screen as it was, with a pen over it', () => {
     await waitFor(() => expect(document.querySelector('.draw-ask-picture .answer-on-picture text')?.textContent).toBe('Lens'))
     expect(document.querySelector('.draw-question .answer-drawing')).toBeNull()
     expect(within(screen.getByRole('list', { name: 'Parts of the drawing' })).getAllByRole('listitem')).toHaveLength(2)
-    expect([button('Copy answer'), button('Continue in Home chat')].every(Boolean)).toBe(true)
+    expect([await screen.findByRole('button', { name: 'Copy answer' }), button('Continue in Home chat')].every(Boolean)).toBe(true)
     // The next question is about the same part, and nothing is made twice.
     write('And this?'); key('Enter')
     await waitFor(() => expect(home.ask).toHaveBeenCalledTimes(2))
@@ -247,8 +247,7 @@ describe('the one draft and the one conversation of Home', () => {
     await open(); circle(); key('Enter')
     await waitFor(() => expect(home.ask).toHaveBeenCalledOnce())
     act(() => home.finish('A lens.'))
-    await told('A lens.')
-    fireEvent.click(button('Continue in Home chat'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue in Home chat' }))
     await waitFor(() => expect(toHome).toHaveBeenCalledOnce())
     expect(api.releaseFreeze).toHaveBeenCalledExactlyOnceWith(FROZEN.id)
     expect(close).not.toHaveBeenCalled()
