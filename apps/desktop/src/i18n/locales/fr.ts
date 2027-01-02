@@ -2504,6 +2504,7 @@ export const fr: LoadedTexts = {
   "Meeting automation": "Automatisation des réunions",
   "Meeting summary saved on this computer": "Résumé de la réunion enregistré sur cet ordinateur",
   "A task is finished": "Une tâche est terminée",
+  "A task is partly done": "Une tâche n’est terminée qu’en partie",
   "A task did not succeed": "Une tâche a échoué",
   "A task was cut off": "Une tâche a été interrompue",
   "Solum stopped while it ran. Open it to run it again.": "Solum s’est arrêté pendant son exécution. Ouvrez-la pour la relancer.",

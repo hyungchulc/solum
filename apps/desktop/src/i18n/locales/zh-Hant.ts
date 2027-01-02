@@ -2505,6 +2505,7 @@ export const zhHant: LoadedTexts = {
   "Meeting automation": "會議自動化",
   "Meeting summary saved on this computer": "會議摘要已儲存在這部電腦上",
   "A task is finished": "有一項任務已完成",
+  "A task is partly done": "有一項任務只完成了一部分",
   "A task did not succeed": "有一項任務未成功",
   "A task was cut off": "有一項任務中斷了",
   "Solum stopped while it ran. Open it to run it again.": "執行期間 Solum 停止了。打開它可以重新執行。",

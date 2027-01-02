@@ -2504,6 +2504,7 @@ export const ptBR: LoadedTexts = {
   "Meeting automation": "Automação de reuniões",
   "Meeting summary saved on this computer": "Resumo da reunião salvo neste computador",
   "A task is finished": "Uma tarefa foi concluída",
+  "A task is partly done": "Uma tarefa foi concluída só em parte",
   "A task did not succeed": "Uma tarefa não deu certo",
   "A task was cut off": "Uma tarefa foi interrompida",
   "Solum stopped while it ran. Open it to run it again.": "O Solum parou durante a execução dela. Abra para executar de novo.",

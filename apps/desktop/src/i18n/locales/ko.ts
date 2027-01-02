@@ -2661,6 +2661,7 @@ export const ko = {
   "Meeting automation": "회의 자동화",
   "Meeting summary saved on this computer": "회의 요약을 이 컴퓨터에 저장했습니다.",
   "A task is finished": "작업이 끝났습니다",
+  "A task is partly done": "작업이 일부만 끝났습니다",
   "A task did not succeed": "작업이 성공하지 못했습니다",
   "A task was cut off": "작업이 도중에 끊겼습니다",
   "Solum stopped while it ran. Open it to run it again.": "실행하는 동안 Solum이 꺼졌습니다. 열어서 다시 실행할 수 있습니다.",

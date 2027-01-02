@@ -2660,6 +2660,7 @@ export const ja = {
   "Meeting automation": "会議の自動化",
   "Meeting summary saved on this computer": "会議の要約をこのコンピュータに保存しました。",
   "A task is finished": "タスクが終わりました",
+  "A task is partly done": "タスクの一部だけが終わりました",
   "A task did not succeed": "タスクが成功しませんでした",
   "A task was cut off": "タスクが途中で切れました",
   "Solum stopped while it ran. Open it to run it again.": "実行中に Solum が終了しました。開くと、もう一度実行できます。",

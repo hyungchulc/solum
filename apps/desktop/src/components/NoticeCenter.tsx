@@ -40,6 +40,7 @@ const DUE = {
   now:{task:'A task is due',event:'An event begins now',day:'An event is today',many:'{count} tasks and events are due'},
   late:{task:'A task came due while you were away',event:'An event has begun',day:'An event is today',many:'{count} tasks and events came due while you were away'},
 } as const satisfies Record<Due['when'],{task:MessageKey;event:MessageKey;day?:MessageKey;many:MessageKey}>
+const TASK_ENDED = {done:'A task is finished',partly:'A task is partly done',failed:'A task did not succeed',interrupted:'A task was cut off'} as const satisfies Record<Extract<Notice,{kind:'task_ended'}>['outcome'],MessageKey>
 const dueTime = (due:string,locale:SupportedLocale) => due.length===10?shortDate(due,locale):formatMoment(locale,due)
 
 /** Bring the Solum window forward, such as after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
@@ -72,7 +73,7 @@ function useWords(memory:MemorySystemKind) {
         // How many first, because a long name is cut off.
         return left.length ? {title:t('A meeting has something to follow up'),detail:[...left,notice.title].join(' · ')} : {title:t('Meeting summary saved on this computer'),detail:notice.title}
       }
-      case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
+      case 'task_ended': return {title:t(TASK_ENDED[notice.outcome]),
         detail:notice.title+(notice.outcome==='interrupted'?' · '+t('Solum stopped while it ran. Open it to run it again.'):'')}
       case 'task_waiting': return {title:t('A task waits for you to start it'),detail:notice.title+' · '+t('Nothing of it has begun. Open it to start or cancel it.')}
       case 'job_failed': {

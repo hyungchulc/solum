@@ -2660,6 +2660,7 @@ export const en = {
   "Meeting automation": "Meeting automation",
   "Meeting summary saved on this computer": "Meeting summary saved on this computer",
   "A task is finished": "A task is finished",
+  "A task is partly done": "A task is partly done",
   "A task did not succeed": "A task did not succeed",
   "A task was cut off": "A task was cut off",
   "Solum stopped while it ran. Open it to run it again.": "Solum stopped while it ran. Open it to run it again.",

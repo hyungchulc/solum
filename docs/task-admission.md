@@ -206,8 +206,9 @@ for ten minutes, and everything from before is under **Earlier**. The tray of th
 
 A Task that is part of a project is shown with it. Without such a link, the longest title of a project that the title of the Task names counts.
 
-The app looks at the bell again as soon as something in the background has ended, so the notice comes with the result and not up to a minute later. It stays
-over the page for twelve seconds, and as long as somebody points at it. After that it is behind the bell.
+The app looks at the bell again as soon as something in the background has ended, so the notice comes with the result and not up to a minute later. It says
+the same as the card: finished, partly done, not succeeded or cut off. It stays at the top of the page, where it covers no field for writing, for twelve
+seconds, and as long as somebody points at it. After that it is behind the bell.
 
 ## After a stop of Solum
 

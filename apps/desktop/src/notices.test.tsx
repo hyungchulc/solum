@@ -88,18 +88,18 @@ it('rings once for an outage, whatever is added to it, and says since when, for 
 })
 
 it('says how a task in the background ended, and leads to its record',async()=>{
-  const task=(outcome:'done'|'failed'|'interrupted'):Notice=>({id:'task:'+outcome,at,seen:false,kind:'task_ended',recordId:'r-'+outcome,title:'Compare the offers',outcome})
+  const task=(outcome:'done'|'partly'|'failed'|'interrupted'):Notice=>({id:'task:'+outcome,at,seen:false,kind:'task_ended',recordId:'r-'+outcome,title:'Compare the offers',outcome})
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
   const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
   const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
-  get.mockResolvedValue({notices:[task('done'),task('failed'),task('interrupted')],unchecked:[]})
+  get.mockResolvedValue({notices:[task('done'),task('failed'),task('interrupted'),task('partly')],unchecked:[]})
   rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
   // One generic message to the system for all of them, and none when the same list comes again.
   rerender(<NoticeCenter fresh={3} popups memory="llm-wiki" go={go}/>); await settle()
   expect(native.mock.calls.map(([hasNew])=>hasNew)).toEqual([false,true,false])
-  fireEvent.click(button('Notices, 3 new'))
+  fireEvent.click(button('Notices, 4 new'))
   expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^A task is finishedCompare the offers/),expect.stringMatching(/^A task did not succeed/),
-    expect.stringMatching(/^A task was cut offCompare the offers · Solum stopped while it ran\. Open it to run it again\./)])
+    expect.stringMatching(/^A task was cut offCompare the offers · Solum stopped while it ran\. Open it to run it again\./),expect.stringMatching(/^A task is partly doneCompare the offers/)])
   fireEvent.click(screen.getAllByRole('button',{name:'Open the record'})[1]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })

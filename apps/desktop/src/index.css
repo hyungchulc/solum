@@ -289,7 +289,7 @@
   .notice-panel li { padding: 12px 0; border-top: 1px solid var(--separator); }
   .notice-panel ul { margin-top: 12px; }
   .notice-panel li[data-seen="true"] { color: var(--label-secondary); }
-  .notice-popup { position: fixed; z-index: 40; bottom: 20px; inset-inline-end: 20px; width: min(420px, calc(100vw - 40px)); display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); }
+  .notice-popup { position: fixed; z-index: 40; top: calc(var(--toolbar-height) + 8px); inset-inline-end: 16px; width: min(420px, calc(100vw - 40px)); display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); }
   .toolbar-divider { height: 15px; width: 1px; background: var(--separator); }
   .running-indicator { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-caption); color: var(--label-secondary); }
   .running-indicator:hover { background: var(--fill-active); }

@@ -2489,6 +2489,7 @@ export const sv: LoadedTexts = {
   "Meeting automation": "Mötesautomatisering",
   "Meeting summary saved on this computer": "Mötets sammanfattning är sparad på den här datorn",
   "A task is finished": "En uppgift är klar",
+  "A task is partly done": "En uppgift är bara delvis klar",
   "A task did not succeed": "En uppgift lyckades inte",
   "A task was cut off": "En uppgift avbröts",
   "Solum stopped while it ran. Open it to run it again.": "Solum avslutades medan den kördes. Öppna den för att köra den igen.",
