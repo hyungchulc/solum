@@ -1,7 +1,7 @@
-import { Fragment, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useState } from 'react'
 import { ChevronDown, Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { defaultModelOf } from '../../../../packages/core/src/settings/settings'
-import { type SchedulerJob, type SchedulerRunRecord } from '../api'
+import { type Bootstrap, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { lastFailure, lateText, summaryText } from '../runText'
@@ -10,7 +10,7 @@ import { describeSchedule, readSchedule, scheduleTime, timeLeft } from '../sched
 import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { BenchmarkHistory } from './BenchmarkHistory'
-import { PipelineEditor, RunView } from './PipelineEditor'
+import { PipelineEditor, RunDetails, RunView } from './PipelineEditor'
 import { ReadChatWindow } from './OlderChats'
 import { OwnJobs } from './OwnJobs'
 import { ScheduleForm } from './ScheduleForm'
@@ -47,10 +47,23 @@ function metric(run:SchedulerRunRecord|undefined,key:string) {
   return value===undefined ? '—' : value+(key.endsWith('Pct')?'%':'')
 }
 
-/** `opened` is a run that something else leads to, such as a notice. */
-export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {opened?:{jobId:string;runId:string}; closeOpened?:()=>void}) {
+/** What a job has done last. */
+function LastRun({job,models}:{job:SchedulerJob;models:Bootstrap['models']}) {
+  const api = useApi(), {t} = useI18n()
+  const [runId,setRunId] = useState<string>()
+  useEffect(()=>{
+    let here = true
+    // The job itself says already that its last run failed, and when it was.
+    api.jobRuns(job.id,1).then(({runs})=>{ if (here) setRunId(runs[0]?.id) },()=>{})
+    return ()=>{ here = false }
+  },[api,job.id,job.lastRunAt])
+  return runId ? <section className="window-part space-y-3" aria-label={t('Last run')}><h3>{t('Last run')}</h3><RunDetails key={runId} jobId={job.id} runId={runId} catalog={catalogOf(job.type)} models={models}/></section> : null
+}
+
+/** `only` is the one job that is shown, with what it did last. */
+export function SchedulerView({data,refresh,only}:ViewProps & {only?:string}) {
   const api = useApi()
-  const {jobs,runs,nextRuns,overlaps} = data
+  const {runs,nextRuns,overlaps} = data, jobs = only ? data.jobs.filter(({id})=>id===only) : data.jobs
   const {t,locale} = useI18n()
   const {busy,error,run,clear} = useAction(refresh)
   const editorId = useId()
@@ -81,18 +94,18 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
       {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The schedule of Solum is paused. Its jobs run only when you start them. A job that was already running goes on, except one of an app plugin, and other programs keep their own schedule.')}</p>
         <button className="btn" disabled={!!busy} onClick={()=>void switchAll(true)}><Play/>{t('Go on with the schedule')}</button></div>}
       {error && !editing && <p role="alert">{error}</p>}
-      <div className="metric-grid">
+      {!only && <div className="metric-grid">
         <MetricWidget label={t('Active jobs')} value={jobs.filter(job=>job.enabled).length} tone="success" hint={t('Enabled routines')}/>
         <MetricWidget label={t('Last eval score')} value={metric(latestEval,evalKey)} hint={latestEval ? runName(latestEval) : t('No evaluations yet')}/>
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
-      </div>
-      <OwnJobs jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={defaultModelOf(data.settings.models)} refresh={refresh}/>
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{builtIn.length}</span></h2>
+      </div>}
+      {(!only||!!own.length) && <OwnJobs alone={!!only} jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={defaultModelOf(data.settings.models)} refresh={refresh}/>}
+      {(!only||!!builtIn.length) && <section className="space-y-3">
+        {!only && <><div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{builtIn.length}</span></h2>
           {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause the schedule')}</button>}</div>
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
-        </p>)}
+        </p>)}</>}
         <div className="table-wrap scheduler-jobs-table" role="region" aria-label={t('All jobs')} tabIndex={0}><table>
           <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
           <tbody>{builtIn.map(job=>{
@@ -118,13 +131,13 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
                 <td>{runButton(job)}</td>
               </tr>
               {expanded && <tr className="scheduler-editor" id={editorId}>
-                <td colSpan={6}><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} memory={data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)} workspaceDir={data.workspaceDir} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/></td>
+                <td colSpan={6}><PipelineEditor key={job.id} job={job} jobs={data.jobs} models={data.models} memory={data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)} workspaceDir={data.workspaceDir} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/></td>
               </tr>}
             </Fragment>
           })}</tbody>
         </table>{!builtIn.length && <EmptyState icon={<Moon/>} title={t('A little more time for you')} description={t('Your scheduled routines will appear here.')}/>}</div>
-      </section>
-      <div className="grid gap-4 lg:grid-cols-3">
+      </section>}
+      {only ? jobs.map(job=><LastRun key={job.id} job={job} models={data.models}/>) : <><div className="grid gap-4 lg:grid-cols-3">
         {highlights.map(({type,title,Icon,metrics})=>{
           const job = jobs.find(j=>j.type===type)
           if (!job) return null
@@ -166,9 +179,8 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
               {!!r.steps && <p><button className="btn" aria-label={t('Steps of the run from {date}',{date:stamp(r.finishedAt,locale)})} onClick={()=>setShownRun(r)}>{t('Steps')}</button></p>}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
-      </Disclosure>
+      </Disclosure></>}
     </div>
-    {opened && <RunView key={opened.runId} jobId={opened.jobId} runId={opened.runId} catalog={catalogOf(jobs.find(job=>job.id===opened.jobId)?.type)} models={data.models} close={()=>closeOpened?.()}/>}
     {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} catalog={catalogOf(shownRun.jobType)} models={data.models} close={()=>setShownRun(undefined)}/>}
     {chat && <ReadChatWindow id={chat.id} turn={chat.turn} data={data} close={()=>setChat(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}

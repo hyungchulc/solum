@@ -162,7 +162,7 @@ describe('the record form',()=>{
     form(record('a',{body:'old'}))
     fireEvent.click(screen.getByRole('button',{name:'Edit notes'}))
     const notes=screen.getByLabelText<HTMLTextAreaElement>('Notes')
-    notes.focus()
+    expect(document.activeElement).toBe(notes)
     fireEvent.input(notes,{target:{value:'an hour of notes'}})
     escape()
     expect(close).not.toHaveBeenCalled()
@@ -171,10 +171,21 @@ describe('the record form',()=>{
     escape(); expect(close).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button',{name:'Keep writing'}))
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect([notes.value,document.activeElement]).toEqual(['an hour of notes',notes])
-    for(const name of ['Close','Cancel']) {fireEvent.click(screen.getByRole('button',{name}));expect(close).not.toHaveBeenCalled()}
+    expect([notes.value,document.activeElement]).toEqual(['an hour of notes',notes]); escape()
+    for(const name of ['Close','Cancel']) {fireEvent.click(screen.getByRole('button',{name:'Keep writing'}));fireEvent.click(screen.getByRole('button',{name}));expect(close).not.toHaveBeenCalled()}
     fireEvent.click(screen.getByRole('button',{name:'Discard'}))
     expect(close).toHaveBeenCalledOnce()
+  })
+  it('offers to save only once something was changed, and saves with the keys as well',async()=>{
+    const stored=record('a'),update=vi.spyOn(api,'update').mockResolvedValue({record:stored})
+    form(stored); const offers=()=>['Cancel','Save changes'].filter(name=>screen.queryByRole('button',{name}))
+    const keys=(on:Element)=>fireEvent.keyDown(on,{key:'Enter',ctrlKey:true})
+    expect(offers()).toEqual([]); keys(screen.getByRole('dialog')); expect(close).not.toHaveBeenCalled()
+    const title=screen.getByLabelText('Title'); fireEvent.change(title,{target:{value:'Another\ntitle'}}); expect(offers()).toEqual(['Cancel','Save changes'])
+    // Not while the window asks something else.
+    fireEvent.click(screen.getByRole('button',{name:'Delete record'})); keys(title); expect(update).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'})); keys(title); await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(update).toHaveBeenCalledExactlyOnceWith('a',{title:'Another title'},{title:stored.title})
   })
   it('closes at once when nothing was changed, also a new record',()=>{
     form(record('a',{body:'old'})); escape(); expect(close).toHaveBeenCalledOnce()
@@ -215,8 +226,8 @@ describe('the record form',()=>{
     update.mockRejectedValueOnce(new Error('Away')); fireEvent.click(screen.getByRole('checkbox',{name:'one'}))
     expect((await screen.findByRole('alert')).textContent).toBe('Away'); expect((screen.getByRole('checkbox',{name:'one'}) as HTMLInputElement).checked).toBe(true)
     // Nothing else was changed, so there is nothing to save. After a title, only that is.
-    await waitFor(()=>expect((screen.getByRole('button',{name:'Save changes'}) as HTMLButtonElement).disabled).toBe(false))
-    update.mockClear(); save(); await waitFor(()=>expect(close).toHaveBeenCalledOnce()); expect(update).not.toHaveBeenCalled()
+    await waitFor(()=>expect((screen.getByRole('checkbox',{name:'one'}) as HTMLInputElement).disabled).toBe(false))
+    expect(screen.queryByRole('button',{name:'Save changes'})).toBeNull(); update.mockClear()
     fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Newer'}}); save()
     await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('a',{title:'Newer'},{title:'Title a'}))
   })
@@ -277,7 +288,7 @@ describe('the record form',()=>{
   })
   it('edits simple properties by their kind and keeps the others as they are',async()=>{
     const update=vi.spyOn(api,'update').mockResolvedValue({record:other})
-    form(other); const box=within(screen.getByText('Properties: 5').closest('details')!)
+    form(other); const box=within(screen.getByRole('group',{name:'Properties'}))
     expect((box.getByLabelText('by') as HTMLInputElement).type).toBe('date'); expect(box.getByText('{"a":1}')).toBeTruthy()
     fireEvent.change(box.getByLabelText('cost'),{target:{value:''}}); fireEvent.change(box.getByLabelText('cost'),{target:{value:'-2.5'}})
     fireEvent.click(box.getByLabelText('done')); fireEvent.click(box.getByRole('button',{name:'Remove area'}))
@@ -321,22 +332,22 @@ describe('the record form',()=>{
     expect(await move(meeting,'Event date','')).toEqual({startAt:null,endAt:null})
     expect(await move({},'Due date','2026-12-31')).toEqual({dueAt:'2026-12-31'})
     // A time is one more thing that the date can have. An event goes on for as long as before.
-    expect(await move({dueAt:'2026-12-29'},'Time (optional)','17:30')).toEqual({dueAt:at(29,17)})
-    expect(await move({dueAt:at(29,17)},'Time (optional)','')).toEqual({dueAt:'2026-12-29'})
-    expect(await move(meeting,'Time (optional)','23:30')).toEqual({startAt:at(29,23),endAt:at(30,1)})
-    expect(await move(meeting,'Time (optional)','')).toEqual({startAt:'2026-12-29',endAt:null})
-    expect(await move({type:'event',startAt:'2026-12-29',endAt:'2026-12-31'},'Time (optional)','09:30')).toEqual({startAt:at(29,9)})
+    expect(await move({dueAt:'2026-12-29'},'Time','17:30')).toEqual({dueAt:at(29,17)})
+    expect(await move({dueAt:at(29,17)},'Time','')).toEqual({dueAt:'2026-12-29'})
+    expect(await move(meeting,'Time','23:30')).toEqual({startAt:at(29,23),endAt:at(30,1)})
+    expect(await move(meeting,'Time','')).toEqual({startAt:'2026-12-29',endAt:null})
+    expect(await move({type:'event',startAt:'2026-12-29',endAt:'2026-12-31'},'Time','09:30')).toEqual({startAt:at(29,9)})
   })
   it('gives an event an end that goes along with its start, over midnight too, and refuses one before it',async()=>{
     const create=vi.spyOn(api,'create').mockResolvedValue({record:other}), update=vi.spyOn(api,'update').mockResolvedValue({record:other}), at=(day:number,hour:number,minute=0)=>new Date(2026,11,day,hour,minute).toISOString()
-    const set=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}}), ends=()=>['Ends on','Ends at'].map(label=>(screen.getByLabelText(label) as HTMLInputElement).value)
+    const set=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}}), ends=()=>['Ends on','Ends at'].map(label=>screen.queryByLabelText<HTMLInputElement>(label)?.value??'')
     form(); expect(screen.queryByLabelText('Ends on')).toBeNull(); set('Title','Lunch'); set('Type','event'); set('Event date','2026-12-29'); expect(ends()).toEqual(['',''])
     // Typed, 14:00 is 01:00 first. The end stays an hour after it.
-    set('Time (optional)','01:00'); set('Time (optional)','14:00'); expect(ends()).toEqual(['2026-12-29','15:00'])
+    set('Time','01:00'); set('Time','14:00'); expect(ends()).toEqual(['2026-12-29','15:00'])
     // Half typed, the end was in the night.
     set('Ends at','01:30'); expect(ends()).toEqual(['2026-12-30','01:30']); set('Ends at','16:30'); expect(ends()).toEqual(['2026-12-29','16:30'])
     // The time is typed anew: the length is kept.
-    set('Time (optional)',''); expect(ends()).toEqual(['','']); set('Time (optional)','23:00'); expect(ends()).toEqual(['2026-12-30','01:30'])
+    set('Time',''); expect(ends()).toEqual(['','']); set('Time','23:00'); expect(ends()).toEqual(['2026-12-30','01:30'])
     set('Ends on','2026-12-28'); save('Create record'); expect(screen.getByRole('alert').textContent).toBe('The end is before the start.'); expect(create).not.toHaveBeenCalled()
     set('Ends on','2026-12-30'); save('Create record'); await waitFor(()=>expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'event',startAt:at(29,23),endAt:at(30,1,30)})))
     const saved=async(item:Partial<OneDbRecord>,...steps:[string,string][])=>{
@@ -348,7 +359,7 @@ describe('the record form',()=>{
     expect(await saved(call,['Ends at',''])).toEqual({endAt:null})
     expect(await saved(call,['Ends at','11:00'],['Event date','2026-12-31'])).toEqual({startAt:at(31,9),endAt:at(31,11)})
     expect(await saved({type:'event',startAt:'2026-12-29'},['Ends on','2026-12-31'])).toEqual({endAt:'2026-12-31'})
-    expect(await saved({type:'event',startAt:'2026-12-29'},['Time (optional)','09:00'])).toEqual({startAt:at(29,9),endAt:at(29,10)})
+    expect(await saved({type:'event',startAt:'2026-12-29'},['Time','09:00'])).toEqual({startAt:at(29,9),endAt:at(29,10)})
     // One that has no end gets none by being moved, and a task that becomes an event gets one.
     expect(await saved({type:'event',startAt:at(29,9)},['Event date','2026-12-30'])).toEqual({startAt:at(30,9)})
     expect(await saved({dueAt:at(29,9)},['Type','event'])).toEqual({type:'event',dueAt:null,startAt:at(29,9),endAt:at(29,10)})

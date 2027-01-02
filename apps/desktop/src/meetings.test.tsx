@@ -30,11 +30,11 @@ const api = {
   addRecordedFile: vi.fn(async ({ title }: { title: string }, _signal?: AbortSignal) => ({ record: meeting('9', { title }) })),
 }
 const models = [{ id: 'auto', name: 'Solum chooses', available: true, kind: 'builtin', provider: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', available: true, kind: 'cloud', provider: 'anthropic' }]
-const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
+const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn(), openRecord = vi.fn()
 const play = vi.fn(async () => {})
 const show = async (records: OneDbRecord[], opened?: string, more: Partial<Bootstrap> = {}) => {
   const data = { records, models, settings: DEFAULT_SOLUM_SETTINGS, ...more } as unknown as Bootstrap
-  const page = (visible: boolean, records: OneDbRecord[], opened?: string) => <WorkspaceApi value={api as unknown as Api}><MeetingsView data={{ ...data, records }} visible={visible} defaultModel="claude" refresh={refresh} opened={opened} open={open} start={start}/></WorkspaceApi>
+  const page = (visible: boolean, records: OneDbRecord[], opened?: string) => <WorkspaceApi value={api as unknown as Api}><MeetingsView data={{ ...data, records }} visible={visible} defaultModel="claude" refresh={refresh} opened={opened} open={open} start={start} openRecord={openRecord}/></WorkspaceApi>
   const { rerender } = render(page(true, records, opened))
   await act(async () => {})
   return (visible: boolean, now = records, id = opened) => rerender(page(visible, now, id))

@@ -12,7 +12,7 @@ import { useComputer } from '../computer'
 import { useAddedRecordings } from './addedRecordings'
 import { MeetingSpeech } from './MeetingSpeech'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
-import { RecordForm } from './RecordForm'
+import { PageWindow } from './PageWindow'
 import { useRecorder } from './RecordingBar'
 import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
 import { ContextMenuArea, type ContextMenuItem } from '../contextMenu'
@@ -25,19 +25,13 @@ const speechGaps=new Set(Object.values(MISSING_PARTS))
 const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024))
 
 /** Meetings are records in One DB. This page plays their recording beside their transcript. It stays mounted, so a summary is still there after a look at another page. */
-export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start, place, openMoment }: ViewProps & { visible: boolean; defaultModel: string; /** A second of a meeting to go to. */ place?: { id: string; ms: number }; opened?: string; open: (id: string) => void; start: (title: string) => void; /** Opens the Timeline at a moment that a record is linked to (issue 957). */ openMoment?: (moment: OneDbRecord) => void }) {
+export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start, place, openRecord, over }: ViewProps & { visible: boolean; defaultModel: string; /** A second of a meeting to go to. */ place?: { id: string; ms: number }; opened?: string; open: (id: string) => void; start: (title: string) => void; openRecord: (id: string) => void; /** It lies over another page. */ over?: { go: () => void; close: () => void } }) {
   const { t, locale } = useI18n(), here = useComputer()
   const api = useApi()
   const { step, record: recorded } = useRecorder()
   const { run, busy, error } = useAction(refresh)
   const summaries = useSummaries()
   const [title, setTitle] = useState('')
-  const [editing, setEditing] = useState<OneDbRecord>()
-  /** A moment a record is linked to opens in the Timeline, not as a form of One DB (issue 957). */
-  const openEditing = (next: OneDbRecord) => {
-    if (next.type !== 'capture') { setEditing(next); return }
-    if (openMoment) { setEditing(undefined); openMoment(next) }
-  }
   const [renaming, setRenaming] = useState<OneDbRecord>()
   /** The menu of a meeting on a right click: Open, Copy link, Rename, Move to trash. */
   const meetingMenu = (meeting: OneDbRecord) => () => [
@@ -62,7 +56,7 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
     return () => { live = false }
   }, [api, step, visible, data])
 
-  return <div className="page" hidden={!visible} {...dropProps('meeting', addFiles)}>
+  const page = <div className="page" hidden={!visible} {...dropProps('meeting', addFiles)}>
     <form className="card space-y-3" onSubmit={event => { event.preventDefault(); start(title.trim()); setTitle('') }}>
       <div className="flex flex-wrap gap-2">
         <input className="field flex-1 min-w-52" aria-label={t('Name of the meeting')} placeholder={t('Name of the meeting')} maxLength={200} value={title} onChange={event => setTitle(event.target.value)}/>
@@ -87,11 +81,13 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
         <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <ContextMenuArea as="li" key={meeting.id} items={meetingMenu(meeting)}>
           <button className="meeting-row" aria-current={meeting.id === chosen?.id || undefined} onClick={() => open(meeting.id)}>
             <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></ContextMenuArea>)}</ul>
-        {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} refresh={refresh} edit={() => setEditing(chosen)} place={place?.id === chosen.id ? place : undefined}/>}
+        {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} refresh={refresh} edit={() => openRecord(chosen.id)} place={place?.id === chosen.id ? place : undefined}/>}
       </div>}
-    {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={openEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
-    {renaming && <RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={() => setRenaming(undefined)} save={name => void renameMeeting(name)}/>}
   </div>
+  return <>
+    {over ? <PageWindow page="Meetings" {...over}>{page}</PageWindow> : page}
+    {renaming && <RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={() => setRenaming(undefined)} save={name => void renameMeeting(name)}/>}
+  </>
 }
 
 function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, refresh, edit, place }: { meeting: OneDbRecord; visible: boolean; data: ViewProps['data']; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']; refresh:ViewProps['refresh']; edit: () => void; place?: { ms: number } }) {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type OneDbRecord } from './api'
 import { RecordForm } from './components/RecordForm'
@@ -22,13 +22,22 @@ it('shows no key that Solum keeps for itself on a calendar event, and says where
     type: 'event', title: 'Standup', provenance: 'web', startAt: '2030-01-07T09:00',
     properties: { calendar: 'Work', calendarEvent: 'uid 2030-01-07', link: 'https://cal.example/e', timeZone: 'Europe/Stockholm', answer: 'declined', location: 'Room 1', mine: 'yes' },
   })
-  const { container } = form(event)
+  form(event)
   for (const key of ['calendar', 'calendarEvent', 'link', 'timeZone', 'answer']) expect(screen.queryByText(key), key).toBeNull()
   expect(screen.getByText('From the calendar Work')).toBeTruthy()
-  expect(screen.getByLabelText<HTMLInputElement>('location').value).toBe('Room 1')
+  // Where an event is has a field like its times.
+  expect(screen.getByLabelText<HTMLInputElement>('Place').value).toBe('Room 1')
   expect(screen.getByLabelText<HTMLInputElement>('mine').value).toBe('yes')
-  expect(within(container).getByText('Properties: 2')).toBeTruthy()
-  expect([screen.getByLabelText('location'), screen.getByLabelText('mine')]).toHaveLength(2)
+  expect(within(screen.getByRole('group', { name: 'Properties' })).getAllByRole('button', { name: /^Remove / }).map(({ title }) => title)).toEqual(['Remove mine'])
+})
+
+it('takes the property away when the place of an event is emptied', async () => {
+  const event = record('e', { type: 'event', startAt: '2030-01-07', properties: { location: 'Room 1', mine: 'yes' } })
+  const update = vi.spyOn(api, 'update').mockResolvedValue({ record: event })
+  form(event)
+  fireEvent.change(screen.getByLabelText('Place'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(update).toHaveBeenCalledWith('e', { properties: { mine: 'yes' } }, { properties: event.properties }))
 })
 
 it('shows a property that the person has made, also when its name looks like one of Solum\'s, and suggests none of Solum\'s own', () => {

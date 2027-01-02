@@ -483,6 +483,65 @@
   .copy-text { display: flex; gap: 4px; align-items: flex-start; padding: 8px; background: var(--fill-subtle); border-radius: 7px; border: 1px solid var(--separator); }
   .copy-text .icon { width: auto; min-width: 28px; }
   .sheet-title { font: var(--type-title2); }
+
+  /* What was pressed on a page opens over that page, which stays in sight. The window hangs from the top, so nothing in it moves when more comes in below. */
+  dialog.window { width: min(calc(880px * var(--text-scale)), 90vw); max-width: none; min-height: min(440px, 85dvh); max-height: 85dvh; margin-block: 7.5dvh auto; padding: 0; overflow: hidden; overflow: clip; }
+  dialog.window[open] { display: flex; flex-direction: column; }
+  dialog.window[data-size="list"] { width: min(calc(540px * var(--text-scale)), 90vw); min-height: 0; }
+  dialog.window[data-size="page"] { width: min(calc(1120px * var(--text-scale)), 90vw); height: 85dvh; background: var(--bg-canvas); }
+  dialog.window:focus-visible { outline: none; }
+  dialog.window::backdrop { backdrop-filter: none; }
+  .window-header { display: flex; flex: none; align-items: center; gap: 4px; min-height: calc(17px * var(--text-scale) + 33px); padding-block: 10px; padding-inline: 24px 12px; border-block-end: 1px solid var(--separator); }
+  .window-header h2 { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; font: var(--type-headline); letter-spacing: -0.006em; color: var(--label-secondary); }
+  .window-part { padding-block-start: 20px; border-block-start: 1px solid var(--separator); }
+  .first-whole .first-list { margin-inline: -5px; }
+  .first-whole h4 { margin-block: 10px 4px; font: var(--type-callout); }
+
+  /* A record: at the left what it is about, at the right a quiet column with its properties. Each scrolls for itself. */
+  .record { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; container-type: inline-size; }
+  .record-body { display: grid; flex: 1 1 auto; grid-template: "title side" auto "main side" minmax(0, 1fr) / minmax(0, 1fr) calc(376px * var(--text-scale)); min-height: 0; }
+  .record-main { display: flex; grid-area: main; flex-direction: column; gap: 20px; min-width: 0; padding: 6px 24px 24px; overflow-y: auto; overscroll-behavior: none; overflow-wrap: anywhere; }
+  .record-side { display: flex; grid-area: side; flex-direction: column; gap: 14px; min-width: 0; padding: 18px 24px 24px; border-inline-start: 1px solid var(--separator); overflow-y: auto; overscroll-behavior: none; overflow-wrap: anywhere; }
+  .record-main > * { flex: none; min-width: 0; }
+  .record-main h3 { font: var(--type-headline); letter-spacing: -0.006em; color: var(--label-secondary); }
+  .record-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: calc(17px * var(--text-scale) + 12px); margin-block-end: 6px; }
+  .record-heading > .btn { margin-inline-end: -10px; }
+  /* A copy of the text gives the field as many lines as it needs. */
+  .record-title { display: grid; grid-area: title; padding: 14px 24px 6px; }
+  .record-title > .field, .record-title::after { grid-area: 1 / 1; padding: 4px 10px; font: var(--type-title2); letter-spacing: -0.020em; overflow-wrap: anywhere; }
+  .record-title::after { content: attr(data-text) ' '; visibility: hidden; border: 1px solid; white-space: pre-wrap; }
+  .record-title > .field { resize: none; overflow: hidden; }
+  /* Title and notes look like text until somebody is at them. They begin where the headings do, so nothing moves then. */
+  .record-title > .field, .record-title::after, .record-main textarea { width: calc(100% + 22px); max-width: none; margin-inline: -11px; background: transparent; }
+  :is(.record-title, .record-main) textarea:not(:hover, :focus) { border-color: transparent; }
+  /* The way to write shows while somebody writes. */
+  .record-main textarea:not(:focus) + .muted { opacity: 0; }
+
+  .record-rows { display: grid; grid-template-columns: fit-content(calc(88px * var(--text-scale))) minmax(0, 1fr); gap: 6px 12px; }
+  :is(.record-rows, .record-rows > .contents) > * { grid-column: 2; min-width: 0; }
+  :is(.record-rows, .record-rows > .contents) > :is(label, .record-row) { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: calc(20px * var(--text-scale) + 14px); }
+  :is(.record-rows, .record-rows > .contents) > .disclosure { grid-column: 1 / -1; }
+  .record-rows label > .field { margin-top: 0; }
+  .record-rows label > .muted { grid-column: 2; margin-block: 4px; }
+  .record-side .disclosure { padding: 2px 0; border: 0; }
+  .record-row > input[type="checkbox"] { justify-self: start; }
+  .record-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(46px * var(--text-scale)), 1fr)); gap: 8px; }
+  .record-own { display: flex; align-items: center; justify-content: space-between; min-width: 0; font: var(--type-headline); letter-spacing: -0.006em; color: var(--label-secondary); }
+  .record-own > .icon { width: 20px; height: 20px; margin-inline-end: -8px; opacity: 0; }
+  .record-row:is(:hover, :focus-within) > .record-own > .icon { opacity: 1; }
+  @media (hover: none) { .record-own > .icon { opacity: 1; } }
+  /* Who does it, and the button that starts it, as high as the list beside it. */
+  .record-who { display: flex; gap: 6px; min-width: 0; }
+  .record-who > .field { flex: 1 1 0; }
+  .record-foot { display: grid; flex: none; gap: 12px; max-height: 40dvh; padding: 12px 24px; border-block-start: 1px solid var(--separator); overflow-y: auto; overscroll-behavior: none; }
+  .record-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--label-primary); }
+  .record-ask > p { flex: 1 1 240px; }
+  @container (width < 52em) {
+    .record-body { grid-template: "title" auto "side" auto "main" auto / minmax(0, 1fr); overflow-y: auto; overscroll-behavior: none; }
+    .record-main, .record-side { overflow: visible; }
+    .record-side { padding-block: 6px; border-inline-start: 0; }
+    .record-main { padding-block-start: 14px; }
+  }
   .loading-screen { display: grid; height: 100dvh; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
   .refresh-error { display: flex; align-items: center; gap: 16px; padding: 8px 24px; background: color-mix(in srgb, var(--destructive) 8%, transparent); }
   .refresh-error .btn { margin-inline-start: auto; }
@@ -823,6 +882,10 @@
 /* The content canvas has no padding of its own, so the pinned Usage tabs and the page keep their outer inset here. */
 .content-canvas > .usage-tabs { padding-block-start: 16px; padding-inline: 28px; }
 .content-canvas > .page.usage-page { padding-inline: 28px; padding-block-end: 24px; }
+/* In a window everything begins where its heading does. */
+.window > .page { padding: 20px 24px 24px; }
+.window > .usage-tabs { padding: 16px 24px 12px; }
+.window > .usage-page { padding-block-start: 4px; }
 .usage-view { display: flex; flex-direction: column; gap: 24px; inline-size: 100%; min-inline-size: 0; max-inline-size: 1440px; margin-inline: auto; container: usage / inline-size; overflow-wrap: anywhere; }
 .usage-toolbar, .usage-actions, .usage-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .usage-toolbar h2 { font: var(--type-title1); }
@@ -1457,6 +1520,11 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .card > .task-receipt { border:0; padding:0; margin-block:0; background:none; }
 .card > .task-receipt:not(:last-child) { margin-block-end:12px; }
 .task-receipt .actions .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+/* In the window of its record it is a part of the page, without a box of its own. */
+.task-receipt[data-in-record] { margin:0; padding:0; border:0; border-radius:0; background:none; }
+.task-receipt[data-in-record] > header { margin-block-end:6px; }
+.task-receipt[data-in-record] .actions { justify-content:start; }
+.task-receipt[data-in-record] .actions:empty { display:none; }
 .task-receipt header { display:grid; gap:2px; }
 .task-parts { margin-block:8px; }
 .task-parts li + li { margin-block-start:4px; }
@@ -1469,7 +1537,10 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .task-result { border-block-start:1px solid var(--separator); margin-block:8px; padding-block-start:8px; }
 .task-result-short { max-block-size:18rem; overflow:hidden; mask-image:linear-gradient(to bottom,black 75%,transparent); }
 .task-details { margin-block-start:8px; color:var(--label-secondary); }
-.task-details > summary { cursor:pointer; inline-size:fit-content; }
+.task-details > summary { display:flex; align-items:center; gap:6px; inline-size:fit-content; list-style:none; }
+.task-details > summary::-webkit-details-marker { display:none; }
+.task-details > summary svg { width:12px; height:12px; }
+.task-details[open] > summary svg { transform:rotate(90deg); }
 .task-details > :not(summary) { margin-block-start:6px; }
 .task-details li + li { margin-block-start:6px; }
 .sidebar-footer .usage-dock { flex:1 0 calc(24px + 33px * var(--text-scale)); contain:size; display:flex; flex-direction:column; justify-content:flex-end; overflow:clip; }

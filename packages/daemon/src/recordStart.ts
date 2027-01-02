@@ -11,7 +11,7 @@ import { InputError, optString, reqString, type Input } from "./validate.js";
 import { bestWorkers } from "./workerFit.js";
 
 /**
- * The start of a task in One DB by who is to do it (#517). Looking at who could do it starts nothing. "Do this" is the order, and nothing
+ * The start of a task in One DB by who is to do it (#517). Looking at who could do it starts nothing. "Do it" is the order, and nothing
  * is asked after it: a program gets the task at once, and an agent finds it in its inbox. A person gets nothing from Solum: that stays a
  * note for the user. Everything here is one press of the user in the app, never of a model, an agent or a job.
  */
@@ -111,10 +111,15 @@ export async function recordPlan({ ctx, params, signal }: Call): Promise<{ plan:
   return { plan: planOf(ctx, looked, taskOf(ctx, id)).plan };
 }
 
-/** The press on "Do this". `model` or `agent` is the one that the user has picked. Without one it goes to whoever comes first, and from there to the next. */
+/** The press on "Do it". `model` or `agent` is the one that the user has picked. Without one it goes to whoever comes first, and from there to the next. */
 export async function startRecord(tasks: TaskLifecycle, call: Call, authorize: (agent: string) => void): Promise<{ work: RecordWork }> {
   const { ctx, params, body, signal } = call, id = params[0]!, picked = optString(body, "model") ?? optString(body, "agent");
-  taskOf(ctx, id);
+  const chosen = taskOf(ctx, id).properties.taskExecutionTarget ?? picked, { chat, last } = recordWork(tasks, call).work;
+  // What was ordered in the chat goes on with the parts that are missing, and is answered there. A choice of who does it begins anew.
+  if (chosen === undefined && chat && !last && tasks.inspect(chat.runId).again) {
+    tasks.again(chat.runId);
+    return recordWork(tasks, call);
+  }
   const looked = await look(ctx, signal);
   looked.now();
   const record = taskOf(ctx, id), { plan, models, others } = planOf(ctx, looked, record), pick = <T extends { id: string }>(from: readonly T[] = []) => {

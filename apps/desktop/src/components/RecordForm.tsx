@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { Eye, History, Paperclip, Pencil, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Eye, History, Paperclip, Pencil, Trash2 } from 'lucide-react'
 import { type CalendarChangeInfo, type CalendarEventFacts, type CalendarTaskFacts, type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
+import { isImeEvent } from '../commandPalette'
+import { fixedKey, pressed } from '../shortcuts'
 import { fields, RecordHistory, useFieldText } from './RecordHistory'
 import { DirectiveWarning } from './DirectiveWarning'
 import { ProjectOverview } from './ProjectOverview'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
 import { RecordOriginLine } from './RecordOrigin'
-import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
+import { recordIcons } from './RecordGallery'
+import { targetOf, WhoDoesIt } from './WhoDoesIt'
 import { TaskStart } from './TaskStart'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
-import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
 import { alarmsIn } from '../../../../packages/core/src/calendar/alarmTimes'
 import { ownPropertiesOf } from '../../../../packages/core/src/db/ownProperties'
@@ -22,6 +24,7 @@ import { draftFrom, inputOf, RepeatFields, zoneHere } from './Repeats'
 import { AlarmField, useRingTimes } from './AlarmField'
 import { CalendarAsk, CalendarResult, useChangeText, UndoChange } from './CalendarChange'
 import { NotesEditor } from './NotesEditor'
+import { OpenPage } from './PageWindow'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
 import { begins, daysBetween, endIn, endsAt, endsBefore, endsOn, later, spanOf, timeOf, type Span } from '../eventTimes'
@@ -44,6 +47,10 @@ interface Props {
   openHome?:()=>void
   /** Gets a new record once it is stored. */
   made?:(record:OneDbRecord)=>void
+  /** What stands before and after it in the list behind the window. */
+  around?:readonly [OneDbRecord|undefined,OneDbRecord|undefined]
+  /** Shows it in One DB, when another page is behind the window. */
+  showInOneDb?:()=>void
 }
 /** A date field takes a year of six digits without it, and Solum has days of four. */
 const LAST_DAY='9999-12-31'
@@ -75,10 +82,20 @@ export const RecordForm = dialogPart(function RecordForm(props:Props) {
   return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))} take={record=>setStart(({count})=>({record,count}))}/>
 })
 
-function Form({record,records,flagDirectives,close,open,openHome,made,refresh,restart,take}:Props & {restart:(record:OneDbRecord)=>void; /** Goes on in the same form. */ take:(record:OneDbRecord)=>void}) {
+/** As many lines as it needs, and never a line break of its own. */
+function TitleField({first=''}:{first?:string}) {
+  const {t}=useI18n(), [title,setTitle]=useState(first)
+  return <div className="record-title" data-text={title}><textarea className="field" name="title" rows={1} required aria-label={t('Title')} placeholder={t('Record title')} value={title}
+    onChange={e=>setTitle(e.target.value.trim()&&e.target.value.replace(/\s*[\r\n]+\s*/g,' '))} onKeyDown={e=>{if(e.key==='Enter'&&!isImeEvent(e)) {e.preventDefault();e.currentTarget.form!.requestSubmit()}}}/></div>
+}
+
+interface SaveWay {scope?:RepeatScope; onlyHere?:boolean; /** What comes once it is stored, in place of closing the window. */ then?:()=>void}
+
+function Form({record,records,flagDirectives,close,open,openHome,made,around,showInOneDb,refresh,restart,take}:Props & {restart:(record:OneDbRecord)=>void; /** Goes on in the same form. */ take:(record:OneDbRecord)=>void}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const fieldText=useFieldText(true)
+  const form=useRef<HTMLFormElement>(null)
   const [type,setType]=useState<RecordType>(record?.type??'task')
   const [deleting,setDeleting]=useState(false)
   const [history,setHistory]=useState(false)
@@ -87,7 +104,12 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
   /** Notes are shown as they look until the user wants to change them. */
   const [writing,setWriting]=useState(!record?.body)
   const [properties,setProperties]=useState(record?.properties??{})
+  /** Who is to do a new task. It goes into the record with everything else in the form. */
   const [target,setTarget]=useState<TaskExecutionTargetSpec>({target:'auto'})
+  /** Another choice of who does a task that is there already. It is stored at once, apart from the rest of the form. */
+  const choosing=useRef<Promise<unknown>>(Promise.resolve())
+  /** Where among the properties it says who does the task. */
+  const [who,setWho]=useState<HTMLDivElement|null>(null)
   const [repeats,setRepeats]=useState(()=>draftFrom(record?.repeat))
   const chosenRepeat=useRef<Parameters<typeof movedSeries>[0]>(undefined)
   /** What waits for the user to say whom a change of a task that repeats is for. */
@@ -108,13 +130,14 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
   },[record?.id])
   /** Solum never changes such an event in the calendar by itself, so the user is asked each time. */
   const asks=!!facts?.writes&&facts.open&&(facts.repeats||facts.guests>0)
-  /** What waits for the user to say whether the draft may go. */
-  const [leaving,setLeaving]=useState<{go:()=>void}>()
+  /** What waits for the user to say whether the draft may go, and whether that can come after saving it too. */
+  const [leaving,setLeaving]=useState<{go:()=>void;saves:boolean}>()
   const before=useRef<Element|null>(null)
   const {run,busy,error,clear}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
-  /** As they are stored now, because files can come while the form is open. */
-  const attachments=record?(records.find(({id})=>id===record.id)??record).attachments:[]
+  /** As it is stored now, because files and links can come while the form is open. */
+  const now=record&&(records.find(({id})=>id===record.id)??record), attachments=now?.attachments??[]
+  const projects=records.filter(one=>one.type==='project'&&one.id!==record?.id), part=now?.partOf?.find(id=>projects.some(one=>one.id===id))??''
   /** The record as the user has seen it here. A draft is what differs from it. A ticked box is in both. */
   const seen=useRef(record&&seenOf(record))
   /**
@@ -153,32 +176,34 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
     const heading=text.split('\n').find(line=>line.startsWith('## ')&&!known.includes(line))?.slice(3)
     seen.current={...seen.current!,body:text,status,properties}
     flushSync(()=>{setBody(text);setWriting(!text);setProperties(properties);take({...record!,body:text,status,properties})})
-    const box=notes.current,result=[...box?.querySelectorAll('h3,h4,h5,h6')??[]].find(one=>one.textContent===heading)
-    if(!box||!result) return
-    box.scrollTop+=result.getBoundingClientRect().top-box.getBoundingClientRect().top
-    box.scrollIntoView({block:'nearest'})
+    const result=[...notes.current?.querySelectorAll('h3,h4,h5,h6')??[]].find(one=>one.textContent===heading)
+    result?.scrollIntoView({block:'start'})
+  }
+  function write() {
+    flushSync(()=>setWriting(true))
+    const field=form.current!.querySelector<HTMLTextAreaElement>('.record-main textarea')!
+    field.setSelectionRange(0,0);field.focus({preventScroll:true})
   }
   /** Escape, which also ends the input of Korean or Japanese, must not take what was written with it. */
-  function leave(go=close) {
+  function leave(go=close,saves=true) {
     if(!changed) {go();return}
     if(!leaving) before.current=document.activeElement
-    setDeleting(false);setLeaving({go})
+    setDeleting(false);setAsking(undefined);setCalendar(undefined);setLeaving({go,saves})
   }
   function stay() {setLeaving(undefined);if(before.current instanceof HTMLElement) before.current.focus()}
-  const revert=(id:number)=>leave(async()=>{setLeaving(undefined);if(await run('revert',()=>api.revertRecord(record!.id,id))) close()})
-  const undo=(receipt:string)=>leave(async()=>{setLeaving(undefined);if(await run('undo',()=>api.undoRecordChange(record!.id,receipt))) close()})
-  async function saveRouting(target:TaskExecutionTargetSpec|null,expected:TaskExecutionTargetSpec|null){
-    if(!record||record.type!=='task'||type!=='task'||changed||!seen.current)return undefined
-    let result:RecordTaskRoutingDecision|undefined
-    const ok=await run('routing',async()=>{
-      const saved=await api.saveTaskRouting(record.id,target,expected)
-      const routingProperty=(values:Record<string,unknown>)=>{
+  const revert=(id:number)=>leave(async()=>{setLeaving(undefined);if(await run('revert',()=>api.revertRecord(record!.id,id))) close()},false)
+  const undo=(receipt:string)=>leave(async()=>{setLeaving(undefined);if(await run('undo',()=>api.undoRecordChange(record!.id,receipt))) close()},false)
+  function choose(next:TaskExecutionTargetSpec) {
+    const stored=seen.current!.properties.taskExecutionTarget, choice=run('routing',async()=>{
+      const saved=await api.saveTaskRouting(record!.id,next.target==='auto'?null:next,stored===undefined?null:targetOf(stored))
+      const kept=(values:Record<string,unknown>)=>{
         const next={...values};if(saved.defaulted)delete next.taskExecutionTarget;else next.taskExecutionTarget=serializeTaskExecutionTarget(saved.spec);return next
       }
-      if(seen.current)seen.current={...seen.current,properties:routingProperty(seen.current.properties)}
-      setProperties(routingProperty);result=saved
+      seen.current={...seen.current!,properties:kept(seen.current!.properties)}
+      setProperties(kept)
     })
-    return ok?result:undefined
+    choosing.current=choice
+    return choice
   }
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
@@ -187,7 +212,7 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
   const alarms=initial&&record?alarmsIn(record.properties.alarms):[], outside=record&&(record.properties.calendarEvent??record.properties.calendarTask)!==undefined
   /** Its alarm can be chosen where that goes to the calendar or list as well, and always for what is only in Solum. */
   const rings=(type==='task'||type==='event')&&type===(record?.type??type)&&(!outside||(type==='task'?!!listed?.writes:!!facts?.writes&&(facts.open||!(facts.repeats||facts.guests>0))))
-  const hidden=[...new Set([...(record?ownPropertiesOf(record):[]),...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length||rings?['alarms']:[])])]
+  const hidden=[...new Set([...(record?ownPropertiesOf(record):[]),...(type==='task'?['taskExecutionTarget']:[]),...(type==='event'?['location']:[]),...(alarms.length||rings?['alarms']:[])])]
   const initialTime=timeOf(initial)
   const [time,setTime]=useState(initialTime)
   /** The start and the end of an event. The end goes along when the start moves. */
@@ -219,117 +244,161 @@ function Form({record,records,flagDirectives,close,open,openHome,made,refresh,re
     if(next==='event'&&record?.type!=='event'&&day&&!span.end) setSpan(spanOf(dateOn(day),usualEnd(dateOn(day))))
     setType(next)
   }
-  async function save(form:FormData,scope?:RepeatScope,onlyHere=false) {
+  /** What it is part of is a link and no field, so it is stored before the rest and by itself. */
+  async function submit(way?:SaveWay) {
+    const data=new FormData(form.current!), project=data.get('project')
+    if(wrongEnd) return
+    await choosing.current
+    if(record&&project!==null&&project!==part&&!await run('save',async()=>{
+      if(project) await api.linkRecord(record.id,String(project),true)
+      if(part) await api.linkRecord(record.id,part,false)
+    })) return
+    await save(data,way)
+  }
+  async function save(form:FormData,{scope,onlyHere=false,then=close}:SaveWay={}) {
     const value=(key:string)=>String(form.get(key)??'').trim()
     const title=value('title')
-    if(!title||wrongEnd) return
+    if(!title) return
     const common={title,type,priority:value('priority') as OneDbRecord['priority'],
       status:value('status') as RecordStatus,tags:tagsIn(value('tags'),record?.tags??[])}
     const date=dateOn(day), repeat=type==='task'&&date?inputOf(repeats):undefined
     if(type==='task'&&date&&repeats.touched&&repeats.plan&&!repeat) return
     const isEvent=type==='event', endAt=date&&endIn(span)
     if(!record||!seen.current) {
-      const chosen=type==='task'&&target.target!=='auto'?{taskExecutionTarget:serializeTaskExecutionTarget(target)}:{}, own={...properties,...chosen}
+      const chosen=type==='task'&&target.target!=='auto'?{taskExecutionTarget:serializeTaskExecutionTarget(target)}:{}, own={...properties,...chosen}, project=value('project')
       if(await run('save',async()=>{
         const {record:stored}=await api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(repeat&&{repeat}),...(isEvent?{startAt:date,...(endAt&&{endAt})}:{dueAt:date})})
+        if(project) await api.linkRecord(stored.id,project,true)
         made?.(stored)
       })) close()
       return
     }
-    const base=seen.current
-    const next:Seen={...base,...common,body,properties,...(day!==initialDay||day&&time!==initialTime||isEvent!==(record.type==='event')||isEvent&&span.end!==record.endAt?isEvent
+    // Who does it is stored by itself, so it is no part of the draft.
+    const base=seen.current, own={...properties}
+    if(base.properties.taskExecutionTarget===undefined) delete own.taskExecutionTarget
+    else own.taskExecutionTarget=base.properties.taskExecutionTarget
+    const next:Seen={...base,...common,body,properties:own,...(day!==initialDay||day&&time!==initialTime||isEvent!==(record.type==='event')||isEvent&&span.end!==record.endAt?isEvent
       ?{startAt:date??null,endAt:endAt??null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
     // Only what was changed here. Everything else may have changed elsewhere since the form opened.
     const mine=(Object.keys(next) as RecordField[]).filter(name=>JSON.stringify(next[name])!==JSON.stringify(base[name]))
     // Without a date there is nothing to count from. solumd does the same for another kind of record.
     const rule=!record.repeat&&!repeat||record.repeat?.elsewhere?undefined:repeats.touched?repeat??null:record.repeat&&!date?null:undefined
-    if(!mine.length&&rule===undefined) {close();return}
+    if(!mine.length&&rule===undefined) {setChanged(false);setLeaving(undefined);then();return}
     if(rule===undefined&&record.repeat&&!record.repeat.elsewhere&&!record.repeat.closed&&type==='task'&&!scope&&mine.some(name=>FOR_ALL.includes(name))) {
       before.current=document.activeElement
-      setLeaving(undefined);setAsking({go:scope=>{setAsking(undefined);void save(form,scope)}})
+      setLeaving(undefined);setAsking({go:scope=>{setAsking(undefined);void save(form,{scope,then})}})
       return
     }
-    let other=false
+    let stored:OneDbRecord|undefined
     // The user has seen what is stored now for the fields of a conflict. It is compared once more, because it can change again.
     const now=conflict?{...base,...pickFields(seenOf(conflict.stored),conflict.names)}:base
     if(asks&&!onlyHere&&isEvent&&(mine.some(name=>IN_CALENDAR.includes(name))||(mine.includes('properties')&&['location','alarms'].some(name=>(next.properties[name]??null)!==(base.properties[name]??null))))) {
-      setLeaving(undefined);setCalendar({op:'edit',changes:pickFields(next,mine),seen:pickFields(now,mine),onlyHere:()=>{setCalendar(undefined);void save(form,undefined,true)}})
+      setLeaving(undefined);setCalendar({op:'edit',changes:pickFields(next,mine),seen:pickFields(now,mine),onlyHere:()=>{setCalendar(undefined);void save(form,{onlyHere:true,then})}})
       return
     }
-    const ok=await run('save',async()=>{
+    await run('save',async()=>{
       const names:RecordField[]=rule!==undefined||scope?[...mine,'repeat']:mine
-      try {await api.update(record.id,{...pickFields(next,mine),...(rule!==undefined&&{repeat:rule})},pickFields(now,names),...(scope?[scope]:[]))}
-      catch(e) {await stale(e,names);other=true}
+      try {({record:stored}=await api.update(record.id,{...pickFields(next,mine),...(rule!==undefined&&{repeat:rule})},pickFields(now,names),...(scope?[scope]:[])))}
+      catch(e) {await stale(e,names)}
     })
-    if(ok&&!other) close()
+    if(!stored) return
+    if(then!==close) {seen.current=seenOf(stored);setChanged(false);setLeaving(undefined);setConflict(undefined);setRepeats(draftFrom(stored.repeat));take(stored)}
+    then()
+  }
+  /** For what counts on the record as it is here: it comes when everything is stored. */
+  async function saved(then:()=>void) {
+    await choosing.current
+    if(!changed) then()
+    else if(form.current!.reportValidity()) await submit({then})
   }
   /** The change is made here. What it came to in the calendar is said before the form closes. */
   function told(made:CalendarChangeInfo|null) {void refresh();if(made) setHeard(made);else close()}
-  return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={()=>heard?close():leave()} busy={!!busy}>
-    {heard&&<CalendarResult change={heard} close={close}/>}
-    {deleting&&record&&!heard&&asks&&<CalendarAsk recordId={record.id} facts={facts!} op="delete" cancel={()=>setDeleting(false)} done={told}
-      onlyHere={()=>void run('delete',()=>api.remove(record.id)).then(ok=>{if(ok) close()})}/>}
-    {deleting&&record&&!asks&&<div className="space-y-5"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
-      <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setDeleting(false)}>{t('Cancel')}</button>
-        <button className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>{t('Delete record')}</button></div>
-    </div>}
-    <form className="space-y-4" hidden={deleting||!!heard} {...(record&&uploads.dropProps(record.id))} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
-      <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
-      {record&&<div className="flex flex-wrap items-center gap-2"><RecordOriginLine record={record} records={records} open={changed?undefined:open}/>{isExample(record)&&<ExampleBadge/>}</div>}
-      {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
-      <div className="grid grid-cols-2 gap-4">
-        <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>pickType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
-        <label>{t('Status')}<select key={record?.status} className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
-        <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
-        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" max={LAST_DAY} value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
-        <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
-        {type==='event'&&<><label>{t('Ends on')}<input type="date" className="field" max={LAST_DAY} value={day&&span.end?dayKey(dateOf(span.end)):''} disabled={!day} onChange={e=>ends(endsOn(span,e.target.value,timeOf(span.end)))}/></label>
-          <label>{t('Ends at')}<input type="time" className="field" value={day?timeOf(span.end):''} disabled={!day||!time} onChange={e=>ends(endsAt(span,e.target.value))}/></label></>}
-        {rings&&!!dateOn(day)&&<AlarmField value={properties.alarms} date={dateOn(day)!} own={type==='task'?!listed?.writes||!!listed.google:!facts?.writes} only={type==='task'?listed?.google&&'google-tasks':facts?.google&&'google'}
-          change={value=>{const {alarms:_,...others}=properties;setProperties({...others,...(value&&{alarms:value})});change()}}/>}
+  const Icon=recordIcons[type], asked=deleting||!!heard||!!asking||!!calendar||!!leaving
+  function onKeyDown(event:KeyboardEvent<HTMLDialogElement>) {
+    // Not of a window over this one, and not what a field has taken, such as the next line of a text or the next choice of a list.
+    if(event.defaultPrevented||isImeEvent(event)||(event.target as Element).closest('dialog')!==event.currentTarget) return
+    const step=pressed(event,'previousRecord')?0:pressed(event,'nextRecord')?1:undefined
+    if(pressed(event,'saveRecord')) {event.preventDefault();if((changed||!record)&&(!asked||leaving?.saves)) form.current!.requestSubmit()}
+    else if(step!==undefined&&around&&!(event.target as Element).closest('textarea,select,input')) {event.preventDefault();const next=around[step];if(next&&!busy) leave(()=>open(next))}
+  }
+  const go=changed?undefined:open
+  return <Modal size="record" reading={!!record} title={t(record?'Edit record':'New Record')} heading={record?<><Icon aria-hidden="true"/>{t(recordTypes[type])}</>:t('New Record')} close={()=>heard?close():leave()} busy={!!busy} onKeyDown={onKeyDown} actions={record&&<>
+    {around&&([['Previous record','previousRecord',ChevronUp],['Next record','nextRecord',ChevronDown]] as const).map(([name,keys,Arrow],step)=><button key={name} type="button" className="icon" aria-label={t(name)} title={`${t(name)} (${fixedKey(keys)})`}
+      disabled={!around[step]||!!busy} onClick={()=>leave(()=>open(around[step]!))}><Arrow/></button>)}
+    <OpenPage page="One DB" go={showInOneDb&&(()=>leave(showInOneDb))}/>
+    <button type="button" className="icon" aria-label={t('History')} title={t('History')} aria-pressed={history} onClick={()=>setHistory(!history)}><History/></button>
+    <button type="button" className="icon" aria-label={t('Delete record')} title={t('Delete record')} disabled={!!busy||!!heard} onClick={()=>{setLeaving(undefined);setAsking(undefined);setCalendar(undefined);setDeleting(true)}}><Trash2/></button>
+  </>}>
+    <form ref={form} className="record" {...(record&&uploads.dropProps(record.id))} onSubmit={e=>{e.preventDefault();void submit(leaving?.saves?{then:leaving.go}:{})}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
+      <div className="record-body" inert={deleting||!!heard}>
+        <TitleField first={record?.title}/>
+        {history&&record&&<div className="record-main"><RecordHistory recordId={record.id} busy={!!busy} revert={({id})=>revert(id)} undo={undo}/></div>}
+        <div className="record-main" hidden={history}>
+          <div><div className="record-heading"><h3>{t('Notes')}</h3>
+            {!!body.trim()&&<button type="button" className="btn quiet" disabled={!!busy} onClick={()=>writing?setWriting(false):write()}>{writing?<><Eye/>{t('Show as it looks')}</>:<><Pencil/>{t('Edit notes')}</>}</button>}</div>
+            {writing?<NotesEditor value={body} change={text=>{setBody(text);change()}} records={records} own={record?.id}/>
+              :<div ref={notes}><Markdown text={body} note={{records,open:go,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
+          {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
+          {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
+          {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} choose={choose} place={who} files={!!attachments.length} blocked={changed||!!conflict} save={then=>void saved(then)} busy={asked||!!conflict||!!busy&&busy!=='routing'} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})} ended={()=>ended().catch(()=>{})}/>}
+          {record?.type==='project'&&<ProjectOverview record={record} records={records} open={go} goOn={openHome&&(()=>{close();openHome()})}/>}
+          {!!attachments.length&&<section aria-label={t('Files')}><h3 className="mb-1">{t('Files')}</h3><ul className="space-y-1">{attachments.map(({id,name})=>
+            <li key={id} className="flex items-center gap-2"><Paperclip className="size-4 shrink-0 text-tertiary" aria-hidden="true"/><span className="min-w-0">{name}</span></li>)}</ul></section>}
+          {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={go} project={part}>
+            <label className={'btn'+(uploads.pending?' upload-disabled':'')}><Paperclip/>{t(uploads.pending?'Uploading…':'Attach files')}<input className="sr-only" type="file" multiple disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),record.id);e.target.value=''}}/></label>
+          </RecordLinks>}
+          {uploads.error&&<p role="alert">{uploads.error}</p>}
+        </div>
+        <div className="record-side" role="group" aria-label={t('Properties')}>
+          <div className="record-rows">
+            <label>{t('Status')}<select key={record?.status} className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
+            {record?.type==='task'&&type==='task'&&<div ref={setWho} className="contents"/>}
+            {!record&&type==='task'&&<WhoDoesIt value={target} change={next=>{setTarget(next);change()}}/>}
+            <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" max={LAST_DAY} value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
+            {!!day&&<label>{t('Time')}<input type="time" className="field" name="time" value={time} onChange={e=>pickDate(day,e.target.value)}/></label>}
+            {type==='event'&&!!day&&<><label>{t('Ends on')}<input type="date" className="field" max={LAST_DAY} value={span.end?dayKey(dateOf(span.end)):''} onChange={e=>ends(endsOn(span,e.target.value,timeOf(span.end)))}/></label>
+              {!!time&&<label>{t('Ends at')}<input type="time" className="field" value={timeOf(span.end)} onChange={e=>ends(endsAt(span,e.target.value))}/></label>}</>}
+            {wrongEnd&&<p role="alert">{t('The end is before the start.')}</p>}
+            {type==='event'&&<label>{t('Place')}<input className="field" value={String(properties.location??'')} onChange={e=>{const {location:_,...others}=properties,location=e.target.value;setProperties({...others,...(location&&{location})});change()}}/></label>}
+            {rings&&!!dateOn(day)&&<AlarmField value={properties.alarms} date={dateOn(day)!} own={type==='task'?!listed?.writes||!!listed.google:!facts?.writes} only={type==='task'?listed?.google&&'google-tasks':facts?.google&&'google'}
+              change={value=>{const {alarms:_,...others}=properties;setProperties({...others,...(value&&{alarms:value})});change()}}/>}
+            {!!alarms.length&&!rings&&<p className="muted">{t('Rings in the calendar: {times}',{times:ringTimes(record!.properties.alarms,initial!)})}</p>}
+            {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{chosenRepeat.current=undefined;setRepeats(next);change()}} busy={!!busy} blocked={changed}
+              skip={()=>void run('skip',()=>api.skipTask(record!.id)).then(ok=>{if(ok) close()})} stop={()=>void run('stop',()=>api.update(record!.id,{repeat:null},{repeat:record!.repeat})).then(ok=>{if(ok) close()})} open={go}/>}
+            {facts?.writes&&!facts.open&&(facts.repeats||facts.guests>0)&&<p className="muted">{t('Solum does not understand all of this event, so what you change here stays in Solum.')}</p>}
+            {facts?.change&&<div className="space-y-2"><p className="muted">{changeText(facts.change)}</p>{facts.change.undo&&!changed&&<UndoChange change={facts.change} done={()=>{void refresh();close()}}/>}</div>}
+            <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
+            {!!projects.length&&type!=='project'&&<label>{t('Project')}<select key={part} className="field" name="project" defaultValue={part}>
+              <option value="">{t('None')}</option>{projects.filter(one=>one.status!=='archived'||one.id===part).map(({id,title})=><option key={id} value={id}>{title}</option>)}</select></label>}
+            <label>{t('Tags')}<input className="field" name="tags" placeholder={t('Separate with commas')} defaultValue={record?.tags.join(', ')}/></label>
+            <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>pickType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
+            <RecordProperties values={Object.fromEntries(Object.entries(properties).filter(([key])=>!hidden.includes(key)))} change={values=>{setProperties({...values,...Object.fromEntries(Object.entries(properties).filter(([key])=>hidden.includes(key)))});change()}} records={records} fixed={record?.type==='capture'} reserved={hidden}/>
+          </div>
+          {record&&<div className="flex flex-wrap items-center gap-2"><RecordOriginLine record={record} records={records} open={go}/>{isExample(record)&&<ExampleBadge/>}</div>}
+        </div>
       </div>
-      {wrongEnd&&<p role="alert">{t('The end is before the start.')}</p>}
-      {!!alarms.length&&!rings&&<p className="muted break-words">{t('Rings in the calendar: {times}',{times:ringTimes(record!.properties.alarms,initial!)})}</p>}
-      {facts?.writes&&!facts.open&&(facts.repeats||facts.guests>0)&&<p className="muted">{t('Solum does not understand all of this event, so what you change here stays in Solum.')}</p>}
-      {facts?.change&&<div className="space-y-2"><p className="muted break-words">{changeText(facts.change)}</p>{facts.change.undo&&!changed&&<UndoChange change={facts.change} done={()=>{void refresh();close()}}/>}</div>}
-      {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{chosenRepeat.current=undefined;setRepeats(next);change()}} busy={!!busy} blocked={changed}
-        skip={()=>void run('skip',()=>api.skipTask(record!.id)).then(ok=>{if(ok) close()})} stop={()=>void run('stop',()=>api.update(record!.id,{repeat:null},{repeat:record!.repeat})).then(ok=>{if(ok) close()})} open={changed?undefined:open}/>}
-      <label>{t('Tags')}<input className="field" name="tags" placeholder={t('Separate with commas')} defaultValue={record?.tags.join(', ')}/></label>
-      <div><div className="flex items-center justify-between mb-1.5"><span>{t('Notes')}</span>
-        {!!body.trim()&&<button type="button" className="btn" disabled={!!busy} onClick={()=>setWriting(!writing)}>{writing?<><Eye/>{t('Show as it looks')}</>:<><Pencil/>{t('Edit notes')}</>}</button>}</div>
-        {writing?<NotesEditor value={body} change={text=>{setBody(text);change()}} records={records} own={record?.id}/>
-          :<div ref={notes} className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
-      {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
-      {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
-      {record?.type==='task'&&type==='task'&&<TaskRoutingControl recordId={record.id} blocked={changed||!!conflict} busy={!!busy} save={saveRouting}/> }
-      {record?.type==='task'&&type==='task'&&<TaskStart record={record} target={properties.taskExecutionTarget} blocked={changed||!!conflict} busy={!!busy} done={()=>void run('done',()=>api.update(record.id,{status:'done'},{status:seen.current?.status})).then(ok=>{if(ok) close()})} ended={()=>ended().catch(()=>{})}/>}
-      {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
-      <RecordProperties values={Object.fromEntries(Object.entries(properties).filter(([key])=>!hidden.includes(key)))} change={values=>{setProperties({...values,...Object.fromEntries(Object.entries(properties).filter(([key])=>hidden.includes(key)))});change()}} records={records} fixed={record?.type==='capture'} reserved={hidden}/>
-      {record&&<div className="space-y-2">{attachments.map(a=><p key={a.id} className="muted wrap-anywhere">{a.name}</p>)}
-        <label className={'btn'+(uploads.pending?' upload-disabled':'')}><Paperclip/>{t(uploads.pending?'Uploading…':'Attach files')}<input className="sr-only" type="file" multiple disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),record.id);e.target.value=''}}/></label>
-        {uploads.error&&<p role="alert">{uploads.error}</p>}</div>}
-      {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
-      {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
-        <dl className="muted break-words whitespace-pre-wrap max-h-64 overflow-y-auto" tabIndex={0} aria-label={t('What is stored now')}>{conflict.names.map(name=><div key={name}><dt className="inline font-medium">{t(fields[name])}: </dt><dd className="inline">{fieldText(name,conflict.stored[name])}</dd></div>)}</dl>
-        <button type="button" className="btn" disabled={!!busy} onClick={()=>{clear();restart(conflict.stored)}}>{t('Go on with what is stored')}</button></div>}
-      {asking&&<div role="alertdialog" aria-label={t('This task repeats.')} className="warning rounded-lg p-3 space-y-2">
-        <p>{t('This task repeats. What should your change count for?')}</p>
-        <div className="flex flex-wrap gap-2"><button type="button" className="btn" autoFocus onClick={()=>asking.go('one')}>{t('Only this one')}</button>
-          <button type="button" className="btn" onClick={()=>asking.go('series')}>{t('This one and all that follow')}</button>
-          <button type="button" className="btn" onClick={()=>{setAsking(undefined);if(before.current instanceof HTMLElement) before.current.focus()}}>{t('Keep writing')}</button></div></div>}
-      {calendar&&<CalendarAsk recordId={record!.id} facts={facts!} {...calendar} cancel={()=>setCalendar(undefined)} done={told}/>}
-      {leaving&&<div role="alertdialog" aria-label={t('What you changed here is not saved.')} className="warning rounded-lg p-3 space-y-2">
-        <p>{t('What you changed here is not saved.')}</p>
-        <div className="flex gap-2"><button type="button" className="btn" autoFocus onClick={stay}>{t('Keep writing')}</button>
-          <button type="button" className="btn text-destructive" disabled={!!busy} onClick={leaving.go}>{t('Discard')}</button></div></div>}
-      <div className="actions">
-        {record&&<button type="button" className="icon" aria-label={t('Delete record')} onClick={()=>setDeleting(true)}><Trash2/></button>}
-        {record&&<button type="button" className="icon" aria-label={t('History')} aria-expanded={history} onClick={()=>setHistory(!history)}><History/></button>}
-        <button type="button" className="btn ml-auto" onClick={()=>leave()} disabled={!!busy}>{t('Cancel')}</button>
-        <button className="btn primary" disabled={!!busy}>{t(conflict&&changed?'Save mine anyway':record?'Save changes':'Create record')}</button>
-      </div>
+      {(changed||!record||asked||conflict||error)&&<div className="record-foot">
+        {error&&<p role="alert">{error}</p>}
+        {conflict&&<div className="space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
+          <dl className="muted break-words whitespace-pre-wrap" tabIndex={0} aria-label={t('What is stored now')}>{conflict.names.map(name=><div key={name}><dt className="inline font-medium">{t(fields[name])}: </dt><dd className="inline">{fieldText(name,conflict.stored[name])}</dd></div>)}</dl>
+          <button type="button" className="btn" disabled={!!busy} onClick={()=>{clear();restart(conflict.stored)}}>{t('Go on with what is stored')}</button></div>}
+        {heard?<CalendarResult change={heard} close={close}/>
+          :deleting&&record?asks?<CalendarAsk recordId={record.id} facts={facts!} op="delete" cancel={()=>setDeleting(false)} done={told} onlyHere={()=>void run('delete',()=>api.remove(record.id)).then(ok=>{if(ok) close()})}/>
+            :<div role="alertdialog" aria-label={t('Delete record')} className="record-ask"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
+              <div className="actions"><button type="button" className="btn" autoFocus disabled={!!busy} onClick={()=>setDeleting(false)}>{t('Cancel')}</button>
+                <button type="button" className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>{t('Move to trash')}</button></div></div>
+          :calendar?<CalendarAsk recordId={record!.id} facts={facts!} {...calendar} cancel={()=>setCalendar(undefined)} done={told}/>
+          :asking?<div role="alertdialog" aria-label={t('This task repeats.')} className="record-ask"><p>{t('This task repeats. What should your change count for?')}</p>
+            <div className="actions"><button type="button" className="btn" onClick={()=>{setAsking(undefined);if(before.current instanceof HTMLElement) before.current.focus()}}>{t('Keep writing')}</button>
+              <button type="button" className="btn" autoFocus onClick={()=>asking.go('one')}>{t('Only this one')}</button>
+              <button type="button" className="btn" onClick={()=>asking.go('series')}>{t('This one and all that follow')}</button></div></div>
+          :leaving?<div role="alertdialog" aria-label={t('What you changed here is not saved.')} className="record-ask"><p>{t('What you changed here is not saved.')}</p>
+            <div className="actions"><button type="button" className="btn text-destructive" disabled={!!busy} onClick={leaving.go}>{t('Discard')}</button>
+              <button type="button" className="btn" autoFocus onClick={stay}>{t('Keep writing')}</button>
+              {leaving.saves&&<button className="btn primary" disabled={!!busy}>{t(record?'Save changes':'Create record')}</button>}</div></div>
+          :(changed||!record)&&<div className="actions"><button type="button" className="btn" onClick={()=>leave()} disabled={!!busy}>{t('Cancel')}</button>
+            <button className="btn primary" disabled={!!busy}>{t(conflict?'Save mine anyway':record?'Save changes':'Create record')}</button></div>}
+      </div>}
     </form>
-    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)} undo={undo}/></div>}
-    {error&&<p role="alert">{error}</p>}
   </Modal>
 }

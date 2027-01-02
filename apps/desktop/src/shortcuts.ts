@@ -9,7 +9,7 @@ type General = SolumSettings['general']
 /** Where the keys work, in the order of the list. */
 export const shortcutPlaces = {
   app: 'Everywhere in Solum', anywhere: 'In any app, with Quick write on in the Mac app', chat: 'In a message', palette: 'In the command palette', capture: 'In Quick note', timeline: 'In the timeline',
-  notes: 'In the notes of a record', page: 'In the editor of a memory page', captions: 'On the handle of the live captions',
+  record: 'In the window of a record', notes: 'In the notes of a record', page: 'In the editor of a memory page', captions: 'On the handle of the live captions',
 } as const satisfies Record<string, MessageKey>
 
 interface Shortcut {
@@ -75,6 +75,9 @@ export const shortcuts = {
   sizeBox: { place: 'timeline', does: 'Change the size of the box', keys: ['Shift+Left', 'Shift+Right', 'Shift+Up', 'Shift+Down'] },
   useMarked: { place: 'timeline', does: 'Ask about the marked part', keys: ['Enter'] },
   undoMark: { place: 'timeline', does: 'Undo the last line that you drew on the screen', keys: ['CommandOrControl+Z'] },
+  saveRecord: { place: 'record', does: 'Save changes', keys: ['CommandOrControl+Enter'], either: true },
+  previousRecord: { place: 'record', does: 'Previous record', keys: ['Alt+Up'] },
+  nextRecord: { place: 'record', does: 'Next record', keys: ['Alt+Down'] },
   bold: { place: 'notes', does: 'Bold', keys: ['CommandOrControl+B'], either: true },
   italic: { place: 'notes', does: 'Italic', keys: ['CommandOrControl+I'], either: true },
   code: { place: 'notes', does: 'Code', keys: ['CommandOrControl+E'], either: true },

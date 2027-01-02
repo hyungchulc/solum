@@ -18,7 +18,7 @@ import { TrashView } from './TrashView'
 import { useUploads, type UploadItem } from './uploads'
 import { sourceText } from '../recordSources'
 import { DashboardPicker } from './Dashboard'
-import { ChosenTarget } from './TaskRoutingControl'
+import { ChosenTarget } from './WhoDoesIt'
 import { ContextMenuArea, type ContextMenuItem, type ContextMenuItems } from '../contextMenu'
 import { copyText, recordLink } from '../contextMenus'
 import { RenameDialog } from './RenameDialog'
@@ -195,6 +195,14 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
     void run(record.id,()=>api.update(record.id,{[group]:value},{[group]:record[group]}))
   }
   dropNow.current={records:oneDb,group:view.group,workspace:data.workspaceKey,mode,values,moveTo}
+  /** The records before and after the open one, as they stand in the list behind its window. */
+  const aroundOf=(id:string):readonly [OneDbRecord|undefined,OneDbRecord|undefined]|undefined=>{
+    const whenOf=(r:OneDbRecord)=>r.startAt||r.dueAt
+    const list=mode==='Board'?values.flatMap(value=>records.filter(r=>r[view.group]===value).slice(0,shown)):mode==='Table'?rows:mode==='Gallery'?records
+      :mode==='Calendar'?records.filter(whenOf).sort((a,b)=>dateOf(whenOf(a)!).getTime()-dateOf(whenOf(b)!).getTime()):[]
+    const at=list.findIndex(r=>r.id===id)
+    return at<0?undefined:[list[at-1],list[at+1]]
+  }
   const nameOf=(value:string)=>t((board.names as Record<string,MessageKey>)[value])
   /** What a card says below its title. The type only where the cards differ in it. */
   const cardFacts=(r:OneDbRecord)=>[!look.type&&t(recordTypes[r.type]),(r.dueAt||r.startAt)&&<DueText record={r}/>,r.tags.join(', ')].filter(Boolean).map((fact,i)=><Fragment key={i}>{!!i&&' · '}{fact}</Fragment>)
@@ -335,7 +343,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
       })}</div>)}
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={oneDb} onRecordSelect={setEditing} refresh={refresh}/></div>}
     </div>
-    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={openRecord} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} made={showMade} close={()=>setEditing(undefined)}/>}
+    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={openRecord} around={editing==='new'?undefined:aroundOf(editing.id)} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} made={showMade} close={()=>setEditing(undefined)}/>}
     {renaming&&<RenameDialog heading={t('Rename')} label={t('Title')} initial={renaming.title} busy={!!busy} error={error} close={()=>setRenaming(undefined)} save={name=>void renameRecord(name)}/>}
     {transfer&&<NoteTransfer workspace={data.workspaceDir} incognito={!!data.incognito?.session} captures={data.captures.total} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}

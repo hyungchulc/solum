@@ -21,9 +21,10 @@ import { LiveActivity, type LiveActivityData } from './LiveActivity'
 import { MenuButton, type MenuEntry } from './MenuButton'
 import { modelLabel } from './ModelPicker'
 import { MorningBrief } from './MorningBrief'
-import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
+import { placeOf, pointAt, useWords, type NoticePage } from './NoticeCenter'
+import { OpenPage } from './PageWindow'
 import { StoppedCalendars } from './StoppedCalendars'
-import { ClockTime, dateOf, errorMessage, memoryNames, shortDate, StatusDot } from './ui'
+import { ClockTime, dateOf, errorMessage, memoryNames, Modal, shortDate, StatusDot } from './ui'
 import { WidgetCard } from './WidgetCard'
 import { AddWidget, WidgetForm } from './WidgetForms'
 import { useContextMenu, type ContextMenuItem } from '../contextMenu'
@@ -83,7 +84,10 @@ export function todayOf(data: Pick<Bootstrap, 'records' | 'jobs' | 'nextRuns'>, 
   return entries.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
 }
 
-function Today({ data, open, go }: { data: Bootstrap; open: (id: string) => void; go: (place: Place) => void }) {
+/** Opens a page, or the record or the run of a job that is meant on it, over this screen. */
+type Go = (place: Place, id?: string, jobId?: string) => void
+
+function Today({ data, open, go }: { data: Bootstrap; open: (id: string) => void; go: Go }) {
   const { t, locale } = useI18n(), now = useNow()
   // The list only changes with the data or the minute, and the time beside it each second.
   const minute = Math.floor(now / 60_000)
@@ -102,28 +106,32 @@ function Today({ data, open, go }: { data: Bootstrap; open: (id: string) => void
     <StoppedCalendars records={data.records} always fresh={data}/>
     {!entries.length && <div className="space-y-2"><p className="muted">{t('Events and what is due today will show here.')}</p>
       <button type="button" className="btn" onClick={() => go('Connections')}>{t('Connect a calendar')}</button></div>}
-    <CardList items={entries} extra={entry => extra.has(entry)} marks={entry => ({ 'data-over': over(entry) || undefined, 'data-now': entry === mark || undefined, 'data-next': entry === next || undefined })}>{entry => <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler')}>
+    <CardList items={entries} extra={entry => extra.has(entry)} marks={entry => ({ 'data-over': over(entry) || undefined, 'data-now': entry === mark || undefined, 'data-next': entry === next || undefined })}>{entry => <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler', undefined, entry.id.slice('job:'.length))}>
       <span className="first-when">{entry.at === undefined ? t('Today') : time(entry.at)}</span><LineTitle title={entry.title} example={entry.record && isExample(entry.record)}/></button>}</CardList>
   </>
 }
 
-function Tasks({ data, card, open, go, newRecord }: { data: Bootstrap; card: DashboardCard; open: (id: string) => void; go: (place: Place) => void; newRecord?: () => void }) {
-  const { t, locale } = useI18n()
+function RecordLine({ record, open }: { record: OneDbRecord; open: (id: string) => void }) {
+  const { locale } = useI18n(), at = record.dueAt ?? record.startAt
+  return <button type="button" onClick={() => open(record.id)}><LineTitle title={record.title} example={isExample(record)}/>{at && <span className="first-meta muted">{shortDate(at, locale)}</span>}</button>
+}
+
+function Tasks({ data, card, open, newRecord }: { data: Bootstrap; card: DashboardCard; open: (id: string) => void; newRecord?: () => void }) {
+  const { t } = useI18n()
   const board = card.boardId && data.evaluatedDashboards.find(({ dashboard }) => dashboard.id === card.boardId)
   const tasks = data.records.filter(record => record.type === 'task')
   // A new task is in the inbox until somebody sorts it, and it waits just the same.
   const groups = ([['in_progress', 'In Progress'], ['todo', 'To Do'], ['inbox', 'Inbox']] as const).map(([status, label]) => ({ label, items: tasks.filter(task => task.status === status) }))
   if (board) return <DashboardPicker boards={[board]} records={data.records} onRecordSelect={record => open(record.id)}/>
   if (groups.every(({ items }) => !items.length)) return <div className="space-y-2"><p className="muted">{t('Tasks you add will show here.')}</p>
-    <button type="button" className="btn" onClick={() => newRecord ? newRecord() : go('One DB')}>{t('Write your first task')}</button></div>
+    {newRecord && <button type="button" className="btn" onClick={newRecord}>{t('Write your first task')}</button>}</div>
   return <>{groups.filter(({ items }) => items.length).map(({ label, items }) => <section key={label} aria-label={t(label)}>
     <h4>{t(label)} <span className="muted">{items.length}</span></h4>
-    <CardList items={items} extra={(_, at) => at >= SHOWN / 2} total={items.length}>{task => <button type="button" onClick={() => open(task.id)}>
-      <LineTitle title={task.title} example={isExample(task)}/>{task.dueAt && <span className="first-meta muted">{shortDate(task.dueAt, locale)}</span>}</button>}</CardList>
+    <CardList items={items} extra={(_, at) => at >= SHOWN / 2} total={items.length}>{task => <RecordLine record={task} open={open}/>}</CardList>
   </section>)}</>
 }
 
-function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string) => void; go: (place: Place, recordId?: string) => void }) {
+function Notices({ data, go, list }: { data: Bootstrap; go: Go; /** For one about several records. */ list: (title: string, ids: readonly string[]) => void }) {
   const { t } = useI18n(), api = useApi(), words = useWords(data.activeMemorySystem, assistantIdentity(data.settings.general).assistantName)
   const [notices, setNotices] = useState<Notice[]>(), [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -134,7 +142,7 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
   }, [api, data])
   if (!notices) return <p className="muted" role="status">{t(failed ? 'The notices could not be read. Solum tries it again.' : 'Loading…')}</p>
   if (!notices.length) return <p className="muted">{t('No notices.')}</p>
-  return <CardList items={notices} extra={(_, at) => at >= NOTES} total={notices.length}>{notice => <button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : notice.kind === 'job_done' ? notice.taskId : undefined) }}>
+  return <CardList items={notices} extra={(_, at) => at >= NOTES} total={notices.length}>{notice => <button type="button" onClick={() => { if (notice.kind === 'due' && notice.records.length > 1) list(words(notice).title, notice.records.map(({ id }) => id)); else { pointAt(notice); go(...placeOf(notice)) } }}>
     {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<LineTitle title={words(notice).title}/></button>}</CardList>
 }
 
@@ -173,7 +181,7 @@ function FirstScreenCard({ card, name, place, count, editable, board, acts, form
 export function FirstScreen({ data, activity, quotas, refresh, open, go, openModelSettings, chooseMemory, writeNote, newRecord, askInChat, chatModel }: {
   chatModel?: string
   data: Bootstrap; activity: LiveActivityData; quotas?: QuotaStatus[]; refresh: () => Promise<unknown>
-  open: (recordId: string) => void; go: (place: Place, recordId?: string) => void; openModelSettings: () => void
+  open: (recordId: string) => void; go: Go; openModelSettings: () => void
   /** Opens Setup on its Workspace & Memory page, from the one-time line of a Setup that skipped it (issue 935). */
   chooseMemory: () => void
   /** Opens the quick note. */
@@ -196,6 +204,8 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     void stored.reload()
   }), [api, stored.reload])
   const [starting, setStarting] = useState(false)
+  /** The records of one notice, over this screen. */
+  const [several, setSeveral] = useState<{ title: string; ids: readonly string[] }>()
   /** The one-time line about the memory that Setup skipped (issue 935), and its own busy and error states. */
   const [closingMemory, setClosingMemory] = useState(false), [memoryProblem, setMemoryProblem] = useState('')
   const activeMemory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)
@@ -245,12 +255,12 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   const body = useCallback((card: DashboardCard): ReactNode => {
     switch (card.kind) {
       case 'today-calendar': return <Today data={data} open={open} go={go}/>
-      case 'live-activity': return <LiveActivity activity={activity} models={data.homeModels ?? data.models} onOpenModelSettings={openModelSettings}/>
-      case 'onedb-board': return <Tasks data={data} card={card} open={open} go={go} newRecord={newRecord}/>
-      case 'notifications': return <Notices data={data} open={open} go={go}/>
+      case 'live-activity': return <LiveActivity activity={activity} models={data.homeModels ?? data.models} onOpenModelSettings={openModelSettings} onOpenRecord={open}/>
+      case 'onedb-board': return <Tasks data={data} card={card} open={open} newRecord={newRecord}/>
+      case 'notifications': return <Notices data={data} go={go} list={(title, ids) => setSeveral({ title, ids })}/>
       case 'notes': return notes.length ? <CardList items={notes} extra={(_, at) => at >= NOTES}>{note => <button type="button" onClick={() => open(note.id)}><LineTitle title={note.title} example={isExample(note)}/></button>}</CardList>
         : <div className="space-y-2"><p className="muted">{t('Notes you write will show here.')}</p>{writeNote && <button type="button" className="btn" onClick={() => writeNote()}>{t('Write your first note')}</button>}</div>
-      case 'connections': return <>{chosen&&<p className="muted"><span className="first-lead">{t('Chat model')} · </span>{modelLabel(chosen.id,everyModel(data),t)}</p>}{(answering.length>0||!chosen)&&<p className="muted">{answering.length ? <><span className="first-lead">{t('AI that can answer: {names}', { names: '' })}</span>{[...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ')}</> : t('No AI is connected yet.')}</p>}<div className="flex flex-wrap gap-2 mt-2">{!answering.length&&!chosen&&<button type="button" className="btn" onClick={openModelSettings}>{t('Connect an AI')}</button>}<button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></div></>
+      case 'connections': return <>{chosen&&<p className="muted"><span className="first-lead">{t('Chat model')} · </span>{modelLabel(chosen.id,everyModel(data),t)}</p>}{(answering.length>0||!chosen)&&<p className="muted">{answering.length ? <><span className="first-lead">{t('AI that can answer: {names}', { names: '' })}</span>{[...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ')}</> : t('No AI is connected yet.')}</p>}<div className="flex flex-wrap gap-2 mt-2">{!answering.length&&!chosen&&<button type="button" className="btn" onClick={openModelSettings}>{t('Connect an AI')}</button>}<button type="button" className="btn" aria-label={t('Open: {title}', { title: t('Connections') })} onClick={() => go('Connections')}>{t('Open')}</button></div></>
       case 'usage': return <FirstScreenUsage data={data} live={quotas} open={() => go('Usage')}/>
       default: return null
     }
@@ -396,6 +406,9 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     </section>}
     {stored.status === 'unverified' && <div className="space-y-2"><p role="alert" className="muted">{t('The arrangement could not be read or saved. Refresh before changing it.')}</p>
       <button type="button" className="btn" onClick={() => void stored.reload()}>{t('Refresh')}</button></div>}
+    {several && <Modal size="list" reading title={several.title} close={() => setSeveral(undefined)} actions={<OpenPage page="One DB" go={() => go('One DB')}/>}>
+      <div className="page first-whole"><ul className="first-list">{data.records.filter(({ id }) => several.ids.includes(id)).map(record => <li key={record.id}><RecordLine record={record} open={open}/></li>)}</ul></div>
+    </Modal>}
     {(last || said) && <div className="first-status"><span role="status" className="muted">{said || last?.said}</span>
       {last?.undo && <button ref={undoes} type="button" className="btn" disabled={working || !editing} onClick={() => void takeBack()}><Undo2 aria-hidden="true"/>{t('Undo')}</button>}</div>}
   </div>

@@ -278,11 +278,16 @@ it('links records from both sides, and does not lose what was typed',async()=>{
   await waitFor(()=>expect((links().getByRole('button',{name:'Title a'}) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(links().getByRole('button',{name:'Title a'}))
   expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Title a')
-  expect(links().getByRole('heading').textContent).toBe('Part of')
+  // Its project stands among the properties, and nowhere else.
+  const project=()=>screen.getByLabelText('Project') as HTMLSelectElement
+  expect([project().value,links().queryByRole('heading')]).toEqual(['p',null])
   fireEvent.click(links().getByRole('button',{name:'Link a record'})); fireEvent.click(links().getByRole('button',{name:'Title c Task'}))
   await waitFor(()=>expect(link).toHaveBeenLastCalledWith('a','c',true))
-  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Typed'}})
-  expect((links().getByRole('button',{name:'Title p'}) as HTMLButtonElement).disabled).toBe(true)
+  await waitFor(()=>expect((button('Delete record') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.change(project(),{target:{value:''}}); fireEvent.click(button('Save changes')); await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+  expect(link).toHaveBeenLastCalledWith('a','p',false)
+  fireEvent.click(button('Title p')); fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Typed'}})
+  expect((links().getByRole('button',{name:'Title a'}) as HTMLButtonElement).disabled).toBe(true)
   expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Typed')
 })
 
@@ -385,7 +390,7 @@ it('gives files that are dropped beside every record, or chosen with the button,
 it('says on a task who it was given to, only when somebody has chosen, and nothing for a target that cannot be read',()=>{
   const target=(value:unknown)=>({properties:{taskExecutionTarget:value}})
   data={...data,records:[record('a',target('{"target":"delegate","assignee":"Mina"}')),record('b',target('{"target":"local"}')),record('c',target('{"target":"auto"}')),record('d',target('{broken')),record('e',{type:'note',...target('local')}),record('f')]}
-  const said=()=>screen.queryAllByTitle('Execution target').map(item=>item.textContent)
+  const said=()=>screen.queryAllByTitle('Who does it').map(item=>item.textContent)
   showTable(); expect(said()).toEqual(['Mina','Only on this computer'])
   fireEvent.click(screen.getByRole('radio',{name:'Board'})); expect(said()).toEqual(['Mina','Only on this computer'])
 })
@@ -491,4 +496,20 @@ it('opens a moment that a record was made from in the Timeline from the record f
   fireEvent.click(within(dialog).getByRole('button',{name:'Window 9'}))
   expect(openMoment).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:'m',type:'capture'}))
   await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Edit record'})).toBeNull())
+})
+
+it('goes from one record to the next in the window of a record, as they stand behind it, and asks before a draft goes',async()=>{
+  vi.spyOn(api,'calendarEvent').mockRejectedValue(new Error('not a calendar event')); vi.spyOn(api,'recordWork').mockResolvedValue({})
+  data={...data,records:[record('a'),record('b',{status:'done'}),record('c')]}; show()
+  const title=()=>screen.getByLabelText<HTMLInputElement>('Title').value, arrow=(key:string,on:Element=screen.getByRole('dialog',{name:'Edit record'}))=>fireEvent.keyDown(on,{key,altKey:true})
+  const ends=()=>['Previous record','Next record'].map(name=>(button(name) as HTMLButtonElement).disabled)
+  // On the board one column comes after the other.
+  fireEvent.click(button('Title a')); expect(ends()).toEqual([true,false])
+  fireEvent.click(button('Next record')); expect([title(),...ends()]).toEqual(['Title c',false,false])
+  arrow('ArrowDown'); expect([title(),...ends()]).toEqual(['Title b',false,true]); arrow('ArrowUp'); expect(title()).toBe('Title c')
+  // In a field these keys belong to the text.
+  arrow('ArrowUp',screen.getByLabelText('Title')); expect(title()).toBe('Title c')
+  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Mine'}}); arrow('ArrowUp'); expect(title()).toBe('Mine')
+  fireEvent.click(button('Discard')); expect(title()).toBe('Title a'); fireEvent.click(button('Close'))
+  tab('Table'); fireEvent.click(button('Title a')); fireEvent.click(button('Next record')); expect(title()).toBe('Title b')
 })

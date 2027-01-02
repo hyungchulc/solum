@@ -29,7 +29,7 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   // What waits for a yes comes before all news.
   expect(items).toEqual([expect.stringMatching(/^Claude Code wants to add to “Travel”Nothing is changed before your yes\./),expect.stringMatching(/^Nightly failedOut of reach/),
     expect.stringMatching(/^Search scored 41\.5%That is below your mark of 60%/),expect.stringMatching(/budget is used up\$10\.00 of \$10\.00/)])
-  fireEvent.click(button('Open Memory')); await settle()
+  fireEvent.click(button('Open: Claude Code wants to add to “Travel”')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Memory'); expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
   expect(screen.queryByRole('region')).toBeNull()
   fireEvent.click(button('Notices')); fireEvent.keyDown(document,{key:'Escape'}); expect(screen.queryByRole('region')).toBeNull()
@@ -50,7 +50,7 @@ it('lists everything that waits for a yes together, each with the way to its ans
   const panel=within(screen.getByRole('region',{name:'Notices'})),[asks,news]=panel.getAllByRole('list')
   expect(panel.getAllByRole('heading').map(({textContent})=>textContent)).toEqual(['Notices','Waits for your yes','News'])
   expect(within(asks!).getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,[...item.querySelectorAll('button')].at(-1)!.textContent])).toEqual([
-    ['A task waits for you to start it','Open the record'],['An agent wants to change something','Open Security'],['An agent wants to read your memory','Open Security'],['Claude Code wants to add to “Travel”','Open Memory']])
+    ['A task waits for you to start it','Open the record'],['An agent wants to change something','Open'],['An agent wants to read your memory','Open'],['Claude Code wants to add to “Travel”','Open']])
   expect(within(news!).getAllByRole('listitem')).toHaveLength(2)
   fireEvent.click(button('Open the record')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-1')
@@ -62,7 +62,7 @@ it('says once which job takes very long, that nobody knows whether it hangs, and
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^A job is taking very longWorkspace Backup has been at work.*may hang.*stop it in Live activity/)
-  fireEvent.click(button('Open Scheduler')); await settle()
+  fireEvent.click(button('Open: A job is taking very long')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Scheduler','r1','backup')
 })
 
@@ -83,7 +83,7 @@ it('rings once for an outage, whatever is added to it, and says since when, for 
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^2 jobs failed10 failed runs since .*Sign in to Claude again, then it can go on at the next time\. Nightly, .+\. Claude: Not logged in/)
   // Several jobs are in the list of the Scheduler.
-  fireEvent.click(button('Open Scheduler')); await settle()
+  fireEvent.click(button('Open: 2 jobs failed')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Scheduler')
 })
 
@@ -157,7 +157,7 @@ it('says which connection has stopped, since when and what is missing, and leads
     ['Telegram is not working',`Since ${from}. Solum goes on trying. Messages there get no answer.`],
     ['Google Workspace no longer lets Solum in',`Since ${from}. Only you can fix this. Out of reach now: Gmail, Google Calendar.`],
     ['Team no longer lets Solum in',`Since ${from}. Only you can fix this. Its tools cannot be used until then.`]])
-  fireEvent.click(screen.getAllByRole('button',{name:'Open Connections'})[0]!); await settle()
+  fireEvent.click(button('Open: Work of Ann no longer lets Solum in')); await settle()
   expect([go.mock.calls,openedConnection.get()]).toEqual([[['Connections']],{source:'calendar',account:'work'}])
   openedConnection.set(undefined)
 })
@@ -167,7 +167,7 @@ it('says that devices cannot come in from another network, and leads to where th
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^Your devices cannot come in from this network.*if you trust this network/)
-  fireEvent.click(button('Open Connections')); await settle()
+  fireEvent.click(button(/^Open: Your devices/)); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Connections')
 })
 
@@ -176,7 +176,7 @@ it('says that a chat of a messenger has paused, and leads to its card',async()=>
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^Solum has paused in Telegram.*writes there again after a minute/)
-  fireEvent.click(button('Open Connections')); await settle()
+  fireEvent.click(button(/^Open: Solum has paused/)); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Connections')
 })
 
@@ -212,7 +212,7 @@ it('says where to decide on a page of another memory, and does not take going th
   render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByText(/Memory shows Memory Forest now\. Choose LLM Wiki there to decide\./)).toBeTruthy()
-  fireEvent.click(button('Open Memory')); await settle()
+  fireEvent.click(button('Open: Claude Code wants to add to “Travel”')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Memory'); expect(see).not.toHaveBeenCalled()
   fireEvent.click(button('Notices, 1 new')); fireEvent.click(button('Mark all as seen')); await settle()
   expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
@@ -300,7 +300,7 @@ it('warns of a limit with its window and its reset, and leads to the usage',asyn
   fireEvent.click(button('Notices, 2 new'))
   expect(screen.getByText('Claude Code: weekly limit almost used up').nextSibling!.textContent).toBe(`81% used · resets ${formatMoment('en',resetsAt)}`)
   expect(screen.getByText('Codex: limit reached').nextSibling!.textContent).toBe(`resets ${formatMoment('en',resetsAt)}`)
-  fireEvent.click(screen.getAllByRole('button',{name:'Open Usage'})[0]!)
+  fireEvent.click(button('Open: Claude Code: weekly limit almost used up'))
   expect(go).toHaveBeenLastCalledWith('Usage')
 })
 
@@ -411,7 +411,7 @@ it('announces a completed local meeting only after winning its durable claim, ev
   first.unmount()
   render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle();await settle()
   expect(screen.getByRole('status').textContent).toBe('')
-  fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open Meetings'));await settle()
+  fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open: Meeting summary saved on this computer'));await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
 })
 
@@ -424,7 +424,7 @@ it('says how much of a meeting is left to follow up, and leads to it',async()=>{
   expect(screen.getByRole('status').textContent).toBe('')
   fireEvent.click(button('Notices, 2 new'));const list=within(screen.getByRole('region',{name:'Notices'}))
   expect(list.getAllByText('A meeting has something to follow up')).toHaveLength(2);list.getByText('To-dos: 2 · Open questions: 1 · Weekly');list.getByText('Open questions: 1 · Only a question')
-  fireEvent.click(list.getAllByRole('button',{name:'Open Meetings'})[0]!);await settle();expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','m')
+  fireEvent.click(list.getAllByRole('button',{name:'Open: A meeting has something to follow up'})[0]!);await settle();expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','m')
 })
 
 it('tells once what is due, at its time and after a restart, and leads to the record',async()=>{
@@ -517,7 +517,7 @@ it('says why jobs did not run on time, as far as Solum knows, and leads to the r
     ['Nightly did not run on time',`Planned for ${time(due)}. Solum does not know why. Earlier times without a run: 20 or more. Only the last one is caught up.`],
     ['Nightly did not run on time',`Planned for ${time(due)}. Solum was in safe mode then.`],
   ])
-  fireEvent.click(screen.getAllByRole('button',{name:'Open Scheduler'})[1]!); await settle()
+  fireEvent.click(button('Open: 2 jobs did not run on time')); await settle()
   expect(go).toHaveBeenLastCalledWith('Scheduler')
   fireEvent.click(button(/^Notices/));await settle()
 })

@@ -48,13 +48,12 @@ it('checks a local model reference through the workspace-bound daemon route, wit
 
 it('sends task routing only for the caller workspace and with the reviewed selector',async()=>{
   const send=sends(()=>new Response('{"routing":{}}'));showWorkspace('one');const one=apiOf('one')
-  await one.taskRouting('task/one');await one.saveTaskRouting('task/one',{target:'local'},null);await one.saveTaskRouting('task/one',null,{target:'local'})
+  await one.saveTaskRouting('task/one',{target:'local'},null);await one.saveTaskRouting('task/one',null,{target:'local'})
   expect(send.mock.calls).toEqual([
-    ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'one'}})],
     ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'PUT',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({target:'local',expectedRouting:null})})],
     ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'DELETE',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({expectedRouting:{target:'local'}})})],
   ])
-  showWorkspace('two');await expect(one.saveTaskRouting('task/one',{target:'cloud'},null)).rejects.toBeInstanceOf(WorkspaceGone);expect(send).toHaveBeenCalledTimes(3)
+  showWorkspace('two');await expect(one.saveTaskRouting('task/one',{target:'cloud'},null)).rejects.toBeInstanceOf(WorkspaceGone);expect(send).toHaveBeenCalledTimes(2)
 })
 
 it('reads CLI probe history and sends an explicitly requested per-CLI probe in the correct workspace',async()=>{

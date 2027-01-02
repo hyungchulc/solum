@@ -78,7 +78,7 @@ describe('the card of a Task',()=>{
     expect(screen.getByRole('status').textContent).toBe('Putting the results together…');expect(buttons()).toEqual(['Cancel'])
     api.taskRun.mockResolvedValue(state('finished',both,{answer:{state:'model'}}))
     await act(async()=>{await vi.advanceTimersByTimeAsync(1600)})
-    expect(screen.getByRole('status').textContent).toBe('Done');expect(buttons()).toEqual(['Open task in One DB'])
+    expect(screen.getByRole('status').textContent).toBe('Done');expect(buttons()).toEqual(['Open the task'])
   })
   it('only leads to Home from elsewhere, and asks solumd nothing there',()=>{
     const api=apiFixture(state('running')),review=vi.fn()

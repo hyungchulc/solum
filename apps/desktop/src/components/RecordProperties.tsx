@@ -5,6 +5,7 @@ import { propertyText } from '../../../../packages/core/src/db/recordViews'
 import { isOwnPropertyOf } from '../../../../packages/core/src/db/ownProperties'
 import { useI18n, type MessageKey } from '../i18n'
 import { isImeEvent } from '../commandPalette'
+import { Disclosure } from './ui'
 
 const kinds={text:'Text',number:'Number',date:'Date',choice:'Yes or no'} satisfies Record<string,MessageKey>
 type Kind=keyof typeof kinds
@@ -42,14 +43,12 @@ export function RecordProperties({values,change,records,fixed,reserved=[]}:{valu
     const others=type==='text'?[...new Set(records.map(record=>record.properties[key]))].filter((other):other is string=>typeof other==='string'&&!!other&&other.length<=60&&other!==value).slice(0,50):[]
     return <><input type={type} className="field" aria-label={key} list={others.length?'values-of-'+key:undefined} value={String(value)} onChange={e=>set(key,e.target.value)}/>{!!others.length&&<datalist id={'values-of-'+key}>{others.map(other=><option key={other} value={other}/>)}</datalist>}</>
   }
-  const own=Object.entries(values)
-  if(fixed&&!own.length) return null
-  return <details className="disclosure"><summary>{own.length?t('Properties: {count}',{count:own.length}):t('Properties')}</summary><div className="space-y-2 pt-2">
-    {own.map(([key,value])=><div key={key} className="grid grid-cols-[minmax(80px,1fr)_2fr_auto] gap-2 items-center"><span className="muted break-words">{key}</span>{field(key,value)}
-      {fixed?<span/>:<button type="button" className="icon" aria-label={t('Remove {name}',{name:key})} onClick={()=>{const {[key]:_,...rest}=values;change(rest)}}><X/></button>}</div>)}
-    {!fixed&&<div className="flex flex-wrap gap-2"><input className="field !w-auto flex-1" list="new-property-names" maxLength={200} aria-label={t('Name of a new property')} placeholder={t('Name of a new property')} value={name} onChange={e=>setName(e.target.value)}
+  return <>
+    {Object.entries(values).map(([key,value])=><div key={key} className="record-row"><span className="record-own">{key}
+      {!fixed&&<button type="button" className="icon" aria-label={t('Remove {name}',{name:key})} title={t('Remove {name}',{name:key})} onClick={()=>{const {[key]:_,...rest}=values;change(rest)}}><X/></button>}</span>{field(key,value)}</div>)}
+    {!fixed&&<Disclosure title={t('Add a property')}><div className="flex flex-wrap gap-2"><input className="field" list="new-property-names" maxLength={200} aria-label={t('Name of a new property')} placeholder={t('Name of a new property')} value={name} onChange={e=>setName(e.target.value)}
         onKeyDown={e=>{if(e.key==='Enter') {e.preventDefault();if(!isImeEvent(e)) add()}}}/><datalist id="new-property-names">{names.map(item=><option key={item} value={item}/>)}</datalist>
-      <select className="field !w-auto" aria-label={t('Kind of the new property')} value={kind} onChange={e=>setKind(e.target.value as Kind)}>{Object.entries(kinds).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}</select>
-      <button type="button" className="btn" disabled={!free} onClick={add}><Plus/>{t('Add')}</button></div>}
-  </div></details>
+      <select className="field !w-auto flex-1" aria-label={t('Kind of the new property')} value={kind} onChange={e=>setKind(e.target.value as Kind)}>{Object.entries(kinds).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}</select>
+      <button type="button" className="btn" disabled={!free} onClick={add}><Plus/>{t('Add')}</button></div></Disclosure>}
+  </>
 }
