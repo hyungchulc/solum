@@ -486,6 +486,6 @@ it("passes over a model that has reached the user's limit in tokens, and goes on
   // Nobody knows what is left of either, so they take turns.
   expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({ reply: "From Claude.", routing: { skipped: [] } });
   expect(await answerChat(db, { ...chat, modelId: "quota" })).toMatchObject({
-    reply: "From Claude.", routing: { skipped: [{ model: "opencode/hy4-flash-free", reason: "OpenCode: Its limit is used up." }] },
+    reply: "From Claude.", routing: { skipped: [{ model: "opencode/hy4-flash-free", reason: "Its limit is used up." }] },
   });
 });
