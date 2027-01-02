@@ -28,7 +28,8 @@ const fixture = (): Bootstrap => ({
     { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' },
     { id: 'claude', name: 'Claude', kind: 'cli', command: 'claude', available: true, note: '' },
     { id: 'ollama/small', name: 'Small (Ollama)', kind: 'local', command: 'ollama', available: true, note: '' },
-    { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: 'Picks for each message' },
+    { id: 'quota', name: 'Quota', kind: 'builtin', available: true, note: '' },
+    { id: 'auto', name: 'Solum chooses', kind: 'builtin', available: true, note: '' },
   ],
   savedViews: [], captures: { total: 0, listed: 0 }, records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [
@@ -255,7 +256,7 @@ describe('visible label in accessible name (WCAG 2.5.3)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Open usage dashboard/ }))
     await screen.findByRole('heading', { name: 'Usage' })
     await settle()
-    expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open model routing settings$/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Model settings' })).toBeTruthy()
   })
 })
 

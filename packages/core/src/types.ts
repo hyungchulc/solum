@@ -534,8 +534,12 @@ export interface ModelProviderInfo {
   efforts?: readonly Effort[];
   /** Whether Solum can tell the program which of its models to use. */
   takesModel?: boolean;
-  /** One account of the program, for the order of Auto and for names. It is no model that can be picked for a message. */
+  /** One account of the program, for the order of the programs and for names. It is no model that can be picked for a message. */
   account?: AccountRow;
+  /** What is left of the plan that it uses, in percent. "reserve" is the part that the user keeps. Missing for one without a plan. */
+  room?: { state: "room" | "unknown" | "reserve" | "used"; left?: number; resetsAt?: string };
+  /** For "quota": the program or the account that it takes now. */
+  takes?: string;
 }
 
 /** One chat of a messenger that the user connected. */
@@ -689,12 +693,17 @@ export type TextSize = "default" | "large" | "larger";
 /** "system" follows the computer's Reduce Motion setting, "on" always leaves animations out, "off" keeps them. */
 export type ReducedMotionPreference = "system" | "on" | "off";
 export type LanguagePreference = "system" | Language;
-/** Auto picks by the kind of message and how hard it is. Quota picks by what is left of each subscription. Both can be on. */
-export type ModelRoutingMode = "manual" | "auto" | "quota" | "auto_quota";
+/** Who answers in the chat: the model that the person picked, or with Quota the program with the most left of its plan. */
+export type ChatRouting = "manual" | "quota";
+/**
+ * How the model of one request was chosen. "auto" is for workers and jobs, which also go by how hard the work is. "auto_quota" stands
+ * only in what earlier versions have stored.
+ */
+export type ModelRoutingMode = ChatRouting | "auto" | "auto_quota";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
 /** How long to think, from the least to the most. Each provider has some of them. */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
-/** "auto" leaves it to the provider, or to Auto when that goes by how hard a message is. */
+/** "auto" leaves it to the provider, and for a worker or a job to how hard its work is. */
 export type ReasoningEffort = "auto" | Effort;
 export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
 /** What a model can be chosen for: the main one for conversation ("chat"), and the others. */
@@ -704,7 +713,7 @@ export type Tier = "light" | "standard" | "top";
 export interface RoleSettings {
   /** Empty follows the general choice. */
   effort: "" | ReasoningEffort;
-  /** Auto picks nothing weaker and nothing stronger for this role. */
+  /** No weaker and no stronger model is chosen for this role. */
   min: Tier; max: Tier;
   /** The models for this role, best first. Empty follows the general order. */
   order: string[];
@@ -809,15 +818,17 @@ export interface SolumSettings {
     captionTarget: "" | CaptionLanguage;
   };
   models: {
-    routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
-    reasoningEffort: ReasoningEffort; providerPriority: string[];
-    /** The model that the user picked for a role. Empty leaves it to Auto or Quota. */
+    routingMode: ChatRouting; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
+    reasoningEffort: ReasoningEffort;
+    /** The user's order of the programs. A connected one that is not in it comes after those that are, see `programOrder`. */
+    providerPriority: string[];
+    /** The programs that neither Quota nor the choice for workers and jobs asks. */
+    providersOff: string[];
+    /** The model that the user picked for a role of workers and jobs. Empty leaves it to the choice by the work. */
     taskOverrides: Record<ModelRole, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
     /** What becomes of a chat message when the service of its model is not reached: say so, send it later, or ask a model on this computer. */
     whenOffline: "tell" | "wait" | "local";
     roles: Record<ModelRole, RoleSettings>;
-    /** Auto picks the strength of the model and how long it thinks by how hard a message is. Off, it goes by the order alone. */
-    autoDifficulty: boolean;
     /** Let the selected LLM create inert local Task proposals from explicit direct Home work requests. */
     autoTaskProposals: boolean;
     /** The program's own names of its models, by provider and strength. One without a name is the program's own choice. */
@@ -827,7 +838,7 @@ export interface SolumSettings {
     /** Quota takes turns, instead of using first what would expire first. */
     quotaTurns: boolean;
     /**
-     * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
+     * Where Solum stops choosing a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
      * requests and no hard cap. A model without one has no limit.
      */
     tokenLimits: Record<string, number>;
@@ -841,7 +852,7 @@ export interface SolumSettings {
     newModelNotices: boolean;
     /**
      * A yes to a model whose terms say that it may learn from what is sent to it, by model id, for the exact version of those
-     * terms. Auto and Quota ask such a model only while its version stands here.
+     * terms. Solum chooses such a model only while its version stands here.
      */
     learnsConsent: Record<string, string>;
   };

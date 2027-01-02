@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { History, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react'
+import { jobModel } from '../../../../packages/core/src/models/modelsHere'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import type { Bootstrap, OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings, SchedulerJob, SchedulerRunRecord, ToolStep } from '../api'
 import { formatNumber, intlLocale, useI18n, type SupportedLocale } from '../i18n'
 import { lastFailure, lateText, summaryText } from '../runText'
 import { describeSchedule, readSchedule, writeSchedule, type Every } from '../schedule'
 import { useApi } from '../workspace'
-import { modelLabel, OnDeviceSwitch } from './ModelPicker'
+import { modelLabel, ModelOptions, OnDeviceSwitch } from './ModelPicker'
 import { RunView } from './PipelineEditor'
 import { dialogPart } from './Part'
 import { ScheduleFields } from './ScheduleForm'
@@ -73,7 +74,7 @@ function Facts({ job, zoneName, zoneSource, nextRuns, active = true, models, cha
 const Limits = ({ job }: { job: OwnJobSettings }) => {
   const { t } = useI18n()
   return <p className="muted">{[job.result.task ? t('No model gets anything before you have looked at the Task and approved it. While one waits, there is no second one.')
-    : t(job.onDevice ? 'Each time, a model on this computer gets the prompt and what the job reads.' : isChoosing(job.modelId) ? 'Each time, the prompt and what the job reads go to a model of your list.' : 'Each time, the prompt and what the job reads go to this model.'),
+    : t(job.onDevice ? 'Each time, a model on this computer gets the prompt and what the job reads.' : isChoosing(job.modelId) ? 'Each time, Solum chooses who gets the prompt and what the job reads.' : 'Each time, the prompt and what the job reads go to this model.'),
     job.event ? t('It runs only while this computer is awake and Solum runs. What happened in the day before that is made up for in one run.') : t('It runs only while this computer is awake and Solum runs. Of the times that it missed, only the latest runs, once Solum is there again.'),
     !job.result.task && t('It has no web and no tools: it writes its answer, and changes nothing else.'),
     job.result.chat && t('What cannot be sent to the chat right then is not sent later. It stays with the run.')].filter(Boolean).join(' ')}</p>
@@ -133,8 +134,7 @@ const OwnJobForm = dialogPart(function OwnJobForm({ first, of, proposalId, model
       </select></label>
       <label>{t('Model')}<select className="field" required value={draft.modelId} onChange={event => change({ modelId: event.target.value })}>
         <option value="" disabled>{t('Choose a model')}</option>
-        {draft.modelId && !models.some(({ id }) => id === draft.modelId) && <option value={draft.modelId}>{draft.modelId}</option>}
-        {models.filter(({ id }) => id !== LOCAL).map(({ id, available }) => <option key={id} value={id} disabled={!available && id !== draft.modelId}>{modelLabel(id, models, t)}{available ? '' : ' · ' + t('Unavailable')}</option>)}
+        <ModelOptions models={models.filter(({ id }) => id !== LOCAL)} picked={draft.modelId}/>
       </select></label>
       {(places?.tasks || task) && <label className="flex items-center gap-2"><input type="checkbox" checked={task} onChange={event => change(event.target.checked
         ? { onDevice: false, reads: { records: false, memory: false }, result: { note: false, notice: false, task: true }, watch: undefined, ...(draft.stop && { stop: { ...draft.stop, when: undefined } }) } : { reads: first.reads, result: { note: true, notice: true } })}/>{t('Put down a Task that waits for my approval, instead of an answer')}</label>}
@@ -196,7 +196,7 @@ export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refres
   const chats = usePlaces(own.some(({ result }) => result.chat))?.chats
   return <section className="space-y-3" aria-label={t('Your own jobs')}>
     <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('Your own jobs')} <span className="chip">{jobs.length}</span></h2>
-      <button type="button" className="btn" disabled={!!busy} onClick={() => setForm({ first: empty(defaultModel === LOCAL ? '' : defaultModel) })}><Plus/>{t('New job')}</button></div>
+      <button type="button" className="btn" disabled={!!busy} onClick={() => setForm({ first: empty(defaultModel === LOCAL ? '' : jobModel(defaultModel)) })}><Plus/>{t('New job')}</button></div>
     {!jobs.length && <p className="muted">{t('A prompt that runs by itself at the times that you choose or when something happens, such as a plan of the day at eight, or the next steps after a meeting. You can also ask for one in Home.')}</p>}
     {(failure || error) && <p role="alert">{failure || error}</p>}
     {jobs.map(job => {

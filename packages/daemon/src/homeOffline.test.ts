@@ -216,11 +216,11 @@ describe("“Wait until there is a connection” on Home", () => {
     } finally { ollama.closeAllConnections(); ollama.close(); }
   });
 
-  it("waits with Auto too, and goes to those that Auto might ask when it was written", async () => {
+  it("waits with Quota too, and goes to those that Quota might ask when it was written", async () => {
     await open();
     updateSettings(desk.ctx!.db, { models: { providerPriority: ["claude"] } });
     desk.play([OFFLINE]);
-    await sends("Which project comes first, and why?", { modelId: "auto" });
+    await sends("Which project comes first, and why?", { modelId: "quota" });
     desk.play([]);
     await online(); await idle();
     expect((await desk.state()).turns).toMatchObject([{ message: "Which project comes first, and why?", modelUsed: "claude" }]);

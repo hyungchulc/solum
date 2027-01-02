@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createBackup, prepareRestore, startChatQueue } from "@solum/core";
+import { createBackup, LimitLog, prepareRestore, startChatQueue } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { runnable, unstartable } from "../../../scripts/testing/stand-in.mjs";
@@ -74,7 +74,7 @@ const read = async (id: string) => (await call("GET", `/api/conversations/${id}`
 const queueOf = async (id: string) => (await read(id)).queue.map(({ message, state, reason }: Record<string, any>) => [message, state, ...(reason ? [reason.key ?? reason] : [])]);
 const run = () => { ctx.chatQueue.hint(); return ctx.chatQueue.run(new AbortController().signal); };
 const UNSURE = " It may have arrived, so Solum does not send it again by itself.";
-const REACH = "Solum could not reach the service of Claude. API Error: Unable to connect to API (ENOTFOUND)";
+const REACH = "Solum could not reach the service of Claude Code. API Error: Unable to connect to API (ENOTFOUND)";
 
 it("only says so at first, and never takes another failure for a missing connection", async () => {
   local = [{ name: "small", says: "Here" }];
@@ -84,7 +84,7 @@ it("only says so at first, and never takes another failure for a missing connect
     await choose(choice);
     for (const [problem, said = problem] of [["Invalid API key · Please run /login"], ["You've hit your usage limit", "Its limit is used up."], ["API Error: 400 too long"], ["API Error: 529 overloaded"]] as const) {
       connection(problem);
-      expect(await say("Hi")).toMatchObject({ status: 502, data: { error: "Claude: " + said } });
+      expect(await say("Hi")).toMatchObject({ status: 502, data: { error: "Claude Code: " + said } });
     }
   }
   expect([asked, (await call("GET", "/api/conversations")).data.conversations]).toEqual([[], []]);
@@ -245,7 +245,7 @@ it("looks at everything again when it goes out, and at the default model first",
   await run();
   expect(await queueOf(again)).toEqual([["Next", "held", "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself."]]);
   expect(await queueOf(words)).toEqual([["Words", "held", "{name}: {reason}"]]);
-  expect((await say("My OTP", {})).data.error).toBe("Claude: API Error: 401 Unauthorized");
+  expect((await say("My OTP", {})).data.error).toBe("Claude Code: API Error: 401 Unauthorized");
   connection("off");
   expect((await say("My OTP", {})).data.error).toBe(REACH + " It does not wait for a connection, because it has words that you exclude.");
   expect(got()).toEqual([]);
@@ -267,7 +267,7 @@ it("lets a model on this computer answer when the user wants that, and says whic
   local = [{ name: "far", remote_host: "https://ollama.com", says: "Elsewhere" }];
   expect((await say("Hi")).data.error).toBe(REACH + " There is no model on this computer that could answer instead.");
   local.unshift({ name: "embed" });
-  expect((await say("Hi")).data.error).toBe(REACH + " No model on this computer could answer instead. ollama/embed: Ollama: does not support chat");
+  expect((await say("Hi")).data.error).toBe(REACH + " No model on this computer could answer instead. embed (Ollama): does not support chat");
   local.push({ name: "small", says: "Here" });
   const { data } = await say("Hi");
   expect(data).toMatchObject({ reply: "Here", modelUsed: "ollama/small", routing: { reason: "Solum could not reach the service, so a model on this computer answered, as you chose in Settings.", skipped: [{ model: "claude", reason: REACH }] } });
@@ -278,14 +278,14 @@ it("lets a model on this computer answer when the user wants that, and says whic
   asked = [];
   await say("Hi");
   expect(asked).toEqual(["small"]);
-  // Auto has its own list. All that it may ask is out of reach.
+  // All that Quota may ask is out of reach.
   await choose("local", { providerPriority: ["codex", "claude"] });
-  expect((await say("Hi", { modelId: "auto" })).data).toMatchObject({ modelUsed: "ollama/small", routing: { skipped: [{ model: "auto" }] } });
+  expect((await say("Hi", { modelId: "quota" })).data).toMatchObject({ modelUsed: "ollama/small", routing: { skipped: [{ model: "quota" }] } });
   // Codex gives no proof that nobody got it.
   await choose("wait");
-  expect((await say("Hi", { modelId: "auto" })).data.error).toMatch(/It may have arrived, so Solum does not send it again by itself\.$/);
-  await call("PATCH", "/api/settings", { models: { providerPriority: ["claude"] } });
-  expect((await say("Hi", { modelId: "auto" })).data.queued).toMatchObject({ chosen: "auto", state: "waiting" });
+  expect((await say("Hi", { modelId: "quota" })).data.error).toMatch(/It may have arrived, so Solum does not send it again by itself\.$/);
+  await call("PATCH", "/api/settings", { models: { providersOff: ["codex", "ollama"] } });
+  expect((await say("Hi", { modelId: "quota" })).data.queued).toMatchObject({ chosen: "quota", state: "waiting" });
   expect(asked).not.toContain("far");
 });
 
@@ -355,21 +355,26 @@ async function withServices(work: (services: { set(ways: Partial<Record<"claude"
   try { await work({ set, arrived }); } finally { service.closeAllConnections(); service.close(); }
 }
 const models = (patch: object) => call("PATCH", "/api/settings", { models: patch });
+/** Quota takes those first that have the most left. */
+function left(room: Record<string, number>) {
+  const now = new Date(), resetsAt = new Date(now.getTime() + 86_400_000).toISOString();
+  for (const [id, percent] of Object.entries(room)) new LimitLog(ctx.db).save(id, [{ window: "seven_day", usedPct: 100 - percent, resetsAt }], { now, answered: false });
+}
 
-it("sends nothing twice, whatever two models of Auto do", async () => {
+it("sends nothing twice, whatever two programs of Quota do", async () => {
   await choose("wait");
   await withServices(async ({ set, arrived }) => {
     const ways: Way[] = ["refused", "broken", "answered"];
     for (const order of [["claude", "codex"], ["codex", "claude"]] as const) for (const first of ways) for (const second of ways) {
       const label = `${order[0]} ${first}, ${order[1]} ${second}`;
-      await models({ providerPriority: order });
+      left({ [order[0]]: 80, [order[1]]: 40 });
       set({ [order[0]]: first, [order[1]]: second });
       arrived.length = 0;
-      const { data } = await say("Hi", { modelId: "auto" }), got = [first, second].findIndex((way) => way === "answered");
+      const { data } = await say("Hi", { modelId: "quota" }), got = [first, second].findIndex((way) => way === "answered");
       const expected = order.filter((_, index) => (got < 0 || index <= got) && [first, second][index] !== "refused");
       expect(arrived, `${label}: ${data.error}`).toEqual(expected);
       expect([!!data.reply, !!data.queued], label).toEqual([got >= 0, first === "refused" && second === "refused"]);
-      if (!data.reply && !data.queued) expect(data.error, label).toMatch(/may have arrived|No model in your Auto list could answer/);
+      if (!data.reply && !data.queued) expect(data.error, label).toMatch(/may have arrived|No program could answer/);
       // The connection is back. Only what nobody got goes out, once.
       set({ claude: "answered", codex: "answered" });
       await run(); await run();
@@ -397,15 +402,15 @@ it("does not send again by itself what one has got while it waited, or what some
 
 it("sends a message only to those that it was written for, and no further", async () => {
   await choose("wait");
-  const both = { providerPriority: ["claude", "codex"], monthlyBudgetUsd: 0, tokenLimits: { claude: 0, codex: 0 }, autoFallbackOnRateLimit: true, taskOverrides: { quick_lookup: "" } };
+  const both = { providerPriority: ["claude", "codex"], providersOff: [], monthlyBudgetUsd: 0, tokenLimits: { claude: 0, codex: 0 }, autoFallbackOnRateLimit: true, taskOverrides: { quick_lookup: "" } };
   const OTHERS = "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.";
   const cases: [string, object, object, string[]][] = [
     ["nothing changed", {}, {}, ["claude"]],
-    ["another one alone", { providerPriority: ["claude"] }, { providerPriority: ["codex"] }, []],
-    ["one more", { providerPriority: ["claude"] }, { providerPriority: ["claude", "codex"] }, []],
-    ["another one first", {}, { providerPriority: ["codex", "claude"] }, []],
-    ["another one for the task", {}, { taskOverrides: { quick_lookup: "codex" } }, []],
-    ["one less", {}, { providerPriority: ["codex"] }, ["codex"]],
+    ["another one alone", { providersOff: ["codex"] }, { providersOff: ["claude"] }, []],
+    ["one more", { providersOff: ["codex"] }, { providersOff: [] }, []],
+    ["another order", {}, { providerPriority: ["codex", "claude"] }, ["claude"]],
+    ["another one for a kind of work", {}, { taskOverrides: { quick_lookup: "codex" } }, ["claude"]],
+    ["one less", {}, { providersOff: ["claude"] }, ["codex"]],
     ["on after a limit", { autoFallbackOnRateLimit: false }, { autoFallbackOnRateLimit: true }, []],
     ["not on after a limit", {}, { autoFallbackOnRateLimit: false }, ["claude"]],
     ["a larger budget", { monthlyBudgetUsd: 5 }, { monthlyBudgetUsd: 6 }, []],
@@ -415,11 +420,12 @@ it("sends a message only to those that it was written for, and no further", asyn
     ["a smaller limit", {}, { tokenLimits: { claude: 9000, codex: 9000 } }, ["claude"]],
   ];
   await withServices(async ({ set, arrived }) => {
+    left({ claude: 80, codex: 40 });
     for (const [label, before, after, expected] of cases) {
       await models({ ...both, ...before });
       set({ claude: "refused", codex: "refused" });
       arrived.length = 0;
-      const { data } = await say("Hi", { modelId: "auto" }); expect(data.error, label).toBeUndefined();
+      const { data } = await say("Hi", { modelId: "quota" }); expect(data.error, label).toBeUndefined();
       const { id } = data.conversation;
       await models(after);
       set({ claude: "answered", codex: "answered" });
@@ -634,34 +640,34 @@ it("canonical privacy revocation during an accepted planner attempt prevents eve
 
 const canonicalHeaders=()=>({"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey});
 const canonicalState=async()=>(await call("GET","/api/home/conversation",undefined,canonicalHeaders())).data;
-async function canonicalSend(message:string,modelId="auto",onDevice=false,effort?:string){
+async function canonicalSend(message:string,modelId="quota",onDevice=false,effort?:string){
   const {draft}=await canonicalState();
   const saved=await call("PATCH","/api/home/draft",{value:message,modelId,onDevice,effort,attachmentIds:[],expectedRevision:draft.revision},canonicalHeaders());
   expect(saved.status).toBe(200);
   return call("POST","/api/home/ask",{message,modelId,onDevice,effort,attachmentIds:[],expectedRevision:saved.data.draft.revision},canonicalHeaders());
 }
-const autoSettings=()=>models({providerPriority:["claude","codex"],autoDifficulty:false,tierModels:{claude:{standard:"fixture-claude"},codex:{standard:"fixture-codex"}}});
+const quotaSettings=()=>models({providerPriority:["claude","codex"],providersOff:[],tierModels:{claude:{standard:"fixture-claude"},codex:{standard:"fixture-codex"}}});
 const fakeDirect=(name:string,reply:string,log:string)=>program(name,`const fs=require("node:fs");fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv,input:fs.readFileSync(0,"utf8")})+"\\n");const text=${JSON.stringify(reply)};${name==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,result:text}));':'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));'}`);
-it("canonical Auto advances only a certified-zero-send first provider, keeps the same chat, and never sends local-only history",async()=>{
-  await autoSettings();
-  const localTurn=await canonicalSend("LOCAL-PRIVATE-FIXTURE-AUTO", "solum-local",true);
+it("canonical Quota advances only a certified-zero-send first provider, keeps the same chat, and never sends local-only history",async()=>{
+  await quotaSettings();
+  const localTurn=await canonicalSend("LOCAL-PRIVATE-FIXTURE-QUOTA", "solum-local",true);
   expect(localTurn.status).toBe(200);
   const id=localTurn.data.conversation.id, triedFirst=join(dir,"first"), second=join(dir,"second");
   // A one-shot CLI certificate: exactly one refusal event, no usage, no dispatch evidence.
   program("claude",`require("node:fs").appendFileSync(${JSON.stringify(triedFirst)},process.env.CLAUDE_CODE_MAX_RETRIES??"missing");console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));process.exitCode=1;`);
   fakeDirect("codex",JSON.stringify({answer:"Second allowed candidate"}),second);
-  const answer=await canonicalSend("Auto external fixture","auto",false,"low");
+  const answer=await canonicalSend("Quota external fixture","quota",false,"low");
   expect(answer.status,answer.data.error).toBe(200);
-  expect(answer.data).toMatchObject({conversation:{id},modelUsed:"codex",reply:"Second allowed candidate",routing:{mode:"auto",skipped:[expect.objectContaining({model:"claude"})]}});
+  expect(answer.data).toMatchObject({conversation:{id},modelUsed:"codex",reply:"Second allowed candidate",routing:{mode:"quota",skipped:[expect.objectContaining({model:"claude"})]}});
   expect(readFileSync(triedFirst,"utf8")).toBe("0");
   const dispatched=JSON.parse(readFileSync(second,"utf8"));
   expect(dispatched.args).toContain("fixture-codex");
-  expect(dispatched.input).toContain("Auto external fixture");expect(dispatched.input).not.toContain("LOCAL-PRIVATE-FIXTURE-AUTO");
+  expect(dispatched.input).toContain("Quota external fixture");expect(dispatched.input).not.toContain("LOCAL-PRIVATE-FIXTURE-QUOTA");
   const state=await canonicalState();expect(state.conversation.id).toBe(id);expect(state.turns).toHaveLength(2);expect(state.active).toBeUndefined();expect(state.queue).toEqual([]);
 });
 
-it("canonical Auto never changes provider after uncertain first dispatch, and only a model on this computer may stand in",async()=>{
-  await autoSettings();
+it("canonical Quota never changes provider after uncertain first dispatch, and only a model on this computer may stand in",async()=>{
+  await quotaSettings();
   local=[{name:"fallback-local",says:"Local answer"}];
   const first=join(dir,"uncertain-first"),second=join(dir,"uncertain-second");
   program("claude",`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(first)},fs.readFileSync(0,"utf8"));console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Connection error."}));process.exitCode=1;`);
@@ -676,14 +682,14 @@ it("canonical Auto never changes provider after uncertain first dispatch, and on
   expect(existsSync(second)).toBe(false);
 });
 
-it("canonical Auto pins successful planning and selected record source even if later dispatch is certified unsent",async()=>{
-  await autoSettings();
+it("canonical Quota pins successful planning and selected record source even if later dispatch is certified unsent",async()=>{
+  await quotaSettings();
   local=[{name:"fallback-local",says:"unexpected"}];
   const first=join(dir,"read-first"),second=join(dir,"read-second");
   ctx.db.createRecord({type:"note",title:"Fixture pinreceipt",body:"PINNED-RECORD-SECRET pinreceipt",provenance:"user_direct"});
   program("claude",`const fs=require("node:fs"),log=${JSON.stringify(first)};const prior=fs.existsSync(log)?fs.readFileSync(log,"utf8"):"";fs.appendFileSync(log,JSON.stringify({args:process.argv,input:fs.readFileSync(0,"utf8")})+"\\n");console.log(JSON.stringify(prior?{type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}:{type:"result",is_error:false,result:JSON.stringify({tool:"search_records",query:"pinreceipt"})}));if(prior)process.exitCode=1;`);
   fakeDirect("codex",JSON.stringify({answer:"unexpected"}),second);
-  const answer=await canonicalSend("Read the pinreceipt source","auto",false,"low");
+  const answer=await canonicalSend("Read the pinreceipt source","quota",false,"low");
   expect(answer.status,answer.data.error).toBe(502);
   const calls=readFileSync(first,"utf8").trim().split("\n").map(line=>JSON.parse(line));
   expect(calls).toHaveLength(2);expect(calls[0].input).not.toContain("PINNED-RECORD-SECRET");expect(calls[1].input).toContain("PINNED-RECORD-SECRET");
@@ -692,8 +698,8 @@ it("canonical Auto pins successful planning and selected record source even if l
   expect(await canonicalState()).toMatchObject({turns:[],queue:[],active:{phase:"interrupted"},draft:{value:"Read the pinreceipt source"}});
 });
 
-it("canonical named selection never uses Auto or another service after a certified refusal, and no model here without the choice",async()=>{
-  await autoSettings();local=[{name:"fallback-local",says:"unexpected"}];
+it("canonical named selection never uses Quota or another service after a certified refusal, and no model here without the choice",async()=>{
+  await quotaSettings();local=[{name:"fallback-local",says:"unexpected"}];
   const first=join(dir,"named-first"),second=join(dir,"named-second");
   program("claude",`require("node:fs").writeFileSync(${JSON.stringify(first)},"attempt");console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));process.exitCode=1;`);
   fakeDirect("codex",JSON.stringify({answer:"unexpected"}),second);
@@ -701,19 +707,19 @@ it("canonical named selection never uses Auto or another service after a certifi
   expect(existsSync(first)).toBe(true);expect(existsSync(second)).toBe(false);expect(asked).toEqual([]);
 });
 
-it("canonical Auto falls through a first process that never starts, but respects revoked candidate scope",async()=>{
-  await models({providerPriority:["codex","claude"],autoDifficulty:false});
+it("canonical Quota falls through a first process that never starts, but respects revoked candidate scope",async()=>{
+  left({codex:80,claude:40});
   unstartable(join(dir,"codex"));
   const second=join(dir,"claude-after-no-start");
   fakeDirect("claude",JSON.stringify({answer:"Allowed after no process"}),second);
   expect(await canonicalSend("First binary cannot launch")).toMatchObject({status:200,data:{reply:"Allowed after no process",modelUsed:"claude"}});
   const first=join(dir,"first-pending"),release=join(dir,"first-release"),blocked=join(dir,"second-blocked");
-  await autoSettings();
+  await quotaSettings();left({claude:80,codex:40});
   program("claude",`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(first)},"pending");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));process.exitCode=1;}},10);`);
   fakeDirect("codex",JSON.stringify({answer:"unexpected"}),blocked);
   const pending=canonicalSend("Revoke candidate while unsent");
   await vi.waitFor(()=>expect(existsSync(first)).toBe(true),5000);
-  await models({providerPriority:["claude"]});
+  await models({providersOff:["codex"]});
   writeFileSync(release,"");
   const result=await pending;expect(result.status).not.toBe(200);
   expect(existsSync(blocked)).toBe(false);

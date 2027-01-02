@@ -9,6 +9,7 @@ import { Markdown, parseMarkdown } from './components/Markdown'
 import { changeProse } from '../../../packages/core/src/markdown'
 import { homeConversationFixture, homeTurnFixture, homeSnapshot, mockHome, type HomeSnapshot } from './homeTestFixture'
 import { ContextMenuLayer, installContextMenu } from './contextMenu'
+import { chooseIn, chosenIn, menuButton } from './menuTestFixture'
 
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); try { window.localStorage.clear() } catch { /* No storage in this page. */ } })
 const show = (text:string) => render(<Markdown text={text}/>).container.querySelector('.markdown')!
@@ -93,13 +94,13 @@ describe('Markdown',()=>{
 })
 
 const chat=homeConversationFixture,turn=homeTurnFixture
-const data = {settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],evaluatedDashboards:[],savedViews: [], records:[]} as unknown as Bootstrap
+const data = {settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''},{id:'quota',name:'Quota',kind:'builtin',available:true,note:'',takes:'claude'},{id:'auto',name:'Solum chooses',kind:'builtin',available:true,note:''}],evaluatedDashboards:[],savedViews: [], records:[]} as unknown as Bootstrap
 const policy=(local=false,web=false)=>({...data,settings:{...data.settings,privacy:{...data.settings.privacy,homeLocalOnly:local,homeWebSearch:web}}})
 const props={data,refresh:vi.fn(async()=>{}),visible:true,picked:'',defaultModel:'claude'}
 const box=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
 const sendButton=()=>screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement
 const click=(name:string)=>act(async()=>{fireEvent.click(screen.getByRole('button',{name}))})
-const ready=()=>waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+const ready=()=>waitFor(()=>expect(menuButton('Provider').disabled).toBe(false))
 const write=async(text:string)=>{await ready();fireEvent.change(box(),{target:{value:text}});await waitFor(()=>expect(sendButton().disabled).toBe(false));await click('Send message')}
 const privateNote=()=>screen.getByText(/^This Home chat stays on this computer/)
 
@@ -211,8 +212,8 @@ describe('Canonical Home conversation',()=>{
     page.rerender(<HomeView {...props} data={policy(false,false)} selectModel={vi.fn()}/>)
     await write('No web');expect(daemon.ask.mock.lastCall![0].web).toBeUndefined()
     page.rerender(<HomeView {...props} data={policy(false,true)} selectModel={vi.fn()}/>)
-    fireEvent.change(screen.getByRole('combobox',{name:'Chat model'}),{target:{value:'auto'}})
-    await write('Auto');expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'Auto',modelId:'auto'});expect(daemon.ask.mock.lastCall![0].web).toBeUndefined()
+    chooseIn('Provider','Quota')
+    await write('By quota');expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'By quota',modelId:'quota'});expect(daemon.ask.mock.lastCall![0].web).toBeUndefined()
     page.rerender(<HomeView {...props} data={policy(true,true)} selectModel={vi.fn()}/>)
     privateNote();await write('Private');expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'Private',onDevice:true})
     expect(daemon.ask.mock.lastCall![0].web).toBeUndefined();expect(daemon.ask.mock.lastCall![0].tools).toBeUndefined()
@@ -403,12 +404,12 @@ describe('Canonical Home conversation',()=>{
     const page=render(<HomeView {...props} selectModel={vi.fn()}/>);await screen.findByText('Earlier answer')
     expect(box().value).toBe('Correction draft')
     const shared=daemon.read().draft
-    daemon.set({draft:{...shared,modelId:'auto',revision:shared.revision+1}})
+    daemon.set({draft:{...shared,modelId:'quota',revision:shared.revision+1}})
     page.unmount();render(<HomeView {...props} selectModel={vi.fn()}/>);await ready()
-    expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).value).toBe('auto')
+    expect(chosenIn('Provider')).toBe('Quota · Claude')
     expect(box().value).toBe('Correction draft');expect(screen.getByText('Earlier answer')).toBeTruthy()
     await click('Send message');await screen.findByText('Answer')
-    expect(daemon.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:'Correction draft',modelId:'auto'}))
+    expect(daemon.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:'Correction draft',modelId:'quota'}))
     expect(daemon.read().conversation?.id).toBe('a')
   })
 

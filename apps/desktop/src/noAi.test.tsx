@@ -52,8 +52,8 @@ describe('Home without an AI', () => {
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Second')
   })
 
-  it('offers it too when Auto has nobody to ask', async () => {
-    home([local, { ...local, id: 'auto', name: 'Auto', kind: 'builtin', available: false }], () => {}, undefined, {}, 'auto')
+  it('offers it too when Quota has nobody to ask', async () => {
+    home([local, { ...local, id: 'quota', name: 'Quota', kind: 'builtin', available: false }], () => {}, undefined, {}, 'quota')
     expect(await screen.findByText(NO_AI_TEXTS.none, { exact: false })).toBeTruthy(); expect(connect()).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Send message' })).toHaveProperty('disabled', true)
   })

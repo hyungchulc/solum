@@ -6,6 +6,7 @@ import { api, type Bootstrap } from './api'
 import { HomeView } from './components/HomeView'
 import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
+import { menuButton } from './menuTestFixture'
 
 const models = [{ id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '' }] as Bootstrap['models']
 const data = { settings: DEFAULT_SOLUM_SETTINGS, workspaceKey: 'key', workspaceDir: '/synthetic', models, homeModels: models, evaluatedDashboards: [], records: [], savedViews: [], memoryStatuses: [] } as unknown as Bootstrap
@@ -64,7 +65,7 @@ it('binds Full access to an explicit Home send after disclosure, leaves the draf
   expect(access().getAttribute('aria-pressed')).toBe('false')
 })
 
-it('offers no approval when destination discovery fails and keeps the compact model controls reachable', async () => {
+it('offers no approval when destination discovery fails and keeps the menus of the models reachable', async () => {
   mockHome()
   vi.spyOn(api, 'previewTaskAccess').mockRejectedValue(new Error('unavailable'))
   render(home())
@@ -74,6 +75,5 @@ it('offers no approval when destination discovery fails and keeps the compact mo
   expect(screen.queryByRole('checkbox')).toBeNull()
   fireEvent.click(button('Close'))
   expect(access().getAttribute('aria-pressed')).toBe('false')
-  fireEvent.click(button('Answer model'))
-  expect(screen.getByRole('dialog', { name: 'Answer model' }).contains(screen.getByRole('combobox', { name: 'Chat model' }))).toBe(true)
+  expect(screen.getByRole('group', { name: 'Answer model' }).contains(menuButton('Provider'))).toBe(true)
 })

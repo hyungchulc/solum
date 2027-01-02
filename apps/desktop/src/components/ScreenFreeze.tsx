@@ -287,7 +287,8 @@ export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDef
         if (!event.repeat) undoNow.current()
         return
       }
-      if (event.key !== 'Escape') return
+      // An open menu closes itself first.
+      if (event.key !== 'Escape' || target?.closest('[role="menu"]')) return
       event.preventDefault(); event.stopPropagation()
       if (!event.repeat) esc.current()
     }

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  taskPolicyRevision,privateMode,sameDestination,accountIn,accountPlace,atAccount,detectAvailableModels,namedModelRows,withoutAccount,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,workspaceKey,
+  taskPolicyRevision,privateMode,sameDestination,connectedPrograms,programOrder,accountIn,accountPlace,atAccount,detectAvailableModels,namedModelRows,PROGRAM_NAMES,withoutAccount,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,workspaceKey,
   type OneDb,type Destination,type TaskPlannerScope,type CurrentPlannerScope,type ModelProviderInfo,
 } from "@solum/core";
 import { projectChoices } from "./homeProjects.js";
@@ -14,7 +14,7 @@ export const WORKER={maxTokens:8000,maxCostMicros:25_000};
 /** To put the results of several workers together, with what they returned as input. The user sees and approves it with the workers. */
 const ANSWER={budget:{maxTokens:24_000,maxCostMicros:75_000},deadlineMs:300_000};
 const TOTAL={maxTokens:56_000,maxCostMicros:175_000};
-export const SUPPORTED:Readonly<Record<string,string>>={claude:"Claude",codex:"Codex"};
+export const SUPPORTED:Readonly<Record<string,string>>={claude:PROGRAM_NAMES.claude,codex:PROGRAM_NAMES.codex};
 
 export interface HomeTaskAccess {scopeDigest:string;acceptsSoftBudget:true}
 export interface HomeTaskProposal {
@@ -55,7 +55,7 @@ async function configuredRecipients(db:OneDb) {
   const before=getSettings(db).models,revision=taskPolicyRevision(db);
   const installed=await detectAvailableModels({includeOllama:false}),exact=await namedModelRows(installed);
   if(revision!==taskPolicyRevision(db)||JSON.stringify(before)!==JSON.stringify(getSettings(db).models))return [];
-  return taskRecipients(before.providerPriority,installed,exact);
+  return taskRecipients(programOrder(before,connectedPrograms(installed)),installed,exact);
 }
 /** Discovery only. No account is signed in or sent a prompt. */
 export async function previewHomeTaskAccess(db:OneDb) {

@@ -348,7 +348,7 @@ class Export {
         "The unsent assistant draft and active admission state; completed chat turns are included.",
         "Local receipts of saved notes and of changes by assistants and agents, and meeting retry diagnostics; the records and recordings themselves are included.",
         "Task execution ledgers and their worker receipts; Task records are included, but an export never authorizes a new execution.",
-        "What Solum makes again by itself, such as the search index.", "What the tools of models keep, such as Claude, Codex and Ollama. Solum never reads it.",
+        "What Solum makes again by itself, such as the search index.", "What the tools of models keep, such as Claude Code, Codex and Ollama. Solum never reads it.",
       ],
     }, null, 2);
     yield head.slice(0, -2) + ',\n  "files": ';

@@ -113,7 +113,7 @@ describe("privacy at a glance", () => {
       s.privacy.gateStrictness = "strict";
       s.advanced.backupDir = "/chosen/backups";
       s.advanced.backupsKept = 5;
-      s.models.routingMode = "auto";
+      s.models.routingMode = "quota";
       s.connections.mcpServerEnabled = false;
     });
     const a = buildPrivacySummary(input({ settings }));

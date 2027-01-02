@@ -6,7 +6,7 @@ const noAnswer: SolumText = { key: "It returned no answer." };
 const signedOut: SolumText = { key: "It is not signed in." };
 
 /** A model's diagnostic can contain the prompt, program output and local paths, even when
- * wrapped in Solum's own Auto routing text. Only Solum's keys describe a failed turn. */
+ * wrapped in Solum's own words about whom it asked. Only Solum's keys describe a failed turn. */
 export function homeProblem(problem: string | SolumText): SolumText {
   if (typeof problem === "string") {
     if (known.has(problem) && !problem.includes("{")) return { key: problem as SolumText["key"] };

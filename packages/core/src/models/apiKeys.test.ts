@@ -43,7 +43,7 @@ async function ready(vendor: TestVendor) {
   return idOf(vendor);
 }
 const chat = (request: Partial<ChatRequest> = {}, options = {}) => answerChat(db, {
-  message: "What is new?", modelId: "auto", contextSnippets: ["A note."], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
+  message: "What is new?", modelId: "quota", contextSnippets: ["A note."], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
 }, options);
 const failure = async (run: Promise<unknown>) => { const error = await run.then(() => undefined, (caught: unknown) => caught); expect(error).toBeInstanceOf(ModelError); return error as ModelError; };
 const filesIn = (folder: string): string[] => readdirSync(folder, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesIn(join(folder, entry.name)) : entry.isFile() ? [join(folder, entry.name)] : []);
@@ -259,15 +259,15 @@ describe("what can go wrong", () => {
   });
 });
 
-describe("Auto and the rules for what leaves this computer", () => {
-  it("asks a model with a key only when the user has put it in the list, and then goes by the limits", async () => {
+describe("Quota and the rules for what leaves this computer", () => {
+  it("asks a model with a key only when the user has put it in the order, and then goes by the limits", async () => {
     const id = await ready("openai-api");
     await failure(chat());
     expect(companies.asks()).toHaveLength(0);
     updateSettings(db, { models: { providerPriority: [id] } });
     expect((await chat()).modelUsed).toBe(id);
     updateSettings(db, { models: { tokenLimits: { [id]: 10 } } });
-    expect((await failure(chat())).message).toContain("Your limit for Auto of 10 tokens a month");
+    expect((await failure(chat())).message).toContain("Your limit of 10 tokens a month");
     expect(companies.asks()).toHaveLength(1);
   });
 
@@ -449,11 +449,11 @@ describe("more than one key of a company", () => {
     expect(new UsageLog(db).list().map(({ model }) => model).sort()).toEqual([FIRST, id].sort());
     expect(new SentLog(db).list().entries.map(({ name }) => name).sort()).toEqual([FIRST, id].sort());
     expect([canAsk(id), await placeOf(id)]).toEqual([true, { at: "provider", name: "OpenAI API" }]);
-    // A limit of one says nothing about the other. Auto goes on to it only because it is in the list.
+    // A limit of one says nothing about the other. Quota goes on to it only because it is in the order.
     updateSettings(db, { models: { providerPriority: [FIRST, id], tokenLimits: { [FIRST]: 1 } } });
     expect((await chat()).modelUsed).toBe(id);
     updateSettings(db, { models: { providerPriority: [FIRST] } });
-    expect((await failure(chat())).message).toContain("Your limit for Auto of 1 tokens");
+    expect((await failure(chat())).message).toContain("Your limit of 1 tokens");
     expect(companies.asks()).toHaveLength(3);
   });
 

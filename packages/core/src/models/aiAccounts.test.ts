@@ -7,7 +7,7 @@ import { taskRoutingEnvironmentOf } from "../db/taskRoutingEnvironment.js";
 import { updateSettings } from "../settings/settings.js";
 import { AiInstaller } from "../onboarding/install.js";
 import { ACCOUNT_PROGRAMS, accountIn, withoutAccount, type AccountProgram } from "./accountIds.js";
-import { accountById, accountHome, accountInUse, accounts, addAccount, atAccount, chooseAccount, chosenAccount, removeAccount, renameAccount, seeAccount, tidyAccounts, withAccounts, type AiAccount } from "./aiAccounts.js";
+import { accountById, accountHome, accountInUse, accounts, addAccount, atAccount, chooseAccount, chosenAccount, modelLabel, removeAccount, renameAccount, seeAccount, tidyAccounts, withAccounts, type AiAccount } from "./aiAccounts.js";
 import { installPrograms } from "./aiAccounts.testPrograms.js";
 import { accountStatus, signOutAccount } from "./accountStatus.js";
 import { isCliPermissionCli } from "./cliPermissions.js";
@@ -19,7 +19,7 @@ import { lookAtLimits } from "./limitWatch.js";
 import { ledgerOf } from "./namedChoices.js";
 import { askModel, checkSignIn, detectAvailableModels, placeOf } from "./providers.js";
 import { refreshQuotaStatus } from "./quotaStatus.js";
-import { answerChat, quotaOrder, reachOf, staysWithin, type ChatRequest } from "./routing.js";
+import { answerChat, programRooms, quotaOrder, reachOf, staysWithin, type ChatRequest } from "./routing.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
 import { STEPS, type StepCall } from "../scheduler/steps.js";
@@ -83,6 +83,11 @@ describe("the accounts of this computer", () => {
     expect(accountIn("claude@1a2b3c4d/opus")).toEqual({ program: "claude", account: "1a2b3c4d", model: "/opus" });
     expect([withoutAccount("codex@1a2b3c4d/gpt-9/fast"), withoutAccount("claude@login"), withoutAccount("agy@1a2b3c4d")]).toEqual(["codex/gpt-9/fast", "claude", "agy@1a2b3c4d"]);
   });
+  it("are told by the name of the program, never by its id", () => {
+    const work = add("claude", "Work");
+    expect(["claude@login", work.id, `${work.id}/opus`, "codex/gpt-9/fast", "agy", "cursor-agent", "openai-api@1a2b3c4d/gpt-9", "ollama/qwen3:8b", "another"].map(modelLabel)).toEqual(
+      ["Claude Code", "Claude Code (Work)", "Claude Code · opus (Work)", "Codex · gpt-9 · fast", "Antigravity CLI", "Grok Build", "OpenAI API · gpt-9", "qwen3:8b (Ollama)", "another"]);
+  });
 });
 
 describe("who answers", () => {
@@ -94,7 +99,7 @@ describe("who answers", () => {
     chooseAccount(work.id);
     const answer = await chat("claude");
     expect(answer).toMatchObject({ reply: "From work@example.com", modelUsed: work.id });
-    expect(answer.routing!.reason).toContain("Account: claude (Work).");
+    expect(answer.routing!.reason).toContain("Account: Claude Code (Work).");
     const last = messages("claude").at(-1)!;
     expect(last.home).toBe(accountHome(work.id));
     expect(last.env.filter((name) => !/^CLAUDE_CODE_(MAX_RETRIES|SKIP_PROMPT_HISTORY|DISABLE_AUTO_MEMORY)$/.test(name))).toEqual(["ANTHROPIC_CONFIG_DIR", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CONFIG_DIR"]);
@@ -134,7 +139,7 @@ describe("who answers", () => {
     await expect(chat("claude")).rejects.toMatchObject({ message: expect.stringContaining("not on this computer any more"), unsent: true });
     expect(messages("claude")).toEqual([]);
     order("claude", "codex");
-    expect(await chat("auto")).toMatchObject({ reply: "From me@example.com", modelUsed: "codex" });
+    expect(await chat("quota")).toMatchObject({ reply: "From me@example.com", modelUsed: "codex" });
   });
   it("sends nothing when another account was chosen while the message was on its way", async () => {
     const work = add("claude", "Work", { email: "work@example.com" });
@@ -186,24 +191,23 @@ describe("an account that is not certain to be apart", () => {
   });
 });
 
-describe("Auto and limits", () => {
+describe("Quota and limits", () => {
   it("goes on to another account only when the user has put it into the order, and asks no account twice", async () => {
     const work = add("claude", "Work", { email: "work@example.com" });
     signedIn(join(home, ".claude"), { email: "me@example.com", used: 100 });
     order("claude", "codex");
-    expect((await chat("auto")).modelUsed).toBe("codex");
+    expect((await chat("quota")).modelUsed).toBe("codex");
     expect(messages("claude").map((start) => start.home)).toEqual([join(home, ".claude")]);
     order("claude", work.id, "codex");
-    const answer = await chat("auto");
-    expect(answer).toMatchObject({ reply: "From work@example.com", modelUsed: work.id });
-    expect(answer.routing!.skipped).toMatchObject([{ model: "claude", limit: { window: "seven_day" } }]);
+    expect(await chat("quota")).toMatchObject({ reply: "From work@example.com", modelUsed: work.id, routing: { skipped: [] } });
+    expect(messages("claude").map((start) => start.home)).toEqual([join(home, ".claude"), accountHome(work.id)]);
     // The login of this computer keeps its place when another one is chosen, by its own name.
     chooseAccount(work.id);
     order("claude", work.id, "claude@login");
-    expect((await reachOf(db, "auto", "Hi")).to.map(({ model }) => model)).toEqual([work.id]);
+    expect((await reachOf(db, "quota", "Hi")).to.map(({ model }) => model)).toEqual([work.id]);
     signedIn(join(home, ".claude"), { email: "me@example.com" });
     db.sqlite.exec("DELETE FROM model_limits; DELETE FROM model_usage");
-    expect((await reachOf(db, "auto", "Hi")).to).toEqual([{ model: work.id, place: { at: "provider", name: "Claude (Work)" } }, { model: "claude@login", place: { at: "provider", name: "Claude" } }]);
+    expect((await reachOf(db, "quota", "Hi")).to).toEqual([{ model: work.id, place: { at: "provider", name: "Claude Code (Work)" } }, { model: "claude@login", place: { at: "provider", name: "Claude Code" } }]);
   });
   it("counts usage, limits, reserves and the sent log for each account", async () => {
     const work = add("claude", "Work", { email: "work@example.com", used: 40 });
@@ -214,21 +218,20 @@ describe("Auto and limits", () => {
     expect(new LimitLog(db).list().map(({ model, usedPct }) => [model, usedPct])).toEqual([["claude", 90], [work.id, 40]]);
     expect(new UsageLog(db).totals(new Date(0)).map(({ model, calls }) => [model, calls])).toEqual([["claude", 2], [work.id, 2]]);
     expect(new SentLog(db).list().entries.map(({ name, place }) => [name, place])).toEqual([
-      ["claude@login", { at: "provider", name: "Claude" }], [work.id, { at: "provider", name: "Claude (Work)" }], [work.id, { at: "provider", name: "Claude (Work)" }], ["claude", { at: "provider", name: "Claude" }]]);
+      ["claude@login", { at: "provider", name: "Claude Code" }], [work.id, { at: "provider", name: "Claude Code (Work)" }], [work.id, { at: "provider", name: "Claude Code (Work)" }], ["claude", { at: "provider", name: "Claude Code" }]]);
     order("claude", "claude@login");
     updateSettings(db, { models: { reserves: { claude: 20 }, tokenLimits: { claude: 1 } } });
-    expect(quotaOrder(db).map(({ model, reserve }) => [model, reserve])).toEqual([[work.id, 10], ["claude", 20]]);
+    expect(quotaOrder(db, ["claude"]).map(({ model, reserve }) => [model, reserve])).toEqual([[work.id, 10], ["claude", 20]]);
     // The limit of the user for one account does not hold for the other.
-    expect(await chat("auto")).toMatchObject({ modelUsed: work.id });
-    order("claude@login", "claude");
-    expect((await chat("auto")).routing!.skipped).toMatchObject([{ model: "claude@login", reason: expect.stringContaining("Your limit for Auto of 1 tokens") }]);
-    expect((await chat("quota")).modelUsed).toBe(work.id);
+    expect(await chat("quota")).toMatchObject({ modelUsed: work.id });
+    order("claude@login");
+    await expect(chat("quota")).rejects.toThrow("Your limit of 1 tokens");
   });
   it("forgets what was reported once somebody else is signed in, or nobody", async () => {
     signedIn(join(home, ".claude"), { email: "me@example.com", used: 100 });
     order("claude");
     await refreshQuotaStatus();
-    await expect(chat("auto")).rejects.toThrow("weekly limit is used up");
+    await expect(chat("quota")).rejects.toThrow("weekly limit is used up");
     await refreshQuotaStatus();
     expect(new LimitLog(db).list()).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -236,7 +239,7 @@ describe("Auto and limits", () => {
     const [status] = (await refreshQuotaStatus(undefined, { only: ["claude"] }));
     expect(status).toMatchObject({ signedIn: true, since: expect.any(String) });
     expect(new LimitLog(db).list()).toEqual([]);
-    expect((await chat("auto")).reply).toBe("From new@example.com");
+    expect((await chat("quota")).reply).toBe("From new@example.com");
     await new Promise((resolve) => setTimeout(resolve, 5));
     rmSync(join(home, ".claude", "who.json"));
     await refreshQuotaStatus();
@@ -281,15 +284,15 @@ describe("Auto and limits", () => {
     const work = add("claude", "Work", { email: "work@example.com", used: 100 }), asked = () => starts("claude").filter(({ args }) => args.includes("--input-format")).map((start) => start.home);
     const read = async (...only: string[]) => new LimitChecks(db).read(await refreshQuotaStatus(undefined, { only }));
     chooseAccount(work.id); order("claude", "codex");
-    const skips = async () => { const { modelUsed, routing } = await chat("auto"); return [modelUsed, routing!.skipped.map(({ model }) => model)]; };
+    const skips = async () => { const { modelUsed, routing } = await chat("quota"); return [modelUsed, routing!.skipped.map(({ model }) => model)]; };
     expect(await skips()).toEqual(["codex", [work.id]]);
     expect(new LimitChecks(db).atLimit()).toEqual([work.id]);
     // The login of this computer has all its room, and that says nothing about this account.
     await read("claude");
-    expect(await skips()).toEqual(["codex", [work.id]]);
+    expect(await skips()).toEqual(["codex", []]);
     await lookAtLimits(db, new AbortController().signal);
     expect(asked()).toEqual([join(home, ".claude"), accountHome(work.id)]);
-    expect(await skips()).toEqual(["codex", [work.id]]);
+    expect(await skips()).toEqual(["codex", []]);
     // Its week began anew before the time that it had given.
     signedIn(accountHome(work.id)!, { email: "work@example.com", used: 5 });
     await lookAtLimits(db, new AbortController().signal);
@@ -299,10 +302,13 @@ describe("Auto and limits", () => {
     expect(asked()).toHaveLength(3);
   });
   it("ranks each account by its own number, keeps the reserve of each, and never counts one that is used up for another", async () => {
-    const me = join(home, ".codex"), work = add("codex", "Work", { email: "work@example.com", used: 97, hours: 96 }), ranks = () => quotaOrder(db).map(({ model, why }) => [model, why.params?.left ?? why.key]);
+    const me = join(home, ".codex"), work = add("codex", "Work", { email: "work@example.com", used: 97, hours: 96 }), ranks = () => quotaOrder(db, ["claude", "codex"]).map(({ model, why }) => [model, why.params?.left ?? why.key]);
     const read = async () => new LimitChecks(db).read(await refreshQuotaStatus()), room = (...ids: string[]) => { order(...ids); return taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom; };
     signedIn(me, { email: "me@example.com", used: 10, hours: 36 }); signedIn(join(home, ".claude"), { email: "me@example.com", used: 40, hours: 120 });
-    order(work.id, "claude", "codex"); await read();
+    order("claude", "codex"); await read();
+    // An account is asked only once it is in the order, and what is left of it is shown all the same.
+    expect(programRooms(db, ["claude", "codex"]).map(({ model, left, off }) => [model, left, off])).toEqual([["codex", 90, undefined], ["claude", 60, undefined], [work.id, 3, true]]);
+    order(work.id, "claude", "codex");
     expect(ranks()).toEqual([["codex", 90], ["claude", 60], [work.id, "Only the {reserve}% that you keep is left."]]);
     expect((await chat("quota")).routing).toMatchObject({ reason: expect.stringMatching(/^90% of its weekly limit is left/) });
     // The choice says who is meant by the plain name. It moves no number from one to the other.
@@ -381,11 +387,11 @@ describe("jobs and Tasks", () => {
     const run = () => STEPS.prompt!.run({ db, prompt: { name: "Morning", prompt: "Good morning", modelId: "claude", onDevice: false }, signal } as unknown as StepCall);
     expect(await run()).toMatchObject({ log: "From me@example.com" });
     chooseAccount(work.id);
-    expect(await run()).toMatchObject({ log: "From work@example.com", summary: expect.stringContaining("claude (Work) answered") });
+    expect(await run()).toMatchObject({ log: "From work@example.com", summary: expect.stringContaining("Claude Code (Work) answered") });
   });
   it("name the account in what the user agrees to", async () => {
     const work = add("claude", "Work"), to = { model: `${work.id}/opus`, place: await placeOf(`${work.id}/opus`) };
-    expect(to.place).toEqual({ at: "provider", name: "Claude (Work)" });
+    expect(to.place).toEqual({ at: "provider", name: "Claude Code (Work)" });
     expect(taskWorkerProvider(to)).toBe("claude");
     expect(taskWorkerProvider({ model: work.id, place: { at: "provider", name: "Codex" } })).toBeUndefined();
   });

@@ -19,6 +19,7 @@ const stats = { total: 0, tasks: 0, projects: 0, events: 0 };
 /** Answers with this, and writes down that it ran. `then` is more of the program. */
 function install(name: string, answer: string, then = "") {
   writeFileSync(join(dir, name), `#!${process.execPath}
+    if (process.argv[2] === "auth") process.exit(0);
     const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), web = process.argv.includes("WebSearch"); fs.appendFileSync(${JSON.stringify(join(dir, "ran"))}, ${JSON.stringify(name)} + "\\n"); ${then}
     if (web) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "heron flight" } }] } }));
     console.log(JSON.stringify({ type: "result", is_error: false, result: web ? '{"answer":"On Friday","pages":[{"title":"Birds","url":"https://birds.example/heron"}]}' : ${JSON.stringify(answer)}, usage: { input_tokens: 7, output_tokens: 3 } }));`);
@@ -36,7 +37,7 @@ const ask = (extra: Partial<ChatRequest> = {}) => answerChat(db, { message: "SEC
 it("writes down each request with what was in it, where it went and what came of it, but not the words", async () => {
   await ask({ history: [{ from: "user", text: "SECRET BEFORE" }], contextSnippets: ["SECRET NOTE", "SECRET FILE"], about: [{ kind: "files", names: ["plan.pdf"] }, { kind: "memory", names: ["Heron"] }] });
   const [entry] = entries();
-  expect(entry).toMatchObject({ name: "claude", place: { at: "provider", name: "Claude" }, task: "quick_lookup", reason: "Chosen by you.", web: false, status: "ok", tokens: { input: 7, output: 3, source: "measured" }, hasText: false });
+  expect(entry).toMatchObject({ name: "claude", place: { at: "provider", name: "Claude Code" }, task: "quick_lookup", reason: "Chosen by you.", web: false, status: "ok", tokens: { input: 7, output: 3, source: "measured" }, hasText: false });
   expect(of(entry!)).toEqual(["chat", [["message", null, null], ["earlier", 1, null], ["files", null, ["plan.pdf"]], ["memory", null, ["Heron"]]]]);
   expect(entry!.characters).toBeGreaterThan(40);
   expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM sent_requests").all())).not.toContain("SECRET");
@@ -109,12 +110,12 @@ it("sends nothing that it cannot write down", async () => {
   expect(existsSync(join(dir, "ran"))).toBe(false);
 });
 
-it("has every try of Auto", async () => {
+it("has every try of a choice of Solum", async () => {
   install("claude", "", "console.error('Broken'); process.exit(1);");
-  writeFileSync(join(dir, "codex"), `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Yes" } })); console.log(JSON.stringify({ type: "turn.completed" }));`); runnable(join(dir, "codex"));
+  writeFileSync(join(dir, "codex"), `#!${process.execPath}\nif (process.argv[2] === "login") process.exit(0);\nconsole.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Yes" } })); console.log(JSON.stringify({ type: "turn.completed" }));`); runnable(join(dir, "codex"));
   updateSettings(db, { models: { providerPriority: ["claude", "codex"] } });
   await ask({ modelId: "auto" });
-  expect(entries().map(({ name, status, place }) => [name, status, place])).toEqual([["claude", "error", { at: "provider", name: "Claude" }], ["codex", "ok", { at: "provider", name: "Codex" }]]);
+  expect(entries().map(({ name, status, place }) => [name, status, place])).toEqual([["claude", "error", { at: "provider", name: "Claude Code" }], ["codex", "ok", { at: "provider", name: "Codex" }]]);
 });
 
 it("says whether a model of Ollama runs on this computer", async () => {

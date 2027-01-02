@@ -54,14 +54,14 @@ export function sameModel(a: string, b: string): boolean {
   return whole(a) === whole(b);
 }
 
-export type ModelUse = "default" | "auto" | "embedding" | TaskCategory;
+export type ModelUse = "default" | "choice" | "embedding" | TaskCategory;
 
-/** What the settings of this workspace use a model in Ollama for by its name. The entry "ollama" in the list of Auto names none. */
+/** What the settings of this workspace use a model in Ollama for by its name. The entry "ollama" in the order of the programs names none. */
 export function usesOfModel({ models, memory }: Pick<SolumSettings, "models" | "memory">, name: string): ModelUse[] {
   const is = (id: string) => id.startsWith("ollama/") && sameModel(id.slice("ollama/".length), name);
   return [
     ...(is(models.defaultProvider) ? ["default" as const] : []),
-    ...(models.providerPriority.some(is) ? ["auto" as const] : []),
+    ...(models.providerPriority.some(is) ? ["choice" as const] : []),
     ...(Object.entries(models.taskOverrides) as [TaskCategory, string][]).filter(([, id]) => is(id)).map(([task]) => task),
     ...(memory.embeddingModel && sameModel(memory.embeddingModel, name) ? ["embedding" as const] : []),
   ];

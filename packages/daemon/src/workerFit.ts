@@ -29,8 +29,7 @@ function tierOf(id: string, settings: Models): Tier | undefined {
 export function workerOffer(db: OneDb, scope: TaskPlannerScope, current: CurrentPlannerScope) {
   const offer = taskPlannerOffer(scope, current), settings = getSettings(db).models;
   // Send the order alone. The account's actual limits and usage stay here.
-  const order = settings.routingMode === "quota" || settings.routingMode === "auto_quota"
-    ? quotaOrder(db).map(row => row.model) : [];
+  const order = quotaOrder(db).map(row => row.model);
   const priority = (id: string) => {
     const index = order.indexOf(ledgerOf(id));
     return index < 0 ? order.length : index;
@@ -89,7 +88,7 @@ export function taskThinking(db: OneDb, destination: Destination, instruction: s
 
 function wantedEffort(settings: Models, instruction: string, role?: ModelRole) {
   const task = role && role !== "writing" && role !== "summary" ? role : classifyTask(instruction);
-  return (role && settings.roles[role].effort) || settings.roles[task].effort || settings.reasoningEffort;
+  return (role && settings.roles[role].effort) || settings.roles[task].effort || "auto";
 }
 
 /** Fit the model before the plan is sealed. Never move work to another program, login or place. */
@@ -109,7 +108,7 @@ export function plannedTask(db: OneDb, raw: unknown, scope: TaskPlannerScope, cu
     const role = kind === "complex" ? (task === "coding" ? task : "analysis") : kind ?? roleOf(text, task);
     // The length of a generated instruction is not a measure of the work it describes.
     const need = kind === "complex" ? needOf("", role, true) : needOf(kind ? "" : text, role);
-    const range = settings.roles[role], target = within(settings.routingMode === "quota" ? "standard" : need.tier, range);
+    const range = settings.roles[role], target = within(need.tier, range);
     const effort = wantedEffort(settings, worker.instruction, role);
     const wanted = effort === "auto" ? need.effort : effort;
     const override = atAccount(settings.taskOverrides[role] || settings.taskOverrides[task]);
@@ -135,7 +134,7 @@ export function plannedTask(db: OneDb, raw: unknown, scope: TaskPlannerScope, cu
       b.room.rate - a.room.rate || Number(b.row === initial) - Number(a.row === initial))[0];
     if (!best) throw new TypeError("No suitable worker in the approved scope.");
     assigned[i] = best.row;
-    const automatic = settings.routingMode === "quota" || best.pinned ? undefined : need.effort;
+    const automatic = best.pinned ? undefined : need.effort;
     return taskThinking(db, best.row.destination, worker.instruction, best.row.efforts, role, automatic);
   });
   const workers = decision.workers.map((worker, i) => ({ ...worker, recipient: assigned[i]!.id }));

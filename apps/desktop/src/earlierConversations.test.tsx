@@ -22,7 +22,7 @@ const run = (more: Partial<HistoryRun> = {}): HistoryRun => ({
 })
 const data = { workspaceKey: 'key', settings: structuredClone(DEFAULT_SOLUM_SETTINGS), models: [
   { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: '' }, { id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '' },
-  { id: 'ollama/small', name: 'Small', kind: 'local', available: true, note: '' }, { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' },
+  { id: 'ollama/small', name: 'Small', kind: 'local', available: true, note: '' }, { id: 'auto', name: 'Solum chooses', kind: 'builtin', available: true, note: '' },
 ] } as unknown as Bootstrap
 
 /** A stand-in for solumd that answers by route, so that the requests of the real api.ts are what is tested. */
@@ -78,7 +78,7 @@ it('shows what comes in and what stays out, and begins with exactly that and the
   fireEvent.change(pick, { target: { value: 'ollama/small' } })
   expect(shown.textContent).toContain('A model on this computer reads the conversations, 1,500 characters. They stay here. Requests to the model: 2')
   fireEvent.change(pick, { target: { value: 'auto' } })
-  expect(shown.textContent).toContain('Auto gives the conversations, 1,500 characters, to the models that it picks.')
+  expect(shown.textContent).toContain('Solum gives the conversations, 1,500 characters, to the models that it picks.')
   fireEvent.change(pick, { target: { value: 'claude' } })
   expect(shown.textContent).toContain('Claude gets the conversations, 1,500 characters.')
   await press('Propose these pages: 2')

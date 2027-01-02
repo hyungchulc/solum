@@ -49,7 +49,7 @@ export interface Permission {
   maySince?: Partial<Record<DeviceRight, string>>;
   /** Which chats a forest gets. */
   chats?: "all" | "asked" | "none";
-  /** The models that get messages by default, by id, and whether Auto picks among them. */
+  /** The models that get messages by default, by id, and whether Solum picks among them. */
   models?: string[];
   auto?: boolean;
   encrypted?: boolean;

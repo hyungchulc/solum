@@ -196,6 +196,8 @@ describe("every place that can name a model", () => {
       "privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.privateNames",
       // Limits and agreements by model. They ask nobody.
       "models.tokenLimits", "models.dailyTokenLimits", "models.reserves", "models.learnsConsent", "memory.openaiEmbeddingAgreed",
+      // Whom Solum does not ask by itself.
+      "models.providersOff",
       // Names that a CLI gets for its own models, and no CLI runs one of Ollama.
       "models.tierModels"]);
     const forgotten = Object.entries(DEFAULT_SOLUM_SETTINGS).flatMap(([section, fields]) => Object.entries(fields as object).flatMap(([field, standard]) => {

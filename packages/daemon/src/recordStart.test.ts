@@ -109,7 +109,7 @@ afterEach(async () => {
 
 it("shows who gets exactly what before anything starts, starts it once at the yes, and leaves the result on the task that the user has", async () => {
   const id = await task(), first = await plan(id);
-  expect(first).toMatchObject({ target: "local", reason: "cloud_unavailable", onlyHere: false, models: [{ id: "claude", place: { at: "provider", name: "Claude" } }], proposal: { model: "claude" } });
+  expect(first).toMatchObject({ target: "local", reason: "cloud_unavailable", onlyHere: false, models: [{ id: "claude", place: { at: "provider", name: "Claude Code" } }], proposal: { model: "claude" } });
   const run = first.proposal!.runId, seen = await look(run);
   expect(seen.payloads).toHaveLength(1);
   // The words of the record are data beside the request, and nothing else of it goes along.

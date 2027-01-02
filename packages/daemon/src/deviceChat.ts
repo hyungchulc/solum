@@ -245,7 +245,7 @@ export class DeviceChat {
   private callFor({ server, tool, description, readOnly, outside, input, position }: ToolCall, { active }: HomeConversationState, name: (id: string) => string): object {
     // The window on the computer looks up where that is and shows it, so only there can somebody say yes.
     if (position) return { who: { id: position.model, name: name(position.model) }, web: position.web, exact: position.exact, onlyNo: true };
-    const model = active?.modelId ?? "auto";
+    const model = active?.modelId ?? "quota";
     return { who: { id: model, name: name(model) }, server: server.name, tool, ...(description && { description }), readOnly, ...(outside && { outside }), input };
   }
 
@@ -304,7 +304,7 @@ const RUNNING = { running: "running", waiting: "asks", cancelling: "stopping" } 
 
 const runningFor = (active: Active, name: (id: string) => string) => ({
   id: active.id, state: active.phase === "interrupted" ? active.end ?? "interrupted" : RUNNING[active.phase], text: [active.message, ...(active.additions ?? []).map(({ message }) => message)].join("\n\n"), answer: active.partial ?? "",
-  who: { id: active.modelId ?? "auto", name: name(active.modelId ?? "auto") }, at: active.startedAt, ...(active.device !== undefined && { from: active.device }), ...(active.doing && { doing: active.doing.kind }),
+  who: { id: active.modelId ?? "quota", name: name(active.modelId ?? "quota") }, at: active.startedAt, ...(active.device !== undefined && { from: active.device }), ...(active.doing && { doing: active.doing.kind }),
 });
 const waitingFor = ({ id, state, message, reason, createdAt, device }: NonNullable<HomeConversationState["next"]>[number]) => ({
   id, state: state === "held" ? "held" : "waiting", text: message, at: createdAt, ...(device !== undefined && { from: device }), ...(reason !== undefined && { reason: typeof reason === "string" ? reason : inEnglish(reason) }),

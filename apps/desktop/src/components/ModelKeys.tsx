@@ -88,7 +88,7 @@ export function useModelKeys() {
 /** The second way to a model beside the programs: the official API of its company, with a key of the user's own. */
 export function ModelKeys({changed}:{changed?:()=>void|Promise<void>}) {
   const {t} = useI18n(), {keys,setKeys,error} = useModelKeys()
-  return <Group title={t('Your own API keys')} hint={t('Only if you have an account for developers at one of these companies: you need none for the programs above. A key stays in the secure storage of this computer and goes only to its own company. Auto uses such a model only when you put it in its list. Most of these companies do not report what an answer has cost, so the monthly budget in dollars does not see it. Set a limit in tokens below, and a spending limit at the company.')}>
+  return <Group title={t('Your own API keys')} hint={t('Only if you have an account for developers at one of these companies: you need none for the programs above. A key stays in the secure storage of this computer and goes only to its own company. Solum chooses such a model by itself only when you add it under “Programs that Solum may choose”. Most of these companies do not report what an answer has cost, so the monthly budget in dollars does not see it. Set a limit in tokens below, and a spending limit at the company.')}>
     {keys?.map(info=><Company key={info.slot} info={info} changed={next=>{ setKeys(next);void changed?.() }}/>)}
     {error && <p role="alert">{error}</p>}
   </Group>

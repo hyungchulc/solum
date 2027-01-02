@@ -12,7 +12,7 @@ export function homeReason(reason:string|SolumText|undefined,locale:SupportedLoc
   return inLocale(safe,locale)??translate(locale,'It returned no answer.')
 }
 
-/** 502 can predate structured errors, including nested stderr from a failed Auto choice. */
+/** 502 can predate structured errors, including nested stderr from a failed choice. */
 export function homeError(problem:unknown,locale:SupportedLocale) {
   const failed=problem as {status?:number;text?:SolumText}
   if(failed?.status!==502)return errorMessage(problem)

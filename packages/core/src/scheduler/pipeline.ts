@@ -3,8 +3,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import type { PageChange } from "../memory/forestPasses.js";
 import { classifyTask, roleOf } from "../models/routing.js";
-import { AUTO_MODEL, LOCAL_MODEL } from "../models/modelRouter.js";
+import { LOCAL_MODEL } from "../models/modelRouter.js";
 import { needsNoAccount } from "../models/modelsHere.js";
+import { programOrder } from "../models/programOrder.js";
 import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, isChoosing, settingsIn, TIERS } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText } from "../texts.js";
 import type { LiveWait } from "../activity/liveActivity.js";
@@ -348,15 +349,15 @@ function reachesFurther({ kind, prompt }: PipelineStep, from: PipelinesThen["rea
   const { models: then } = from.settings, { models: next } = to.settings;
   const renamed = (id: string) => TIERS.some((tier) => then.tierModels[id]?.[tier] !== next.tierModels[id]?.[tier]);
   if (!prompt.onDevice && unread("models.tierModels")) return true;
-  // The user has picked that one model for this step, whatever the list of Auto says.
+  // The user has picked that one model for this step, whatever the order of the programs says.
   if (!isChoosing(prompt.modelId)) return renamed(prompt.modelId);
-  if (unread("models.providerPriority", "models.taskOverrides", "models.roles", "models.autoDifficulty", "models.tokenLimits", "models.dailyTokenLimits", "models.tokenCapDay", "models.tokenCapMonth", "models.reserves", "models.autoFallbackOnRateLimit")) return true;
+  if (unread("models.providerPriority", "models.taskOverrides", "models.roles", "models.providersOff", "models.tokenLimits", "models.dailyTokenLimits", "models.tokenCapDay", "models.tokenCapMonth", "models.reserves", "models.autoFallbackOnRateLimit")) return true;
   // With it, a limit of the first one sends the same prompt on to the next.
   if (to.settings.models.autoFallbackOnRateLimit && !from.settings.models.autoFallbackOnRateLimit) return true;
   const ofOllama = (id: string) => id === "ollama" || id.startsWith("ollama/");
   const task = classifyTask(prompt.prompt), roles: ModelRole[] = prompt.onDevice ? ["local_private"] : [roleOf(prompt.prompt, task), task];
   // As in `listed` of models/routing.ts: the first of the roles that has a choice of its own, and else what holds for all of them.
-  const order = ({ models }: SolumSettings) => roles.map((role) => models.roles[role].order).find((own) => own.length) ?? models.providerPriority;
+  const order = ({ models }: SolumSettings) => roles.map((role) => models.roles[role].order).find((own) => own.length) ?? programOrder(models);
   const asks = ({ settings }: PipelinesThen["reach"]) => new Set([roles.map((role) => settings.models.taskOverrides[role]).find(Boolean) ?? "", ...order(settings)]
     // Solum Local sends nothing. A prompt that stays here can only go to Ollama or to the model of this Mac.
     .filter((id) => id && id !== LOCAL_MODEL && (!prompt.onDevice || needsNoAccount(id))));
@@ -368,7 +369,7 @@ function reachesFurther({ kind, prompt }: PipelineStep, from: PipelinesThen["rea
   if ((["tokenCapDay", "tokenCapMonth"] as const).some((key) => above(to.settings.models[key], from.settings.models[key]))) return true;
   // A stronger model than before, or less that is kept from what runs by itself.
   if ([...now].some((id) => renamed(id) || (next.reserves[id] ?? DEFAULT_RESERVE) < (then.reserves[id] ?? DEFAULT_RESERVE))) return true;
-  return next.autoDifficulty !== then.autoDifficulty || (["min", "max"] as const).some((end) => TIERS.indexOf(next.roles[roles[0]!][end]) > TIERS.indexOf(then.roles[roles[0]!][end]));
+  return (["min", "max"] as const).some((end) => TIERS.indexOf(next.roles[roles[0]!][end]) > TIERS.indexOf(then.roles[roles[0]!][end]));
 }
 
 /**

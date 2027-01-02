@@ -56,11 +56,10 @@ const chat = async (at = new Date()) => {
 describe("what the programs say when they are asked", () => {
   it.each([["codex", (week: Week) => codex(week)], ["agy", (week: Week) => agy(week)]] as const)("ranks %s by its number, and keeps its reserve", async (program, install) => {
     models({ providerPriority: [program, "claude"] });
-    // Without a number it would come first, as a week that is used evenly: 14.3% a day before 10% a day.
     install({ left: 3, hours: 4 * DAY }); claude({ left: 60, hours: 5 * DAY });
     await read();
     expect(await chat()).toMatchObject({ by: "claude", why: expect.stringMatching(/^60% of its weekly limit is left by its last report/) });
-    expect(quotaOrder(db).map(({ model, why }) => [model, why.key])).toEqual([["claude", expect.stringContaining("is left by its last report")], [program, "Only the {reserve}% that you keep is left."]]);
+    expect(quotaOrder(db, [program, "claude"]).map(({ model, why }) => [model, why.key])).toEqual([["claude", expect.stringContaining("is left by its last report")], [program, "Only the {reserve}% that you keep is left."]]);
   });
 
   it.each([["codex", (week: Week) => codex(week)], ["agy", (week: Week) => agy(week)]] as const)("uses up the week of %s that would be lost sooner", async (program, install) => {
@@ -76,16 +75,16 @@ describe("what the programs say when they are asked", () => {
     expect(taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom).toBe(true);
     codex({ left: 5, hours: 4 * DAY }); await read();
     expect(taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom).toBe(false);
-    await expect(runRouted(db, { usedFor: "agent_task", about: [], modelId: "auto_quota", task: "chat", textLength: 1, paced: true, run: async (modelUsed, _, send) => ({ reply: (await send({ system: "", prompt: "x" })).text, modelUsed }) })).rejects.toThrow("nothing that runs by itself uses that");
+    await expect(runRouted(db, { usedFor: "agent_task", about: [], modelId: "auto", task: "chat", textLength: 1, paced: true, run: async (modelUsed, _, send) => ({ reply: (await send({ system: "", prompt: "x" })).text, modelUsed }) })).rejects.toThrow("nothing that runs by itself uses that");
     // Somebody who waits gets it all the same.
     expect((await chat()).by).toBe("codex");
   });
 
   it("changes nothing in the order when a check fails, or in incognito", async () => {
     codex({ left: 90, hours: 1.5 * DAY }); claude({ left: 50, hours: 2 * DAY }); await read();
-    const before = [quotaOrder(db), new LimitLog(db).list()];
+    const order = () => quotaOrder(db).map(({ model, left }) => [model, left]), before = [order(), new LimitLog(db).list()];
     codex("broken"); claude(undefined); await read();
-    expect([quotaOrder(db), new LimitLog(db).list()]).toEqual(before);
+    expect([order(), new LimitLog(db).list()]).toEqual(before);
     codex({ left: 1, hours: 4 * DAY });
     beginIncognito(db, true); await read(); endIncognito(db);
     expect(new LimitLog(db).list()).toEqual(before[1]);
@@ -115,11 +114,11 @@ describe("what the programs say when they are asked", () => {
     models({ providerPriority: ["codex"] });
     codex({ left: 60, hours: 6 * DAY }); await read();
     expect((await chat(inHours(1))).keys?.[0]).toMatchObject({ key: "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.", params: { left: 60, readAt: new LimitLog(db).list()[0]!.at } });
-    expect((await chat(inHours(35))).why).toContain("has not reported lately");
+    expect((await chat(inHours(35))).why).toContain("has not said lately");
     codex({ left: 8, hours: 6 * DAY }); await read();
     expect((await chat(inHours(35))).why).toContain("uses the 10% that you keep");
     // A day before the reset nothing is kept any more, and the number is too old by then.
-    expect((await chat(inHours(5.5 * DAY))).why).toContain("has not reported lately");
+    expect((await chat(inHours(5.5 * DAY))).why).toContain("has not said lately");
   });
 
   it("goes by the group of Antigravity with the least left, while one that is used up does not close the others", async () => {
@@ -149,11 +148,12 @@ describe("what the programs say when they are asked", () => {
 
   it("uses no number of an account that has signed out", async () => {
     codex({ left: 3, hours: 4 * DAY }); claude({ left: 60, hours: 5 * DAY }); await read();
-    expect(quotaOrder(db)[0]!.model).toBe("claude");
+    const order = () => quotaOrder(db, ["codex", "claude"]).map(({ model, state }) => [model, state]);
+    expect(order()).toEqual([["claude", "room"], ["codex", "reserve"]]);
     writeFileSync(join(dir, "codex.out"), ""); await read();
     expect(new LimitLog(db).list().map(({ model }) => model)).toEqual(["claude"]);
     expect(existsSync(join(dir, "codex.out")) && readFileSync(join(dir, "codex.out"), "utf8")).toBe("");
-    expect(quotaOrder(db)[0]).toMatchObject({ model: "codex", why: { key: expect.stringContaining("has not reported lately") } });
+    expect(order()).toEqual([["claude", "room"], ["codex", "unknown"]]);
   });
 });
 
@@ -172,7 +172,7 @@ describe("an Antigravity subscription with named groups", () => {
     "other-mid\tExample Two (Medium)", "other-high\tExample Two (High)",
   ];
   const installGroups = (first = [100, 2], second = [100, 80], names = listing) => {
-    updateSettings(db, { general: { onboardingCompleted: true }, models: { providerPriority: ["agy"], autoDifficulty: true } });
+    updateSettings(db, { general: { onboardingCompleted: true }, models: { providerPriority: ["agy"] } });
     const groups = [first, second].map((values, i) => ({
       description: "Models within this group: " + (i ? "Example Two, Example Three" : "Example One, Orchestrator (One)"),
       buckets: values.map((left, j) => ({ window: j ? "weekly" : "5h", remaining_fraction: left / 100, reset_time: i && !j && left === 100 ? undefined : inHours(j ? 4 * DAY : 4).toISOString() })),
@@ -189,18 +189,18 @@ describe("an Antigravity subscription with named groups", () => {
       }`);
   };
   const ask = (modelId: string, paced = false) => runRouted(db, {
-    modelId, usedFor: "agent_task", about: [], task: "chat", paced, textLength: 1,
-    need: { tier: "top", effort: "high", why: "care" },
+    modelId, usedFor: modelId === "auto" ? "scheduled_prompt" : "chat", about: [], task: "chat", paced, textLength: 1,
     run: async (modelUsed, standing, send) => ({ reply: (await send({ system: "", prompt: "x", effort: standing.effort })).text, modelUsed }),
   });
 
-  it("sends a listed ID for the open group under the same provider, including Auto's thinking level", async () => {
+  it("sends a listed ID for the open group under the same provider, and for a job with the level of its role", async () => {
     installGroups(); await read();
     await expect(ask("quota", true)).resolves.toMatchObject({ reply: "other-mid", modelUsed: "agy", routing: { reason: expect.stringContaining("80%") } });
     expect(taskRoutingEnvironmentOf(db, { offline: false }).hasQuotaHeadroom).toBe(true);
-    expect(quotaOrder(db)[0]!.why.key).toContain("is left by its last report");
-    await expect(ask("auto_quota", true)).resolves.toMatchObject({ reply: "other-high", modelUsed: "agy" });
-    await expect(ask("auto")).resolves.toMatchObject({ reply: "default" });
+    expect(quotaOrder(db)[0]).toMatchObject({ model: "agy", left: 80, why: { key: expect.stringContaining("is left by its last report") } });
+    models({ roles: { chat: { effort: "high" } } });
+    await expect(ask("auto", true)).resolves.toMatchObject({ reply: "other-high", modelUsed: "agy" });
+    await expect(ask("quota")).resolves.toMatchObject({ reply: "other-mid" });
     await expect(ask("agy")).resolves.toMatchObject({ reply: "default" });
     await expect(ask("agy/default-mid")).resolves.toMatchObject({ reply: "default-mid" });
   });

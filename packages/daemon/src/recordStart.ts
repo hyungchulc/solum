@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  assertNotIncognito, detectAvailableModels, getSettings, homePolicy, INBOX_LIMITS, isSafeMode, ledgerOf, modelsHere, namedModelRows, quotaOrder, recordInputDigest,
+  assertNotIncognito, connectedPrograms, detectAvailableModels, getSettings, homePolicy, INBOX_LIMITS, isSafeMode, ledgerOf, modelsHere, namedModelRows, programOrder, quotaOrder, recordInputDigest,
   resolveRecordTaskRouting, taskRoutingEnvironmentOf, told, withoutAccount, workspaceKey,
   type Destination, type Effort, type TaskThinking, type ModelProviderInfo, type OneDbRecord, type RecordWork, type StartAgent, type StartModel, type StartPlan, type TaskPlan, type TaskRoutingReason,
 } from "@solum/core";
@@ -70,7 +70,7 @@ function modelsFor({ db }: SolumContext, { installed, exact, here }: Looked, onl
   const local = here.filter((id) => id.startsWith("ollama/")).map((id) => ({ id, name: nameOf(id), place: { at: "here" } as const, destination: { model: id, place: { at: "here" } as const } }));
   if (onlyHere) return local;
   const order = quotaOrder(db), rank = (id: string) => { const at = order.findIndex(({ model }) => model === ledgerOf(id)); return at < 0 ? order.length : at; };
-  const away = taskRecipients(getSettings(db).models.providerPriority, installed, exact).map(({ id, destination, efforts }) => {
+  const away = taskRecipients(programOrder(getSettings(db).models, connectedPrograms(installed)), installed, exact).map(({ id, destination, efforts }) => {
     const why = order.find(({ model }) => model === ledgerOf(id))?.why;
     return { id, name: nameOf(id), place: destination.place, destination, efforts, ...(why && { why }) };
   });

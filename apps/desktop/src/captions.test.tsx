@@ -15,7 +15,7 @@ import { WorkspaceApi } from './workspace'
 
 vi.mock('./speechPermission', () => ({ requestSpeechPermission: vi.fn(), SPEECH_SETTINGS: 'x-apple.systempreferences:speech' }))
 
-const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
+const models = [{ id: 'auto', name: 'Solum chooses', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
 const checkSpoken = vi.fn(async (_: string): Promise<{ reason?: SpeechFailure }> => ({}))
 const api = { checkSpoken, translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
   answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } as TurnAnswer } as { help: TurnAnswer; waiting?: undefined } | { waiting: ToolCall; tools: ToolStep[] })),
@@ -395,7 +395,7 @@ it('stops listening when another language is spoken now', async () => {
   stop.mockRestore()
 })
 
-it('says that Auto can give the captions to several models', async () => {
+it('says that several models can get the captions when Solum chooses', async () => {
   await show({ captionTarget: 'ko-KR' }); hear({ step: 'listening', lines: said('one') })
   fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
   fireEvent.change(screen.getByRole('combobox', { name: 'Model for translations and answers' }), { target: { value: 'auto' } })

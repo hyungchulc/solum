@@ -11,6 +11,7 @@ import { api, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { CHAT_DRAFT_KEY } from './chatDraft'
 import { initializeI18n } from './i18n'
+import { chooseIn, choicesIn, menuButton } from './menuTestFixture'
 import { microphone } from './microphone'
 import { runnable } from '../../../scripts/testing/stand-in.mjs'
 import { surroundings } from '../../../scripts/testing/stoppable.mjs';
@@ -72,7 +73,7 @@ const type = (text: string) => fireEvent.change(field(), { target: { value: text
 /** What is looked for has to be there before: nothing is drawn inside of `act`. */
 const click = (element: HTMLElement) => act(async () => { fireEvent.click(element) })
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
-const ready = () => waitFor(() => expect((screen.getByRole<HTMLSelectElement>('combobox', { name: 'Chat model' })).disabled).toBe(false))
+const ready = () => waitFor(() => expect(menuButton('Provider').disabled).toBe(false))
 const send = async (text: string) => { await ready(); type(text); await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(false)); await press('Send message') }
 /** The answer is there, and everything has been looked up again. */
 const answered = async () => { await screen.findByText('Heard you.'); await waitFor(() => expect(field().disabled).toBe(false)) }
@@ -171,7 +172,8 @@ it('sends nothing to a program that keeps a history of its own, and says so befo
   type(`The ${SECRET}`)
   expect(sending()).toBe(true)
   // Another model that forgets its runs can be chosen.
-  fireEvent.change(screen.getByRole('combobox', { name: 'Chat model' }), { target: { value: 'claude' } })
+  expect(choicesIn('Provider')).not.toContain('Codex')
+  chooseIn('Provider', 'Claude Code')
   await waitFor(() => expect(screen.queryByText(/^Grok CLI can keep a history of its own/)).toBeNull())
   expect(sending()).toBe(false)
 }, 20_000)

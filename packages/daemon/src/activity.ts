@@ -1,5 +1,5 @@
 import {
-  assembleLiveActivity, finishedWork, Recordings, type LiveActivity, type LiveProject, type LiveWork,
+  assembleLiveActivity, finishedWork, isChoosing, Recordings, type LiveActivity, type LiveProject, type LiveWork,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { existingHomeConversation } from "./homeConversation.js";
@@ -9,13 +9,13 @@ import { optString, type Input } from "./validate.js";
 const projectsOf = (db: SolumContext["db"]): LiveProject[] =>
   db.listRecords({ type: "project" }).map(({ id, title }) => ({ id, title }));
 
-const modelName = (id: string) => id === "auto" ? "Auto" : id;
+const modelName = (id: string) => isChoosing(id) ? "Solum" : id;
 
 /** An answer takes minutes at most. One that seems to take longer waits for the user, and holds up nothing then. */
 const LONGEST_ANSWER_MS = 10 * 60_000;
 /** The models that answer the user in a chat or a messenger at this moment. */
 export const chatsNow = ({ live }: Pick<SolumContext, "live">): string[] => live.current()
-  .filter(({ kind, status, startedAt }) => (kind === "chat" || kind === "channel") && status === "running" && Date.now() - Date.parse(startedAt) < LONGEST_ANSWER_MS).map(({ model }) => model ?? "auto");
+  .filter(({ kind, status, startedAt }) => (kind === "chat" || kind === "channel") && status === "running" && Date.now() - Date.parse(startedAt) < LONGEST_ANSWER_MS).map(({ model }) => model ?? "quota");
 
 /** Newest first, across every page, so an older waiting task is not hidden behind finished ones. */
 function inboxTasks(ctx: SolumContext, agentId: string) {

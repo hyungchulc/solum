@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { LockKeyhole, LockKeyholeOpen, SlidersHorizontal } from 'lucide-react'
+import { LockKeyhole, LockKeyholeOpen } from 'lucide-react'
 import type { Api } from '../api'
 import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
@@ -56,15 +56,5 @@ export function HomeTaskAccess({ enabled, disabled, change }: { enabled: boolean
       <Icon aria-hidden="true" /><span>{t('Full access')}</span>
     </button>
     {open && <ConfirmAccess close={() => setOpen(false)} allow={grant => { if (!disabled) change(grant); setOpen(false) }} />}
-  </>
-}
-
-/** When the pickers cannot fit beside the action buttons, keep all model choices in one dialog. */
-export function ComposerModels({ name, children }: { name: string; children: ReactNode }) {
-  const { t } = useI18n(), [open, setOpen] = useState(false)
-  return <>
-    <button type="button" className="btn compact-model-picker" aria-label={t('Answer model')} title={name}
-      aria-haspopup="dialog" onClick={() => setOpen(true)}><SlidersHorizontal aria-hidden="true" /><span className="truncate">{name}</span></button>
-    {open ? createPortal(<Modal title={t('Answer model')} close={() => setOpen(false)}>{children}</Modal>, document.body) : children}
   </>
 }

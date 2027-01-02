@@ -207,7 +207,7 @@ it("holds what the user would not send like that any more, with all that comes a
       updateSettings(db, { models: { monthlyBudgetUsd: 1 } });
       new UsageLog(db).record({ at: new Date(now).toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", costUsd: 2, durationMs: 1 });
     }],
-    ["Your limit for Auto of {limit} tokens a month for it is reached.", () => updateSettings(db, { models: { monthlyBudgetUsd: 0, tokenLimits: { claude: 1 } } })],
+    ["Your limit of {limit} tokens a month for it is reached.", () => updateSettings(db, { models: { monthlyBudgetUsd: 0, tokenLimits: { claude: 1 } } })],
     ["This goes out with words that you exclude, so Solum does not send it by itself.", () => updateSettings(db, { models: { tokenLimits: { claude: 0 } }, privacy: { excludeNotificationKeywords: ["heron"] } })],
     ["Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.", () => updateSettings(db, { privacy: { excludeNotificationKeywords: [] }, models: { defaultProvider: "codex" } }), { modelId: undefined }],
     [CHAT, () => db.sqlite.exec("UPDATE conversations SET on_device = 1")],

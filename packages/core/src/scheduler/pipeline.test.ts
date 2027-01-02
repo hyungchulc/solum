@@ -67,6 +67,7 @@ const note = (text: string) => hub.importEntries([{ path: "05-daily/2030-01-02.m
 /** Keeps what it was given, and answers. With a file `hold` it waits. */
 function installClaude(text = "Have a good day.") {
   writeFileSync(join(bin, "claude"), `#!${process.execPath}
+    if (process.argv[2] === "auth") process.exit(0);
     const fs = require("node:fs"), file = process.argv[process.argv.indexOf("--system-prompt-file") + 1], dir = ${JSON.stringify(bin)};
     fs.appendFileSync(dir + "/asked", JSON.stringify({ args: process.argv.slice(2), system: fs.readFileSync(file, "utf8"), input: fs.readFileSync(0, "utf8") }) + "\\n");
     while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -222,10 +223,10 @@ describe("a run", () => {
     const wentOn = await run();
     expect(wentOn.status).toBe("error");
     // What went well is still said.
-    expect(wentOn.summary).toMatch(/^Choose a folder.*\nWords: Claude: The claude command was not found on PATH\.\nTop 1 /);
+    expect(wentOn.summary).toMatch(/^Choose a folder.*\nWords: Claude Code: The claude command was not found on PATH\.\nTop 1 /);
     expect(states(wentOn.id)).toEqual([["backup", "error"], ["prompt", "error"], ["retrieval_eval", "ok"]]);
     // With the keys, so that the app can say it in its own language: of the run, of the job and in the notice of the one cause.
-    const missing = { key: "{name}: {reason}", params: { name: "Words", reason: { key: "{name}: {reason}", params: { name: "Claude", reason: { key: "The {command} command was not found on PATH." } } } } };
+    const missing = { key: "{name}: {reason}", params: { name: "Words", reason: { key: "{name}: {reason}", params: { name: "Claude Code", reason: { key: "The {command} command was not found on PATH." } } } } };
     expect(wentOn.problems).toMatchObject([{ key: "Choose a folder for backups first." }, missing]);
     expect((await engine.listRuns())[0]!.problems).toEqual(wentOn.problems); expect((await engine.getJob(NIGHTLY))!.lastProblems).toEqual(wentOn.problems);
     expect((await new Notices(db, hub).list()).notices.flatMap((notice) => notice.kind === "job_failed" ? [notice.problems] : [])).toEqual(expect.arrayContaining([wentOn.problems!.slice(1)]));
@@ -365,7 +366,7 @@ describe("the user's own prompt", () => {
     expect(request!.input).toBe("Write me one kind sentence.");
     expect(request!.system).toMatch(/You have no tools/); expect(JSON.stringify(request)).not.toMatch(/MY RULES|MY NOTE/);
     expect(request!.args[request!.args.indexOf("--tools") + 1]).toBe("");
-    expect(ran).toMatchObject({ status: "ok", summary: "claude answered with 14 characters.", metrics: { answerCharacters: 14 } });
+    expect(ran).toMatchObject({ status: "ok", summary: "Claude Code answered with 14 characters.", metrics: { answerCharacters: 14 } });
     expect(engine.runDetail(NIGHTLY, ran.id)!.steps[0]).toMatchObject({ log: "PRIVATE ANSWER", hasLog: true, modelId: "claude" });
     expect(JSON.stringify([await engine.listRuns(), await engine.listJobs(), view()])).not.toContain("PRIVATE");
     expect([await hub.listProposals(), db.listRecords().some(({ body }) => body.includes("PRIVATE"))]).toEqual([[], false]);
@@ -584,8 +585,8 @@ describe("a restore", () => {
     ["nothing changed", { stays: true }],
     ["the list only has another order now", { then: { providerPriority: ["claude", "grok"] }, change: () => models({ providerPriority: ["grok", "claude"] }), stays: true }],
     ["the list has more now", { change: () => models({ providerPriority: ["claude", "codex"] }), stays: true }],
-    ["Claude was taken off the list", { change: () => models({ providerPriority: ["solum-local"] }), stays: false, asks: 0 }],
-    ["Claude was the choice for short questions", { then: { providerPriority: ["solum-local"], taskOverrides: { quick_lookup: "claude" } }, change: () => models({ taskOverrides: { quick_lookup: "" } }), stays: false, asks: 0 }],
+    ["Claude was switched off", { change: () => models({ providersOff: ["claude"] }), stays: false, asks: 0 }],
+    ["Claude was the choice for short questions", { then: { providersOff: ["claude"], taskOverrides: { quick_lookup: "claude" } }, change: () => models({ taskOverrides: { quick_lookup: "" } }), stays: false, asks: 0 }],
     ["Claude was the choice for another kind of message", { then: { taskOverrides: { coding: "claude" } }, change: () => models({ taskOverrides: { coding: "" } }), stays: true }],
     ["the prompt was to stay on this computer since", { change: () => save(view().steps.map((item) => ({ ...item, prompt: { ...item.prompt!, onDevice: true } }))), stays: false }],
     ["the step was switched off since", { change: () => save(view().steps.map((item) => ({ ...item, enabled: false }))), stays: false }],
@@ -600,9 +601,8 @@ describe("a restore", () => {
     ["more of Claude is kept", { change: () => models({ reserves: { claude: 50 } }), stays: false, asks: 1 }], ["less of Claude is kept", { change: () => models({ reserves: { claude: 0 } }), stays: true }],
     ["a stronger model has no name any more", { then: { tierModels: { claude: { top: "opus" } } }, change: () => models({ tierModels: { claude: { top: "" } } }), stays: false, asks: 1 }],
     ["nothing strong is allowed any more", { change: () => models({ roles: { writing: { max: "standard" } } }), stays: false, asks: 1 }],
-    ["Auto goes by how hard a message is now", { change: () => models({ autoDifficulty: true }), stays: false, asks: 1 }],
     ["Quota takes turns now", { steps: () => [mine({ modelId: "quota" })], change: () => models({ quotaTurns: true }), stays: true }],
-    ["Quota lost Claude", { steps: () => [mine({ modelId: "quota" })], change: () => models({ providerPriority: ["solum-local"] }), stays: false, asks: 0 }],
+    ["Quota lost Claude", { steps: () => [mine({ modelId: "quota" })], change: () => models({ providersOff: ["claude"] }), stays: false, asks: 0 }],
     ["the roles of now cannot be read", { change: () => raw("models.roles", "7"), stays: false }], ["the reserves of now cannot be read", { change: () => raw("models.reserves", "7"), stays: false }],
     ["another model got a limit", { change: () => models({ tokenLimits: { codex: 1 } }), stays: true }],
     ["going on after a limit was switched off", { change: () => models({ autoFallbackOnRateLimit: false }), stays: false, asks: 1 }],
@@ -612,7 +612,7 @@ describe("a restore", () => {
     ["the choices of now are no JSON", { change: () => raw("models.taskOverrides", "{"), stays: false }],
     ["the budget of now cannot be read", { change: () => raw("models.monthlyBudgetUsd", "-1"), stays: false }],
     ["the steps of now cannot be read", { change: () => db.sqlite.exec("UPDATE scheduler_pipelines SET steps = '{'"), stays: false }],
-    ["a model picked by name is not in the list any more", { steps: () => [mine()], change: () => models({ providerPriority: ["solum-local"] }), stays: true }],
+    ["a model picked by name was switched off for the choice of Solum", { steps: () => [mine()], change: () => models({ providersOff: ["claude"] }), stays: true }],
     ["another model was picked by name since", { steps: () => [mine()], change: () => save(view().steps.map((item) => ({ ...item, prompt: { ...item.prompt!, modelId: "codex" } }))), stays: false }],
     ["a budget was set for a model picked by name", { steps: () => [mine()], change: () => models({ monthlyBudgetUsd: 5 }), stays: false, asks: 1 }],
   ])("asks Claude only as far as this workspace allowed just before: %s", async (_, { then, steps = () => [auto()], change = () => {}, stays, asks }) => {
@@ -626,16 +626,16 @@ describe("a restore", () => {
     expect(asked()).toHaveLength(asks ?? Number(stays));
     expect(states(ran.id)).toEqual([["prompt", asks === 0 ? "error" : on ? "ok" : "off"]]);
     // As it was here before the restore, too.
-    if (asks === 0) expect(ran.summary).toContain("Auto");
+    if (asks === 0) expect(ran.summary).toMatch(/^Morning words: No program /);
     // A new yes is all that it needs.
     if (on) return;
-    models({ monthlyBudgetUsd: 0, tokenLimits: { claude: 0 }, dailyTokenLimits: { claude: 0 }, tokenCapDay: 0, tokenCapMonth: 0, roles: { quick_lookup: { order: [] }, writing: { order: [] } }, providerPriority: ["claude"] });
+    models({ monthlyBudgetUsd: 0, tokenLimits: { claude: 0 }, dailyTokenLimits: { claude: 0 }, tokenCapDay: 0, tokenCapMonth: 0, roles: { quick_lookup: { order: [] }, writing: { order: [] } }, providerPriority: ["claude"], providersOff: [] });
     save(view().steps.map((item) => ({ ...item, enabled: true })));
     await run();
     expect(asked()).toHaveLength(1);
   });
 
-  it("counts a setting of the backup that cannot be read as more, because its default names every model", async () => {
+  it("counts a setting of the backup that cannot be read as more, because its default leaves every program on", async () => {
     installClaude(); models(allows); save([auto()]);
     raw("models.providerPriority", "[1]");
     expect(await restoreAfter(() => models({ providerPriority: ["claude", "codex", "grok", "agy", "cursor-agent", "ollama"] }))).toEqual({ wide: ["Morning words"], off: [] });
@@ -648,7 +648,8 @@ describe("a restore", () => {
     models({ providerPriority: ["claude", "ollama/small"] }); save([mine({ modelId: "auto", onDevice: true }), mine({ name: "Anywhere", modelId: "auto" })]);
     expect(await restoreAfter(() => models({ providerPriority: ["ollama"] }))).toEqual({ wide: ["Anywhere"], off: [] });
     models({ providerPriority: ["claude", "ollama/small"] });
-    expect(await restoreAfter(() => models({ providerPriority: ["claude"] }))).toEqual({ wide: ["Morning words", "Anywhere"], off: [] });
+    expect(await restoreAfter(() => models({ providerPriority: ["claude"] }))).toEqual({ wide: ["Anywhere"], off: [] });
+    expect(await restoreAfter(() => models({ providersOff: ["ollama"] }))).toEqual({ wide: ["Morning words", "Anywhere"], off: [] });
   });
 
   it("removes nothing that this workspace keeps, and keeps as many backups as now", async () => {

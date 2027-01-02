@@ -153,8 +153,8 @@ it("puts a model where the user has seen that it would come, by one press, and t
   expect(asked().every((line) => line === "claude --help")).toBe(true);
 });
 
-it("changes every role with the same model at once when Auto picks, and refuses a model that has gone", async () => {
-  updateSettings(ctx.db, { models: { routingMode: "auto", taskOverrides: { chat: "codex/gpt-5", coding: "codex/gpt-5", writing: "claude/opus" } } });
+it("changes every role with the same model at once when Quota picks, and refuses a model that has gone", async () => {
+  updateSettings(ctx.db, { models: { routingMode: "quota", taskOverrides: { chat: "codex/gpt-5", coding: "codex/gpt-5", writing: "claude/opus" } } });
   await lookForModels(ctx, signal);
   codexLists("gpt-5", "gpt-6");
   const [card] = await cards(), press = { ...decision(card!), from: "codex/gpt-5", to: "codex/gpt-6", places: ["coding", "chat"] };
@@ -162,5 +162,5 @@ it("changes every role with the same model at once when Auto picks, and refuses 
   expect((await call("POST", "models/suggestions/use", press)).status).toBe(409);
   codexLists("gpt-5", "gpt-6");
   const { data } = await call("POST", "models/suggestions/use", press);
-  expect(data.settings.models).toMatchObject({ routingMode: "auto", taskOverrides: { chat: "codex/gpt-6", coding: "codex/gpt-6", writing: "claude/opus" } });
+  expect(data.settings.models).toMatchObject({ routingMode: "quota", taskOverrides: { chat: "codex/gpt-6", coding: "codex/gpt-6", writing: "claude/opus" } });
 });

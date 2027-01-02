@@ -22,6 +22,7 @@ beforeEach(() => {
   vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true, maxRetries: 10 });
 });
@@ -146,6 +147,20 @@ it("discovers only supported Grok models after Setup and keeps each program's ch
     expect.objectContaining({ build: true, args: expect.arrayContaining(["--model", "grok-4.7", "--effort", "high"]) }),
   ]);
   expect(calls().filter(call => call.args[0] === "models")).toHaveLength(2);
+});
+
+it("chooses by what it found out before, and looks at a program again only when its file is another one", async () => {
+  program(join(bin, "grok"), false);
+  const grok = async (checkGrok: boolean | "once") => (await detectAvailableModels({ includeOllama: false, checkGrok })).find(row => row.id === "grok");
+  expect(await grok("once")).toMatchObject({ available: true });
+  const looked = calls().length, later = performance.now() + 6 * 60_000;
+  vi.spyOn(performance, "now").mockReturnValue(later);
+  expect(await grok(false)).toMatchObject({ available: false });
+  expect(await grok("once")).toMatchObject({ available: true });
+  expect(calls()).toHaveLength(looked);
+  program(join(bin, "grok"), false, false);
+  expect(await grok("once")).toMatchObject({ available: false });
+  expect(calls().length).toBeGreaterThan(looked);
 });
 
 it("starts browser sign-in only after an explicit request, the maker's signature and a current login declaration", async () => {

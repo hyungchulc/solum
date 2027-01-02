@@ -48,7 +48,7 @@ describe("the defaults of the first day (#939)", () => {
       // The pause of Reprise (#955): the first day's 10 seconds is no choice of the person, so 3 seconds takes over.
       expect(settings.connections.captureIntervalSec).toBe(3);
       // Nothing about privacy, permissions or what is deleted gets less strict by itself.
-      expect(settings.models).toMatchObject({ routingMode: "auto", defaultProvider: "codex", taskOverrides: { local_private: "ollama" } });
+      expect(settings.models).toMatchObject({ routingMode: "quota", defaultProvider: "codex", taskOverrides: { local_private: "ollama" } });
       expect(settings.privacy.gateStrictness).toBe("strict");
       expect(settings.advanced.dataRetentionDays).toBe(365);
       expect(firstDayDefaultsNotice(db)).toEqual({
@@ -132,7 +132,7 @@ describe("the defaults of the first day (#939)", () => {
       for (const { path } of obsolete) expect(() => answerFirstDayDefaults(db, { accept: path })).toThrow("No new default");
       db.setSetting(FIRST_DAY_DEFAULTS_KEY, { ...stored, adopted: [], offers: obsolete });
       expect(firstDayDefaultsNotice(db)).toBeUndefined();
-      expect(getSettings(db).models).toMatchObject({ routingMode: "auto", defaultProvider: "codex", taskOverrides: { local_private: "ollama" } });
+      expect(getSettings(db).models).toMatchObject({ routingMode: "quota", defaultProvider: "codex", taskOverrides: { local_private: "ollama" } });
     } finally { db.close(); }
   });
 

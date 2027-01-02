@@ -401,7 +401,7 @@ async function readPart(db: OneDb, page: PageWork, part: { lines: string[]; talk
     usedFor: "agent_history", about: [{ kind: "earlier", count: part.lines.length, names: [page.name] }],
     modelId, onDevice, task: "analysis", role: "summary", paced: true, textLength: prompt.length,
     run: async (id, { system = SOLUM_RULES, effort }, send) => {
-      // Auto can come down to Solum Local. A page that lacks a part would not say so, so it stops instead.
+      // The choice can come down to Solum Local. A page that lacks a part would not say so, so it stops instead.
       if (id === LOCAL_MODEL) throw told(ModelError, "No model could read this part, so Solum has stopped here.");
       const { text, usage } = await send({ system, prompt, effort }, { signal });
       found = readItems(text, part.talks);

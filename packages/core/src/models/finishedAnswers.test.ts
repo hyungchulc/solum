@@ -20,7 +20,7 @@ afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true,
 
 /** Writes this, and then does something. By itself it stumbles while it ends. */
 const install = (command: string, output: string, then = 'console.error("connecting\\ncould not write its log"); process.exitCode = 1;') => {
-  writeFileSync(join(dir, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0);\nprocess.stdout.write(${JSON.stringify(output)});\n${then}`);
+  writeFileSync(join(dir, command), `#!${process.execPath}\nif (["auth", "login"].includes(process.argv[2])) process.exit(0);\nrequire("node:fs").readFileSync(0);\nprocess.stdout.write(${JSON.stringify(output)});\n${then}`);
   runnable(join(dir, command));
 };
 const lines = (...events: object[]) => events.map((event) => `${JSON.stringify(event)}\n`).join("");
@@ -90,11 +90,12 @@ describe("a program that ends with an error after its answer", () => {
     expect(last()).toMatchObject({ status: "stopped", usageSource: "measured", inputTokens: 40, outputTokens: 7 });
   });
 
-  it("is no reason for Auto or Quota to avoid it", async () => {
+  it("is no reason for Quota or the choice of Solum to avoid it", async () => {
     install("claude", WHOLE.claude);
     install("codex", WHOLE.codex);
     updateSettings(db, { models: { providerPriority: ["claude", "codex"] } });
-    for (const mode of ["auto", "auto", "auto"]) expect((await ask(mode)).modelUsed).toBe("claude");
+    // What is left of neither is known, so they take turns.
+    for (const program of ["claude", "codex", "claude"]) expect((await ask("auto")).modelUsed).toBe(program);
     expect(new UsageLog(db).failedLast("claude")).toBe(false);
     expect((await ask("quota"))).toMatchObject({ routing: { skipped: [] } });
   });

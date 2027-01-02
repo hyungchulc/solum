@@ -31,7 +31,7 @@ it('says what the page is for, shows only the installed programs, and shows the 
   await open()
   expect(card().textContent).toContain('Claude Code, Codex and others can then read and suggest things here, as far as you allow it. To have them answer in Solum, go to Settings → Models.')
   expect(card().textContent).toContain('Solum is not added to it.')
-  expect(card().querySelector('[data-logo="claude"]')).toBeTruthy()
+  expect(card().querySelector('[data-letter="claude"]')).toBeTruthy()
   // A program that is not installed is not in the state and so not on the page.
   expect(screen.queryByText('Codex')).toBeNull()
   await click('Add Solum to Claude Code…')
@@ -81,7 +81,7 @@ it('shows the exact lines for a program whose settings file Solum changes, and a
   state.programs = [program({ cli: 'grok', name: 'Grok CLI', file: '/Users/me/.grok/config.toml' })]
   preview = { action: 'add', cli: 'grok', id: ID, name: 'Grok CLI', file: '/Users/me/.grok/config.toml', commands: [], added: ['[mcp_servers.solum]', `command = "${LAUNCHER}"`, `args = ["${ID}"]`], notes: [], digest: 'd2' }
   await open()
-  expect(card().querySelector('[data-logo="grok"]')).toBeTruthy()
+  expect(card().querySelector('[data-logo="grok-cli"]')).toBeTruthy()
   await click('Add Solum to Grok CLI…')
   const question = screen.getByRole('group', { name: 'Add Solum to Grok CLI?' })
   expect(question.textContent).toContain('Solum writes exactly these lines into /Users/me/.grok/config.toml:')
@@ -96,7 +96,7 @@ it('shows the exact lines for a program whose settings file Solum changes, and a
 it('shows Grok CLI and Grok Build as two rows with their own settings, and a program installed later appears without a restart', async () => {
   state.programs = [program(), program({ cli: 'grok', name: 'Grok CLI', file: '/Users/me/.grok/config.toml' }), program({ cli: 'grokBuild', name: 'Grok Build', file: '/Users/me/.cursor/mcp.json' })]
   await open()
-  expect(card().querySelector('[data-logo="grok"]')).toBeTruthy(); expect(card().querySelector('[data-logo="grokBuild"]')).toBeTruthy()
+  expect(card().querySelector('[data-logo="grok-cli"]')).toBeTruthy(); expect(card().querySelector('[data-logo="grok-build"]')).toBeTruthy()
   screen.getByRole('button', { name: 'Add Solum to Grok CLI…' }); screen.getByRole('button', { name: 'Add Solum to Grok Build…' })
   expect(card().textContent).toContain('/Users/me/.grok/config.toml'); expect(card().textContent).toContain('/Users/me/.cursor/mcp.json')
   // Installed while the page is open: the next look lists it.

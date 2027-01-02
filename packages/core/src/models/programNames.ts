@@ -9,3 +9,10 @@ export function programName(kind: ProgramKind, version?: string | null): string 
   if (kind === "grok" && version && Number(/^(\d+)/.exec(version)?.[1]) >= 2) return "Grok Build";
   return PROGRAM_NAMES[kind];
 }
+
+/** The programs that Solum can ask, in the order in which they come for somebody who has put none of them first. */
+export const PROGRAMS = ["codex", "claude", "agy", "grok", "cursor-agent", "opencode"] as const;
+
+/** The name of what Solum asks by this command. A `cursor-agent` that it can ask is Grok Build. */
+export const nameOfProgram = (command: string): string | undefined =>
+  command === "cursor-agent" ? programName("grok", "2") : (PROGRAMS as readonly string[]).includes(command) ? PROGRAM_NAMES[command as Exclude<typeof PROGRAMS[number], "cursor-agent">] : undefined;

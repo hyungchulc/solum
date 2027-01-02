@@ -41,7 +41,7 @@ export function homeJobOffer(db: OneDb, scheduler: SchedulerEngine, { message, m
       const known = ["tool", "title", "prompt", "cron", "once", "event", "about", "everyMinutes", "timeZone", "reads", "result", "watch", "until", "runs", "stopWhen"], reads = list(raw.reads, ["records", "memory"]), result = list(raw.result, ["note", "notice", "chat", "task"]);
       if (!reads || !result || Object.keys(raw).some((key) => !known.includes(key)) || [raw.cron, raw.once, raw.event].filter((when) => when !== undefined).length !== 1) return undefined;
       const pickChat = result.includes("chat"), note = result.includes("note"), notice = result.includes("notice");
-      // Who is asked is the user's choice for this conversation, and never the model's. All the rest is checked like a job from the form.
+      // Who is asked is never the model's choice. All the rest is checked like a job from the form.
       try {
         const { job } = scheduler.previewOwnJob({
           name: raw.title, prompt: raw.prompt, modelId, onDevice, schedule: raw.event !== undefined ? `@${String(raw.event)}` : raw.once === undefined ? raw.cron : `@once ${String(raw.once)}`, timeZone: raw.timeZone ?? "",

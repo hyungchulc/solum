@@ -140,7 +140,7 @@ import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
-import type { Routing } from '../../../packages/core/src/models/routing'
+import type { ProgramRoom, Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { ComputerAbilities } from '../../../packages/core/src/onboarding/computer'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
@@ -363,7 +363,7 @@ export interface UsageReport {
   /** What the program of each model last reported about its limits. */
   limits: ModelLimit[]
   /** How Quota would go through the programs now. */
-  quota?: {model:string; reserve:number; why:SolumText}[]
+  quota?: ProgramRoom[]
 }
 
 export interface Bootstrap {
@@ -426,7 +426,7 @@ export interface Bootstrap {
 }
 
 interface Reply {
-  /** Only when Auto picked the model. */
+  /** Only when Solum picked the model. */
   routing?:Routing
   reply:string
   modelUsed:string
@@ -936,7 +936,7 @@ export const api = {
   timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string;pictureOutside:PictureOutsideChoice;/** The narrow voice fields of the frozen screen (#954). */voice:{language:SolumSettings['general']['voiceLanguage'];elsewhere:boolean;privateMode:boolean;speaksHere:boolean;incognito:boolean}}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
-  homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
+  homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;defaultEffort?:Effort|'auto';models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
   /** Without a part, all of it, which can be years. */
   homeConversation: (part?:ChatPart,signal?:AbortSignal) => request<HomeConversationState>('home/conversation'+(part?'?'+new URLSearchParams(Object.entries(part).flatMap(([name,value]):[string,string][]=>value===undefined?[]:[[name,String(value)]])):''),'GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort},/** Left out, it stays as it is. */ privateMode?:boolean) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,privateMode,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),

@@ -1,23 +1,24 @@
 // @vitest-environment jsdom
-import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {api} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
 import {NativeTimelineWindow} from './components/NativeTimelineWindow'
 import {nativeTimelineWindow,timelineTop} from './nativeTimelineWindow'
+import {chooseIn,choicesIn,chosenIn,hasMenu} from './menuTestFixture'
 
 const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
 type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
 let home:HomeSnapshot
-const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',pictureOutside:'' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'' as const,elsewhere:false,privateMode:false,speaksHere:false,incognito:false}})
+const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'quota',pictureOutside:'' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'' as const,elsewhere:false,privateMode:false,speaksHere:false,incognito:false}})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
   window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
   vi.spyOn(api,'timelineContext').mockResolvedValue(context('fixture'))
-  vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'fixture',defaultModel:'auto',models:[
-    {id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
+  vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'fixture',defaultModel:'quota',models:[
+    {id:'quota',name:'Quota',kind:'builtin',available:true,note:'',takes:'codex'},
     {id:'fixture-model',name:'Fixture Model',kind:'cli',available:true,note:'',efforts:['low','high']},
     {id:'claude',name:'Claude',kind:'cli',available:true,note:'',efforts:['low','medium']},
     {id:'codex',name:'Codex',kind:'cli',available:true,note:'',efforts:['low','high']},
@@ -249,16 +250,16 @@ describe('protected native timeline window',()=>{
     render(<NativeTimelineWindow/>)
     await openChat()
     fireEvent.click(screen.getByRole('button',{name:'Options'}))
-    const model=await screen.findByRole('combobox',{name:'Chat model'})
+    await waitFor(()=>expect(hasMenu('Provider')).toBe(true))
     expect(screen.getByRole('log').textContent).not.toContain('prior one')
     expect(screen.getByRole('log').textContent).not.toContain('prior two')
     expect(screen.getByRole('log').textContent).not.toContain('Gemini')
     expect(home.turns).toHaveLength(2)
-    expect((model as HTMLSelectElement).value).toBe('claude')
-    expect(screen.queryByRole('option',{name:/Grok CLI/})).toBeNull()
-    fireEvent.change(model,{target:{value:'codex'}})
-    const effort=await screen.findByRole('combobox',{name:'Thinking'})
-    fireEvent.change(effort,{target:{value:'high'}})
+    expect(chosenIn('Provider')).toBe('Claude')
+    expect(choicesIn('Provider')).not.toContain('Grok')
+    chooseIn('Provider','Codex')
+    await waitFor(()=>expect(chosenIn('Provider')).toBe('Codex'))
+    chooseIn('Thinking','High')
     await waitFor(()=>expect(home.draft).toMatchObject({value:'Shared unsent',modelId:'codex',effort:'high'}))
     expect(api.askHome).not.toHaveBeenCalled()
     expect(api.homeModelChoices).toHaveBeenCalledTimes(1)
@@ -303,17 +304,16 @@ describe('protected native timeline window',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'newly shareable fixture',onDevice:false,modelId:'claude'})))
   })
-  it('shows and sends local-only Auto rather than a stale external shared selection',async()=>{
+  it('asks only this computer, and not an external model that was chosen before',async()=>{
     vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true,defaultModel:'claude'})
     home={...home,draft:{...home.draft,modelId:'claude',effort:'medium',value:'Privacy fixture'}}
     render(<NativeTimelineWindow/>)
     await openChat()
     fireEvent.click(screen.getByRole('button',{name:'Options'}))
-    const model=await screen.findByRole('combobox',{name:'Chat model'})
-    expect((model as HTMLSelectElement).value).toBe('auto')
+    await waitFor(()=>expect(chosenIn('Provider')).toBe('Only on this computer'))
     await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
-    await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Privacy fixture',modelId:'auto',onDevice:true,effort:undefined})))
+    await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Privacy fixture',modelId:'quota',onDevice:true,effort:undefined})))
   })
   it('inherits local-only workspace policy without a separate privacy switch',async()=>{
     vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true})
@@ -323,11 +323,9 @@ describe('protected native timeline window',()=>{
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     expect(screen.queryByRole('checkbox')).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Options'}))
-    expect(screen.getByText('Only on this computer')).toBeTruthy()
-    const model=await screen.findByRole('combobox',{name:'Chat model'})
-    expect(model.textContent).not.toContain('Cloud (Ollama)')
-    expect(model.textContent).not.toContain('Claude')
-    expect(within(within(model).getByRole('group',{name:'Ollama'})).getByRole('option',{name:'Test'})).toBeTruthy()
+    await waitFor(()=>expect(chosenIn('Provider')).toBe('Only on this computer'))
+    expect(screen.getAllByText('Only on this computer')).toHaveLength(1)
+    expect(choicesIn('Provider')).toEqual(['Only on this computer','Ollama'])
     fireEvent.change(input,{target:{value:'invented local question'}})
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'invented local question',onDevice:true})))

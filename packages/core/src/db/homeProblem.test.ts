@@ -17,5 +17,5 @@ it("tells a used-up limit of the one that was asked from every other reason", ()
   expect(isUsedUp({ key: "{name} says that the credit or the spending limit of your account there is used up.", params: { name: "OpenAI" } })).toBe(true);
   expect(isUsedUp(claude({ key: "It is not signed in." }))).toBe(false);
   // Every other one was asked already.
-  expect(isUsedUp({ key: "No model in your Auto list could answer. {reasons}", params: { reasons: [claude(limitText({}))] } })).toBe(false);
+  expect(isUsedUp({ key: "No program could answer. {reasons}", params: { reasons: [claude(limitText({}))] } })).toBe(false);
 });

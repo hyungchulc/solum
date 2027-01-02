@@ -14,7 +14,7 @@ import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir:string,db:OneDb,api:TaskLifecycle,bin:string;
 const signal=()=>new AbortController().signal;
-const claude:Destination={model:"claude",place:{at:"provider",name:"Claude"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}};
+const claude:Destination={model:"claude",place:{at:"provider",name:"Claude Code"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}};
 const fixture=(submissionId:string):TaskAdmissionRequest=>{
   const request="Synthetic direct task",ref={kind:"direct_request" as const,id:submissionId,digest:createHash("sha256").update(request).digest("hex")};
   const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{maxTokens:100,maxCostMicros:1000}});

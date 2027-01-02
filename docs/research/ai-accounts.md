@@ -43,7 +43,7 @@ What Solum goes by when it keeps more than one account of an AI program on one c
 - Whether two accounts really stay apart in the keychain of a Mac. The documentation says so since a version that this page does not name. There was a report of the opposite (issue 70697 of Claude Code, as listed by a search on 2026-12-30; its text could not be read).
 - Whether `claude auth status` names the e-mail and the organization in every version. The page lists neither. Where they are missing, Solum shows no name, and cannot tell a change of the account.
 - Whether a rule of a company (managed settings) can send every folder to one login.
-- Whether the terms of a maker allow one person to have two subscriptions and to go on with the second when the first is used up. Solum does that only for somebody who has put both into the order of Auto.
+- Whether the terms of a maker allow one person to have two subscriptions and to go on with the second when the first is used up. Solum does that only for somebody who has put both into the order of the programs.
 - Grok: the source that can be read is of 2026-09-29, and version 2 is newer. Whether version 2 still says the same words in `grok models` is not known. When it does not, Solum shows "Unknown" and does not claim that the sign-in worked.
 - Whether `agy` or Cursor can keep two logins in a way that nobody has written down. That was not tried.
 

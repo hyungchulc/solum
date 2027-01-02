@@ -6,7 +6,7 @@ import { useLedHere } from '../openedConnection'
 import { useI18n, type MessageKey } from '../i18n'
 import { defaultModelOf } from '../../../../packages/core/src/settings/settings'
 import { errorText } from '../i18n/said'
-import { everyModel } from '../modelChoice'
+import { everyModel, modelName } from '../modelChoice'
 import { SLACK_MANIFEST } from '../../../../packages/core/src/adapters/slackManifest'
 import { Disclosure, StatusPill, Toggle, stamp, useAction, type ViewProps } from './ui'
 
@@ -213,7 +213,7 @@ export function ChannelCard({channel,data,refresh,expanded,onExpand}:{channel:Ch
   const {busy,error,run} = useAction(refresh)
   const {chats = [],others = []} = channel, [first] = chats, alone = chats.length===1
   const asked = defaultModelOf(data.settings.models)
-  const model = everyModel(data).find(({id})=>id===asked)?.name ?? asked
+  const model = modelName(everyModel(data),asked,t)
   const panel = useId(), [visited,setVisited] = useState(false)
   const led = useLedHere(channel.id,undefined,()=>{setVisited(true);onExpand(true)})
   const Icon = channel.id==='slack'?Slack:channel.id==='telegram'?Send:MessageCircle

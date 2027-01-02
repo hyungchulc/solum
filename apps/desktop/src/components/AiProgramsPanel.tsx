@@ -76,7 +76,7 @@ function ProgramRow({ cli, brandId, showCommand, actions, checked, onChecked, mo
   const detailLabel = t(unverified ? 'Publisher unverified' : models.some(model => model.learns) ? 'May learn from what you send' : 'Program details')
   return <li className="ai-program" aria-label={name}>
     <div className="ai-program-summary">
-      <span className="program-name"><span className="ai-program-mark">{!unknown && <ProgramMark id={brandId} size={18}/>}</span><strong>{name}</strong></span>
+      <span className="program-name">{unknown ? <span/> : <ProgramMark id={brandId}/>}<strong>{name}</strong></span>
       <StatusPill tone={status === 'Signed in' || status === 'Available' ? 'success' : status === 'Not signed in' || status === 'Not supported' ? 'warning' : 'neutral'}>{t(status)}</StatusPill>
       <span className="ai-program-actions">
         {install && (!installed || canSignIn) && <InstallAction {...{id,installed,install,actions}} compact/>}
@@ -172,7 +172,7 @@ export function AiProgramsPanel({ data, refresh, showLocalInventory = false }: {
       </div>
     </Group>
     {apple && <Group title={t('The model of this Mac')}>
-      <Row label={<span className="program-name"><MarkOfModel id={apple.id} name={apple.name} size={18}/>{brandNameOf(apple.id,apple.name)}</span>} hint={said(apple.note,NOTE_TEXTS,locale)}>
+      <Row label={<span className="program-name"><MarkOfModel id={apple.id} name={apple.name}/>{brandNameOf(apple.id,apple.name)}</span>} hint={said(apple.note,NOTE_TEXTS,locale)}>
         <StatusPill tone={apple.available ? 'success' : 'neutral'}>{t(apple.available ? 'Available' : 'Unavailable')}</StatusPill>
         {refresh && <RefreshModel refresh={refresh}/>}
       </Row>
@@ -180,8 +180,8 @@ export function AiProgramsPanel({ data, refresh, showLocalInventory = false }: {
     {showLocalInventory && !!local.length && <Group title={t('Local models in Ollama')}>{local.map(model =>
       <Row key={model.id} label={model.name}><StatusPill tone="success">{t('Available')}</StatusPill></Row>
     )}</Group>}
-    <Disclosure title={t('Which program answers')} onOpen={open => { if (open) setShowPaths(true) }}>
-      {showPaths && <ModelPrograms inline changed={refresh} unnamed={source.some(model=>model.id==='cursor-agent'&&model.installed&&model.name===model.id)}/>}
+    <Disclosure title={t('Details')} onOpen={open => { if (open) setShowPaths(true) }}>
+      {showPaths && <ModelPrograms changed={refresh} unnamed={source.some(model=>model.id==='cursor-agent'&&model.installed&&model.name===model.id)}/>}
     </Disclosure>
   </div>
 }

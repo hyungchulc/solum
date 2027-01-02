@@ -1,4 +1,5 @@
 import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
+import { nameOfProgram, PROGRAM_NAMES, programName } from '../../../../packages/core/src/models/programNames'
 import { API_VENDOR_IDS } from '../../../../packages/core/src/models/apiVendors'
 import { Mark } from './ui'
 import openaiLight from '../assets/program-logos/openai/OAI_OpenAI-Blossom_Black.svg'
@@ -11,11 +12,12 @@ import opencodeLight from '../assets/program-logos/opencode/opencode-logo-light.
 import opencodeDark from '../assets/program-logos/opencode/opencode-logo-dark.svg'
 
 /**
- * One catalogue of program branding for Setup, Settings and their model pickers (issue 946).
+ * One catalogue of program branding for everything that names a program (issue 946).
  *
  * A logo is the maker's own file, used unchanged and only to name that maker's program; light and dark are two files of
- * the same mark. Where a maker does not allow it, `whyNoLogo` says why and the name stands alone. Source, date and rule
- * of each maker are written in docs/program-logos.md, and `programBrand.test.tsx` checks that every reason is there.
+ * the same mark. Where a maker does not allow it, `whyNoLogo` says why and the first letter of the name stands in its place.
+ * Source, date and rule of each maker are written in docs/program-logos.md, and `setupProviders.test.tsx` checks that every
+ * reason is there.
  */
 export type BrandId =
   | 'claude' | 'codex' | 'antigravity' | 'grok-cli' | 'grok-build' | 'cursor-cli' | 'opencode'
@@ -32,9 +34,14 @@ export interface BrandLogo {
   /** The maker's file name, kept as it was, so that a change against the source is visible. */
   lightFile: string
   darkFile: string
-  /** Optical scale of the mark's own proportions, so that marks of different shapes look the same size. */
-  scale?: number
+  /** How large the whole file is drawn for its place. Each has a margin of its own around the mark, so that only this makes the marks look equally large. */
+  scale: number
+  /** What brings a mark to the middle that is not there in its file, in parts of the drawn file. */
+  move?: readonly [x: number, y: number]
 }
+
+const OPENAI: BrandLogo = { light: openaiLight, dark: openaiDark, lightFile: 'OAI_OpenAI-Blossom_Black.svg', darkFile: 'OAI_OpenAI-Blossom_White.svg', scale: 1.8 }
+const SPACEXSI: BrandLogo = { light: spacexsiLight, dark: spacexsiDark, lightFile: 'spacex-symbol-black.svg', darkFile: 'spacex-symbol-white.svg', scale: 1.6, move: [-0.172, 0.044] }
 
 export interface ProgramBrand {
   id: BrandId
@@ -49,31 +56,26 @@ export interface ProgramBrand {
 }
 
 export const PROGRAM_BRANDS: readonly ProgramBrand[] = [
-  { id: 'claude', name: 'Claude Code', group: 'program', order: 1,
+  { id: 'claude', name: PROGRAM_NAMES.claude, group: 'program', order: 1,
     whyNoLogo: "Anthropic's Trademark Guidelines allow its marks only as specifically permitted and in materials approved beforehand, and name marketing@anthropic.com for that approval; until it is given, only the name is used." },
-  { id: 'codex', name: 'Codex', group: 'program', order: 2,
-    logo: { light: openaiLight, dark: openaiDark, lightFile: 'OAI_OpenAI-Blossom_Black.svg', darkFile: 'OAI_OpenAI-Blossom_White.svg' } },
-  { id: 'antigravity', name: 'Antigravity CLI', group: 'program', order: 3,
-    logo: { light: antigravityLight, dark: antigravityDark, lightFile: 'antigravity-symbol-one-color.svg', darkFile: 'antigravity-symbol-one-color-reverse.svg' } },
-  { id: 'grok-cli', name: 'Grok CLI', group: 'program', order: 4,
-    logo: { light: spacexsiLight, dark: spacexsiDark, lightFile: 'spacex-symbol-black.svg', darkFile: 'spacex-symbol-white.svg', scale: 1.28 } },
-  { id: 'grok-build', name: 'Grok Build', group: 'program', order: 5,
-    logo: { light: spacexsiLight, dark: spacexsiDark, lightFile: 'spacex-symbol-black.svg', darkFile: 'spacex-symbol-white.svg', scale: 1.28 } },
-  { id: 'cursor-cli', name: 'Cursor CLI', group: 'program', order: 6,
+  { id: 'codex', name: PROGRAM_NAMES.codex, group: 'program', order: 2, logo: OPENAI },
+  { id: 'antigravity', name: PROGRAM_NAMES.agy, group: 'program', order: 3,
+    logo: { light: antigravityLight, dark: antigravityDark, lightFile: 'antigravity-symbol-one-color.svg', darkFile: 'antigravity-symbol-one-color-reverse.svg', scale: 1.05 } },
+  { id: 'grok-cli', name: PROGRAM_NAMES.grok, group: 'program', order: 4, logo: SPACEXSI },
+  { id: 'grok-build', name: programName('grok', '2'), group: 'program', order: 5, logo: SPACEXSI },
+  { id: 'cursor-cli', name: PROGRAM_NAMES.cursor, group: 'program', order: 6,
     whyNoLogo: "cursor.com/brand offers its logos to represent Cursor itself and gives no permission to place a Cursor mark inside another app; cursor.com/brand also says Cursor is now Grok Build. Only the name is used." },
-  { id: 'opencode', name: 'OpenCode', group: 'program', order: 7,
-    logo: { light: opencodeLight, dark: opencodeDark, lightFile: 'opencode-logo-light.svg', darkFile: 'opencode-logo-dark.svg' } },
+  { id: 'opencode', name: PROGRAM_NAMES.opencode, group: 'program', order: 7,
+    logo: { light: opencodeLight, dark: opencodeDark, lightFile: 'opencode-logo-light.svg', darkFile: 'opencode-logo-dark.svg', scale: 1 } },
   { id: 'ollama', name: 'Ollama', group: 'computer', order: 10,
     whyNoLogo: 'Ollama publishes no brand page or licence for its logo; the only files are inside its own app and a GitHub issue. Only the name is used.' },
   { id: 'apple', name: 'Apple Intelligence', group: 'computer', order: 11,
     whyNoLogo: "Apple's Guidelines for Using Apple Trademarks and Copyrights allow the Apple logo only under an express written trademark licence and other Apple graphic symbols not at all; Apple Intelligence is named in text only." },
   { id: 'solum-local', name: 'Solum Local', group: 'computer', order: 12 },
-  { id: 'openai-api', name: 'OpenAI API', group: 'api', order: 20,
-    logo: { light: openaiLight, dark: openaiDark, lightFile: 'OAI_OpenAI-Blossom_Black.svg', darkFile: 'OAI_OpenAI-Blossom_White.svg' } },
+  { id: 'openai-api', name: 'OpenAI API', group: 'api', order: 20, logo: OPENAI },
   { id: 'anthropic-api', name: 'Anthropic API', group: 'api', order: 21,
     whyNoLogo: "Anthropic's Trademark Guidelines allow its marks only as specifically permitted and in materials approved beforehand, and name marketing@anthropic.com for that approval; until it is given, only the name is used." },
-  { id: 'xai-api', name: 'xAI API', group: 'api', order: 22,
-    logo: { light: spacexsiLight, dark: spacexsiDark, lightFile: 'spacex-symbol-black.svg', darkFile: 'spacex-symbol-white.svg', scale: 1.28 } },
+  { id: 'xai-api', name: 'xAI API', group: 'api', order: 22, logo: SPACEXSI },
   { id: 'gemini-api', name: 'Gemini API', group: 'api', order: 23,
     whyNoLogo: "Google's brand guidance asks for permission before its product marks are used outside plain text, and the Gemini API has no press page that offers a mark; only the name is used." },
 ]
@@ -119,30 +121,33 @@ export function brandOfModel(id: string, name?: string): BrandId | undefined {
   return undefined
 }
 
-/** The catalogue name for a program row, or the row's own name for something the catalogue does not know. */
-export const brandNameOf = (id: string, name?: string): string => {
+/** The catalogue name for a program row, or the row's own name for something the catalogue does not know. Without the row it is the program that Solum asks by this command. */
+export const brandNameOf = (id: string, name = nameOfProgram(id.split(/[/@]/)[0]!)): string => {
   const found = brandOfModel(id, name)
   return found ? brand(found).name : name ?? id
 }
 
+/** OpenCode asks for at least 16 by 20 pixels, and no logo is to look smaller than another one. */
+const SMALLEST = 20
+
 /**
- * The maker's logo of one program, unchanged. Both the light and the dark file are in the page; the stylesheet shows
- * the one for the appearance that is on. Nothing is loaded from the network (CSP img-src 'self').
- * A program without a logo shows its name alone: this returns null, never a drawing of our own.
+ * The maker's logo of one program, unchanged, in a place of one size. Both the light and the dark file are in the page; the
+ * stylesheet shows the one for the appearance that is on. Nothing is loaded from the network (CSP img-src 'self'). Without a logo
+ * that may be used, the first letter of the name stands there, and never a drawing of our own.
  */
-export function ProgramMark({ id, size = 20 }: { id: BrandId; size?: number }) {
-  const entry = brand(id)
-  if (id === 'solum-local') return <span className="program-mark" data-logo={id} aria-hidden="true" style={{ width: size, height: size }}><Mark width={size} /></span>
-  if (!entry.logo) return null
-  const shown = Math.round(size * (entry.logo.scale ?? 1))
-  return <span className="program-mark" data-logo={id} aria-hidden="true" style={{ width: shown, height: shown }}>
-    <img className="for-light" src={entry.logo.light} alt="" width={shown} height={shown} data-file={entry.logo.lightFile} />
-    <img className="for-dark" src={entry.logo.dark} alt="" width={shown} height={shown} data-file={entry.logo.darkFile} />
+export function ProgramMark({ id, size = SMALLEST }: { id: BrandId; size?: number }) {
+  const { logo, name } = brand(id), place = Math.max(size, SMALLEST), style = { inlineSize: place, blockSize: place }
+  if (id === 'solum-local') return <span className="program-mark" data-logo={id} aria-hidden="true" style={style}><Mark width={place} /></span>
+  if (!logo) return <span className="program-mark" data-letter={id} aria-hidden="true" style={style}><span style={{ fontSize: place * 0.55 }}>{name[0]}</span></span>
+  const drawn = place * logo.scale, [x, y] = logo.move ?? [0, 0], file = { alt: '', style: { inlineSize: drawn, blockSize: drawn, transform: `translate(${x * 100}%, ${y * 100}%)` } }
+  return <span className="program-mark" data-logo={id} aria-hidden="true" style={style}>
+    <img className="for-light" src={logo.light} data-file={logo.lightFile} {...file} />
+    <img className="for-dark" src={logo.dark} data-file={logo.darkFile} {...file} />
   </span>
 }
 
-/** The mark of a model row, by its id. Undefined when the row is no program the catalogue knows. */
-export function MarkOfModel({ id, name, size = 20 }: { id: string; name?: string; size?: number }) {
+/** The mark of a model row, by its id. Nothing when the row is no program the catalogue knows. */
+export function MarkOfModel({ id, name, size }: { id: string; name?: string; size?: number }) {
   const found = brandOfModel(id, name)
   return found ? <ProgramMark id={found} size={size} /> : null
 }

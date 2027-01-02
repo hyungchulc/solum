@@ -109,7 +109,10 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] App icon and menu bar icon are visible; closing the window hides it while the menu bar icon stays and
   **Quit Solum** exits; the tray menu shows the live state.
 - [ ] A real chat turn succeeds with each installed CLI (Claude, Codex, Grok, Antigravity when present) using
-  the Finder-launched `PATH`; Auto routing, memory and the default web search behave as Settings says.
+  the Finder-launched `PATH`; Quota, memory and the default web search behave as Settings says.
+- [ ] In Home and in Quick Ask the menus for the provider, its model and the thinking open beside their button and inside the
+  window. Letters, arrows, **Return** and **Esc** work in them, the button has the focus again afterwards, VoiceOver reads the
+  name and the value of each button, and beside each signed-in program stands what is left of its plan.
 - [ ] One DB Board drag-and-drop moves a card and persists across a reload.
 - [ ] A file and a folder dropped from Finder on the message in Home and on the bar in One DB are added. One that is dropped
   anywhere else does nothing, and Solum stays where it is.

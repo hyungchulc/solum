@@ -83,7 +83,7 @@ In OpenCode's own words [6]: "All our models are hosted in the US and EU. Our pr
 
 All of them are free "for a limited time". The list is fixed in `packages/core/src/models/openCode.ts`, so a new model is not offered before somebody has read its terms, and one that is gone says "Model unavailable" when it is asked. The page on the web said the same on 2026-12-29 [6]. The terms of a model on the list can change too. Read the page again before each release.
 
-A model that **may learn** is never asked without a yes to the terms as they are now, for that exact model. Picking one asks first: Cancel keeps the old choice, Use once lets one request go out and keeps nothing, and “Don’t ask again for this model” keeps the yes for those terms (its version is `OPENCODE_TERMS_VERSION` in `openCodeTerms.ts`) and is asked again when the version changes. A yes can be taken back under Settings → Models. Auto and Quota pass the model over without a yes; a direct pick, a scheduled job or a messenger is not sent to it either.
+A model that **may learn** is never asked without a yes to the terms as they are now, for that exact model. Picking one asks first: Cancel keeps the old choice, Use once lets one request go out and keeps nothing, and “Don’t ask again for this model” keeps the yes for those terms (its version is `OPENCODE_TERMS_VERSION` in `openCodeTerms.ts`) and is asked again when the version changes. A yes can be taken back under Settings → Models. Where Solum chooses, it passes the model over without a yes; a direct pick, a scheduled job or a messenger is not sent to it either.
 
 ## What was read about the others
 

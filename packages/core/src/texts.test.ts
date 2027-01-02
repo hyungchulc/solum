@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ERROR_TEXTS, GROK_COMPATIBILITY_NOTES, NOTE_TEXTS, inEnglish, reasonOf, SOLUM_TEXTS, textOf, told } from "./texts.js";
+import { ERROR_TEXTS, GROK_COMPATIBILITY_NOTES, NOTE_TEXTS, inEnglish, OLD_PICK_TEXTS, reasonOf, SOLUM_TEXTS, textOf, told } from "./texts.js";
 
 const sources = ["packages/core/src", "packages/daemon/src"].flatMap((folder) => {
   const dir = join(import.meta.dirname, "../../..", folder);
@@ -9,14 +9,14 @@ const sources = ["packages/core/src", "packages/daemon/src"].flatMap((folder) =>
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "texts.ts")
     .map((name) => readFileSync(join(dir, name), "utf8"));
 }).join("\n").replace(/\\(["'`])/g, "$1");
-const errors: readonly string[] = ERROR_TEXTS;
+const errors: readonly string[] = ERROR_TEXTS, old: readonly string[] = OLD_PICK_TEXTS;
 
 describe("the texts of Solum", () => {
-  it.each(SOLUM_TEXTS)("are still in use: %s", (text) => {
+  it.each(SOLUM_TEXTS)("are still in use, or only in what is stored: %s", (text) => {
     // An error is made by its key. In the others, {name} stands for anything that the code puts in with ${…}.
     const hole = errors.includes(text) ? "\\{\\w+\\}" : "\\$\\{[^}]+\\}";
     const pattern = text.split(/\{\w+\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(hole);
-    expect(new RegExp(`["'\`]${pattern}["'\`]`).test(sources)).toBe(true);
+    expect(new RegExp(`["'\`]${pattern}["'\`]`).test(sources)).toBe(!old.includes(text));
   });
 
   it("has one inventory entry for a shared note/error key without losing either usage",()=>{

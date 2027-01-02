@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Square, Undo2 } from 'lucide-react'
 import type { AgentHistorySource, Bootstrap, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../api'
-import { defaultModelOf, isChoosing } from '../../../../packages/core/src/settings/settings'
+import { defaultModelOf, isChoosing, workModel } from '../../../../packages/core/src/settings/settings'
 import { formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
-import { MODE_NAMES } from '../modelChoice'
 import { useApi } from '../workspace'
 import { useLearnChoice } from './LearnConsent'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
@@ -30,7 +29,7 @@ interface Choice { sources: { id: string; path?: string }[]; scope: { since?: st
 /** Who gets the text. Without a model at first, because nobody has chosen one for this yet. */
 function useMaker(data: Bootstrap, start = { modelId: LOCAL, onDevice: false }) {
   const [picked, setPicked] = useState(start.modelId), [onDevice, setOnDevice] = useState(start.onDevice)
-  const defaultModel = defaultModelOf(data.settings.models), modelId = picked || defaultModel, model = data.models.find(({ id }) => id === modelId)
+  const defaultModel = workModel(defaultModelOf(data.settings.models)), modelId = picked || defaultModel, model = data.models.find(({ id }) => id === modelId)
   // Whatever is said to stay here is also asked for that way, so solumd refuses if the model has moved elsewhere since.
   return { picked, setPicked, setOnDevice, onDevice, defaultModel, modelId, here: modelId !== LOCAL && (onDevice || model?.kind === 'local'), name: model?.name ?? modelId }
 }
@@ -44,9 +43,9 @@ function Maker({ data, maker, requests, characters, disabled }: { data: Bootstra
       {modelId !== LOCAL && <OnDeviceSwitch checked={maker.onDevice} disabled={disabled} onChange={maker.setOnDevice}/>}
     </div>
     <p className="muted">{modelId === LOCAL ? t('No model gets anything. Each page only lists the days, the program and how each conversation began.')
-      : characters === undefined ? here ? t('The conversations stay on this computer.') : isChoosing(modelId) ? t('{mode} gives what is left of the conversations to the models that it picks.', { mode: t(MODE_NAMES[modelId]) }) : t('{model} gets what is left of the conversations.', { model: name })
+      : characters === undefined ? here ? t('The conversations stay on this computer.') : isChoosing(modelId) ? t('Solum gives what is left of the conversations to the models that it picks.') : t('{model} gets what is left of the conversations.', { model: name })
       : here ? t('A model on this computer reads the conversations, {count} characters. They stay here.', { count })
-      : isChoosing(modelId) ? t('{mode} gives the conversations, {count} characters, to the models that it picks. More than one can get them.', { mode: t(MODE_NAMES[modelId]), count })
+      : isChoosing(modelId) ? t('Solum gives the conversations, {count} characters, to the models that it picks. More than one can get them.', { count })
       : t('{model} gets the conversations, {count} characters. They leave this computer when it runs elsewhere.', { model: name, count })}
       {modelId !== LOCAL && requests !== undefined && ` ${t('Requests to the model: {count}', { count: formatNumber(locale, requests) })}`}</p>
   </div>

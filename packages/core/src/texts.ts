@@ -7,6 +7,18 @@ export { GROK_COMPATIBILITY_NOTES };
  * them up in the one list for a field that only Solum writes. `{name}` stands for what the code puts in.
  */
 
+/** What earlier versions, in which Auto could answer in the chat, have stored with an answer. It is still shown with that one. */
+export const OLD_PICK_TEXTS = [
+  "First available in your list for {task}.",
+  "The others in your list come first for this kind of task.",
+  "First available in your list for {task} with a {tier}.",
+  "You asked for a quick answer, so Auto looks for a {tier}.",
+  "You asked for care, so Auto looks for a {tier}.",
+  "It is long or comes with files or findings, so Auto looks for a {tier}.",
+  "It looks like {task}, so Auto looks for a {tier}.",
+  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
+] as const;
+
 /** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
 export const PICK_TEXTS = [
   "Chosen by you.",
@@ -15,8 +27,6 @@ export const PICK_TEXTS = [
   "Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.",
   "Your choice for messages that stay on this computer.",
   "Your choice for {task}.",
-  "First available in your list for {task}.",
-  "The others in your list come first for this kind of task.",
   "Incognito: only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended are noted.",
   "It could use its own tools: Auto (approve for me).",
   "It could use its own tools without any question: Bypass permissions.",
@@ -26,6 +36,7 @@ export const PICK_TEXTS = [
   "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
   "It ran in Manual this time, because what you had allowed does not fit the installed program now. Look at it in Security.",
+  ...OLD_PICK_TEXTS,
 ] as const;
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
@@ -284,10 +295,9 @@ export const NOTE_TEXTS = [
   ...Object.values(GROK_COMPATIBILITY_NOTES),
   GROK_MISSING_TEXT,
 
-  "Picks for each message and says why. It may ask {models}.",
-  "None of the models Auto may ask is available.",
-  "Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.",
-  "Auto picks how strong a model answers, and Quota picks whose. It may ask {models}.",
+  "Goes by the work and by what is left of each plan.",
+  "No program is connected that Solum may ask.",
+  "Uses the program with the most left until its reset.",
   "Offline workspace tools; no language model.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
@@ -367,14 +377,9 @@ export const ERROR_TEXTS = [
   ...Object.values(GROK_COMPATIBILITY_NOTES),
   GROK_MISSING_TEXT,
 
-  // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
+  // models/routing.ts: why a model was asked. The first is above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",
-  "First available in your list for {task}.",
-  "First available in your list for {task} with a {tier}.",
-  "You asked for a quick answer, so Auto looks for a {tier}.",
-  "You asked for care, so Auto looks for a {tier}.",
-  "It is long or comes with files or findings, so Auto looks for a {tier}.",
-  "It looks like {task}, so Auto looks for a {tier}.",
+  "It looks like {task}, so Solum looks for a {tier}.",
   "Your limits for {task} make it a {tier}.",
   "It has no {tier} here, so it uses its own choice.",
   "No other could answer as a {wanted}, so this is a {tier}.",
@@ -383,12 +388,13 @@ export const ERROR_TEXTS = [
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
   "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.",
-  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
+  "It has not said lately how much of its plan is left, so it comes after those that have.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
   "Only the {reserve}% that you keep is left.",
   "Your subscriptions take turns.",
   "It says that its limit is used up. Every other one is too, or cannot be asked.",
+  "Every program is at its limit. This one was asked all the same, because its limit ends first.",
   "It runs on this computer and uses up no subscription.",
   "light model",
   "standard model",
@@ -412,10 +418,10 @@ export const ERROR_TEXTS = [
   "It does not run on this computer.",
   "It is not available.",
   "This month's budget of ${limit} is used up.",
-  "Your limit for Auto of {limit} tokens a month for it is reached.",
-  "Your limit for Auto of {limit} tokens a day for it is reached.",
-  "Your limit for Auto of {limit} tokens a day for all models is reached.",
-  "Your limit for Auto of {limit} tokens a month for all models is reached.",
+  "Your limit of {limit} tokens a month for it is reached.",
+  "Your limit of {limit} tokens a day for it is reached.",
+  "Your limit of {limit} tokens a day for all models is reached.",
+  "Your limit of {limit} tokens a month for all models is reached.",
   "It is not signed in.",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
   "Its models are weaker or stronger than you allow for this kind of message.",
@@ -424,7 +430,7 @@ export const ERROR_TEXTS = [
   "Its {window} limit is used up.",
   "Its limit is used up. It resets on {resetsAt}.",
   "Its limit is used up.",
-  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.",
+  "It said that its limit is used up, so Solum asks it again only after {resetsAt}.",
   // the windows of a limit, as models/limits.ts puts them in
   "5-hour",
   "weekly",
@@ -451,8 +457,8 @@ export const ERROR_TEXTS = [
   "The program did not say whether anybody is signed in to the account “{name}”. Check it in the settings, under Models.",
   "Another account was chosen for {name} just now, so nothing was sent. Try it again.",
   "Only the app itself can change the accounts of your AI programs.",
-  "No model in your Auto list could answer. {reasons}",
-  "Auto has no models to ask. Add some in Settings.",
+  "No program could answer. {reasons}",
+  "No program is connected that Solum may ask. Connect one in Settings.",
   // models/chatQueue.ts, and offline.ts of solumd
   "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
   "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
@@ -571,7 +577,7 @@ export const ERROR_TEXTS = [
   "The settings of this workspace use this model. Choose another one there first, then delete it.",
   // settings
   "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.",
-  "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.",
+  "Claude can charge for {name} beyond your subscription, so Solum never chooses it by itself.",
   "The weakest model for a role must not be stronger than the strongest one.",
   // scheduler
   "Job is already running",
@@ -1442,3 +1448,9 @@ export const textOf = (error: unknown): SolumText | undefined => error instanceo
 
 /** An error as a part of another one. */
 export const reasonOf = (error: Error): string | SolumText => texts.get(error) ?? error.message;
+
+/** The same without the name of the program that said it, where who was asked is named already. */
+export function bareReasonOf(error: Error): string | SolumText {
+  const reason = reasonOf(error), own = typeof reason === "object" && reason.key === "{name}: {reason}" ? reason.params?.reason : undefined;
+  return typeof own === "string" || typeof own === "object" && !Array.isArray(own) ? own : reason;
+}

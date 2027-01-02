@@ -114,11 +114,19 @@ const scopeOf = (provider: MetadataProvider) => JSON.stringify([chosenProgram(pr
 const observations=new Map<MetadataProvider,CatalogObservation>();
 const inFlight=new Map<string,Promise<CatalogObservation|undefined>>();
 const CATALOG_TTL=5*60_000;
+const seenCatalog = (provider: MetadataProvider) => { const seen = observations.get(provider); return seen?.scope === scopeOf(provider) ? seen : undefined; };
+/** For a choice: what was listed last, while the list is read again beside it. Only the first one is waited for. */
+export async function knownAgyCatalog(): Promise<readonly NamedChoice[]> {
+  const fresh = providerCatalog("agy", true), seen = seenCatalog("agy");
+  if (!seen) return fresh;
+  fresh.catch(() => {});
+  return seen.rows;
+}
 /** Synchronous previews can use a recent observation, never the stale picker
  * fallback. Execution still verifies the selected program and listed ID. */
 export function recentAgyCatalog(): readonly NamedChoice[] {
-  const cached = observations.get("agy");
-  if (!cached || cached.scope !== scopeOf("agy")) return [];
+  const cached = seenCatalog("agy");
+  if (!cached) return [];
   const age = performance.now() - cached.at;
   return age >= 0 && age < CATALOG_TTL ? cached.rows : [];
 }

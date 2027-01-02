@@ -1,0 +1,23 @@
+/* The provider, the model and the thinking beside each other, see HomeModelControls.tsx. */
+.home-model-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-inline-size: 0; }
+.home-model-controls .fast-sign { inline-size: 12px; block-size: 12px; fill: currentColor; }
+.menu-row > .provider-sign, .menu-button > .provider-sign { inline-size: 20px; block-size: 18px; }
+
+/* In a message field they stay in one line with the other buttons. When that gets narrow, the names of the programs go, and never a part of a name. */
+.composer { container-type: inline-size; }
+:is(.composer, .timeline-conversation-compose) .home-model-controls { flex: 1 1 0; gap: 4px; }
+:is(.composer, .timeline-conversation-compose) .home-model-controls:not(:has(.menu-list)) { flex-wrap: nowrap; }
+:is(.composer, .timeline-conversation-compose) .home-model-controls .menu-button { gap: 4px; padding-inline: 4px; border-color: transparent; background: none; }
+:is(.composer, .timeline-conversation-compose) .home-model-controls .menu-button:is(:enabled:hover, [aria-expanded="true"]) { background: var(--fill-subtle); }
+/* A letter says less than the name that it stands for, so it goes first. */
+:is(.composer, .timeline-conversation-compose) [data-compact="one"] > .menu-button > [data-letter] { display: none; }
+:is(.composer, .timeline-conversation-compose) :is([data-compact="one"] > .menu-button:has(> [data-logo]), [data-compact="mark"] > .menu-button) :is(.provider-name, .menu-button-value:has(> .provider-name:only-child)) { display: none; }
+.home-model-controls[data-measure] .menu-button { flex-shrink: 0; }
+.home-model-controls[data-measure] .menu-button-value { white-space: nowrap; }
+/* Quick Ask draws a menu into the row below the three. What is beside them stays on their line, and the menu may have the room of the results. */
+.timeline-conversation-compose .actions:has(.menu-list[data-in-flow]) { align-items: flex-start; }
+.timeline-conversation-compose .actions:has(.menu-list[data-in-flow]) > span { line-height: 30px; }
+.timeline-conversation .timeline-conversation-compose:has(.menu-list[data-in-flow]) { max-height: calc(var(--overlay-limit, 580px) - 2px); }
+@container (max-width: 400px) {
+  .home-composer-actions .home-model-controls { order: -1; flex-basis: 100%; }
+}

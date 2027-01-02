@@ -8,7 +8,6 @@ import type { Bootstrap, ModelLimit, ModelUsageTotal, UsageReport } from '../api
 import { formatCurrency, formatMoment, formatNumber, useI18n, type SupportedLocale } from '../i18n'
 import { inLocale } from '../i18n/said'
 import { counted } from '../modelChoice'
-import { cliName, cliOrder } from '../cliOrder'
 import { ago, unreportedText, windowName } from '../limits'
 import { groupLabel, quotaGroups, quotaPercent, quotaGroupName, quotaName, withoutQuota } from '../quotaPresentation'
 import { compactQuotaState, quotaReadings } from './CompactUsage'
@@ -76,10 +75,9 @@ function connections({ data, report, live }: Props) {
     const own = quotaReadings(base === 'agy' && !status ? stored.filter(limit => 'group' in limit) : stored, status)
     const activity = data.providerActivity?.some(item => item.model === id && Number.isFinite(Date.parse(item.at)))
     if (signedIn === false || !signedIn && !(own.length || activity)) return []
-    const label = byId.get(base)?.name ?? program.name
-    return [{ id, base, label, status, own, groups: quotaGroups(own), order: cliOrder(base, label) }]
+    return [{ id, status, own, groups: quotaGroups(own), place: data.models.indexOf(byId.get(base) ?? program) }]
   })
-  return { installed: programs.length, rows: rows.sort((a, b) => a.order - b.order || a.base.localeCompare(b.base)) }
+  return { installed: programs.length, rows: rows.sort((a, b) => a.place - b.place) }
 }
 
 /** What a key was asked, or one of its models. */
@@ -116,8 +114,7 @@ export function UsageConnections(props: Props) {
   const { keys, error: keyError } = useModelKeys()
   const registered = keys?.filter(key => key.hasKey), asked = registered?.flatMap(key => totalsOf(key, report) ?? []) ?? []
   const { installed, rows } = connections(props)
-  const places = data.settings.models.routingMode.includes('quota')
-    ? report?.quota?.filter(({ model }) => data.models.some(({ id, available }) => id === model && available)) ?? [] : []
+  const places = report?.quota?.filter(({ model, off }) => !off && data.models.some(({ id, available }) => id === model && available)) ?? []
   const [, tick] = useState(0)
   const now = Date.now()
   useEffect(() => {
@@ -144,9 +141,8 @@ export function UsageConnections(props: Props) {
       {error && <p role="alert">{error}</p>}
       {!rows.length && !busy && !error && <p className="usage-note">{t('No account connected')}</p>}
       {!!rows.length && <ul className="usage-connections" aria-labelledby="provider-limits">
-        {rows.map(({ id, base, label, status, own, groups }) => {
-          const raw = quotaName(data.models, id, status, t)
-          const name = raw.startsWith(label) ? cliName(base, label) + raw.slice(label.length) : raw
+        {rows.map(({ id, status, own, groups }) => {
+          const name = quotaName(data.models, id, status, t)
           const asks = data.models.some(model => model.id === id && model.available)
           if (!own.length && !status && !places.some(place => place.model === id))
             return <li className="subscription-quota-card" key={id}><div className="usage-flat-row"><span/><strong dir="auto">{name}</strong>

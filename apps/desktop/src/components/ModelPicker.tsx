@@ -1,21 +1,36 @@
 import { useState } from 'react'
-import type { Bootstrap, Effort } from '../api'
+import type { Bootstrap } from '../api'
 import { useI18n } from '../i18n'
-import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { EFFORT_NAMES, effortsFor, isLanguageModel, MODE_NAMES, modelName, pickable } from '../modelChoice'
+import { workModel } from '../../../../packages/core/src/settings/settings'
+import { MODE_NAMES, modelName } from '../modelChoice'
+import { providersOf, type ModelPick } from '../modelPicks'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { errorMessage } from './ui'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer, type LearnChoice } from './LearnConsent'
-import { MarkOfModel } from './ProgramBrand'
-import { ModelOptionGroups, pickerModelName } from './ModelOptionGroups'
 
 /** With the one thing that has to be known before anything is sent to it. */
 export const modelLabel=(id:string,models:Bootstrap['models'],t:ReturnType<typeof useI18n>['t'])=>{
   const model=models.find(m=>m.id===id)
-  return (isChoosing(id)?t(MODE_NAMES[id]):modelName(models,id,t))+(model?.learns?' · '+t('May learn from what you send'):'')
+  return modelName(models,id,t)+(model?.learns?' · '+t('May learn from what you send'):'')
 }
 
-/** Empty follows the default of the workspace, which solumd reads when it gets the request. */
+/** What a `<select>` offers for work that is not the chat: the choice by Solum, and the models of each provider together. */
+export function ModelOptions({models,picked}:{models:Bootstrap['models']; picked:string}) {
+  const {t}=useI18n(), offered=models.filter(item=>item.available||item.id===picked), has=(id:string)=>offered.some(item=>item.id===id)
+  const option=({id,name,available,learns}:ModelPick)=><option key={id} value={id} disabled={!available&&id!==picked}>{name+(learns?' · '+t('May learn from what you send'):'')+(available?'':' · '+t('Unavailable'))}</option>
+  return <>
+    {has('auto')&&<option value="auto">{t(MODE_NAMES.auto)}</option>}
+    {has('solum-local')&&<option value="solum-local">{t('No model')}</option>}
+    {picked&&!has(picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
+    {providersOf(offered).map(({id,name,models:[only,...more]})=>!more.length?option({...only!,name:only!.byProgram?name:`${only!.name} (${name})`})
+      :<optgroup key={id} label={name}>{[only!,...more].map(option)}</optgroup>)}
+  </>
+}
+
+/**
+ * For work that is done once: empty follows the default of the workspace, where "Quota" stands for the choice by Solum. What the chat
+ * can choose besides, such as an exact version, is not offered here.
+ */
 export function ModelPicker({models,every=models,label,picked,defaultModel,disabled,onChange,learn}:{
   models:Bootstrap['models']; label:string; picked:string; defaultModel:string; disabled:boolean; onChange:(id:string)=>void
   /** With the exact versions, one of which the default can be. They are not offered here. */
@@ -24,12 +39,8 @@ export function ModelPicker({models,every=models,label,picked,defaultModel,disab
   learn?: LearnChoice
 }) {
   const {t}=useI18n()
-  const defaultChoice=every.find(m=>m.id===defaultModel)
-  const unavailableDefault=defaultModel!=='solum-local'&&!defaultChoice?.available
-  const options=pickable(models).filter(item=>isChoosing(item.id)||isLanguageModel(item)&&(item.available||item.id===picked))
-  const withoutModel=models.find(item=>item.id==='solum-local'&&item.available)
-  const currentName=every.find(m=>m.id===(picked||defaultModel))?.name
-  const defaultName=defaultModel==='solum-local'?t('No model'):defaultChoice?pickerModelName(defaultChoice,t):defaultModel
+  const standard=workModel(defaultModel), bySolum=standard==='auto'
+  const unavailableDefault=standard!=='solum-local'&&!every.find(m=>m.id===standard)?.available
   const [asking,setAsking]=useState<Bootstrap['models'][number]>(), [problem,setProblem]=useState('')
   // A yes that was just kept here, so this picker asks nothing more before the workspace is read again.
   const [kept,setKept]=useState<readonly string[]>([])
@@ -48,27 +59,15 @@ export function ModelPicker({models,every=models,label,picked,defaultModel,disab
     }catch(failure){setProblem(errorMessage(failure))}
   }
   return <>
-    <span className="program-picker-mark"><MarkOfModel id={picked||defaultModel} name={currentName} size={16}/></span>
     <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>{
       const id=e.target.value
-      if(id===''&&!unavailableDefault||id===withoutModel?.id||options.some(item=>item.id===id&&item.available))choose(id)
+      if(id===''?!unavailableDefault:models.some(item=>item.id===id&&item.available))choose(id)
     }}>
-      <option value="" disabled={unavailableDefault}>{t('Workspace default: {model}',{model:defaultName})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
-      {withoutModel&&<option value={withoutModel.id}>{t('No model')}</option>}
-      {picked&&picked!==withoutModel?.id&&!options.some(m=>m.id===picked)&&<option value={picked} disabled>{picked+' · '+t('Unavailable')}</option>}
-      <ModelOptionGroups models={options}/>
+      <option value="" disabled={unavailableDefault}>{bySolum?t(MODE_NAMES.auto):t('Workspace default: {model}',{model:standard==='solum-local'?t('No model'):modelLabel(standard,every,t)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
+      <ModelOptions models={bySolum?models.filter(({id})=>id!=='auto'):models} picked={picked}/>
     </select>
     {asking&&<LearnConsentDialog model={asking} error={problem||undefined} onChoose={how=>void answer(how)}/>}
   </>
-}
-
-/** How long to think, for this chat alone and apart from the model. Not there for a model that has no such choice. */
-export function EffortPicker({models,modelId,picked,disabled,onChange}:{models:Bootstrap['models']; modelId:string; picked:Effort|''; disabled:boolean; onChange:(effort:Effort|'')=>void}) {
-  const {t}=useI18n(), efforts=effortsFor(models,modelId)
-  if(!efforts.length) return null
-  return <select className="field model-picker" aria-label={t('Thinking')} value={efforts.includes(picked as Effort)?picked:''} disabled={disabled} onChange={e=>onChange(e.target.value as Effort|'')}>
-    <option value="">{t('Thinking: as set')}</option>{efforts.map(level=><option key={level} value={level}>{t('Thinking: {level}',{level:t(EFFORT_NAMES[level])})}</option>)}
-  </select>
 }
 
 /** solumd refuses every other model while this is on, also when the default changed in the meantime. */

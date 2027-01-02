@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseSpeechProgram, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, connectorService, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, homePolicy, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, speechProgramChoice, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  appPluginPermission, assertExecutionAllowed, CALL_APPS, captureChoice, channelPermission, chooseCapture, chooseSpeechProgram, chooseMeetings, meetingChoice, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, connectorService, devicePermission, encryptionId, getDefaultChannelAdapters, programOrder, getSettings, homePolicy, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, speechProgramChoice, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
   forgetMem0Server, placeOfSource,
 } from "@solum/core";
@@ -121,8 +121,9 @@ function programs({ db }: SolumContext): Found[] {
 
 const CALL_SOUND = "meetings:others";
 function rest({ db, scheduler: jobs, sync }: SolumContext): Found[] {
-  const { models, advanced, scheduler, privacy } = getSettings(db), auto = models.routingMode === "auto";
-  const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...models.providerPriority])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
+  const { models, advanced, scheduler, privacy } = getSettings(db), auto = models.routingMode === "quota";
+  // Everyone that can be asked as soon as it is connected, because what is connected can change at any time.
+  const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...programOrder(models)])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
   // While the scheduler is paused, it does not run by itself. It does again after that.
   const backups = jobs.backupsByThemselves();
   const { on, dir, since, lastAt, problem } = sync.status(), capture = captureChoice(db), speech = speechProgramChoice(db), calls = meetingChoice(db), home = homePolicy(db), web = home.web && !home.localOnly && !(privacy.privateMode && privacy.privateLocalOnly);

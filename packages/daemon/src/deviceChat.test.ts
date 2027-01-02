@@ -58,16 +58,16 @@ describe("asking from a phone", () => {
   it("gets a number at once, can be read while it is written, and is one conversation with the computer", async () => {
     const phone = await pair();
     desk.play([SLOW]);
-    expect(await phone.chat()).toMatchObject({ conversation: null, who: { id: "claude", name: "Claude", available: true }, questions: { left: 50, most: 50 }, turns: [], next: [], asks: [] });
+    expect(await phone.chat()).toMatchObject({ conversation: null, who: { id: "claude", name: "Claude Code", available: true }, questions: { left: 50, most: 50 }, turns: [], next: [], asks: [] });
     const { status, data } = await phone.ask("What is a heron?");
     expect([status, data]).toEqual([200, expect.objectContaining({ id: expect.any(String), text: "What is a heron?" })]);
     // The phone is off from here on. Nobody holds a connection.
-    expect(await is(phone, data.id, "running", ({ answer }) => answer)).toMatchObject({ answer: "Herons ", who: { id: "claude", name: "Claude" } });
+    expect(await is(phone, data.id, "running", ({ answer }) => answer)).toMatchObject({ answer: "Herons ", who: { id: "claude", name: "Claude Code" } });
     const { active, draft } = await desk.state();
     expect([active, draft.value]).toEqual([expect.objectContaining({ message: "What is a heron?", device: "Phone", partial: "Herons " }), ""]);
     desk.go();
     const done = await is(phone, data.id, "done");
-    expect(done).toEqual({ id: data.id, number: expect.any(Number), text: "What is a heron?", answer: "Herons are grey.", who: { id: "claude", name: "Claude" }, at: expect.any(String), state: "done", from: "Phone" });
+    expect(done).toEqual({ id: data.id, number: expect.any(Number), text: "What is a heron?", answer: "Herons are grey.", who: { id: "claude", name: "Claude Code" }, at: expect.any(String), state: "done", from: "Phone" });
     expect((await desk.state()).turns).toMatchObject([{ message: "What is a heron?", reply: "Herons are grey.", device: "Phone" }]);
     // And the other way round.
     await (await desk.ask("And a stork?")).reply;
@@ -185,11 +185,11 @@ describe("asking from a phone", () => {
 
   it("goes only to whom the phone has shown, and says when nobody is there", async () => {
     const phone = await pair(), ask = (to: string) => phone.send("POST", "/v1/chat", { text: "Hello", key: "k", to });
-    expect(await ask("codex")).toMatchObject({ status: 409, data: { why: "who", who: { id: "claude", name: "Claude" } } });
+    expect(await ask("codex")).toMatchObject({ status: 409, data: { why: "who", who: { id: "claude", name: "Claude Code" } } });
     expect((await phone.send("POST", "/v1/chat", { text: "Hello", key: "k" })).status).toBe(400);
-    updateSettings(desk.ctx!.db, { models: { routingMode: "auto" } });
-    expect((await phone.chat()).who).toMatchObject({ id: "auto", name: "Auto", may: expect.stringContaining("Claude") });
-    expect((await ask("claude")).data).toMatchObject({ why: "who", who: { id: "auto" } });
+    updateSettings(desk.ctx!.db, { models: { routingMode: "quota" } });
+    expect((await phone.chat()).who).toMatchObject({ id: "quota", name: "Quota", may: expect.stringContaining("Claude Code") });
+    expect((await ask("claude")).data).toMatchObject({ why: "who", who: { id: "quota" } });
     // What is picked in Home counts for the phone too.
     const { draft } = await desk.state();
     await desk.send("PATCH", "/api/home/draft", { value: "", onDevice: false, modelId: "solum-local", attachmentIds: [], expectedRevision: draft.revision });
@@ -275,7 +275,7 @@ describe("hearing from Home", () => {
   it("gives of a turn only what is on the list", () => {
     const turn: ConversationTurn & { device: string } = {
       id: 7, message: "Q", reply: "A [R1] [M1] [1]", modelUsed: "claude", onDevice: false, device: "Phone", createdAt: "2030-01-01T00:00:00.000Z", unfinished: "stopped", files: [{ id: "SECRET-id", name: "plan.pdf" }], context: ["SECRET context"],
-      routing: { mode: "auto", reason: "SECRET reason" } as never, rules: [123456], pages: ["SECRET/path.md"], web: { searched: ["SECRET words"], pages: [{ number: 1, cited: true, title: "Herons", url: "https://secret.example" }] },
+      routing: { mode: "quota", reason: "SECRET reason" } as never, rules: [123456], pages: ["SECRET/path.md"], web: { searched: ["SECRET words"], pages: [{ number: 1, cited: true, title: "Herons", url: "https://secret.example" }] },
       tools: [{ server: "SECRET server", tool: "SECRET tool", input: { a: "SECRET input" }, outcome: "answered", text: "SECRET text", jobProposal: { id: "SECRET", job: "SECRET" as never } }],
       recordContext: { sources: [{ recordId: "SECRET", type: "note", title: "My note", at: "SECRET at", updatedAt: "SECRET", cited: true }] }, memoryContext: { revision: "SECRET", sources: [{ system: "SECRET", instance: "SECRET", path: "SECRET.md", line: 1, title: "My page" }] } as never,
     };
@@ -338,7 +338,7 @@ describe("what Solum asks", () => {
     expect(ask).toEqual({ id: expect.any(String), kind: "tool", title: "Garden: water" });
     expect((await phone.one(id)).state).toBe("asks");
     const { waiting } = (await desk.state()).active!, whole = (await phone.send("GET", `/v1/chat/asks/${ask.id}`)).data;
-    expect(whole).toEqual({ ...ask, who: { id: "claude", name: "Claude" }, server: "Garden", tool: "water", description: "Waters a plant.", readOnly: false, input: { plant: "fern" }, shown: expect.any(String) });
+    expect(whole).toEqual({ ...ask, who: { id: "claude", name: "Claude Code" }, server: "Garden", tool: "water", description: "Waters a plant.", readOnly: false, input: { plant: "fern" }, shown: expect.any(String) });
     expect(waiting).toMatchObject({ id: ask.id, tool: whole.tool, input: whole.input, description: whole.description });
     const answer = (body: object) => phone.send("POST", `/v1/chat/asks/${ask.id}`, body);
     // Nothing that stays allowed, whatever it is called.
@@ -408,7 +408,7 @@ describe("what Solum asks", () => {
     const asks = (await phone.chat()).asks;
     expect(asks).toEqual([{ id: expect.any(String), kind: "task", title: "Herons", turn: expect.any(Number) }, { id: expect.any(String), kind: "task", title: "Storks", turn: expect.any(Number) }]);
     const [herons, storks] = asks, whole = (await phone.send("GET", `/v1/chat/asks/${herons.id}`)).data, { payloads, run } = ctx!.taskLifecycle.inspect(herons.id);
-    expect(whole).toMatchObject({ title: "Herons", workers: [{ role: "reader", who: { id: "claude", name: "Claude" }, place: "Claude", system: payloads[0]!.system, prompt: payloads[0]!.prompt, sha256: payloads[0]!.digest, tokens: 100, usd: 0.001 }], tokens: run.plan!.budget.maxTokens });
+    expect(whole).toMatchObject({ title: "Herons", workers: [{ role: "reader", who: { id: "claude", name: "Claude Code" }, place: "Claude Code", system: payloads[0]!.system, prompt: payloads[0]!.prompt, sha256: payloads[0]!.digest, tokens: 100, usd: 0.001 }], tokens: run.plan!.budget.maxTokens });
     expect((await phone.send("POST", `/v1/chat/asks/${herons.id}`, { allow: true })).data.why).toBe("changed");
     const yes = () => phone.send("POST", `/v1/chat/asks/${herons.id}`, { allow: true, shown: whole.shown });
     const both = await Promise.all([yes(), yes()]);

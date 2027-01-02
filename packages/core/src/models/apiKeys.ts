@@ -76,7 +76,7 @@ export class ApiKeys {
     }));
   }
 
-  /** One more key for a company, with a name of the user's. It has its own models, and so its own usage, limits and place in Auto. */
+  /** One more key for a company, with a name of the user's. It has its own models, and so its own usage, limits and place in the order. */
   async add(vendor: ApiVendorId, name: string, typed: string, agreed: string): Promise<string> {
     // eslint-disable-next-line no-control-regex
     const text = name.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim(), slot = `${vendor}@${randomBytes(4).toString("hex")}`;

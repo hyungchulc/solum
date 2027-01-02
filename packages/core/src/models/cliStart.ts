@@ -11,9 +11,10 @@ import {
 import { CLI_PROBE_TIMEOUT_CAP_MS, cliCapabilityFingerprint, probeCliCapabilities } from "./cliPermissionProbe.js";
 import { CliPermissionStore, listCliPresets, raisedRun } from "./cliPermissionStore.js";
 import { NO_TOOLS_RULE } from "./harness.js";
+import { PROGRAM_NAMES } from "./programNames.js";
 
 /** The names of the programs, for the list of what is allowed and its log. */
-export const CLI_NAMES: Record<CliPermissionCli, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok CLI", agy: "Antigravity CLI", opencode: "OpenCode" };
+export const CLI_NAMES: Record<CliPermissionCli, string> = PROGRAM_NAMES;
 export const cliPermission = (cli: CliPermissionCli) => `cli:${cli}`;
 
 /** Programs whose documented flags would change nothing in Solum, whatever the installed version can do. */
@@ -47,7 +48,7 @@ export function cliPresetOffers(cli: CliPermissionCli, capabilities: CliPermissi
 
 /** A message that the user has sent in the chat just now. Nothing else can make a program more than locked down. */
 export interface CliTurn {
-  /** The user has chosen this very program for it, and not Auto. */
+  /** The user has chosen this very program for it, and not Solum. */
   picked: boolean;
   /** It carries text that came in from outside for this answer: from the web, from a tool of a server, or from a connected service or app. */
   outside: boolean | "connected";

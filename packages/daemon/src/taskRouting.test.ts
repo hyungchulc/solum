@@ -210,7 +210,7 @@ describe("One DB task routing API", () => {
     // Auto with a connected agent but unknown quota stays local; fresh confirmed room delegates to the named assignee.
     const auto = await ok("PUT", "/api/tasks/t1/routing", { target: "auto", assignee: "Mina" });
     expect(auto.routing).toMatchObject({ spec: { target: "auto", assignee: "Mina" }, resolution: { target: "local", reason: "cloud_quota_unknown" } });
-    saveRoomyLimits("codex");
+    saveRoomyLimits("claude");
     const autoRoom = await ok("PUT", "/api/tasks/t1/routing", { target: "auto", assignee: "Mina" });
     expect(autoRoom.routing).toMatchObject({ spec: { target: "auto", assignee: "Mina" }, resolution: { target: "delegate", reason: "assignee_selected", assignee: "Mina" } });
     expect(autoRoom.routing.inputs).toMatchObject({ cloudAvailable: true, quotaHeadroom: "confirmed" });
@@ -414,7 +414,7 @@ describe("One DB task routing API", () => {
   it("keeps every task on this computer under private mode's policy, whatever the caller asks", async () => {
     addTask("t1");
     connectAgent();
-    saveRoomyLimits("codex");
+    saveRoomyLimits("claude");
     updateSettings(ctx.db, { privacy: { privateMode: true, privateLocalOnly: true } });
 
     const read = await ok("GET", "/api/tasks/t1/routing?localOnly=false");
@@ -456,8 +456,12 @@ describe("One DB task routing API", () => {
     expect(unknown.routing.inputs).toEqual(WITH_CLOUD);
     expect(unknown.routing.resolution).toMatchObject({ target: "local", reason: "cloud_quota_unknown" });
 
-    // A fresh report with room (from the same stored readings providerLimitSnapshot lists) confirms headroom.
+    // What a program that is not here has left says nothing.
     saveRoomyLimits("codex");
+    expect((await ok("GET", "/api/tasks/t1/routing")).routing.inputs).toEqual(WITH_CLOUD);
+
+    // A fresh report with room (from the same stored readings providerLimitSnapshot lists) confirms headroom.
+    saveRoomyLimits("claude");
     const confirmed = await ok("GET", "/api/tasks/t1/routing");
     expect(confirmed.routing.inputs).toEqual({ ...WITH_CLOUD, quotaHeadroom: "confirmed" });
     expect(confirmed.routing.resolution).toMatchObject({ target: "cloud", reason: "cloud_selected" });
@@ -471,7 +475,6 @@ describe("One DB task routing API", () => {
 
     // Every cloud provider's limit reached until its reset: exhausted (still local, not manual_required).
     ctx.db.sqlite.prepare("DELETE FROM model_limits").run();
-    saveLimit("codex", "seven_day", 100, { reached: true, resetsAt: ahead(48) });
     saveLimit("claude", "seven_day", 100, { reached: true, resetsAt: ahead(48) });
     const exhausted = await ok("GET", "/api/tasks/t1/routing");
     expect(exhausted.routing.inputs).toMatchObject({ quotaHeadroom: "exhausted" });
@@ -534,7 +537,7 @@ describe("One DB task routing API", () => {
 
     // With private mode on, a connected agent and fresh roomy limits, the snapshot and the next kept decision agree.
     connectAgent();
-    saveRoomyLimits("codex");
+    saveRoomyLimits("claude");
     updateSettings(ctx.db, { privacy: { privateMode: true, privateLocalOnly: true } });
     const underPolicy = await ok("GET", "/api/tasks/routing/summary");
     const expected = { localAvailable: true, cloudAvailable: true, hasQuotaHeadroom: "confirmed", offline: false, privateOnly: true, localOnly: true };
