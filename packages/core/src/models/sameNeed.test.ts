@@ -71,4 +71,37 @@ describe("the length of a message", () => {
   it("takes no word of the content for a wish or a kind of work", () => {
     for (const message of ["바코드 어디 있어?", "애써 주셔서 고마워", "치아 교정 예약 몇 시야?", "その番組の名前が思い出せない"]) expect(judged(message), message).toMatchObject({ role: "quick_lookup", why: "task" });
   });
+
+  it("takes briefly, 짧게 or 手短に inside what is asked about for no wish", () => {
+    const about = [
+      ["Why did he answer so briefly in the last mail? Is he angry about the delay, or just busy?", "왜 지난 메일에서 그가 그렇게 짧게 답했어? 지연 때문에 화난 걸까, 아니면 그냥 바쁜 걸까?", "前回のメールでなぜ彼はそんなに手短に答えたの？遅れたことに怒っているのか、ただ忙しいのか？"],
+    ] as const;
+    for (const [en, ko, ja] of about) {
+      for (const message of [en, ko, ja]) expect(judged(message), message).toMatchObject({ role: "chat", tier: "standard", effort: "medium", why: "task" });
+      expect({ ko: judged(ko), ja: judged(ja) }).toEqual({ ko: judged(en), ja: judged(en) });
+    }
+    for (const message of ["Why was his short answer wrong?", "Could you tell me why he answered so briefly in the last mail?", "그가 그렇게 짧게 답했는지 궁금해", "なぜ彼はそんなに手短に答えたの？"]) expect(judged(message), message).toMatchObject({ why: "task" });
+    // A word about somebody else's care is no wish for care either.
+    expect(judged("Why did she explain it so carefully?")).toEqual(judged("Why did she explain it?"));
+    expect(judged("Can you tell me why she explained it so carefully?")).toEqual(judged("Can you tell me why she explained it?"));
+  });
+
+  it("counts the same word as a wish when it asks how the answer is given", () => {
+    for (const message of [
+      "Briefly, why did he answer so briefly in the last mail?",
+      "짧게 답해 줘. 어제 회의에서 공급업체 계약은 어떻게 하기로 했어?",
+      "手短に教えて。昨日の会議で何を決めた？",
+    ]) expect(judged(message), message).toMatchObject({ tier: "light", effort: "low", why: "quick" });
+    expect(judged("Could you answer briefly: what changed in the contract?")).toMatchObject({ tier: "light", effort: "low", why: "quick" });
+    expect(judged("Could you briefly explain what changed in the contract?")).toMatchObject({ tier: "light", effort: "low", why: "quick" });
+    expect(judged("Can you answer briefly: why did he answer so briefly?")).toMatchObject({ tier: "light", effort: "low", why: "quick" });
+  });
+
+  it("takes a quoted wish for what somebody said, not for what the assistant is asked to do", () => {
+    for (const message of [
+      'He said "please answer briefly" in the mail. What should I reply?',
+      '그가 메일에 "짧게 답해 줘"라고 썼어. 뭐라고 답하지?',
+      "彼がメールに「手短に答えて」と書いてきた。何と返そう？",
+    ]) expect(judged(message), message).toMatchObject({ why: "task", tier: "standard" });
+  });
 });

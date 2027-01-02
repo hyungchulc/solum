@@ -17,6 +17,51 @@ const CAREFUL = /\b(careful(ly)?|thorough(ly)?|in depth|step[- ]by[- ]step|think
 const QUICK = /\b(quick(ly)?|brief(ly)?|in short|short answer|one word|tl;?dr)\b|빨리|빠르게|간단히|간단하게|간략|짧게|대충|한 ?줄로|한마디로|ざっと|手短に|簡単に|簡潔に|短く(?=答|教|説明|まとめ|返)|一言で|素早く/i;
 const LONG = 600;
 
+/**
+ * Quoted words are what somebody said or what a text holds, not a wish of the person to the assistant.
+ * Clauses are split into sentences and then at commas and colons, because a wish and what it is about can sit in one sentence.
+ */
+const QUOTED = /"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|‘[^’\n]*’|(?<![\p{L}\p{N}])'[^'\n]*'(?![\p{L}\p{N}])/gu;
+const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/u, CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/u;
+const FILLER = /^(?:(?:please|just|so|then|and|but|also|too|very|really|now|first)\s+|(?:좀|그냥|일단|한번|제발|그리고|하지만|우선|먼저)\s*|(?:少し|ちょっと|まず|では|じゃあ)\s*)/iu;
+const EN_POLITE = /^(?:(?:can|could|would|will)\s+you\s+|you\s+(?:should|can|could|must|need\s+to|have\s+to)\s+|i\s+(?:need|want|would\s+like|'d\s+like)\b)/i;
+const EN_QUESTION = /^(?:why|how|what|when|where|who|whom|which|whose|is|are|was|were|do|does|did|can|could|will|would|should|shall|has|have|had|may|might)\b/i;
+const EN_SUBJECT = /^(?:he|she|it|they|we|i|the|a|an|this|that|these|those|his|her|their|its|our|my|your|there|here)\b/i;
+const EN_ASK = /\b(?:answer|reply|respond|explain|tell|show|give|list|summari[sz]e|describe|outline|write|state|say|keep|make|be|put|work|think)\b(?:\s+\p{L}+){0,3}\s+(?:brief(?:ly)?|quick(?:ly)?|careful(?:ly)?|thorough(?:ly)?|in\s+short|in\s+depth|step[- ]by[- ]step|think\s+hard)\b|\b(?:brief(?:ly)?|quick(?:ly)?|careful(?:ly)?|thorough(?:ly)?)\s+(?:answer|reply|respond|explain|tell|show|give|list|summari[sz]e|describe|outline|write|state|say)\b|\b(?:in short|short answer|one word|tl;?dr|a quick answer|to be brief|keep it (?:short|brief))\b/iu;
+const KO_QUESTION = /^(?:왜|어떻게|뭐|뭐가|무엇|누구|언제|어디|몇|어느|어떤)/u;
+const KO_SUBJECT = /^(?:그|그녀|그들|그것|사람|누군가|친구|동료|상사|직장|메일|답장|문자|기사|보고서)(?:이|가|은|는|의|를|에|에서)?\s/u;
+const KO_REQUEST = /(?:줘|줘요|주세요|주십시오|주시겠어요|주시겠어|주실래요|주실래|하세요|하십시오|해라|해요|해|볼래요|볼래|줄래요|줄래|할래요|할래|할까요|할까|볼까요|볼까|알려|알려줘|말해|답해|설명해|정리해|요약해|보여|보여줘|적어|써|부탁해요|부탁해|어때요|어때|나을까요|나을까|어떨까요|어떨까|좋겠어요|좋겠어|봐|봐요|보세요|봐줘|줄 수 있어|할 수 있어|주실 수 있어|해 줄 수 있어)$/u;
+const JA_QUESTION = /^(?:なぜ|どうして|なんで|いつ|どこ|だれ|誰|何|なに|どの|どれ|どんな|どう)/u;
+const JA_SUBJECT = /^(?:彼|彼女|彼ら|人|人々|誰か|友達|同僚|上司|みんな)(?:は|が)/u;
+const JA_REQUEST = /(?:ください|下さい|お願い(?:します)?|頼む|くれ|なさい|て(?:ね|よ)?|で(?:ね|よ)?)$/u;
+
+/** Whether a word for speed or care in a clause is a wish for the answer, rather than something the message asks about. */
+function directedWish(chunk: string, pattern: RegExp, first: boolean): boolean {
+  const global = new RegExp(pattern.source, pattern.flags.replace("g", "") + "g");
+  let rest = chunk.replace(global, " ").replace(/[\p{P}\p{S}]/gu, " ").trim();
+  for (let i = 0; i < 4; i++) rest = rest.replace(FILLER, "").trim();
+  // A clause of the word alone ("Briefly: …", "짧게,", "手短に、") is a wish only where it leads.
+  if (!rest) return first;
+  const raw = chunk.trim().replace(/[.!?。！？]+$/u, "").trim();
+  let head = raw;
+  for (let i = 0; i < 2; i++) head = head.replace(FILLER, "").trim();
+  if (HANGUL.test(raw)) return !KO_QUESTION.test(head) && !KO_SUBJECT.test(head) && KO_REQUEST.test(raw);
+  if (CJK.test(raw)) return !JA_QUESTION.test(head) && !JA_SUBJECT.test(head) && JA_REQUEST.test(raw);
+  if (EN_POLITE.test(head)) return EN_ASK.test(raw);
+  return !(EN_QUESTION.test(head) || EN_SUBJECT.test(head));
+}
+
+/** Whether one of the words in `pattern` is a wish for how the answer is given, in English, Korean or Japanese. */
+function wishIn(message: string, pattern: RegExp): boolean {
+  const text = message.replace(QUOTED, (quoted) => " ".repeat(quoted.length));
+  for (const sentence of text.split(/(?<=[.!?。！？])|\n+/u)) {
+    for (const [index, chunk] of sentence.split(/[,;:、，；：]\s*/u).entries()) {
+      if (new RegExp(pattern.source, pattern.flags.replace("g", "")).test(chunk) && directedWish(chunk, pattern, index === 0)) return true;
+    }
+  }
+  return false;
+}
+
 const WIDE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/gu, wideIn = (text: string) => text.match(WIDE)?.length ?? 0;
 /**
  * How long a message is, in letters of English: a syllable of Korean or a letter of Chinese or Japanese says what two and a half of them do.
@@ -30,7 +75,7 @@ const NEEDS: readonly Pick<Need, "tier" | "effort">[] = [{ tier: "light", effort
 /** `more`: it comes with files, with findings or with answers of tools. */
 export function needOf(message: string, role: ModelRole, more = false): Need {
   const usual = role === "quick_lookup" ? 0 : 1, long = more || lengthOf(message) > LONG;
-  const care = CAREFUL.test(message), quick = !care && QUICK.test(message);
+  const care = wishIn(message, CAREFUL), quick = !care && wishIn(message, QUICK);
   const hard = Math.max(0, Math.min(2, usual + Number(long) + Number(care) - Number(quick)));
   return { ...NEEDS[hard]!, why: care ? "care" : quick ? "quick" : long ? "long" : "task" };
 }
@@ -38,6 +83,8 @@ export function needOf(message: string, role: ModelRole, more = false): Need {
 const TIER_ORDER: readonly Tier[] = ["light", "standard", "top"];
 export const within = (tier: Tier, { min, max }: { min: Tier; max: Tier }): Tier =>
   TIER_ORDER[Math.max(TIER_ORDER.indexOf(min), Math.min(TIER_ORDER.indexOf(max), TIER_ORDER.indexOf(tier)))]!;
+/** The tier with how long to think that goes with it, and why. */
+export const needFor = (tier: Tier, why: Need["why"]): Need => ({ ...NEEDS[TIER_ORDER.indexOf(tier)]!, why });
 
 const LEVELS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 /** The level itself, or the next lower one that there is, or the lowest. Undefined when there are none. */
