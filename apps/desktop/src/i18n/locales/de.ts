@@ -4888,6 +4888,7 @@ export const de: LoadedTexts = {
   "Put together from the work of {names}.": "Zusammengeführt aus der Arbeit von {names}.",
   "{name} puts the results together into one answer.": "{name} führt die Ergebnisse zu einer Antwort zusammen.",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "Jeder hat deine Nachricht und seinen Teil der Arbeit bekommen. Dateien, Notizen und dein Gedächtnis gingen nicht mit.",
+  "{names} had it first and returned nothing.": "Zuerst hatte ihn {names}, aber es kam nichts zurück.",
   "It got what this task says. Files, other notes and your memory did not go along.": "Es hat bekommen, was in dieser Aufgabe steht. Dateien, andere Notizen und dein Gedächtnis gingen nicht mit.",
   "Putting the results together…": "Ergebnisse werden zusammengeführt …",
   "Working": "In Arbeit",

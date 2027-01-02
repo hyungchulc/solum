@@ -4888,6 +4888,7 @@ export const ptBR: LoadedTexts = {
   "Put together from the work of {names}.": "Reunido a partir do trabalho de {names}.",
   "{name} puts the results together into one answer.": "{name} reúne os resultados em uma só resposta.",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "Cada um recebeu sua mensagem e a própria parte do trabalho. Arquivos, notas e sua memória não foram junto.",
+  "{names} had it first and returned nothing.": "Primeiro ficou com {names}, mas nada voltou.",
   "It got what this task says. Files, other notes and your memory did not go along.": "Recebeu o que esta tarefa diz. Arquivos, outras notas e sua memória não foram junto.",
   "Putting the results together…": "Reunindo os resultados…",
   "Working": "Em andamento",

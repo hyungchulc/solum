@@ -4,7 +4,7 @@ import { existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { ChannelRuntime,MemoryHub,Notices,OneDb,SchedulerEngine,UsageLog,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { ChannelRuntime,LimitLog,MemoryHub,Notices,OneDb,SchedulerEngine,UsageLog,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
 import { ownJobReach } from "./ownJobReach.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
@@ -260,6 +260,14 @@ it("runs again what has not come back, as it was ordered, and who has returned a
   expect(db.sqlite.prepare("SELECT state,cut_off,again FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:0,again:1});
   // Each end of it is news of its own.
   const bell=(await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices;expect(bell.map(({id})=>id)).toEqual([`task:${run.id}:1`]);
+});
+it("starts a part again with somebody who has something left, and not at all when nobody who can do it has",async()=>{
+  const asked:string[]=[],full=(model:string)=>new LimitLog(db).save(model,[{window:"seven_day",usedPct:100,reached:true,resetsAt:new Date(Date.now()+86_400_000).toISOString()}],{now:new Date(),answered:false});
+  await api.close();api=new TaskLifecycle(db,()=>({run:async({destination},{check})=>{check(destination);asked.push(destination.model);return {text:"",status:"failed"};}}));
+  const order=fixture("again");order.plan.workers=[{...order.plan.workers[0]!,fallback:[codex]}];full("claude");
+  const {id}=api.admit(order);expect(api.inspect(id).startBlocker).toBeUndefined();
+  await startAndWait(api,id);expect(asked).toEqual(["codex"]);
+  full("codex");expect(()=>api.again(id)).toThrow("Codex: Its weekly limit is used up.");expect(asked).toEqual(["codex"]);
 });
 it("runs again after a stop of Solum, over the same route as every other press, and only then",async()=>{
   const old=api.admit(fixture("route"));let sent=0;

@@ -398,6 +398,13 @@ it("a named worker that fails is failed beside the result of the other one, and 
   expect((await call("POST","/api/task-runs/"+id+"/again",{})).status).toBe(200);
   expect((await over(id)).workerSummary.succeeded).toBe(2);expect(workers()).toEqual(["codex"]);
 },15000);
+it("another program does the part that came to nothing when nobody was named for it, and the Task tells who had it",async()=>{
+  writeFileSync(join(dir,"codex-fails"),"");
+  const {runId}=(await ask(splitQuestion)).data.taskProposal,done=await over(runId);
+  expect(workers()).toEqual(["claude","codex"]);expect(done.workerSummary).toMatchObject({planned:2,succeeded:2});
+  expect(done.run.plan.workers).toMatchObject([{destination:{model:"claude/sonnet"}},{destination:{model:"claude/sonnet"},fallback:[],tried:[{model:"codex"}]}]);
+  expect(logs().filter(row=>row.inputs).map(row=>row.instruction).sort()).toEqual(["의견을 비교해 줘.","표에 있는 요금을 추출해 줘."]);
+},15000);
 it("explicit cancel reaches concurrent workers and durable receipt never reports fabricated successful results",async()=>{
   hold();const {id}=await named();await bothAtWork();
   expect((await call("POST","/api/task-runs/"+id+"/cancel",{})).status).toBe(200);

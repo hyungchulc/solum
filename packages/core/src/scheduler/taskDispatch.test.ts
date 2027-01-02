@@ -8,6 +8,7 @@ import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { TaskAdmissions, type TaskAdmissionRequest, type TaskWorkerPlan } from "./taskAdmission.js";
 import { TaskDispatch, TaskWorkerNotSent, type WorkerAdapter, type WorkerResult } from "./taskDispatch.js";
 import { taskOutcome } from "./taskResults.js";
+import { LimitLog } from "../models/limits.js";
 import type { Destination } from "../models/providers.js";
 
 const text="Synthetic direct task", ref={kind:"direct_request" as const,id:"fixture-submission"}, always=()=>true;
@@ -102,6 +103,37 @@ describe("bounded heterogeneous dispatch with fake workers",()=>{
   const final=await dispatch.drive(run.id,always,adapter);expect(final.workers.map(x=>[x.state,x.reason])).toEqual([["failed","no_answer"],["failed","no_answer"],["succeeded",undefined]]);
   await dispatch.drive(run.id,always,adapter);expect(calls).toBe(3);
   expect(dispatch.cancel(run.id).workers.map(x=>x.state)).toEqual(["failed","failed","succeeded"]);
+ });
+ it("gives a part that came to nothing to the next one who can do it, tells who had it, and lets all of them have it again when the user runs it again",async()=>{
+  const run=admissions.admit(request([{...child("a",a),thinking:"high",fallback:[b,c]},child("b",b,["a"])])),asked:string[]=[];let works=false;
+  const adapter:WorkerAdapter={run:async({id,destination},{check})=>{asked.push(`${id} ${destination.model}`);
+    if(!works&&destination.model==="fake/a")throw new TaskWorkerNotSent();
+    check(destination);if(!works&&destination.model==="fake/b")throw new Error("broke off");
+    return works?result(id):{text:"",status:"failed"};}};
+  expect((await dispatch.drive(run.id,always,adapter)).workers).toMatchObject([{state:"failed",reason:"worker_failed",destination:c},{state:"held",reason:"dependency_failed"}]);
+  expect(asked).toEqual(["a fake/a","a fake/b","a fake/c"]);
+  const planned=()=>admissions.read(run.id)!.plan!.workers[0]!;
+  expect(planned()).toMatchObject({destination:c,fallback:[],tried:[a,b],deadlineMs:2_700_000});expect(planned().thinking).toBeUndefined();
+  works=true;asked.length=0;dispatch.again(run.id);expect(planned()).toMatchObject({destination:c,fallback:[a,b]});expect(planned().tried).toBeUndefined();
+  expect((await dispatch.drive(run.id,always,adapter)).workers.map(({state,result})=>[state,result])).toEqual([["succeeded","a"],["succeeded","b"]]);expect(asked).toEqual(["a fake/c","b fake/b"]);
+ });
+ it("asks nobody else for a part whose time is over or that the user has stopped",async()=>{
+  dispatch=new TaskDispatch(db,Date.now,{graceMs:50});
+  for(const [name,deadlineMs,expected] of [["slow",100,{state:"held",reason:"lease_expired"}],["stopped",5000,{state:"cancelled",reason:"user"}]] as const){
+    const spec=request([{...child("a",a),deadlineMs,fallback:[b]}]),asked:string[]=[];spec.submissionId=name;spec.plan.main.inputs=spec.plan.workers[0]!.inputs=[{...ref,id:name}];const run=admissions.admit(spec);
+    const driving=dispatch.drive(run.id,always,{run:async({destination},{check,signal})=>{check(destination);asked.push(destination.model);return new Promise((_,no)=>signal.addEventListener("abort",()=>no(new Error("stopped"))));}});
+    await vi.waitFor(()=>expect(asked).toEqual(["fake/a"]));if(name==="stopped")dispatch.cancel(run.id);
+    expect((await driving).workers[0],name).toMatchObject({...expected,destination:a});expect(asked).toEqual(["fake/a"]);
+  }
+ });
+ it("lets nobody begin who has nothing left while another one can do the part, and keeps to the plan when nobody can",async()=>{
+  const [claude,codex,grok]=["claude","codex","grok"].map((model):Destination=>({model,place:{at:"provider",name:model}})) as [Destination,Destination,Destination],asked:string[]=[];
+  const spent=(model:string)=>new LimitLog(db).save(model,[{window:"seven_day",usedPct:100,reached:true,resetsAt:new Date(Date.now()+86_400_000).toISOString()}],{now:new Date(),answered:false});
+  const run=admissions.admit(request([{...child("a",claude),fallback:[codex,grok]},{...child("b",claude,["a"]),fallback:[codex]},child("c",claude,["b"])]));
+  spent("codex");
+  const final=await dispatch.drive(run.id,always,{run:async({id,destination},{check})=>{check(destination);asked.push(`${id} ${destination.model}`);if(id==="a"&&destination.model==="claude"){spent("claude");throw new Error("limit");}return result(id);}});
+  expect(asked).toEqual(["a claude","a grok","b claude","c claude"]);expect(final.workers.map(({state})=>state)).toEqual(["succeeded","succeeded","succeeded"]);
+  expect(admissions.read(run.id)!.plan!.workers[0]).toMatchObject({destination:grok,fallback:[codex],tried:[claude]});
  });
  it("ends what is under way as interrupted when Solum stops, and begins only that anew when the user wants it again",async()=>{
   const run=admissions.admit(request()),late=deferred<WorkerResult>(),started:string[]=[];

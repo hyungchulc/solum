@@ -44,13 +44,13 @@ function wantedEffort(settings: Models, instruction: string, role?: ModelRole) {
 }
 
 /** What a part needs, by its kind of work. The length of a generated instruction is not a measure of the work it describes. */
-function needOfPart({ work, role: title, instruction }: TaskPart, settings: Models) {
+function needOfPart({ work, role: title, instruction, web }: TaskPart, settings: Models) {
   const text = `${title} ${instruction}`;
   const task = work === "coding" || work === "analysis" || work === "quick_lookup" ? work : classifyTask(text);
   const role: ModelRole = work === "complex" ? (task === "coding" ? task : "analysis") : work ?? roleOf(text, task);
   const { effort, tier } = work === "complex" ? needOf("", role, true) : needOf(work ? "" : text, role), range = settings.roles[role];
   return {
-    role, range, effort, tier: within(tier, range), override: atAccount(settings.taskOverrides[role] || settings.taskOverrides[task]),
+    role, range, web, effort, tier: within(tier, range), override: atAccount(settings.taskOverrides[role] || settings.taskOverrides[task]),
     order: (range.order.length ? range.order : settings.roles[task].order).map(atAccount),
   };
 }
@@ -100,7 +100,8 @@ function ranked(candidates: readonly Candidate[], need: Need, given: ReadonlyMap
   const place = (one: Candidate): number[] => {
     const lane = taskLane(one.id), listed = need.order.indexOf(one.id);
     return [
-      Number(one.id !== need.override), turnOf(one, need), STRENGTH[need.tier][one.tier ?? "standard"],
+      // With no search left, an answer that says what it could not look up is better than none.
+      Number(need.web && !(one.looksUp && one.left !== "nothing")), Number(one.id !== need.override), turnOf(one, need), STRENGTH[need.tier][one.tier ?? "standard"],
       // With all its places taken, a program would only let the part wait.
       Number(count(lane) >= placesOf(lane)), -one.rate, count(lane),
       listed < 0 ? need.order.length : listed, one.tier ? Math.abs(TIERS.indexOf(one.tier) - TIERS.indexOf(need.tier)) : TIERS.length,
@@ -114,43 +115,48 @@ function ranked(candidates: readonly Candidate[], need: Need, given: ReadonlyMap
   });
 }
 
-/** Who can do a part at all: the one that the user has named for it, or everybody that is strong enough and can look up what has to be looked up, as far as there is one. */
-function optionsFor({ named, web }: TaskPart, need: Need, all: readonly Candidate[]): readonly Candidate[] {
+/** Who can do a part at all: the one that the user has named for it, or everybody that is strong enough, as far as there is one. */
+function optionsFor({ named }: TaskPart, need: Need, all: readonly Candidate[]): readonly Candidate[] {
   const allowed = ({ id, tier = "standard", onlyNamed }: Candidate) => id === need.override || within(tier, need.range) === tier && (!onlyNamed || need.order.includes(id));
   if (named) {
     const { model } = named.destination, ofProgram = all.filter((one) => one.ledger === ledgerOf(model) && allowed(one));
     return !namedChoice(model) && !isPlanless(model) && ofProgram.length ? ofProgram : all.filter(({ recipient }) => recipient.id === named.id);
   }
-  const strong = all.filter(allowed), free = strong.length ? strong : all.filter(({ onlyNamed }) => !onlyNamed);
-  // With no search left, an answer that says what it could not look up is better than none.
-  const searching = web ? free.filter(({ looksUp, left }) => looksUp && left !== "nothing") : [];
-  return searching.length ? searching : free;
+  const strong = all.filter(allowed);
+  return strong.length ? strong : all.filter(({ onlyNamed }) => !onlyNamed);
 }
 
-/** Everybody for one piece of work that stays in one hand: first who does it best, and then those whom only the user would take. */
-export function bestWorkers(db: OneDb, recipients: readonly TaskRecipient[], { title, text }: { title: string; text: string }): { recipients: TaskRecipient[]; thinking(recipient: TaskRecipient): TaskThinking | undefined } {
+const MOST_OTHERS = 2;
+/** Who takes over from the first one: the next best ones of other programs and accounts, because what stops one model of a program mostly stops them all. */
+function othersOf(able: readonly Candidate[], { autoFallbackOnRateLimit }: Models): Destination[] {
+  const had = new Set(able.slice(0, 1).map(({ ledger }) => ledger));
+  return autoFallbackOnRateLimit ? able.filter(({ ledger }) => !had.has(ledger) && had.add(ledger)).slice(0, MOST_OTHERS).map(({ recipient }) => recipient.destination) : [];
+}
+
+/** Everybody for one piece of work that stays in one hand: first who does it best, and then those whom only the user would take. `others` take over from the first. */
+export function bestWorkers(db: OneDb, recipients: readonly TaskRecipient[], { title, text }: { title: string; text: string }): { recipients: TaskRecipient[]; others: Destination[]; thinking(recipient: TaskRecipient): TaskThinking | undefined } {
   const settings = getSettings(db).models, all = candidatesOf(db, recipients, settings), part: TaskPart = { id: "task", role: title, instruction: text, dependsOn: [], web: true };
   const need = needOfPart(part, settings), none = new Map<string, number>(), able = ranked(optionsFor(part, need, all), need, none);
   return {
-    recipients: [...able, ...ranked(all.filter((one) => !able.includes(one)), need, none)].map(({ recipient }) => recipient),
+    recipients: [...able, ...ranked(all.filter((one) => !able.includes(one)), need, none)].map(({ recipient }) => recipient), others: othersOf(able, settings),
     thinking: ({ destination, efforts }) => taskThinking(db, destination, text, efforts, need.role, need.effort),
   };
 }
 
 /**
- * Who does each part, before the plan is sealed: of all that can do it the one with the most left of its plan, or the one that the user
- * has named for it.
+ * Who does each part, before the plan is sealed: of all that can do it the one with the most left of its plan, and then the next ones. The
+ * one that the user has named for a part does it, or nobody.
  */
 export function plannedTask(db: OneDb, raw: unknown, scope: TaskPlannerScope, current: CurrentPlannerScope, /** The only programs that may, where a project says so. */ programs?: readonly string[]): TaskAdmissionRequest {
   const decision = taskPlannerDecision(raw, scope, current), settings = getSettings(db).models, all = candidatesOf(db, scope.recipients, settings);
   const may = programs ? all.filter(({ id }) => programs.includes(taskProgramOf(id)!)) : all, given = new Map<string, number>();
   const workers = decision.parts.map((part) => {
     // Where the project lets nobody work, the Task says so before it starts.
-    const need = needOfPart(part, settings), [best] = ranked(optionsFor(part, need, part.named || !may.length ? all : may), need, given);
+    const need = needOfPart(part, settings), able = ranked(optionsFor(part, need, part.named || !may.length ? all : may), need, given), [best] = able;
     if (!best) throw new TypeError("No suitable worker in the approved scope.");
     const { destination, efforts } = best.recipient, lane = taskLane(best.id);
     given.set(lane, (given.get(lane) ?? 0) + 1);
-    return { destination, thinking: taskThinking(db, destination, part.instruction, efforts, need.role, need.effort) };
+    return { destination, thinking: taskThinking(db, destination, part.instruction, efforts, need.role, need.effort), fallback: part.named ? [] : othersOf(able, settings) };
   });
   const result = taskPlannerProposal(decision, scope, workers);
   if (result.plan.answer) {

@@ -5118,6 +5118,7 @@ export const ja = {
   "Put together from the work of {names}.": "{names} の結果をまとめました。",
   "{name} puts the results together into one answer.": "結果を一つの回答にまとめるモデル：{name}",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "それぞれ、あなたのメッセージと自分の担当分だけを受け取りました。ファイル、ノート、メモリは送っていません。",
+  "{names} had it first and returned nothing.": "最初に担当した {names} からは結果が返りませんでした。",
   "It got what this task says. Files, other notes and your memory did not go along.": "このタスクに書かれていることだけを受け取りました。ファイル、ほかのノート、メモリは送っていません。",
   "Putting the results together…": "結果をまとめています…",
   "Working": "作業中",

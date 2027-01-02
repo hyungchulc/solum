@@ -4889,6 +4889,7 @@ export const zhHant: LoadedTexts = {
   "Put together from the work of {names}.": "根據 {names} 的結果彙整。",
   "{name} puts the results together into one answer.": "由 {name} 把結果彙整成一個回答。",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "每一個都收到了你的訊息和自己負責的部分。檔案、筆記和你的記憶沒有一併傳送。",
+  "{names} had it first and returned nothing.": "最初由 {names} 負責，但沒有傳回結果。",
   "It got what this task says. Files, other notes and your memory did not go along.": "它只收到這項任務中寫的內容。檔案、其他筆記和你的記憶沒有一併傳送。",
   "Putting the results together…": "正在彙整結果…",
   "Working": "進行中",

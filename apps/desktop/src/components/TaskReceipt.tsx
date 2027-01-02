@@ -51,7 +51,8 @@ function Details({run:{run,limits:{privateMode,programs,projects}},modelName,t}:
   const {plan,conversationId}=run
   return <details className="task-details"><summary>{t('Details')}</summary>
     <p>{t(conversationId?'Each one got your message and its own part of the work. Files, notes and your memory did not go along.':'It got what this task says. Files, other notes and your memory did not go along.')}</p>
-    <ul>{plan?.workers.map(({id,role,instruction,destination})=><li key={id}>{conversationId?<><strong>{role}</strong> <span className="muted">{modelName(destination.model)}</span><p className="whitespace-pre-wrap">{instruction}</p></>:modelName(destination.model)}</li>)}
+    <ul>{plan?.workers.map(({id,role,instruction,destination,tried})=><li key={id}>{conversationId?<><strong>{role}</strong> <span className="muted">{modelName(destination.model)}</span><p className="whitespace-pre-wrap">{instruction}</p></>:modelName(destination.model)}
+      {tried&&<p>{t('{names} had it first and returned nothing.',{names:tried.map(({model})=>modelName(model)).join(', ')})}</p>}</li>)}
       {plan?.answer&&<li>{t('{name} puts the results together into one answer.',{name:modelName(plan.main.destination.model)})}</li>}</ul>
     {privateMode&&<p>{t('This Task runs in private mode.')}</p>}
     {programs&&<p>{t('Set in the project {projects}: only {programs} may work on it.',{projects:projects.join(', '),programs:programs.map(taskProgramName).join(', ')||'–'})}</p>}

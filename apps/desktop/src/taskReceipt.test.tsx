@@ -50,10 +50,11 @@ describe('the card of a Task',()=>{
   })
   it('says in words who got what, only behind Details',async()=>{
     const ended=state('finished',[{state:'succeeded'},{state:'succeeded'}],{limits:{privateMode:true,projects:['Garden'],programs:['claude']}})
+    ended.run.plan!.workers[1]!.tried=[claude]
     setup(apiFixture(ended),{modelName:id=>id==='codex'?'GPT':'Sonnet'})
     const details=(await screen.findByText('Details')).closest('details')!
     expect(details.open).toBe(false)
-    for(const words of ['Each one got your message and its own part of the work.','Weight Sonnet','Look up Price','Sonnet puts the results together into one answer.','This Task runs in private mode.','Set in the project Garden: only Claude may work on it.'])expect(details.textContent).toContain(words)
+    for(const words of ['Each one got your message and its own part of the work.','Weight Sonnet','Look up Price','Sonnet had it first and returned nothing.','Sonnet puts the results together into one answer.','This Task runs in private mode.','Set in the project Garden: only Claude may work on it.'])expect(details.textContent).toContain(words)
   })
   it('writes in the language of the message that ordered it',async()=>{
     setup(apiFixture(state('running',[{state:'sending',sentAt:Date.now()},{state:'queued'}],{startedAt:new Date().toISOString()})),{message:'자전거 두 대를 비교해 줘'})

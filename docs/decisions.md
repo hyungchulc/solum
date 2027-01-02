@@ -213,7 +213,7 @@ The owner: "그 solum에서도 병목은 최소화해야함" (Solum itself must 
 - **A failure ends only what waits for that step.** "The run ends there" was the default of all steps from the start, so one full disk or one missing folder kept the whole night from its work. The switch at each step now says whether what waits for it still runs. Nothing that was held back for safety goes on by this: what deletes after a failed backup still does not.
 - **What deletes after a backup in the nightly list goes by that backup alone.** It waits until the night has made its own, also when the Backup job is at work at that moment: the night waits for that job and then makes one itself, whatever became of the other. A backup that failed, was stopped, or was left out because the disk is almost full holds it, unless the switch at the step says that the others go on. The price is a second backup in such a night, and a disk that stays full until the user makes room when their list has the backup first. The Backup job with a time of its own promises less: a cleanup never runs beside it, but its failure holds no night that has no backup in its list.
 - **Never two passes in one forest at a time**, and never two that write one page. That is no waste to be saved.
-- **A picked model stays picked.** Another one is asked only where the user has chosen Auto or Quota, and only when it is certain that the first one failed. A yes to one exact model (a pass, a worker of a Task) is no yes to another. A task in the inbox goes to the agent that it was given to and to no other one.
+- **A picked model stays picked.** Another one is asked only where the user has chosen Auto or Quota or has left it to Solum who does a part of a Task, and only when it is certain that the first one failed. A yes to one exact model (a pass, a program that the user named for a part of a Task) is no yes to another. A task in the inbox goes to the agent that it was given to and to no other one.
 - **An agent elsewhere holds up nobody.** Each task in the inbox has a claim of its own, so one that is slow or silent keeps only its own task. Solum never gives that out again by itself, because it could be done twice.
 - **No new place to look.** Why something waits stands where the work is shown already: live activity, its details, and the steps in the Scheduler. What waits for a yes stands together at the top of the bell.
 
@@ -264,7 +264,8 @@ Decided by the owner after using the packaged app.
   that may not look anything up is of little use, and most of what people hand over is research.
 - **Every connected program can work on a Task**, and Solum picks for each part: of all who can do it the one with the most left of its plan, and
   what the user keeps of a plan only after everybody else. Free models and those on this computer are small, so they get light work, and harder
-  work only when no plan has anything left. Only a program that the user names is fixed. Models behind an API key are left out, because each
-  call costs money of its own, and so is Apple Intelligence, because its window is too small for a part of a Task.
+  work only when no plan has anything left. Only a program that the user names is fixed. From any other one the next takes over when it returns
+  nothing: Solum has picked it, so a limit or a missing sign-in of it is no news for the user. Models behind an API key are left out, because
+  each call costs money of its own, and so is Apple Intelligence, because its window is too small for a part of a Task.
 - **The results are always put together**, by another program when the one of the chat cannot, and after the next start when Solum ended
   before. Asking twice after a crash costs a little of the plan. A list of parts that nobody put together is not what was ordered.

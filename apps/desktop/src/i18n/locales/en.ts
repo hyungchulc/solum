@@ -5117,6 +5117,7 @@ export const en = {
   "Put together from the work of {names}.": "Put together from the work of {names}.",
   "{name} puts the results together into one answer.": "{name} puts the results together into one answer.",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "Each one got your message and its own part of the work. Files, notes and your memory did not go along.",
+  "{names} had it first and returned nothing.": "{names} had it first and returned nothing.",
   "It got what this task says. Files, other notes and your memory did not go along.": "It got what this task says. Files, other notes and your memory did not go along.",
   "Putting the results together…": "Putting the results together…",
   "Working": "Working",

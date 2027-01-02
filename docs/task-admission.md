@@ -70,6 +70,10 @@ Of all that can do a part, the one with the most left of its plan gets it.
 - A model that the user has set for the role under Models takes the part. So does one that the message names, and then only that one.
 - A model that costs the most of a plan, and a name that says nothing about the strength behind it, get a part only when somebody names
   them or has put them in the order of a role.
+- **When it returns nothing**, because it is not signed in, has reached a limit, cannot be reached or breaks off, the next best one of
+  another program or account takes over, and after that one more (`fallback` of the worker). Who had the part before stays in `tried`, and
+  **Details** says so. A part that waits for a program that has nothing left by then moves on in the same way. Nobody takes over from one
+  that the message or the press has named, from one whose time is over, or while **Auto-fallback on rate limit** is off under Models.
 
 Models behind an API key are left out, because each call costs money of its own. Apple Intelligence is left out, because its window is
 too small. OpenCode models that learn from what they get need the consent that the user has given for them.
@@ -119,7 +123,8 @@ and **Cancel**. What a worker returned is behind its line, as formatted text. Th
 | Cancelled | the user stopped it | |
 
 **Cancelled is cancelled.** Nothing is left to check, because a worker only returns text. **Run again** asks only for what has not come back,
-with what was ordered and under the settings of now. Who has returned a result keeps it. Nothing runs again by itself.
+with what was ordered and under the settings of now. Who has returned a result keeps it. Every other part goes to the first of those who can
+do it and have something left, also when they had it before. Nothing that is over runs again by itself.
 
 ## One answer from several workers
 
@@ -188,7 +193,7 @@ A Task that is part of a project is shown with it. Without such a link, the long
 every `running` start it finds has lost its owner. Before the first route of a Task answers, `TaskLifecycle.settleCutOff` ends all of them in one
 transaction: each becomes `finished` with `cut_off = 1`, and what had not come back is `held` with the reason `interrupted`. An ordinary quit does the same.
 
-- Nothing is sent again by itself, except the last step (see above).
+- Nothing is sent again by itself after a stop of Solum, except the last step (see above).
 - A program that the dead solumd had started can have gone on alone. Its answer reaches nobody. It only writes text, so it has changed nothing either.
 - The user hears of it once. After a crash the notice about that stop names the Task, see [recovery.md](recovery.md), and the Task has no entry of its own in
   the bell. After an ordinary quit the bell says that Solum stopped while the Task ran.

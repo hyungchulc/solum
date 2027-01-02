@@ -42,8 +42,8 @@ export interface TaskPart {
   named?: TaskRecipient;
 }
 export interface TaskPlannerDecision {title:unknown;due?:unknown;parts:TaskPart[]}
-/** Who does a part. */
-export interface TaskPartWorker {destination:Destination;thinking?:TaskThinking}
+/** Who does a part, and who does it instead when that one returns nothing. */
+export interface TaskPartWorker {destination:Destination;thinking?:TaskThinking;fallback?:Destination[]}
 
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 const object=(value:unknown,keys:string[],optional:string[]=[])=>{
@@ -114,8 +114,8 @@ export function taskPlannerProposal({title,due,parts}:TaskPlannerDecision,scope:
   const answer=parts.length>1?scope.answer:undefined;
   const main:TaskModelPlan={destination:scope.main.destination,fallback:[],inputs:[ref]};
   const planned=parts.map(({id,role,instruction,dependsOn},i)=>{
-    const {destination,thinking}=workers[i]!;
-    return {id,role,instruction,dependsOn,deadlineMs:taskDeadline(destination),destination,...(thinking&&{thinking}),inputs:[ref],fallback:[]};
+    const {destination,thinking,fallback=[]}=workers[i]!;
+    return {id,role,instruction,dependsOn,deadlineMs:taskDeadline(destination),destination,...(thinking&&{thinking}),inputs:[ref],fallback};
   });
   return taskAdmissionProposal({submissionId,conversationId:scope.conversationId,title,request:scope.directMessage,...(due!==undefined&&{dueAt:due}),
     plan:{main,workers:planned,maxConcurrent:parts.length,localOnly:scope.localOnly,...(answer&&{answer:{deadlineMs:answer.deadlineMs}})}});

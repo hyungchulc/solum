@@ -1,5 +1,5 @@
 import {
-  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskWorkerHere,taskWorkerProvider,wasCutOff,workspaceKey,whyFull,
+  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskWorkerHere,taskWorkerProvider,taskWorkersFor,wasCutOff,workspaceKey,whyFull,
   assertNotIncognito, isSafeMode,
   type OneDb,type Destination,type TaskAdmission,type TaskPermission,type TaskPlan,type TaskPlannerScope,type CurrentPlannerScope,type TaskAnswerWhy,
   clipTask,projectOf,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,type DispatchTimes,type SolumText,
@@ -18,12 +18,12 @@ const nameOf=({model,place}:Destination)=>"name" in place?place.name:model.repla
 /** `own`: for a task that the user had before. Only such a one can stay on this computer, with a model that runs here. */
 const allowed = (plan:TaskPlan,own=false) => {
   if(own&&plan.localOnly){
-    if(plan.answer||plan.workers.some(({destination,fallback})=>!taskWorkerHere(destination)||fallback.length))
+    if(plan.answer||!plan.workers.flatMap(taskWorkersFor).every(taskWorkerHere))
       throw new HttpError(400,"This task worker route or input is not supported.");
     return;
   }
-  for (const {destination,fallback,inputs} of plan.workers)
-    if (fallback.length || !taskWorkerProvider(destination) && !taskWorkerHere(destination) || inputs.some(ref => ref.kind !== (own ? "record" : "direct_request")))
+  for (const worker of plan.workers)
+    if (taskWorkersFor(worker).some(to => !taskWorkerProvider(to) && !taskWorkerHere(to)) || worker.inputs.some(ref => ref.kind !== (own ? "record" : "direct_request")))
       throw new HttpError(400, "This task worker route or input is not supported.");
   if (plan.localOnly || plan.maxConcurrent > MAX_CONCURRENT)
     throw new HttpError(400, "Task capacity or local-only restriction is not supported.");
@@ -157,11 +157,12 @@ export class TaskLifecycle {
     if(isSafeMode(this.db.workspaceDir))return {key:"Solum is in safe mode, so no task starts."};
     if(this.barred(plan))return {key:"Home chats stay on this computer, so this task cannot go out. You can change that in Privacy & Security."};
     if(this.db.sqlite.prepare(SAME_RUNS).get(recordId))return {key:"This task is being worked on already."};
-    const rules=rulesForTask(this.db,recordId),names=new Set(workers.filter(({destination})=>!mayWork(rules,destination)).map(({destination})=>nameOf(destination)));
+    const rules=rulesForTask(this.db,recordId),parts=workers.map(worker=>taskWorkersFor(worker).filter(to=>mayWork(rules,to)));
+    const names=new Set(workers.filter((_,i)=>!parts[i]!.length).flatMap(taskWorkersFor).map(nameOf));
     if(names.size)return {key:"A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.",params:{names:[...names].join(", ")}};
-    for(const {destination} of workers){
-      const reason=whyFull(this.db,destination.model,destination.place.at==="here");
-      if(reason)return {key:"{name}: {reason}",params:{name:nameOf(destination),reason}};
+    for(const all of parts){
+      const reasons=all.map(({model,place})=>whyFull(this.db,model,place.at==="here"));
+      if(reasons.every(Boolean))return {key:"{name}: {reason}",params:{name:nameOf(all[0]!),reason:reasons[0]!}};
     }
   }
   inspect(runId:string) {

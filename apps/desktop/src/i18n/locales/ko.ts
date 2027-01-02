@@ -5118,6 +5118,7 @@ export const ko = {
   "Put together from the work of {names}.": "{names}의 결과를 하나로 정리했습니다.",
   "{name} puts the results together into one answer.": "결과를 하나의 답으로 정리하는 모델: {name}",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "각자 내 메시지와 맡은 부분만 받았습니다. 파일, 메모, 메모리는 보내지 않았습니다.",
+  "{names} had it first and returned nothing.": "처음에 맡은 {names}에서는 결과가 오지 않았습니다.",
   "It got what this task says. Files, other notes and your memory did not go along.": "이 할 일에 적힌 내용만 받았습니다. 파일, 다른 메모, 메모리는 보내지 않았습니다.",
   "Putting the results together…": "결과를 정리하는 중…",
   "Working": "작업 중",

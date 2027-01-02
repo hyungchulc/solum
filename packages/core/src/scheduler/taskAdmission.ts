@@ -73,13 +73,15 @@ export interface TaskModelPlan {
   /** The setting shown for this destination. Older plans did not record it. */
   thinking?: TaskThinking;
   destination: Destination;
-  /** Who takes over, in this order. */
+  /** Who does it instead when that one cannot or returns nothing, in this order. */
   fallback: Destination[];
   inputs: TaskInputRef[];
   budget?: PlannedUse;
 }
 export interface TaskWorkerPlan extends TaskModelPlan {
   id: string; role: string; instruction: string; dependsOn: string[]; deadlineMs: number;
+  /** Who had it before and returned nothing. */
+  tried?: Destination[];
 }
 /** The last step: `main` puts what all workers returned together, in one request. */
 export interface TaskAnswerStep { deadlineMs: number }
@@ -185,10 +187,11 @@ const modelFields = ["destination", "fallback", "inputs"] as const;
 function planOf(value: unknown): TaskPlan {
   const row = object(value, ["main", "workers", "maxConcurrent", "localOnly"], ["budget", "answer", "order"]);
   const main = modelOf(object(row.main, modelFields, ["budget", "thinking"])), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
-    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["budget", "thinking"]);
+    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["budget", "thinking", "tried"]);
     const dependsOn = array(worker.dependsOn, TASK_ADMISSION_LIMITS.workers).map(id);
     if (new Set(dependsOn).size !== dependsOn.length) throw new TypeError("Duplicate worker dependency.");
-    return { id: id(worker.id), role: string(worker.role, TASK_ADMISSION_LIMITS.title), instruction: string(worker.instruction, TASK_ADMISSION_LIMITS.text), dependsOn, deadlineMs: bounded(worker.deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1), ...modelOf(worker) };
+    return { id: id(worker.id), role: string(worker.role, TASK_ADMISSION_LIMITS.title), instruction: string(worker.instruction, TASK_ADMISSION_LIMITS.text), dependsOn, deadlineMs: bounded(worker.deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1), ...modelOf(worker),
+      ...(worker.tried !== undefined && { tried: array(worker.tried, TASK_ADMISSION_LIMITS.recipients).map(destinationOf) }) };
   });
   if (!workers.length) throw new TypeError("A task plan needs at least one worker.");
   const maxConcurrent = bounded(row.maxConcurrent, TASK_ADMISSION_LIMITS.workers, 1);

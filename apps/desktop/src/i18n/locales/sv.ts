@@ -4873,6 +4873,7 @@ export const sv: LoadedTexts = {
   "Put together from the work of {names}.": "Sammanställt från arbetet av {names}.",
   "{name} puts the results together into one answer.": "{name} sammanställer resultaten till ett svar.",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "Var och en fick ditt meddelande och sin del av arbetet. Filer, anteckningar och ditt minne följde inte med.",
+  "{names} had it first and returned nothing.": "{names} hade den först men lämnade inget svar.",
   "It got what this task says. Files, other notes and your memory did not go along.": "Den fick det som står i uppgiften. Filer, andra anteckningar och ditt minne följde inte med.",
   "Putting the results together…": "Sammanställer resultaten…",
   "Working": "Arbetar",

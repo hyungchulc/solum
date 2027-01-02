@@ -85,6 +85,7 @@ beforeEach(async () => {
 if (process.argv.includes("--help")) { console.log("--model <model>"); process.exit(0); }
 const fs = require("node:fs"), said = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, said.slice(said.indexOf('{"')) + "\\n");
+if (fs.existsSync(${JSON.stringify(join(bin, "fails"))})) process.exit(9);
 const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(join(bin, "go"))})) { clearInterval(timer); console.log(JSON.stringify({ type: "result", is_error: false, result: "The red one", usage: { input_tokens: 2, output_tokens: 1 }, total_cost_usd: 0.000002 })); } }, 20);
 setTimeout(() => process.exit(9), 30_000).unref();`);
   // Only that it is there. Its models come from the address below.
@@ -150,6 +151,19 @@ it("gives it only to somebody who could do it at the press, and the one that the
   expect((await press(id, { model: "ollama/gemma:2b" })).status).toBe(200);
   await done(id);
   expect([asked().length, heard.length]).toEqual([0, 1]);
+});
+
+it("goes on with the next one when the first returns nothing, and with nobody after the one that the user picked", async () => {
+  here = ["gemma:2b"]; writeFileSync(join(bin, "fails"), "");
+  const picked = await task();
+  const { runId } = (await press(picked, { model: "claude" })).data.work.run;
+  await vi.waitFor(async () => expect((await work(picked)).run).toMatchObject({ state: "failed" }), { timeout: 10_000 });
+  expect((await look(runId)).dispatch.workers).toMatchObject([{ state: "failed", destination: { model: "claude" } }]);
+  expect([asked().length, heard.length]).toEqual([1, 0]);
+  const open = await task();
+  expect((await press(open)).status).toBe(200);
+  expect((await look(await done(open))).dispatch.workers).toMatchObject([{ state: "succeeded", result: "The blue one", destination: { model: "ollama/gemma:2b" } }]);
+  expect([asked().length, heard.length]).toEqual([2, 1]);
 });
 
 it("gives a task that stays here only to a model of this computer, also where Home may send nothing", async () => {

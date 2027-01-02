@@ -4889,6 +4889,7 @@ export const zhHans: LoadedTexts = {
   "Put together from the work of {names}.": "根据 {names} 的结果汇总。",
   "{name} puts the results together into one answer.": "由 {name} 把结果汇总成一个回答。",
   "Each one got your message and its own part of the work. Files, notes and your memory did not go along.": "每一个都收到了你的消息和自己负责的部分。文件、笔记和你的记忆没有一同发送。",
+  "{names} had it first and returned nothing.": "最初由 {names} 负责，但没有返回结果。",
   "It got what this task says. Files, other notes and your memory did not go along.": "它只收到此任务中写的内容。文件、其他笔记和你的记忆没有一同发送。",
   "Putting the results together…": "正在汇总结果…",
   "Working": "进行中",
