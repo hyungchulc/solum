@@ -273,7 +273,7 @@ There is one Home chat. What a phone asks is in it on the computer, with "Asked 
 | `done` | The answer is complete |
 | `gone` | It is not there any more: taken back, cleared with the chat, or put together with another one that waits again |
 
-**What Solum asks.** `asks` has what waits for a yes: a tool of the user (`tool`), where the computer is (`place`) and a Task (`task`). `GET /v1/chat/asks/<id>` has all that the computer shows of it: the exact call, or every text of the Task with who gets it and what it can cost. Show all of it. `shown` stands for exactly that, and a yes needs it. The phone can allow it **once** or say no. The first answer counts, wherever it comes from. After it the question is gone on the other side within two seconds, and a second answer gets 409.
+**What Solum asks.** `asks` has what waits for a yes: a tool of the user (`tool`), where the computer is (`place`) and a Task (`task`). `GET /v1/chat/asks/<id>` has all that the computer shows of it: the exact call, or every text of the Task with who gets it. Show all of it. `shown` stands for exactly that, and a yes needs it. The phone can allow it **once** or say no. The first answer counts, wherever it comes from. After it the question is gone on the other side within two seconds, and a second answer gets 409.
 
 **Only on the computer:** always allow a tool, allow where the computer is (the phone can say no), save a job at set times (`onComputer` is there in its turn), new rights, connections and settings. A command-line program that you let do more than Manual runs in Manual for a question from a phone, because that yes was for messages that you send in the app. So such a question is never put into an answer that was asked for on the computer.
 

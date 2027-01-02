@@ -459,14 +459,14 @@ describe("model deletion references", () => {
     ctx.db.sqlite.prepare("INSERT INTO task_admissions VALUES(?,?,?)").run("t1", "admitted", JSON.stringify({
       main: {
         destination: { model: "ollama/chat:latest", place: { at: "here" } }, fallback: [],
-        inputs: [{ kind: "direct_request", id: "private-input", digest: "a".repeat(64) }], budget: { maxTokens: 1, maxCostMicros: 1 },
+        inputs: [{ kind: "direct_request", id: "private-input", digest: "a".repeat(64) }],
       },
       workers: [{
         id: "w1", role: "PRIVATE ROLE", instruction: "PRIVATE INSTRUCTION", dependsOn: [], deadlineMs: 1000,
         destination: { model: "claude", place: { at: "provider", name: "Claude" } }, fallback: [],
-        inputs: [], budget: { maxTokens: 1, maxCostMicros: 1 },
+        inputs: [],
       }],
-      maxConcurrent: 1, budget: { maxTokens: 2, maxCostMicros: 2 }, localOnly: false,
+      maxConcurrent: 1, localOnly: false,
     }));
     const blocked = await remove();
     expect(blocked.status).toBe(409);

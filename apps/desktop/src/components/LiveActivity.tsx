@@ -24,7 +24,7 @@ export function ActivityRow({ item, modelName, open, when }: {item:LiveWork;mode
   return <li><button type="button" className="live-row live-row-button" aria-label={t('Open activity: {task}',{task:item.task})} onClick={open}>
     <StatusDot tone={item.partial?'warning':tones[item.status]} label={t(state)}/>
     <span className="min-w-0 live-row-copy"><span className="live-row-title">{item.incognito ? t('Incognito') : item.task}</span>
-      <span className="muted">{who} · {t(state)}{item.overBudget&&<> · {t("Exceeded task budget")}</>}{when&&<> · <time dateTime={when}>{formatMoment(locale,when)}</time></>}</span>
+      <span className="muted">{who} · {t(state)}{when&&<> · <time dateTime={when}>{formatMoment(locale,when)}</time></>}</span>
       {item.waits&&<span className="muted">{waitText(item.waits,t,locale)}</span>}
     </span><ChevronRight aria-hidden="true"/>
   </button></li>

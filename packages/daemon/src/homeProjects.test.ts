@@ -17,7 +17,7 @@ const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={plain:text}}
 fs.appendFileSync(${JSON.stringify(join(dir, "prompts.jsonl"))},JSON.stringify(data)+"\\n");
 const say=(result)=>console.log(JSON.stringify({type:"result",is_error:false,result:typeof result==="string"?result:JSON.stringify(result),usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
-const q=data.question??"",worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id,dependsOn:[],deadlineMs:10000,budget:{maxTokens:100,maxCostMicros:1000}});
+const q=data.question??"",worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id,dependsOn:[],deadlineMs:10000});
 const plan={tool:"plan_task",title:"Synthetic work",maxConcurrent:1,workers:[worker("a","claude")]};
 const [word,...more]=q.split(": "),name=more.join(": ");
 if(data.offer?.tool==="plan_task"){
@@ -130,8 +130,8 @@ it("puts the Task of a message in the project with it, and has its result there 
   // The place changes nothing about the approval: it is still the exact one.
   const run = (await call("GET", "/api/task-runs/" + task.runId)).data;
   expect(run.start).toBe("not_started");
-  expect((await call("POST", `/api/task-runs/${task.runId}/start`, { payloadDigests: [], acceptsSoftBudget: true })).status).not.toBe(200);
-  const done = await call("POST", `/api/task-runs/${task.runId}/start`, { payloadDigests: run.payloads.map(({ digest }: { digest: string }) => digest), acceptsSoftBudget: true });
+  expect((await call("POST", `/api/task-runs/${task.runId}/start`, { payloadDigests: [] })).status).not.toBe(200);
+  const done = await call("POST", `/api/task-runs/${task.runId}/start`, { payloadDigests: run.payloads.map(({ digest }: { digest: string }) => digest) });
   expect(done.data.dispatch.workers[0].result).toBe("Worker result fixture");
   const after = await view(made.id);
   expect(after.runs[0]).toMatchObject({ runId: task.runId, state: "finished" });

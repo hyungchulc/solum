@@ -622,21 +622,21 @@ describe("what Home, Settings and the dashboard mount", () => {
     try {
       const request = "Synthetic direct task";
       const ref = { kind: "direct_request" as const, id: "incognito", digest: createHash("sha256").update(request).digest("hex") };
-      const route = (model: string) => ({ destination: { model, place: { at: "provider" as const, name: model === "claude" ? "Claude" : "Codex" } }, fallback: [], inputs: [ref], budget: { maxTokens: 100, maxCostMicros: 1000 } });
+      const route = (model: string) => ({ destination: { model, place: { at: "provider" as const, name: model === "claude" ? "Claude" : "Codex" } }, fallback: [], inputs: [ref] });
       const run = lifecycle.admit({ submissionId: "incognito", title: "Synthetic task", request,
-        plan: { main: route("claude"), workers: [{ id: "0", role: "one", instruction: "Synthetic instruction", dependsOn: [], deadlineMs: 15_000, ...route("claude") }], maxConcurrent: 1, budget: { maxTokens: 300, maxCostMicros: 3000 }, localOnly: false } });
-      const approval = () => ({ payloadDigests: lifecycle.inspect(run.id).payloads.map((payload) => payload.digest), acceptsSoftBudget: true });
+        plan: { main: route("claude"), workers: [{ id: "0", role: "one", instruction: "Synthetic instruction", dependsOn: [], deadlineMs: 15_000, ...route("claude") }], maxConcurrent: 1, localOnly: false } });
+      const approval = () => ({ payloadDigests: lifecycle.inspect(run.id).payloads.map((payload) => payload.digest) });
       await enter();
       const before = everything();
       await expect(lifecycle.start(run.id, approval(), new AbortController().signal)).rejects.toThrow(/incognito/);
-      expect(() => lifecycle.admit({ submissionId: "in-session", title: "Synthetic task", request, plan: { main: route("claude"), workers: [], maxConcurrent: 0, budget: { maxTokens: 300, maxCostMicros: 3000 }, localOnly: false } })).toThrow(/incognito/);
+      expect(() => lifecycle.admit({ submissionId: "in-session", title: "Synthetic task", request, plan: { main: route("claude"), workers: [], maxConcurrent: 0, localOnly: false } })).toThrow(/incognito/);
       const during = everything();
       expect(difference(before.tables, during.tables)).toEqual({});
       expect(during.tables.task_api_starts).toBeUndefined();
       expect(during.tables.task_dispatch_workers).toBeUndefined();
       await leave();
       // Leaving does not bring the old approval back: the Task needs a new proposal.
-      expect(lifecycle.inspect(run.id).startBlocker).toBe("policy_changed");
+      expect(lifecycle.inspect(run.id).startBlocker?.key).toContain("settings changed");
       await expect(lifecycle.start(run.id, approval(), new AbortController().signal)).rejects.toThrow(/changed/);
     } finally { await lifecycle.close(); }
   });

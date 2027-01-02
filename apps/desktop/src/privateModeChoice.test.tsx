@@ -78,7 +78,7 @@ it('says why a tool that runs without a question asks this time', () => {
 
 it('shows of a private Task the text that goes out, and what the project sets, before the yes', async () => {
   const destination = { model: 'claude', place: { at: 'provider', name: 'Claude' } }, digest = 'a'.repeat(64)
-  const state = { run: { id: 'r', recordId: 't', state: 'admitted', plan: { workers: [{ id: 'w', role: 'Review', instruction: 'Synthetic', destination, budget: { maxTokens: 10, maxCostMicros: 10 } }], budget: { maxTokens: 10, maxCostMicros: 10 } } },
+  const state = { run: { id: 'r', recordId: 't', state: 'admitted', plan: { workers: [{ id: 'w', role: 'Review', instruction: 'Synthetic', destination }] } },
     dispatch: { workers: [], waiting: [] }, start: 'not_started', limits: { privateMode: true, programs: ['claude'], projects: ['Garden app'] },
     payloads: [{ runId: 'r', workerId: 'w', destination, digest, system: 'Rules', prompt: 'For kim@example.com', sent: { system: 'Rules and placeholders', prompt: 'For [EMAIL_1]', hidden: { email: 1 } } }] }
   const taskRun = vi.fn().mockResolvedValue(state)

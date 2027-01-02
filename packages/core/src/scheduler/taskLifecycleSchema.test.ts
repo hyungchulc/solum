@@ -20,7 +20,7 @@ function moves(key: string): boolean[] {
   });
 }
 
-it("makes proposals stale for every setting about who gets a Task, what may leave and what it may cost, and for no other", () => {
+it("makes proposals stale for every setting about who gets a Task, what may leave and which limits count, and for no other", () => {
   installTaskLifecycleSchema(db);
   const stale: string[] = [];
   for (const [section, fields] of Object.entries(DEFAULT_SOLUM_SETTINGS)) for (const field of Object.keys(fields)) {

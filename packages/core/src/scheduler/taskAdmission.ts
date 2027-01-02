@@ -96,10 +96,11 @@ function install(db: OneDb) {
 }
 
 export const TASK_ADMISSION_LIMITS = { workers: 16, recipients: 32, inputs: 32, text: 8_000, title: 200, id: 200, deadlineMs: 3_600_000 } as const;
-export interface TaskBudget { maxTokens: number; /** Integer millionths of a USD; zero is zero, not unlimited. */ maxCostMicros: number }
 export interface TaskInputRef { kind: "direct_request" | "record" | "attachment" | "worker_result"; id: string; digest: string }
 export interface TaskRecipientGrant { destination: Destination; inputs: TaskInputRef[] }
 export type TaskThinking = Effort | "default" | "unsupported";
+/** Older versions planned how much a worker could use. Nothing goes by it any more. It stays in their plans, because the digest of a request covers it. */
+interface PlannedUse { maxTokens: number; maxCostMicros: number }
 export interface TaskModelPlan {
   /** The setting shown for this destination. Older plans did not record it. */
   thinking?: TaskThinking;
@@ -107,12 +108,12 @@ export interface TaskModelPlan {
   /** Exact alternatives approved in advance. An executor must still prove unsent before falling back. */
   fallback: Destination[];
   inputs: TaskInputRef[];
-  budget: TaskBudget;
+  budget?: PlannedUse;
 }
 export interface TaskWorkerPlan extends TaskModelPlan {
   id: string; role: string; instruction: string; dependsOn: string[]; deadlineMs: number;
 }
-/** The last step: `main` puts what all workers returned together, in one request and within its own budget. */
+/** The last step: `main` puts what all workers returned together, in one request. */
 export interface TaskAnswerStep { deadlineMs: number }
 /** The Task as it was when its run began. Its record can change after that, and the run still is about this. */
 export interface TaskOrder { title: string; text: string }
@@ -123,7 +124,7 @@ export interface TaskPlan {
   answer?: TaskAnswerStep;
   workers: TaskWorkerPlan[];
   maxConcurrent: number;
-  budget: TaskBudget;
+  budget?: PlannedUse;
   localOnly: boolean;
   /** Missing until the run has begun. */
   order?: TaskOrder;
@@ -138,7 +139,6 @@ export interface TaskAdmissionAuthority {
   recipients: TaskRecipientGrant[];
   maxWorkers: number;
   maxConcurrent: number;
-  budget: TaskBudget;
 }
 export interface TaskAdmissionRequest {
   submissionId: string; conversationId?: string; title: string;
@@ -180,8 +180,11 @@ const bounded = (value: unknown, max: number, min = 0): number => {
 const flag = (value: unknown): boolean => { if (typeof value !== "boolean") throw new TypeError("Invalid task admission flag."); return value; };
 const array = (value: unknown, max: number): unknown[] => { if (!Array.isArray(value) || value.length > max) throw new TypeError("Invalid task admission list."); return value; };
 const id = (value: unknown) => string(value, TASK_ADMISSION_LIMITS.id);
-const budget = (value: unknown): TaskBudget => { const b = object(value, ["maxTokens", "maxCostMicros"]); return { maxTokens: bounded(b.maxTokens, 1_000_000_000_000), maxCostMicros: bounded(b.maxCostMicros, 1_000_000_000_000) }; };
-const within = (value: TaskBudget, cap: TaskBudget) => value.maxTokens <= cap.maxTokens && value.maxCostMicros <= cap.maxCostMicros;
+const plannedUse = (value: unknown): { budget?: PlannedUse } => {
+  if (value === undefined) return {};
+  const use = object(value, ["maxTokens", "maxCostMicros"]);
+  return { budget: { maxTokens: bounded(use.maxTokens, 1_000_000_000_000), maxCostMicros: bounded(use.maxCostMicros, 1_000_000_000_000) } };
+};
 const inputKey = (ref: TaskInputRef) => JSON.stringify(ref);
 const recipientKey = (to: Destination) => JSON.stringify(to);
 function inputOf(value: unknown): TaskInputRef {
@@ -208,42 +211,40 @@ function modelOf(row: Json): TaskModelPlan {
   if (new Set([destination, ...fallback].map(recipientKey)).size !== fallback.length + 1) throw new TypeError("Duplicate task recipient.");
   const thinking = row.thinking as TaskThinking | undefined;
   if (thinking !== undefined && thinking !== "default" && thinking !== "unsupported" && !EFFORTS.includes(thinking)) throw new TypeError("Invalid task thinking level.");
-  return { destination, fallback, inputs: inputsOf(row.inputs), budget: budget(row.budget), ...(thinking && { thinking }) };
+  return { destination, fallback, inputs: inputsOf(row.inputs), ...plannedUse(row.budget), ...(thinking && { thinking }) };
 }
-const modelFields = ["destination", "fallback", "inputs", "budget"] as const;
+const modelFields = ["destination", "fallback", "inputs"] as const;
 function planOf(value: unknown): TaskPlan {
-  const row = object(value, ["main", "workers", "maxConcurrent", "budget", "localOnly"], ["answer", "order"]);
-  const main = modelOf(object(row.main, modelFields, ["thinking"])), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
-    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["thinking"]);
+  const row = object(value, ["main", "workers", "maxConcurrent", "localOnly"], ["budget", "answer", "order"]);
+  const main = modelOf(object(row.main, modelFields, ["budget", "thinking"])), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
+    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["budget", "thinking"]);
     const dependsOn = array(worker.dependsOn, TASK_ADMISSION_LIMITS.workers).map(id);
     if (new Set(dependsOn).size !== dependsOn.length) throw new TypeError("Duplicate worker dependency.");
     return { id: id(worker.id), role: string(worker.role, TASK_ADMISSION_LIMITS.title), instruction: string(worker.instruction, TASK_ADMISSION_LIMITS.text), dependsOn, deadlineMs: bounded(worker.deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1), ...modelOf(worker) };
   });
   if (!workers.length) throw new TypeError("A task plan needs at least one worker.");
-  const maxConcurrent = bounded(row.maxConcurrent, TASK_ADMISSION_LIMITS.workers, 1), cap = budget(row.budget);
-  const sum = [main, ...workers].reduce((n, { budget }) => ({ maxTokens: n.maxTokens + budget.maxTokens, maxCostMicros: n.maxCostMicros + budget.maxCostMicros }), { maxTokens: 0, maxCostMicros: 0 });
-  if (!within(sum, cap)) throw new TypeError("Task workers exceed the aggregate budget.");
+  const maxConcurrent = bounded(row.maxConcurrent, TASK_ADMISSION_LIMITS.workers, 1);
   const lane = (worker: TaskWorkerPlan) => hash(recipientKey(worker.destination));
   const graph = planQueue(workers.map(worker => ({ id: worker.id, lane: lane(worker), dependsOn: worker.dependsOn, state: "queued" })), { concurrent: maxConcurrent, lanes: Object.fromEntries(workers.map(worker => [lane(worker), maxConcurrent])) });
   if (graph.waiting.some(({ reason }) => reason === "dependency_missing" || reason === "dependency_cycle")) throw new TypeError("Invalid task dependency graph.");
   const answer = row.answer === undefined ? undefined : { deadlineMs: bounded(object(row.answer, ["deadlineMs"]).deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1) };
-  if (answer && (main.fallback.length || !main.budget.maxTokens || !main.budget.maxCostMicros)) throw new TypeError("The last step of a task needs one model and a budget.");
+  if (answer && main.fallback.length) throw new TypeError("The last step of a task needs one model.");
   const order = row.order === undefined ? undefined : object(row.order, ["title", "text"]);
   if (order && (typeof order.title !== "string" || typeof order.text !== "string")) throw new TypeError("Invalid task order.");
-  return { main, workers, maxConcurrent, budget: cap, localOnly: flag(row.localOnly), ...(answer && { answer }), ...(order && { order: order as unknown as TaskOrder }) };
+  return { main, workers, maxConcurrent, ...plannedUse(row.budget), localOnly: flag(row.localOnly), ...(answer && { answer }), ...(order && { order: order as unknown as TaskOrder }) };
 }
 function authorityOf(value: unknown): TaskAdmissionAuthority {
-  const row = object(value, ["provenance", "workspace", "policyRevision", "localOnly", "recipients", "maxWorkers", "maxConcurrent", "budget"]);
+  const row = object(value, ["provenance", "workspace", "policyRevision", "localOnly", "recipients", "maxWorkers", "maxConcurrent"]);
   if (row.provenance !== "user_direct") throw new TypeError("Only a direct user request can admit a task.");
   const recipients = array(row.recipients, TASK_ADMISSION_LIMITS.recipients).map(value => {
     const grant = object(value, ["destination", "inputs"]);
     return { destination: destinationOf(grant.destination), inputs: inputsOf(grant.inputs) };
   });
   if (new Set(recipients.map(({ destination }) => recipientKey(destination))).size !== recipients.length) throw new TypeError("Duplicate task recipient grant.");
-  return { provenance: "user_direct", workspace: id(row.workspace), policyRevision: id(row.policyRevision), localOnly: flag(row.localOnly), recipients, maxWorkers: bounded(row.maxWorkers, TASK_ADMISSION_LIMITS.workers, 1), maxConcurrent: bounded(row.maxConcurrent, TASK_ADMISSION_LIMITS.workers, 1), budget: budget(row.budget) };
+  return { provenance: "user_direct", workspace: id(row.workspace), policyRevision: id(row.policyRevision), localOnly: flag(row.localOnly), recipients, maxWorkers: bounded(row.maxWorkers, TASK_ADMISSION_LIMITS.workers, 1), maxConcurrent: bounded(row.maxConcurrent, TASK_ADMISSION_LIMITS.workers, 1) };
 }
 function validatePlan(plan: TaskPlan, authority: TaskAdmissionAuthority, request: string, submission: string) {
-  if ((authority.localOnly && !plan.localOnly) || plan.workers.length > authority.maxWorkers || plan.maxConcurrent > authority.maxConcurrent || !within(plan.budget, authority.budget)) throw new TypeError("Task plan exceeds the approved scope.");
+  if ((authority.localOnly && !plan.localOnly) || plan.workers.length > authority.maxWorkers || plan.maxConcurrent > authority.maxConcurrent) throw new TypeError("Task plan exceeds the approved scope.");
   const grants = new Map(authority.recipients.map(({ destination, inputs }) => [recipientKey(destination), new Set(inputs.map(inputKey))]));
   for (const model of [plan.main, ...plan.workers]) {
     for (const recipient of [model.destination, ...model.fallback]) {

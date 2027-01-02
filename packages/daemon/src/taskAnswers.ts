@@ -133,7 +133,6 @@ export class TaskAnswers {
     if (!workers.some(({ state }) => state === "succeeded")) return "no_results";
     const digest = this.row(runId)?.answer_digest;
     if (!digest) return "not_approved";
-    if (workers.some(({ overBudget }) => overBudget)) return "budget";
     if (run?.state !== "admitted" || !this.host.current(run) || taskAnswerPayload(this.db, run)?.digest !== digest) return "changed";
   }
 
@@ -189,7 +188,7 @@ const WORDS: Record<Language, Words> = {
     head: (title, done, all) => `The Task “${title}” has ended. Workers that returned a result: ${done} of ${all}.`,
     none: "No model has put the results together or compared them.",
     why: {
-      not_approved: "You approved the workers, but not that step.", changed: "The settings or the Task changed after you approved it.", cancelled: "The Task was stopped.", budget: "A worker used more than was planned.",
+      not_approved: "You approved the workers, but not that step.", changed: "The settings or the Task changed after you approved it.", cancelled: "The Task was stopped.",
       no_results: "No worker returned a result.", not_sent: "The model could not be asked.", no_answer: "The model was asked, but no answer arrived. Solum does not ask twice.", interrupted: "Solum was closed or incognito when the workers were done.",
     },
     outcome: { done: "Done", failed: "Failed", interrupted: "Interrupted", not_run: "Did not run", cancelled: "Cancelled" },
@@ -199,7 +198,7 @@ const WORDS: Record<Language, Words> = {
     head: (title, done, all) => `작업 “${title}”이(가) 끝났습니다. 결과를 낸 작업자: ${all}명 중 ${done}명.`,
     none: "결과를 하나로 정리하거나 서로 비교한 모델은 없습니다.",
     why: {
-      not_approved: "작업자만 승인하시고 이 단계는 승인하지 않으셨습니다.", changed: "승인하신 뒤에 설정이나 작업이 바뀌었습니다.", cancelled: "작업이 중지되었습니다.", budget: "한 작업자가 계획보다 많이 사용했습니다.",
+      not_approved: "작업자만 승인하시고 이 단계는 승인하지 않으셨습니다.", changed: "승인하신 뒤에 설정이나 작업이 바뀌었습니다.", cancelled: "작업이 중지되었습니다.",
       no_results: "결과를 낸 작업자가 없습니다.", not_sent: "모델에 요청할 수 없었습니다.", no_answer: "모델에 요청했지만 답이 오지 않았습니다. Solum은 두 번 요청하지 않습니다.", interrupted: "작업자가 끝났을 때 Solum이 꺼져 있었거나 시크릿 상태였습니다.",
     },
     outcome: { done: "완료", failed: "실패", interrupted: "중단됨", not_run: "실행되지 않음", cancelled: "취소됨" },
@@ -209,7 +208,7 @@ const WORDS: Record<Language, Words> = {
     head: (title, done, all) => `タスク「${title}」が終了しました。結果を返したワーカー: ${all}人中${done}人。`,
     none: "結果をまとめたり比較したりしたモデルはありません。",
     why: {
-      not_approved: "ワーカーだけが承認され、この手順は承認されていません。", changed: "承認の後に設定またはタスクが変わりました。", cancelled: "タスクは停止されました。", budget: "計画より多く使用したワーカーがあります。",
+      not_approved: "ワーカーだけが承認され、この手順は承認されていません。", changed: "承認の後に設定またはタスクが変わりました。", cancelled: "タスクは停止されました。",
       no_results: "結果を返したワーカーはありません。", not_sent: "モデルに依頼できませんでした。", no_answer: "モデルに依頼しましたが、回答は届きませんでした。Solum は二度依頼しません。", interrupted: "ワーカーが終わったとき、Solum が終了していたか、シークレット中でした。",
     },
     outcome: { done: "完了", failed: "失敗", interrupted: "中断", not_run: "実行されませんでした", cancelled: "キャンセル済み" },
@@ -221,7 +220,6 @@ const WORDS: Record<Language, Words> = {
       not_approved: "没有模型汇总结果，因为只批准了执行者。",
       changed: "没有模型汇总结果，因为“设置”或任务在批准之后有变动。",
       cancelled: "没有模型汇总结果，因为任务已停止。",
-      budget: "没有模型汇总结果，因为有执行者的用量超出计划。",
       no_results: "没有可以汇总的内容，因为没有执行者返回结果。",
       not_sent: "没有模型汇总结果，因为无法向它提问。",
       no_answer: "已请模型汇总结果，但没有收到回答。不会再次询问。",
@@ -236,7 +234,6 @@ const WORDS: Record<Language, Words> = {
       not_approved: "沒有模型彙整結果，因為只核准了執行者。",
       changed: "沒有模型彙整結果，因為「設定」或任務在核准後已有變更。",
       cancelled: "沒有模型彙整結果，因為任務已停止。",
-      budget: "沒有模型彙整結果，因為有執行者的用量超出計畫。",
       no_results: "沒有可以彙整的內容，因為沒有執行者傳回結果。",
       not_sent: "沒有模型彙整結果，因為無法向它提問。",
       no_answer: "已請模型彙整結果，但沒有收到回答。不會再次詢問。",
@@ -251,7 +248,6 @@ const WORDS: Record<Language, Words> = {
       not_approved: "Ningún modelo reunió los resultados, porque solo se aprobaron los agentes auxiliares.",
       changed: "Ningún modelo reunió los resultados, porque los ajustes o la tarea cambiaron después de la aprobación.",
       cancelled: "Ningún modelo reunió los resultados, porque la tarea se detuvo.",
-      budget: "Ningún modelo reunió los resultados, porque un agente auxiliar usó más de lo previsto.",
       no_results: "No había nada que reunir, porque ningún agente auxiliar entregó un resultado.",
       not_sent: "Ningún modelo reunió los resultados, porque no se le pudo preguntar.",
       no_answer: "Se pidió al modelo que reuniera los resultados, pero no llegó ninguna respuesta. No se le vuelve a preguntar.",
@@ -266,7 +262,6 @@ const WORDS: Record<Language, Words> = {
       not_approved: "Nenhum modelo reuniu os resultados, porque só os executores foram aprovados.",
       changed: "Nenhum modelo reuniu os resultados, porque os ajustes ou a tarefa mudaram depois da aprovação.",
       cancelled: "Nenhum modelo reuniu os resultados, porque a tarefa foi interrompida.",
-      budget: "Nenhum modelo reuniu os resultados, porque um executor usou mais do que o planejado.",
       no_results: "Não havia nada para reunir, porque nenhum executor entregou um resultado.",
       not_sent: "Nenhum modelo reuniu os resultados, porque não foi possível consultá-lo.",
       no_answer: "O modelo recebeu o pedido de reunir os resultados, mas nenhuma resposta chegou. Ele não é consultado de novo.",
@@ -281,7 +276,6 @@ const WORDS: Record<Language, Words> = {
       not_approved: "Aucun modèle n’a rassemblé les résultats, car seuls les exécutants étaient approuvés.",
       changed: "Aucun modèle n’a rassemblé les résultats, car les réglages ou la tâche ont changé après l’accord.",
       cancelled: "Aucun modèle n’a rassemblé les résultats, car la tâche a été arrêtée.",
-      budget: "Aucun modèle n’a rassemblé les résultats, car un exécutant a consommé plus que prévu.",
       no_results: "Il n’y avait rien à rassembler, car aucun exécutant n’a renvoyé de résultat.",
       not_sent: "Aucun modèle n’a rassemblé les résultats, car il n’a pas pu être interrogé.",
       no_answer: "Le modèle a été chargé de rassembler les résultats, mais aucune réponse n’est arrivée. Il n’est pas interrogé à nouveau.",
@@ -296,7 +290,6 @@ const WORDS: Record<Language, Words> = {
       not_approved: "Kein Modell hat die Ergebnisse zusammengeführt, weil nur die Worker genehmigt waren.",
       changed: "Kein Modell hat die Ergebnisse zusammengeführt, weil sich die Einstellungen oder die Aufgabe nach der Genehmigung geändert haben.",
       cancelled: "Kein Modell hat die Ergebnisse zusammengeführt, weil die Aufgabe gestoppt wurde.",
-      budget: "Kein Modell hat die Ergebnisse zusammengeführt, weil ein Worker mehr verbraucht hat als geplant.",
       no_results: "Es gab nichts zusammenzuführen, weil kein Worker ein Ergebnis geliefert hat.",
       not_sent: "Kein Modell hat die Ergebnisse zusammengeführt, weil es nicht gefragt werden konnte.",
       no_answer: "Das Modell wurde gebeten, die Ergebnisse zusammenzuführen, aber es kam keine Antwort. Es wird nicht noch einmal gefragt.",
@@ -311,7 +304,6 @@ const WORDS: Record<Language, Words> = {
       not_approved: "Ingen modell sammanställde resultaten, eftersom bara utförarna godkändes.",
       changed: "Ingen modell sammanställde resultaten, eftersom inställningarna eller uppgiften ändrades efter godkännandet.",
       cancelled: "Ingen modell sammanställde resultaten, eftersom uppgiften stoppades.",
-      budget: "Ingen modell sammanställde resultaten, eftersom en utförare använde mer än planerat.",
       no_results: "Det fanns inget att sammanställa, eftersom ingen utförare gav något resultat.",
       not_sent: "Ingen modell sammanställde resultaten, eftersom den inte kunde tillfrågas.",
       no_answer: "Modellen ombads sammanställa resultaten, men inget svar kom. Den tillfrågas inte igen.",

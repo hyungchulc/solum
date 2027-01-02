@@ -18,9 +18,8 @@ const request = "Compare two synthetic reports and produce a summary.";
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const destination = (model: string): Destination => ({ model, place: { at: "provider", name: "Fixture" } });
 const main = destination("fake/main"), first = destination("fake/a"), second = destination("fake/b");
-const budget = { maxTokens: 100, maxCostMicros: 1000 };
 const direct = (submissionId: string) => ({ kind: "direct_request" as const, id: submissionId, digest: digest(request) });
-const route = (to: Destination, input = direct("submission-1")): TaskModelPlan => ({ destination: to, fallback: [], inputs: [input], budget: { ...budget } });
+const route = (to: Destination, input = direct("submission-1")): TaskModelPlan => ({ destination: to, fallback: [], inputs: [input] });
 
 let root: string, db: OneDb, admissions: TaskAdmissions, conversations: Conversations, closures: HomeTaskClosures;
 
@@ -37,7 +36,7 @@ afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); })
 
 const authority = (submissionId: string, all = [main, first, second]): TaskAdmissionAuthority =>
   ({ provenance: "user_direct", workspace: workspaceKey(db), policyRevision: "policy-1", localOnly: false,
-    recipients: all.map((to) => ({ destination: to, inputs: [direct(submissionId)] })), maxWorkers: 2, maxConcurrent: 2, budget: { maxTokens: 1000, maxCostMicros: 10_000 } });
+    recipients: all.map((to) => ({ destination: to, inputs: [direct(submissionId)] })), maxWorkers: 2, maxConcurrent: 2 });
 const admission = (more: { title?: string; submissionId?: string } = {}) => {
   const conversation = conversations.add(undefined, { message: "Real work", reply: "", modelUsed: "fake/main", onDevice: false, context: [], files: [] })!;
   const submissionId = more.submissionId ?? "submission-1";
@@ -45,7 +44,7 @@ const admission = (more: { title?: string; submissionId?: string } = {}) => {
     plan: { main: route(main, direct(submissionId)), workers: [
       { ...route(first, direct(submissionId)), id: "a", role: "Part a", instruction: "a", dependsOn: [], deadlineMs: 1000 },
       { ...route(second, direct(submissionId)), id: "b", role: "Part b", instruction: "b", dependsOn: [], deadlineMs: 1000 },
-    ], maxConcurrent: 2, budget: { maxTokens: 1000, maxCostMicros: 10_000 }, localOnly: false } };
+    ], maxConcurrent: 2, localOnly: false } };
   return { run: admissions.admit(input, authority(submissionId)), conversationId: conversation.id };
 };
 /** The start has ended and its answer is (or is not) in the chat. */
@@ -137,7 +136,7 @@ describe("the Task that Home made, after its answer is in the chat", () => {
     const record = db.createRecord({ type: "task", title: "Mine", body: "Write the report", status: "todo", provenance: "user_direct" });
     const ref = { kind: "record" as const, id: record.id, digest: digest("x") };
     const plan = { main: { ...route(main), inputs: [ref] }, workers: [{ ...route(first), inputs: [ref], id: "a", role: "Part a", instruction: "a", dependsOn: [], deadlineMs: 1000 }],
-      maxConcurrent: 1, budget: { maxTokens: 1000, maxCostMicros: 10_000 }, localOnly: false };
+      maxConcurrent: 1, localOnly: false };
     const approved = { ...authority("own", [main, first]), recipients: [main, first].map((to) => ({ destination: to, inputs: [ref] })) };
     const run = admissions.admitOwn(record.id, plan, approved, () => undefined);
     db.sqlite.prepare("INSERT INTO task_api_starts(run_id, workspace, state, reserved_cost, started_at, finished_at, answer_state) VALUES(?, ?, 'finished', 0, ?, ?, 'plain')")

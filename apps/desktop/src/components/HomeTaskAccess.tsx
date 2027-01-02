@@ -13,7 +13,6 @@ export type TaskAccess = NonNullable<Parameters<Api['askHome']>[0]['taskAccess']
 function ConfirmAccess({ close, allow }: { close: () => void; allow: (grant: TaskAccess) => void }) {
   const api = useApi(), { t } = useI18n()
   const [preview, setPreview] = useState<Preview | 'error'>()
-  const [accepted, setAccepted] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     api.previewTaskAccess(controller.signal).then(scope => {
@@ -31,14 +30,9 @@ function ConfirmAccess({ close, allow }: { close: () => void; allow: (grant: Tas
           {preview.recipients.map(({ model, place }) => <li key={model}>{place.name} · {model}</li>)}
         </ul>
         <p>{t('Text only. Tool and app permissions stay the same. Private messages, attachments, queued messages and existing proposals are excluded. Turn it off here or close this window to stop approving new Tasks.')}</p>
-        <p>{t('Per Task, plan for up to {tokens} tokens and {cost}. Actual usage and cost may be higher.', { tokens: preview.budget.maxTokens, cost: 'USD ' + preview.budget.maxCostMicros / 1_000_000 })}</p>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} />
-          {t('I accept these estimated limits.')}
-        </label>
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="btn" onClick={close}>{t('Cancel')}</button>
-          <button type="button" className="btn primary" disabled={!accepted} onClick={() => allow({ scopeDigest: preview.scopeDigest, acceptsSoftBudget: true })}>
+          <button type="button" className="btn primary" onClick={() => allow({ scopeDigest: preview.scopeDigest })}>
             {t('Turn on Full access')}
           </button>
         </div>

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { accountPlace, atAccount, homePolicy, privateMode, providerOfChoice, taskWorkerProvider, told, type Destination, type OwnJob, type OwnJobReach } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { MAIN, SUPPORTED, WORKER } from "./homeTaskPlanner.js";
+import { SUPPORTED } from "./homeTaskPlanner.js";
 
 /** Only one that the user has named, as it would answer now. Auto is no worker. */
 function workerOf(modelId: string): Destination | undefined {
@@ -29,9 +29,8 @@ export function ownJobReach(ctx: Pick<SolumContext, "db" | "channels" | "taskLif
       const ref = { kind: "direct_request" as const, id: submissionId, digest: createHash("sha256").update(prompt).digest("hex") }, destination = workerOf(modelId)!;
       // The prompt is the user's own, and they said yes to it. No model has written anything of this plan.
       return tasks.admit({ submissionId, title, request: prompt, plan: {
-        main: { destination, fallback: [], inputs: [ref], budget: { ...MAIN } }, maxConcurrent: 1, localOnly: false,
-        workers: [{ id: "job", role: name, instruction: "Do what the request says.", dependsOn: [], deadlineMs: 900_000, destination, fallback: [], inputs: [ref], budget: { ...WORKER } }],
-        budget: { maxTokens: MAIN.maxTokens + WORKER.maxTokens, maxCostMicros: MAIN.maxCostMicros + WORKER.maxCostMicros },
+        main: { destination, fallback: [], inputs: [ref] }, maxConcurrent: 1, localOnly: false,
+        workers: [{ id: "job", role: name, instruction: "Do what the request says.", dependsOn: [], deadlineMs: 900_000, destination, fallback: [], inputs: [ref] }],
       } });
     },
   };

@@ -56,13 +56,13 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
 }
 const request = (submissionId: string, deadlineMs: number, chain = false): TaskAdmissionRequest => {
   const said = `Synthetic task ${submissionId}`, inputs = [{ kind: "direct_request" as const, id: submissionId, digest: createHash("sha256").update(said).digest("hex") }];
-  const route = { destination: { model: "claude", place: { at: "provider" as const, name: "Claude" } }, fallback: [], inputs, budget: { maxTokens: 100, maxCostMicros: 1000 } };
+  const route = { destination: { model: "claude", place: { at: "provider" as const, name: "Claude" } }, fallback: [], inputs };
   const workers = ["one", "two"].slice(0, chain ? 2 : 1).map((id, index) => ({ id, role: id, instruction: `${submissionId} ${id}`, dependsOn: index ? ["one"] : [], deadlineMs, ...route }));
-  return { submissionId, title: said, request: said, plan: { main: route, workers, maxConcurrent: 1, budget: { maxTokens: 300, maxCostMicros: 3000 }, localOnly: false } };
+  return { submissionId, title: said, request: said, plan: { main: route, workers, maxConcurrent: 1, localOnly: false } };
 };
 const admit = async (name: string, deadlineMs = 60_000, chain = false): Promise<string> => { const { status, data } = await call("POST", "/api/task-runs", request(name, deadlineMs, chain)); expect(status, JSON.stringify(data)).toBe(200); return data.run?.id ?? data.id; };
 const look = async (id: string) => (await call("GET", `/api/task-runs/${id}`)).data;
-const begin = async (id: string) => call("POST", `/api/task-runs/${id}/start`, { payloadDigests: (await look(id)).payloads.map(({ digest }: any) => digest), acceptsSoftBudget: true });
+const begin = async (id: string) => call("POST", `/api/task-runs/${id}/start`, { payloadDigests: (await look(id)).payloads.map(({ digest }: any) => digest) });
 /** Every request that a stand-in got, by what it was asked to do. */
 const asked = () => existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").split("\n").filter(Boolean) : [];
 const told = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind }: any) => kind === "task_ended" || kind === "stopped");
@@ -72,7 +72,7 @@ const lives = (pid: number) => { try { process.kill(pid, 0); return !/^State:\s+
 function rows(id: string) {
   const db = new OneDb({ workspaceDir: workspace });
   try {
-    return { start: db.sqlite.prepare("SELECT * FROM task_api_starts WHERE run_id = ?").get(id)!, tokens: db.sqlite.prepare("SELECT model, reserved_tokens FROM task_api_tokens WHERE run_id = ?").all(id), workers: db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id = ? ORDER BY ordinal").all(id) };
+    return { start: db.sqlite.prepare("SELECT * FROM task_api_starts WHERE run_id = ?").get(id)!, workers: db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id = ? ORDER BY ordinal").all(id) };
   } finally { db.close(); }
 }
 
@@ -119,7 +119,7 @@ it("settles a Task that was cut off by a crash: interrupted, told once, nothing 
   await end("SIGKILL");
   expect(await running).toBe("gone");
   const before = rows(old);
-  expect(before.start).toMatchObject({ state: "running", reserved_cost: 3000, finished_at: null });
+  expect(before.start).toMatchObject({ state: "running", finished_at: null });
 
   await start();
   const seen = await look(old);
@@ -146,9 +146,7 @@ it("settles a Task that was cut off by a crash: interrupted, told once, nothing 
   await call("POST", "/api/notices/seen", { ids: [`task:${next}`] });
   await end("SIGKILL");
   const after = rows(old);
-  expect(after.start).toMatchObject({ state: "finished", cut_off: 1, reserved_cost: 3000 });
-  expect(after.tokens).toEqual(before.tokens);
-  expect(after.workers.map(({ reserved_tokens, reserved_cost_micros }) => [reserved_tokens, reserved_cost_micros])).toEqual(before.workers.map(({ reserved_tokens, reserved_cost_micros }) => [reserved_tokens, reserved_cost_micros]));
+  expect(after.start).toMatchObject({ state: "finished", cut_off: 1 });
   await start();
   // The second stop has cut nothing off and takes the place of the first. The old Task is in the bell now, and no news.
   expect((await told()).filter(({ seen }: any) => !seen)).toMatchObject([{ kind: "stopped", work: [] }]);
@@ -209,7 +207,7 @@ it("asks again after a sleep only when the name of the service was not found, an
     writeFileSync(join(bin, "go-" + name), "");
     return (await running).data;
   };
-  expect(await lost("nobody", "API Error: Unable to connect to API (ENOTFOUND)")).toMatchObject({ start: "finished", dispatch: { workers: [{ state: "succeeded", askedAgain: true, reserved: { tokens: 100, costMicros: 1000 } }] } });
+  expect(await lost("nobody", "API Error: Unable to connect to API (ENOTFOUND)")).toMatchObject({ start: "finished", dispatch: { workers: [{ state: "succeeded", askedAgain: true }] } });
   expect(await lost("maybe", "API Error: Connection error (ECONNRESET)")).toMatchObject({ start: "finished", again: true, dispatch: { workers: [{ state: "failed", reason: "no_answer", asleep: { from: expect.any(Number) } }] } });
   expect(asked()).toEqual(["nobody one", "nobody one", "maybe one"]);
 });

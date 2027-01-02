@@ -44,7 +44,6 @@ export interface LiveWork {
   stoppable?: boolean;
   workerId?: string;
   taskPhase?: "awaiting_approval" | "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "interrupted";
-  overBudget?: boolean;
   startedAt: string;
   finishedAt?: string;
 }

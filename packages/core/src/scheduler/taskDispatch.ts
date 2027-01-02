@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS task_dispatch_workers (
   sent_at INTEGER,
   finished_at INTEGER,
   receipt_at INTEGER,
+  -- Older versions reserved a budget for each worker.
   reserved_tokens INTEGER NOT NULL DEFAULT 0,
   reserved_cost_micros INTEGER NOT NULL DEFAULT 0,
   usage_tokens INTEGER,
@@ -52,8 +53,7 @@ export class TaskWorkerNotSent extends Error {
 export interface WorkerReceipt {
   workerId: string; destination?: Destination; state: WorkerState; reason?: string; claimId?: string; leaseUntil?: number;
   sentAt?: number; finishedAt?: number; receiptAt?: number;
-  reserved: { tokens: number; costMicros: number }; usage?: WorkerUsage; overBudget: boolean;
-  result?: string; late: boolean;
+  usage?: WorkerUsage; result?: string; late: boolean;
   /** The last time that the computer was asleep while this worker had its part. */
   asleep?: Sleep; askedAgain?: true;
 }
@@ -80,7 +80,7 @@ export interface WorkerAdapter {
 export type CurrentTaskAuthority = () => TaskAdmissionAuthority;
 /** Minimal durable status projection; never expose worker result payloads to a live dashboard. */
 export interface TaskWorkerActivity {
-  workerId:string;state:WorkerState;reason?:string;leaseUntil?:number;sentAt?:number;finishedAt?:number;overBudget:boolean;
+  workerId:string;state:WorkerState;reason?:string;leaseUntil?:number;sentAt?:number;finishedAt?:number;
 }
 export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
 const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
@@ -98,17 +98,16 @@ function receipt(row: Record<string, unknown>,destination?:Destination): WorkerR
   return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(reasonOf(row) !== null && { reason: reasonOf(row)! }),
     ...(row.claim_id !== null && { claimId: row.claim_id as string }), ...(row.lease_until !== null && {leaseUntil:row.lease_until as number}),
     ...(row.sent_at!==null&&{sentAt:row.sent_at as number}),...(row.finished_at!==null&&{finishedAt:row.finished_at as number}),...(row.receipt_at!==null&&{receiptAt:row.receipt_at as number}),
-    reserved: {tokens:row.reserved_tokens as number,costMicros:row.reserved_cost_micros as number},
     ...((row.usage_tokens !== null || row.usage_cost_micros !== null) && {usage:{...(row.usage_tokens!==null&&{tokens:row.usage_tokens as number}),...(row.usage_cost_micros!==null&&{costMicros:row.usage_cost_micros as number})}}),
-    overBudget:row.over_budget===1,...(row.result!==null && {result:row.result as string}),late:row.late===1,
+    ...(row.result!==null && {result:row.result as string}),late:row.late===1,
     ...(typeof row.asleep_from==="number"&&typeof row.asleep_to==="number"&&{asleep:{from:row.asleep_from,to:row.asleep_to}}),...(row.asked_again===1&&{askedAgain:true as const}) };
 }
 
 const pause=(ms:number)=>new Promise<void>(resolve=>{setTimeout(resolve,ms);});
 
-/** A bounded, adapter-injected coordinator. All claims/reservations are committed before any launch. After a crash, a lease
- * that is over or a revocation nothing begins again by itself. Each run has its approved concurrency and budgets, and all
- * of them share the places of `taskPlaces`. */
+/** A bounded, adapter-injected coordinator. All claims are committed before any launch. After a crash, a lease that is over or
+ * a revocation nothing begins again by itself. Each run has its approved concurrency, and all of them share the places of
+ * `taskPlaces`. */
 export class TaskDispatch {
   private readonly admissions: TaskAdmissions;
   private readonly active = new Map<string,{runId:string;controller:AbortController;time:WorkTime}>();
@@ -171,34 +170,24 @@ export class TaskDispatch {
   private waitsForPlace(runId:string):boolean {
     if(isIncognito(this.db))return false;
     const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(runId),rows=this.rows(runId);
-    if(run?.state!=="admitted"||typeof run.plan!=="string"||!rows.length||rows.some(row=>row.over_budget===1))return false;
+    if(run?.state!=="admitted"||typeof run.plan!=="string"||!rows.length)return false;
     return this.queue(runId,JSON.parse(run.plan) as TaskPlan).waiting.some(({reason})=>reason==="lane_capacity"||reason==="global_capacity");
   }
-  /** Atomic durable claim and reservation. Multiple independent processes cannot claim the same worker or overbook the run. */
+  /** Atomic durable claim. Multiple independent processes cannot claim the same worker or overbook the run. */
   claim(runId:string, authority:CurrentTaskAuthority): Claim[] {
-    // Nothing new is claimed or reserved while Solum is incognito, in this process or another one: the check sits with
+    // Nothing new is claimed while Solum is incognito, in this process or another one: the check sits with
     // every other dispatch gate, before the transaction that would write the claim.
     if(isIncognito(this.db)) return [];
     const claims=this.admissions.withCurrent(runId,authority,run=>{
       this.initialize(runId,run.plan.workers);this.settle(runId);
-      const rows=this.rows(runId);
-      if(rows.some(row=>row.over_budget===1)) return [];
-      const queue=this.queue(runId,run.plan), found:Claim[]=[];
-      // Keep the main model's budget aside even though this coordinator does not execute it.
-      let tokens=run.plan.main.budget.maxTokens+rows.reduce((n,row)=>n+Math.max(row.reserved_tokens as number,(row.usage_tokens as number|null)??0),0);
-      let cost=run.plan.main.budget.maxCostMicros+rows.reduce((n,row)=>n+Math.max(row.reserved_cost_micros as number,(row.usage_cost_micros as number|null)??0),0);
-      const hold=this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='budget',finished_at=? WHERE run_id=? AND worker_id=? AND state='queued'");
-      for(const workerId of queue.candidates){
+      return this.queue(runId,run.plan).candidates.map((workerId):Claim=>{
         const worker=run.plan.workers.find(worker=>worker.id===workerId)!;
-        const budget=worker.budget;
-        if(tokens+budget.maxTokens>run.plan.budget.maxTokens || cost+budget.maxCostMicros>run.plan.budget.maxCostMicros){hold.run(this.now(),runId,worker.id);continue;}
         const claimId=randomUUID(), leaseUntil=this.now()+worker.deadlineMs;
-        const changed=this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='claimed',claim_id=?,owner_id=?,lease_until=?,reserved_tokens=?,reserved_cost_micros=?
-          WHERE run_id=? AND worker_id=? AND state='queued'`).run(claimId,this.ownerId,leaseUntil,budget.maxTokens,budget.maxCostMicros,runId,worker.id).changes;
+        const changed=this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='claimed',claim_id=?,owner_id=?,lease_until=? WHERE run_id=? AND worker_id=? AND state='queued'")
+          .run(claimId,this.ownerId,leaseUntil,runId,worker.id).changes;
         if(changed!==1) throw new Error("Task claim was lost.");
-        tokens+=budget.maxTokens;cost+=budget.maxCostMicros;found.push({runId,worker,claimId,ownerId:this.ownerId,leaseUntil});
-      }
-      return found;
+        return {runId,worker,claimId,ownerId:this.ownerId,leaseUntil};
+      });
     });
     if(claims===null){this.db.transaction(()=>this.settle(runId));return [];}
     return claims;
@@ -214,10 +203,9 @@ export class TaskDispatch {
       this.settle(claim.runId);
       const worker=run.plan.workers.find(worker=>worker.id===claim.worker.id),row=this.row(claim);
       if(!worker||!same(worker.destination,actual)||!row||row.state!=="claimed"||!((this.active.get(claim.claimId)?.time.left()??0)>0)) return false;
-      if(this.rows(claim.runId).some(row=>row.over_budget===1)) return false;
       return this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='sending',sent_at=? WHERE claim_id=? AND state='claimed'").run(this.now(),claim.claimId).changes===1;
     });
-    if(!allowed){this.db.transaction(()=>this.settle(claim.runId));throw new Error("Task permission, claim or budget changed.");}
+    if(!allowed){this.db.transaction(()=>this.settle(claim.runId));throw new Error("Task permission or claim changed.");}
   }
   /** `slept`: the computer was asleep while this worker had its part. */
   private complete(claim:Claim, answer:WorkerResult|undefined, checked:boolean, rejectedBeforeSend:boolean, unsent=false, slept=false) {
@@ -225,10 +213,9 @@ export class TaskDispatch {
       this.settle(claim.runId);
       const row=this.row(claim);if(!row)return;
       const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(claim.runId);
-      // The connection was gone after the sleep, and the adapter proves that nobody got the request. So it is asked for again, once, with
-      // the reservation that it had.
+      // The connection was gone after the sleep, and the adapter proves that nobody got the request. So it is asked for again, once.
       if(unsent&&slept&&live(row.state)&&row.asked_again===0&&run?.state==="admitted"&&!isIncognito(this.db)){
-        this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,reserved_tokens=0,reserved_cost_micros=0,asked_again=1
+        this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,asked_again=1
           WHERE claim_id=?`).run(claim.claimId);
         return;
       }
@@ -238,12 +225,11 @@ export class TaskDispatch {
       // What comes after a worker was stopped or interrupted is nobody's any more.
       if(!live(row.state)&&!late)return;
       const refused=rejectedBeforeSend&&!checked&&answer===undefined;
-      const usage=valid?answer?.usage:undefined, over=(usage?.tokens!==undefined&&usage.tokens>Number(row.reserved_tokens))||(usage?.costMicros!==undefined&&usage.costMicros>Number(row.reserved_cost_micros));
+      const usage=valid?answer?.usage:undefined;
       const state=valid?answer!.status:unsent||refused?"held":"failed";
-      const reason=valid?(over?"budget_overrun":answer!.status==="failed"?"worker_failed":null):unsent?"unsent":refused?"pre_dispatch_refused":"no_answer";
-      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,result=?,usage_tokens=?,usage_cost_micros=?,over_budget=?,late=?,lease_until=NULL,finished_at=?,receipt_at=?
-        WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,over?1:0,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
-      if(over) this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='budget',finished_at=? WHERE run_id=? AND state='queued'").run(this.now(),claim.runId);
+      const reason=valid?(answer!.status==="failed"?"worker_failed":null):unsent?"unsent":refused?"pre_dispatch_refused":"no_answer";
+      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,result=?,usage_tokens=?,usage_cost_micros=?,late=?,lease_until=NULL,finished_at=?,receipt_at=?
+        WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
     });
   }
   private async runClaim(claim:Claim, authority:CurrentTaskAuthority,adapter:WorkerAdapter) {
@@ -350,12 +336,12 @@ export class TaskDispatch {
     roomFreed();
   }
   /** Read-only activity observation; expiry and owner identity are interpreted by the lifecycle owner.
-   * This does not settle or reserve a row or read the worker result. */
+   * This does not settle a row or read the worker result. */
   activity(runId:string):TaskWorkerActivity[]{
-    return this.db.sqlite.prepare("SELECT worker_id,state,reason,uncertain,lease_until,sent_at,finished_at,over_budget FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({
+    return this.db.sqlite.prepare("SELECT worker_id,state,reason,uncertain,lease_until,sent_at,finished_at FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({
       workerId:row.worker_id as string,state:row.state as WorkerState,...(reasonOf(row)!==null&&{reason:reasonOf(row)!}),
       ...(typeof row.lease_until==="number"&&{leaseUntil:row.lease_until}),...(typeof row.sent_at==="number"&&{sentAt:row.sent_at}),
-      ...(typeof row.finished_at==="number"&&{finishedAt:row.finished_at}),overBudget:row.over_budget===1,
+      ...(typeof row.finished_at==="number"&&{finishedAt:row.finished_at}),
     }));
   }
   snapshot(runId:string):DispatchSnapshot {

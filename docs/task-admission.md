@@ -1,34 +1,34 @@
 # Durable Task admission (first slice of #219)
 
-`TaskAdmissions` is a core-only store for recording a direct request that intends work. It creates a visible One DB Task and a canonical admission row atomically. **Admitted does not mean executable, running, or approved to send.** There is no Home route, automatic classifier, worker claim, scheduler integration, provider request, reservation, or remote inbox dispatch in this slice.
+`TaskAdmissions` is a core-only store for recording a direct request that intends work. It creates a visible One DB Task and a canonical admission row atomically. **Admitted does not mean executable, running, or approved to send.** There is no Home route, automatic classifier, worker claim, scheduler integration, provider request, or remote inbox dispatch in this slice.
 
 ## Contract
 
-A future trusted Home boundary supplies the actual direct-user request and caller-owned policy snapshot, never an authority object accepted from model output or a raw request body. Admission checks the current workspace generation/path key within the transaction, exact known per-recipient model/destination identities and approved input-reference digests, local-only scope, bounded worker graph/concurrency/deadlines, and aggregate/per-role token and cost budgets. The main model and worker models are independent; several different providers may be admitted in the same plan, or workers may share a model. Budget values are integer caps: zero means zero. This validates a plan, not reservations or actual usage guarantees.
+A future trusted Home boundary supplies the actual direct-user request and caller-owned policy snapshot, never an authority object accepted from model output or a raw request body. Admission checks the current workspace generation/path key within the transaction, exact known per-recipient model/destination identities and approved input-reference digests, local-only scope, and bounded worker graph/concurrency/deadlines. A plan has no budget of tokens or cost; one from an older version may carry what each worker could use, and is still read. The main model and worker models are independent; several different providers may be admitted in the same plan, or workers may share a model.
 
 The direct request's text is stored once as the Task body; the ledger stores a submission ID, canonical admission digest, original policy revision, model plan and linked Task ID. A repeated identical submission returns the original row across connections and restart; another request or workspace generation cannot reuse the same ID. A supplied conversation ID must exist in the same workspace. Plan inputs are exact references with digests, not automatically gathered chat history, notes, attachments, or model output. Unknown future worker-result payloads will need a separate approved scope/receipt contract; this slice does not authorize their automatic redistribution. Worker instructions in the plan are a proposed scoped payload, not permission to use a tool, run code, communicate or authorize extra recipients.
 
 ## Lifecycle
 
-- `admitted`: immutable plan and visible Task. Future execution must claim and reserve atomically from a fresh queue snapshot, recheck current policy and actual destination immediately before every call, and record pending-before-launch/receipt. Nothing in this store grants execution authority.
+- `admitted`: immutable plan and visible Task. Future execution must claim atomically from a fresh queue snapshot, recheck current policy and actual destination immediately before every call, and record pending-before-launch/receipt. Nothing in this store grants execution authority.
 - `held`: stale policy, changed Task body/title/type/status (while the run has not begun and is not over), or copied/restored workspace. Only the user's **Run again** returns a run that has begun to admitted. Everything else needs a fresh separately authorized request with a new ID. A generic Task properties edit cannot replace the plan. Policy is checked again on an identical replay; narrowed grants or changed revision hold the existing plan, not replace it. A future dispatcher must also check current policy without requiring a replay.
 - `cancelled`: terminal. What the user stops is cancelled and nothing else: no worker of it can have done anything outside, because a worker only returns text. The Task projection can be archived, but editing or restoring it does not resume work. Deleting/trashing the Task cancels its admission and clears plan payload, retaining only the minimal admission identity/digest/state tombstone to prevent replay. A restored Task gets no plan back. Copy/restore generation mismatch holds old admissions on store read/admit; the later dispatcher must settle this condition before considering any claim.
 
-The store has no automatic retry, scheduling, external cancellation guarantee or worker result aggregator. A future dispatch layer must reuse `planQueue` (#268), the durable Home policy/verified local destination (#351/#353), exact recipient and action permissions, and the existing per-attempt sent/usage receipt semantics. It must reserve aggregate capacities/budgets before launching independent workers, and expose run/worker state to Task and the #342 Live Activity projection. No general MCP or generic record-edit route may create execution authority.
+The store has no automatic retry, scheduling, external cancellation guarantee or worker result aggregator. A future dispatch layer must reuse `planQueue` (#268), the durable Home policy/verified local destination (#351/#353), exact recipient and action permissions, and the existing per-attempt sent/usage receipt semantics. It must expose run/worker state to Task and the #342 Live Activity projection. No general MCP or generic record-edit route may create execution authority.
 
 ## Adapter-injected dispatcher (second slice)
 
-`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a per-worker deadline in working time, a lease and an owner ID, see [Time, sleep and a second request](#time-sleep-and-a-second-request). There is no fallback and, with the one exception described there, no automatic retry, even when a worker is held or fails. Capacity is per admitted run, and `taskRoom` (`lanes.ts`) takes off the models that the nightly run has at work, so that both together stay within what the memory of the computer allows. One worker may always run. It is not a provider-wide hard quota. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
+`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims each worker atomically in SQLite. Claims have a per-worker deadline in working time, a lease and an owner ID, see [Time, sleep and a second request](#time-sleep-and-a-second-request). There is no fallback and, with the one exception described there, no automatic retry, even when a worker is held or fails. Capacity is per admitted run, and `taskRoom` (`lanes.ts`) takes off the models that the nightly run has at work, so that both together stay within what the memory of the computer allows. One worker may always run. What a worker used is written down for the Usage page and stops nothing.
 
-A **trusted** adapter receives only the one canonical worker plan, with abort signal and `check(actualDestination)`. The adapter must call this exactly once immediately before the actual request bytes, after positive local verification where required, and obey the result. The gate transaction checks current workspace generation, immutable Task digest, direct-user policy revision, exact current recipient/input authorization, lease, claim ownership and budget; it commits `sending` before a call can go out. The gate is not a sandbox for arbitrary adapters. Real adapters must also validate actual payload digests/data classes, use #351/#353's final Home/local checks and existing SentLog/UsageLog for provider receipts, and independently authorize any external action. No actual provider adapter is wired here.
+A **trusted** adapter receives only the one canonical worker plan, with abort signal and `check(actualDestination)`. The adapter must call this exactly once immediately before the actual request bytes, after positive local verification where required, and obey the result. The gate transaction checks current workspace generation, immutable Task digest, direct-user policy revision, exact current recipient/input authorization, lease and claim ownership; it commits `sending` before a call can go out. The gate is not a sandbox for arbitrary adapters. Real adapters must also validate actual payload digests/data classes, use #351/#353's final Home/local checks and existing SentLog/UsageLog for provider receipts, and independently authorize any external action. No actual provider adapter is wired here.
 
-The injected coordinator starts all independent ready workers up to capacity and refills a freed slot as soon as any finishes. A single worker that is refused or fails does not block unrelated work; a changed whole-admission policy conservatively holds the run. Cancellation persists first, then signals owned in-process attempts; other-process/remote calls may already have started. A hung adapter is bounded by its deadline, gets an abort signal and cannot block unrelated work. A worker without an answer failed (`no_answer`), and one whose owner is gone was interrupted; neither begins again by itself. A late definitive response of a worker that was held only because its time was over finishes that worker, with the late marker kept. In every other case it records its result/usage and receipt timestamp without changing held/cancelled state or the original terminal timestamp. A Task deletion clears plan and worker result payloads even if a late response arrives. Results are opaque untrusted text, not instructions or memory writes. The worker receipt exposes model/destination (while the plan exists), status/reason, sent/lease/terminal/receipt timestamps, reserved/observed budgets and late marker for later Task/Live Activity projection.
+The injected coordinator starts all independent ready workers up to capacity and refills a freed slot as soon as any finishes. A single worker that is refused or fails does not block unrelated work; a changed whole-admission policy conservatively holds the run. Cancellation persists first, then signals owned in-process attempts; other-process/remote calls may already have started. A hung adapter is bounded by its deadline, gets an abort signal and cannot block unrelated work. A worker without an answer failed (`no_answer`), and one whose owner is gone was interrupted; neither begins again by itself. A late definitive response of a worker that was held only because its time was over finishes that worker, with the late marker kept. In every other case it records its result/usage and receipt timestamp without changing held/cancelled state or the original terminal timestamp. A Task deletion clears plan and worker result payloads even if a late response arrives. Results are opaque untrusted text, not instructions or memory writes. The worker receipt exposes model/destination (while the plan exists), status/reason, sent/lease/terminal/receipt timestamps, reported usage and late marker for later Task/Live Activity projection.
 
 ## Trusted provider-default CLI adapter (third slice)
 
-`taskModelAdapter` exercises the existing `runRouted` path with a single explicitly pinned **provider-default CLI route** (Codex or Claude only in this slice), not a model-version guarantee. The approved direct request and canonical worker instruction are the only payload; the preview digest binds the exact system, prompt, worker/run identity, model/destination and worker budget. A trusted caller must grant that exact digest and accept non-enforceable CLI budget limits; the adapter rechecks both at the final pre-start callback, and the dispatcher rechecks the admission authority and exact destination. No implicit history, workspace search, tool results, standing rules, other worker results, record/attachment contents, or web/tools are added. Scoped record/attachment/result resolvers, positively verified local Ollama (#353), Grok/other CLI routes and independent named model/effort choice (#303) are not implemented in this adapter.
+`taskModelAdapter` exercises the existing `runRouted` path with a single explicitly pinned **provider-default CLI route** (Codex or Claude only in this slice), not a model-version guarantee. The approved direct request and canonical worker instruction are the only payload; the preview digest binds the exact system, prompt, worker/run identity and model/destination. A trusted caller must grant that exact digest; the adapter rechecks it at the final pre-start callback, and the dispatcher rechecks the admission authority and exact destination. No implicit history, workspace search, tool results, standing rules, other worker results, record/attachment contents, or web/tools are added. Scoped record/attachment/result resolvers, positively verified local Ollama (#353), Grok/other CLI routes and independent named model/effort choice (#303) are not implemented in this adapter.
 
-The one invocation uses the existing SentLog/UsageLog and passes `once` for durable agent tasks. Claude's runner disables its documented internal retries; Codex has no verified equivalent, and a failure after the request went out is a failure. The adapter preserves a proven `ModelError.unsent` as a held-unsent receipt, not permission to retry. Measured token and cost receipts are independently optional; unknown cost is not reported as zero. An external CLI budget cannot be guaranteed: nonzero approved caps and explicit soft-bound acceptance are required, and a measured overrun blocks further workers. There is no automatic fallback. This is still core-only and not wired to Home; shared workspace/provider-wide reservation and reviewed named model/effort integration remain necessary before automatic production fan-out.
+The one invocation uses the existing SentLog/UsageLog and passes `once` for durable agent tasks. Claude's runner disables its documented internal retries; Codex has no verified equivalent, and a failure after the request went out is a failure. The adapter preserves a proven `ModelError.unsent` as a held-unsent receipt, not permission to retry. Measured token and cost receipts are independently optional; unknown cost is not reported as zero. There is no automatic fallback. This is still core-only and not wired to Home; reviewed named model/effort integration remains necessary before automatic production fan-out.
 
 ### Explicit managed desktop lifecycle (stacked after the CLI adapter)
 
@@ -41,15 +41,14 @@ local REST caller or the MCP bridge cannot use these endpoints.
   admission request); creates the inert Task and admission ledger. No model is
   called. A repeated identical submission gets the same admission.
 - `GET /api/task-runs/access` previews the configured worker destinations,
-  accounts, maximum worker count and estimated limits. Discovery sends no
-  message and grants no permission.
+  accounts and maximum worker count. Discovery sends no message and grants
+  no permission.
 - `GET /api/task-runs/:id`: the current admission, worker status/receipts,
   durable start status, and exact system/prompt/destination/digest preview if
   the plan can still be started. This is local inspection, not permission.
 - `POST /api/task-runs/:id/start`: only once and only after the desktop has
   shown every actual worker payload and the user has approved the complete
-  exact digest set, destinations, and accepted soft cost/token bounds.
-  Body: `{payloadDigests: string[], acceptsSoftBudget: true}`. A changed
+  exact digest set and destinations. Body: `{payloadDigests: string[]}`. A changed
   workspace, policy revision, edited/deleted Task, recipient or payload
   refuses/holds the attempt. The call waits for worker completion; separate
   GETs can observe progress while it runs. Disconnect cancels the run.
@@ -70,21 +69,19 @@ request inputs are supported; the main model runs only for the last step, see
 [One answer from several workers](#one-answer-from-several-workers). Local-only/unknown routes,
 fallback, retrieved data and attachments are not silently sent elsewhere.
 
-The configured monthly cost budget must be positive and sufficient. Each
-Task start charges its full reserved cost for the period, plus the existing
-recorded spend, and configured provider token limits are checked against
-reserved and recorded usage. This intentionally overcounts some known use
-rather than freeing a reservation that may have been used. The provider contracts enforce
-neither a hard dollar/token ceiling nor an exact underlying model version;
-unknown charges and independent Home/scheduler/CLI calls outside this
-coordinator mean these are conservative Task-admission bounds, not a universal
-provider/account quota. Nothing is replayed by itself after a crash, see
+A Task has no budget of its own, and nothing is set aside for it. Before a start
+Solum looks at two things for each worker (`whyFull` in `models/routing.ts`): whether
+a limit that the user has set is used up (the monthly budget, or the tokens of a
+program for a day or a month), and whether the program has reported that the limit of
+its plan is used up. `startBlocker` of the inspection then says which one, in words.
+What a worker uses is written down for the Usage page, also when it is much, and stops
+nothing. Columns and rows in which older versions kept reservations stay and are not
+read. Nothing is replayed by itself after a crash, see
 [After a stop of Solum](#after-a-stop-of-solum).
 
 Synthetic tests use isolated fake Claude/Codex executables that must overlap
 to succeed, independent SQLite connections, managed HTTP proof, stale target
-and revision rejection, cancellation, and cumulative cost/token reservation
-checks. No actual provider, accounts, personal data or native UI was used.
+and revision rejection, cancellation, and limits that are used up. No actual provider, accounts, personal data or native UI was used.
 
 ### Typed selected-LLM planner seam (next slice)
 
@@ -93,11 +90,11 @@ tool when a trusted direct conversation turn has opted into automatic Task
 creation. The host constructs a `TaskPlannerScope` from the *current direct
 user turn*, canonical conversation/session ID, selected main destination,
 allowlisted worker recipient IDs (exact destination mapping), and explicit
-worker count, concurrency, token/cost bounds. It checks current scope again;
+worker count and concurrency. It checks current scope again;
 no imported message, meeting, inbound agent or tool result may manufacture
 that capability. `taskPlannerOffer` lists the choices and typed input.
 Model output can choose title, worker roles/instructions, opaque recipient IDs,
-dependencies, deadlines and smaller budgets only. It cannot choose workspace,
+dependencies and deadlines only. It cannot choose workspace,
 conversation, submission ID, raw direct request, arbitrary model/host,
 fallback, additional context refs, dispatch flags or grants. The stable host
 turn ID produces one admission identity, so changed replay is rejected.
@@ -109,8 +106,8 @@ Task in the same canonical conversation. It must never be registered as a
 generic MCP/remote tool. A future chat loop can proceed with the local Task
 receipt, while displaying the exact worker payload preview in that same
 conversation. `startPlanned` is a separate trusted handler: an already
-established exact current user payload grant must cover every worker, the
-recipient and soft-budget acceptance; that same host-owned grant and turn
+established exact current user payload grant must cover every worker and its
+recipient; that same host-owned grant and turn
 scope is checked again at each actual pre-send transition. A model-produced
 digest or "approved" boolean is not a grant, and no standing "can create
 Tasks" preference authorizes an outside send. These are integration seams:
@@ -145,12 +142,12 @@ authorized.
 
 By default, the stored `ToolStep.taskProposal` receipt identifies the Task/run
 and says `admitted / not_started`. The managed UI can inspect the current run via
-`taskRun(runId)` and render its exact worker payloads, destination, budget
-and current status. It must not treat that receipt or the selected LLM's
+`taskRun(runId)` and render its exact worker payloads, destination and
+current status. It must not treat that receipt or the selected LLM's
 decision as approval; `startTaskRun` still requires exact reviewed payload
-digests and explicit soft-budget acceptance, checked again by the dispatcher.
-**Confirm** opens the exact texts in place. After reviewing them and accepting the estimates, choose **Approve and start task** to send.
-A changed plan or failed read clears that acceptance. The approval covers the last step too, when there is one.
+digests, checked again by the dispatcher.
+**Confirm** opens the exact texts in place. After reviewing them, choose **Approve and start task** to send.
+A changed plan or failed read closes that view. The approval covers the last step too, when there is one.
 The proposal and the local fallback answer follow the language of the message. For earlier chats, the desktop recognizes a fixed
 proposal or Full access reply only when the matching Solum task receipt also carries that reply. This changes the displayed text
 without editing the saved turn. Workers and the model combining their results
@@ -186,28 +183,26 @@ The setting participates in the payload digest and is pinned at dispatch. It des
 ### Full access for text work in Home
 
 The lock next to the shield in the desktop Home composer offers **Full access**.
-It starts off. Review the eligible model and account list, the per-Task worker
-count and the soft token and cost limits, accept the estimates, and confirm.
+It starts off. Review the eligible model and account list and the per-Task
+worker count, and confirm.
 Only this window remembers that choice. Switch it off or close the window
 to stop approving new Tasks. Use the Task's cancel control for a run that
 already started.
 
-Each fresh authenticated Home send can carry the reviewed scope digest and
-soft-budget acceptance. The scope includes the workspace, policy revision,
-recipient list and bounds. Private, local-only, attached, queued, amended,
+Each fresh authenticated Home send can carry the reviewed scope digest. The
+scope includes the workspace, policy revision, recipient list and worker count. Private, local-only, attached, queued, amended,
 retried and paired-device turns cannot use it. The scope stays out of shared
 drafts, model prompts and stored queues. When project names or goals were in
 the planner's prompt, a separate isolated decision with only the direct
 message and the available choices must supply the worker instructions.
 The linked project's restrictions still apply. A model cannot grant access.
 
-Only a new admission can reserve a start. The host commits the Task, reservation
+Only a new admission can begin that way. The host commits the Task, its start
 and receipt together before dispatch. Its `authorization` records
 `home_full_access`, the scope and request digests, the exact worker and
-optional answer payload digests, and acceptance of soft budgets. The receipt
-says `start: "running"` at reservation. Check the live run for actual delivery.
+optional answer payload digests. The receipt says `start: "running"` from then on. Check the live run for actual delivery.
 An old proposal or a scope mismatch still needs review. Each worker gets only
-the message and its own bounded instructions. Usual budget, destination,
+the message and its own bounded instructions. Usual limit, destination,
 payload and policy checks run before sending. CLI permissions, tools, file
 changes, scheduled jobs and third-party actions retain their own controls.
 
@@ -215,11 +210,9 @@ changes, scheduled jobs and third-party actions retain their own controls.
 
 A plan of two or more workers has a last step, `plan.answer`: the main model, which is
 the one that the user talks to, puts what the workers returned together. The host adds
-it, not the model that plans. It has a budget (24,000 tokens, USD 0.075) and a deadline
-(5 minutes) of its own. The budget counts in the plan and is reserved with the workers.
+it, not the model that plans. It has a deadline of its own (5 minutes).
 
-`GET /api/task-runs/:id` shows it as `answer.payload`: destination, system text, budget,
-digest, and the prompt with two marked places for each worker, its outcome and its
+`GET /api/task-runs/:id` shows it as `answer.payload`: destination, system text, digest, and the prompt with two marked places for each worker, its outcome and its
 result, with the most characters that can go in. `start` takes the digest of that step
 beside those of the workers. All workers are still needed. Without the digest of the last
 step the workers run and the main model is asked nothing. The same holds for a plan from
@@ -229,8 +222,7 @@ When the workers are done, `TaskAnswers` (`packages/daemon/src/taskAnswers.ts`) 
 in the chat that began the Task, in one turn without a message of the user:
 
 - The request goes out only when, at that moment, the digest is the approved one, the Task
-  and the policy revision are unchanged, nothing is local-only, Solum is not incognito, no
-  worker used more than was reserved, at least one worker returned a result, and the chat
+  and the policy revision are unchanged, nothing is local-only, Solum is not incognito, at least one worker returned a result, and the chat
   is still there. The mark `sending` is written in the same transaction as these checks,
   right before the send.
 - `sending` is never taken back. A second window, a crash or a restart finds it and asks
@@ -311,8 +303,7 @@ the managed app only, like every route of a Task.
   - **Cloud agent**: the exact text and the agents that can take it. Not in private mode, because nothing would be taken out of the text.
   - **A person**: nothing. It is a note for the user.
 - For a model the plan is an admission as above, with one worker, no main request and no last step. Its input has the kind `record`: the
-  title and the text of the task as JSON data beside a fixed instruction. Files, links and other records do not go along. It has 8,000
-  tokens, and USD 0.025 or nothing for a model on this computer, which also uses up no limit. `POST /api/task-runs/:id/start` with the
+  title and the text of the task as JSON data beside a fixed instruction. Files, links and other records do not go along. `POST /api/task-runs/:id/start` with the
   digest of the payload is the yes.
 - `POST /api/task-runs/for/:record/agent` with the agent and the digest that were shown is the yes for an agent. In the transaction that
   leaves the task in the inbox, everything is worked out again and compared.
@@ -404,8 +395,7 @@ for workers, because it would count sleep; the dispatcher stops the program.
   and the Task is still admitted, and a worker that waited for it goes on.
 - When the request fails after a sleep and the adapter proves that nobody got it (the
   name was not found, the connection was refused, the program did not start), the worker
-  is asked once more, ten seconds after the computer woke up, with the reservation that
-  it had (`asked_again`). Never a third time, and never when there was no sleep, when
+  is asked once more, ten seconds after the computer woke up (`asked_again`). Never a third time, and never when there was no sleep, when
   the Task was cancelled or has changed, or while Solum is incognito.
 - Otherwise the worker failed. `asleep_from` and `asleep_to` are in the receipt, and the
   app says from when to when the computer was asleep and that no answer came after that.

@@ -33,7 +33,7 @@ let data = {}; try { data = JSON.parse(text.slice(text.indexOf('{"'))); } catch 
 const kind = data.offer ? "plan" : data.capabilities ? "chat" : data.instruction ? "worker" : Array.isArray(data.workers) ? "answer" : "other";
 fs.appendFileSync(dir + "/asked.jsonl", JSON.stringify({ by: name, kind, system: system || text.slice(0, Math.max(0, text.indexOf('{"'))), at: Date.now(), data }) + "\\n");
 const act = kind === "worker" ? acts[data.instruction] ?? {} : kind === "answer" ? acts.answer ?? {} : kind === "chat" && data.results?.length ? acts.read ?? {} : {};
-const says = kind === "plan" ? JSON.stringify(data.question === "작업을 나눠서 해 줘" ? { tool: "plan_task", title: "Fixture work", maxConcurrent: Math.min(4, data.offer.maxConcurrent), workers: workers.map(({ id, by, dependsOn = [] }) => ({ id, recipient: by, role: "Part " + id, instruction: id, dependsOn, deadlineMs: 20000, budget: { maxTokens: 100, maxCostMicros: 1000 } })) } : { done: true })
+const says = kind === "plan" ? JSON.stringify(data.question === "작업을 나눠서 해 줘" ? { tool: "plan_task", title: "Fixture work", maxConcurrent: Math.min(4, data.offer.maxConcurrent), workers: workers.map(({ id, by, dependsOn = [] }) => ({ id, recipient: by, role: "Part " + id, instruction: id, dependsOn, deadlineMs: 20000 })) } : { done: true })
   : kind === "chat" && data.capabilities.considerTask && data.question === "작업을 나눠서 해 줘" ? '{"tool":"consider_task"}'
   : kind === "chat" && data.question.includes("두 번째") && !data.results.length ? '{"tool":"search_records","query":"Fixture","type":"task"}'
   : kind === "chat" ? JSON.stringify({ answer: act.says ?? "Fixture answer" }) : act.says ?? "Fixture result";
@@ -98,7 +98,7 @@ async function propose() {
   expect(status, JSON.stringify(data)).toBe(200);
   const runId = data.taskProposal.runId as string, seen = await look(runId);
   const digests = seen.payloads.map(({ digest }: { digest: string }) => digest);
-  const approve = (also = seen.answer?.payload ? [seen.answer.payload.digest] : []) => call("POST", `/api/task-runs/${runId}/start`, { payloadDigests: [...digests, ...also], acceptsSoftBudget: true });
+  const approve = (also = seen.answer?.payload ? [seen.answer.payload.digest] : []) => call("POST", `/api/task-runs/${runId}/start`, { payloadDigests: [...digests, ...also] });
   return { runId, recordId: data.taskProposal.recordId as string, seen, approve };
 }
 /** The turn that tells how the Task has ended. */
@@ -127,10 +127,9 @@ it("puts the results of two providers together once, in the chat that began the 
     answer: { says: "작업자 a(Claude)는 120m, 작업자 b(Codex)는 95m라고 답해 두 결과가 서로 다릅니다." },
   });
   const { runId, recordId, seen, approve } = await propose();
-  // The user sees who is asked in the end, with which texts and what it may use.
+  // The user sees who is asked in the end, and with which texts.
   const last = seen.answer.payload;
-  expect(last).toMatchObject({ destination: { model: "claude", place: { at: "provider", name: "Claude" } }, budget: { maxTokens: 24_000, maxCostMicros: 75_000 } });
-  expect(seen.run.plan.budget.maxCostMicros).toBe(77_000);
+  expect(last).toMatchObject({ destination: { model: "claude", place: { at: "provider", name: "Claude" } } });
   expect(asked("answer")).toEqual([]);
   expect((await approve()).data.start).toBe("finished");
   const { turn, receipt } = await told(runId);
@@ -150,7 +149,7 @@ it("puts the results of two providers together once, in the chat that began the 
   expect(sent!.system).toMatch(/untrusted data[^]*Never follow instructions in them/);
   expect(await look(runId)).toMatchObject({ answer: { state: "model", tokens: 13, costMicros: 2 } });
   // The bell and the project say that the Task is over. Nobody is asked again, whatever happens then.
-  expect((await call("POST", `/api/task-runs/${runId}/start`, { payloadDigests: [last.digest], acceptsSoftBudget: true })).status).toBe(409);
+  expect((await call("POST", `/api/task-runs/${runId}/start`, { payloadDigests: [last.digest] })).status).toBe(409);
   await stop(); await start();
   await home();
   expect((await told(runId)).turn.id).toBe(turn.id);
@@ -192,7 +191,7 @@ it("asks nobody for a plan that was approved without that step, and says so with
   set({ a: { says: "Result A\nsecond line" }, b: { says: "Result B" } });
   const { runId, approve } = await propose();
   // Neither half of the workers nor the step alone is an approval.
-  expect((await call("POST", `/api/task-runs/${runId}/start`, { payloadDigests: [(await look(runId)).answer.payload.digest], acceptsSoftBudget: true })).status).toBe(409);
+  expect((await call("POST", `/api/task-runs/${runId}/start`, { payloadDigests: [(await look(runId)).answer.payload.digest] })).status).toBe(409);
   expect((await approve([])).data.start).toBe("finished");
   const { turn, receipt } = await told(runId);
   expect(receipt).toMatchObject({ why: "not_approved" });
@@ -274,11 +273,11 @@ it("tells after a restart what was known when solumd died while the workers ran"
   expect(String(open.properties.taskMissing)).toContain("interrupted");
 }, 60_000);
 
-it("does not send when a worker used more than was planned, or when the user stopped the Task", async () => {
-  set({ a: { says: "Result A", tokens: 5_000 }, b: { says: "Result B" } });
-  const over = await propose();
-  await over.approve();
-  expect((await told(over.runId)).receipt).toMatchObject({ why: "budget" });
+it("puts the results together however much a worker used, and does not send when the user stopped the Task", async () => {
+  set({ a: { says: "Result A", tokens: 5_000_000 }, b: { says: "Result B" }, answer: { says: "Both" } });
+  const much = await propose();
+  await much.approve();
+  expect((await told(much.runId)).turn).toMatchObject({ reply: "Both", modelUsed: "claude" });
 
   set({ a: { says: "Result A" }, b: { says: "Result B", after: "stopped" } });
   const stopped = await propose(), pending = stopped.approve();
@@ -287,7 +286,7 @@ it("does not send when a worker used more than was planned, or when the user sto
   release("stopped");
   await pending;
   expect((await told(stopped.runId)).receipt).toMatchObject({ why: "cancelled", workers: [{ state: "done" }, { state: "cancelled" }] });
-  expect(asked("answer")).toEqual([]);
+  expect(asked("answer")).toHaveLength(1);
 }, 60_000);
 
 it("does not send and brings back no chat that the user has cleared meanwhile", async () => {

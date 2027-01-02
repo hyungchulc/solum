@@ -6,6 +6,7 @@ import { installTaskAdmissionTriggers } from "./taskAdmission.js";
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS task_api_starts (
   run_id TEXT PRIMARY KEY, workspace TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('running','finished','uncertain')),
+  -- What older versions set aside for the run, as in task_api_tokens. Nothing reads it any more.
   reserved_cost INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
   -- What became of the answer in the chat: 'due' and 'sending' while it is open, then 'model', 'plain' or 'none'. NULL when none was due.
   answer_state TEXT, answer_digest TEXT, answer_owner TEXT, answer_why TEXT, answer_tokens INTEGER, answer_cost_micros INTEGER
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS task_api_policy (singleton INTEGER PRIMARY KEY CHECK(
 INSERT OR IGNORE INTO task_api_policy VALUES(1,0);
 `;
 /**
- * A waiting proposal is good as long as nothing has changed about who gets a Task, what may leave this computer and what it may cost.
+ * A waiting proposal is good as long as nothing has changed about who gets a Task, what may leave this computer and the limits of the user.
  * These settings are about none of that: what is shown and warned of, what is captured, and how long a log is kept. A setting that is
  * not named here makes a proposal stale, so a new one is safe until somebody has thought about it.
  */

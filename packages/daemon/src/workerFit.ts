@@ -115,11 +115,10 @@ export function plannedTask(db: OneDb, raw: unknown, scope: TaskPlannerScope, cu
     const override = atAccount(settings.taskOverrides[role] || settings.taskOverrides[task]);
     const order = (range.order.length ? range.order : settings.roles[task].order).filter(id => namedChoice(id)).map(atAccount);
     const named = namedIn(scope.directMessage, initial.destination.model);
-    const allowed = ({ id, destination, maxWorkers, budget }: Recipient) =>
+    const allowed = ({ id, destination, maxWorkers }: Recipient) =>
       destination.model.split("/")[0] === initial.destination.model.split("/")[0] &&
       sameDestination({ ...destination, model: initial.destination.model }, initial.destination) &&
-      assigned.filter((item, index) => index !== i && item.id === id).length < maxWorkers &&
-      worker.budget.maxTokens <= budget.maxTokens && worker.budget.maxCostMicros <= budget.maxCostMicros;
+      assigned.filter((item, index) => index !== i && item.id === id).length < maxWorkers;
     const options = choices.flatMap(({ row, model, room, tier, configured }) => {
       if (!allowed(row)) return [];
       const id = row.destination.model, pinned = named ? row === initial : id === override;

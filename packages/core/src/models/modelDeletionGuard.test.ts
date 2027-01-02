@@ -78,12 +78,12 @@ describe("references to a local Ollama model", () => {
     db.sqlite.exec("CREATE TABLE task_api_starts(run_id TEXT PRIMARY KEY, state TEXT NOT NULL)");
     const here = (model: string) => ({ model, place: { at: "here" } });
     const plan = (main: string, workers: { model: string; place: object }[] = []) => JSON.stringify({
-      main: { destination: here(main), fallback: [], inputs: [], budget: { maxTokens: 1, maxCostMicros: 1 } },
+      main: { destination: here(main), fallback: [], inputs: [] },
       workers: workers.map(({ model, place }, index) => ({
         id: `w${index}`, role: "worker", instruction: "PRIVATE TASK INSTRUCTION", dependsOn: [], deadlineMs: 1000,
-        destination: { model, place }, fallback: [], inputs: [], budget: { maxTokens: 1, maxCostMicros: 1 },
+        destination: { model, place }, fallback: [], inputs: [],
       })),
-      maxConcurrent: 1, budget: { maxTokens: 2, maxCostMicros: 2 }, localOnly: false,
+      maxConcurrent: 1, localOnly: false,
     });
     const insertTask = db.sqlite.prepare("INSERT INTO task_admissions VALUES(?,?,?)");
     // Admitted, not started: main + main fallback + one local worker; the provider worker is not local.
@@ -92,7 +92,7 @@ describe("references to a local Ollama model", () => {
       main: {
         destination: here("ollama/chat:latest"),
         fallback: [here("ollama/chat")],
-        inputs: [], budget: { maxTokens: 1, maxCostMicros: 1 },
+        inputs: [],
       },
     }));
     // A finished start cannot run again and does not count.
@@ -138,8 +138,8 @@ describe("references to a local Ollama model", () => {
     db.sqlite.exec("CREATE TABLE task_admissions(id TEXT PRIMARY KEY, state TEXT NOT NULL, plan TEXT NOT NULL)");
     const destination = { model: "ollama/chat:latest", place: { at: "provider", name: "Ollama" } };
     db.sqlite.prepare("INSERT INTO task_admissions VALUES(?,?,?)").run("remote", "admitted", JSON.stringify({
-      main: { destination, fallback: [], inputs: [], budget: { maxTokens: 1, maxCostMicros: 1 } },
-      workers: [], maxConcurrent: 1, budget: { maxTokens: 1, maxCostMicros: 1 }, localOnly: false,
+      main: { destination, fallback: [], inputs: [] },
+      workers: [], maxConcurrent: 1, localOnly: false,
     }));
     expect(findModelReferences(db, "chat:latest")).toMatchObject({ total: 0, complete: true });
   });

@@ -5,7 +5,7 @@ import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCatego
 import { namedChoice, namedModelRows, ledgerOf, providerOfChoice, providerCatalog, type NamedChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { accountLabel, atAccount, withAccounts } from "./aiAccounts.js";
-import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
+import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, roomOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
@@ -318,6 +318,14 @@ export function quotaOrder(db: OneDb, now = new Date()): { model: string; why: S
   });
   // Quota passes over one at a limit of the user, so it comes last here.
   return rows.sort((a, b) => Number(a.over) - Number(b.over)).map(({ over: _, ...row }) => row);
+}
+
+/** Why a model can begin no work in the background now: the user's own limit, or the end of what their plan has. Undefined while it can. */
+export function whyFull(db: OneDb, of: string, here: boolean, now = new Date()): SolumText | undefined {
+  const own = overLimit(db, of, here, now);
+  if (own || here) return own;
+  const room = roomOf(ledgerOf(of), { limits: new LimitLog(db).list(now), reserve: () => 0, now }, namedChoice(of)?.model);
+  return room.state === "used" ? limitText(room) : undefined;
 }
 
 /** Thrown when something changed between the choice and the call, so nothing was sent. */

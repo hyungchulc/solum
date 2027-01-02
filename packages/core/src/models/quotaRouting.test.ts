@@ -11,7 +11,7 @@ import { Harness } from "./harness.js";
 import { LimitLog } from "./limits.js";
 import { SentLog } from "./sentLog.js";
 import { checkSignIn } from "./providers.js";
-import { answerChat, quotaOrder, roleOf, runRouted, type ChatRequest } from "./routing.js";
+import { answerChat, quotaOrder, roleOf, runRouted, whyFull, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
@@ -258,6 +258,21 @@ describe("Quota", () => {
     new UsageLog(db).record({ at: now.toISOString(), model: "codex", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
     expect(quotaOrder(db, now).map(({ model, why }) => [model, why.key])).toEqual([["claude", "Only the {reserve}% that you keep is left."], ["codex", "Your limit for Auto of {limit} tokens a day for it is reached."]]);
     expect([calls("claude"), calls("codex")]).toEqual([[], []]);
+  });
+
+  it("lets work begin in the background until the plan or a limit of the user is used up, and says which", () => {
+    const why = (of: string, here = false) => whyFull(db, of, here, now);
+    reported(99, 10);
+    expect([why("claude"), why("claude/sonnet"), why("codex"), why("ollama/small", true)]).toEqual([undefined, undefined, undefined, undefined]);
+    reported(100, 9);
+    for (const of of ["claude", "claude/sonnet"]) expect(why(of)).toMatchObject({ key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { window: { key: "weekly" } } });
+    new UsageLog(db).record({ at: now.toISOString(), model: "codex", task: "agent_task", reason: "", status: "ok", inputTokens: 90, cachedInputTokens: 0, outputTokens: 10, costUsd: 2, usageSource: "measured", durationMs: 1 });
+    models({ dailyTokenLimits: { codex: 101 }, monthlyBudgetUsd: 3 });
+    expect(why("codex/gpt-6-mini")).toBeUndefined();
+    models({ dailyTokenLimits: { codex: 100 } });
+    expect(why("codex/gpt-6-mini")).toEqual({ key: "Your limit for Auto of {limit} tokens a day for it is reached.", params: { limit: "100" } });
+    models({ dailyTokenLimits: {}, monthlyBudgetUsd: 2 });
+    expect([why("codex"), why("ollama/small", true)]).toEqual([{ key: "This month's budget of ${limit} is used up.", params: { limit: 2 } }, undefined]);
   });
 });
 

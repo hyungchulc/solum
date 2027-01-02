@@ -14,7 +14,6 @@ export const WHY = {
   not_approved: 'No model put the results together, because only the workers were approved.',
   changed: 'No model put the results together, because the settings or the Task changed after the approval.',
   cancelled: 'No model put the results together, because the Task was stopped.',
-  budget: 'No model put the results together, because a worker used more than was planned.',
   no_results: 'There was nothing to put together, because no worker returned a result.',
   not_sent: 'No model put the results together, because it could not be asked.',
   no_answer: 'The model was asked to put the results together, but no answer arrived. It is not asked again.',

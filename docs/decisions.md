@@ -209,7 +209,7 @@ The owner: "그 solum에서도 병목은 최소화해야함" (Solum itself must 
 
 - **The order of the nightly list counts only between steps that touch the same thing.** Everything else runs side by side. Which steps stay one after another, and why, is in [blueprint.md](blueprint.md), 3.5.2.
 - **Jobs and Tasks run beside each other too** (31 December 2026). What two of them must never do is write the same, and the same list says that for steps and for jobs. The limits are fixed and not in the settings. Which steps and jobs those are, and how it is known, is in the same chapter.
-- **A Task is refused only while the same one is at work.** Before, each start was refused while any other Task ran, and the user had to come back. Now it begins, and its workers wait for a place and say so. Its budgets are reserved at the start, as before, also while they wait.
+- **A Task is refused only while the same one is at work.** Before, each start was refused while any other Task ran, and the user had to come back. Now it begins, and its workers wait for a place and say so.
 - **A failure ends only what waits for that step.** "The run ends there" was the default of all steps from the start, so one full disk or one missing folder kept the whole night from its work. The switch at each step now says whether what waits for it still runs. Nothing that was held back for safety goes on by this: what deletes after a failed backup still does not.
 - **What deletes after a backup in the nightly list goes by that backup alone.** It waits until the night has made its own, also when the Backup job is at work at that moment: the night waits for that job and then makes one itself, whatever became of the other. A backup that failed, was stopped, or was left out because the disk is almost full holds it, unless the switch at the step says that the others go on. The price is a second backup in such a night, and a disk that stays full until the user makes room when their list has the backup first. The Backup job with a time of its own promises less: a cleanup never runs beside it, but its failure holds no night that has no backup in its list.
 - **Never two passes in one forest at a time**, and never two that write one page. That is no waste to be saved.
@@ -247,3 +247,12 @@ Taken while building it, not yet confirmed by the owner. The local way (a model 
 - **Settings → General → Personal touches**, on from the start. It stays off after a restore from a backup that had it off. When the person says to leave it out in the chat, the isolated decision of `consider_change` (`CHANGE_RULES` in `homeChanges.ts`) returns `{"tool":"personal_touches_off"}`, Solum writes `general.personalTouches: false` and answers `Personal touches are off…`, the same way a task or an event is changed by name.
 - **Where it is, and where it never is.** The main conversation (`DIRECT_RULES` in `homeReadTools.ts`, and `answerChat` for the turns whose answer is written through it), and the last step of a Task (`SYSTEM` in `taskAnswer.ts`, whose `onUserComputer` is a marked place filled in when the answer is written). Never for a message to somebody else (`usedFor: "channel"`, `situation`), a saved case (`answer_eval`), a quick question (`quick_lookup`), a question from the Quick Ask window (the `quick` flag that window sends through `home_next`), Quick write, or a prompt of its own (jobs, the morning brief).
 - **`never the same twice`** is in the sentence itself: the earlier replies of the conversation go with the turn, so the model sees what it said before.
+
+## Work that is given in the chat (2027-01-02)
+
+Decided by the owner after using the packaged app.
+
+- **Cancelled is cancelled.** What the user stops needs no review. A worker only returns text, so nothing outside can have happened. What
+  a crash or a quit cuts off is "Interrupted" and can be run again.
+- **No budget for a Task.** How much a search or an analysis needs shows only while it is done, so a number set before would end good work
+  or nothing. What counts is a limit that the user has set and what is left of their plan, and both are looked at before a start.

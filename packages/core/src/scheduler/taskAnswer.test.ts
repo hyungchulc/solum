@@ -25,10 +25,10 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(join(root, "go"))})) { co
   vi.stubEnv("PATH", bin);
   db = new OneDb({ workspaceDir: join(root, "workspace") });
   const ref = { kind: "direct_request" as const, id: "s", digest: createHash("sha256").update("Compare").digest("hex") };
-  const route = { destination: { model: "claude", place: { at: "provider" as const, name: "Claude" } }, fallback: [], inputs: [ref], budget: { maxTokens: 100, maxCostMicros: 100 } }, budget = { maxTokens: 300, maxCostMicros: 300 };
+  const route = { destination: { model: "claude", place: { at: "provider" as const, name: "Claude" } }, fallback: [], inputs: [ref] };
   const workers = ["a", "b"].map((id) => ({ id, role: id, instruction: "Part", dependsOn: [], deadlineMs: 1000, ...route }));
-  run = new TaskAdmissions(db).admit({ submissionId: "s", title: "Compare", request: "Compare", plan: { main: route, workers, maxConcurrent: 1, budget, localOnly: false, answer: { deadlineMs: 1500 } } },
-    { provenance: "user_direct", workspace: workspaceKey(db), policyRevision: "p", localOnly: false, recipients: [{ destination: route.destination, inputs: [ref] }], maxWorkers: 4, maxConcurrent: 4, budget });
+  run = new TaskAdmissions(db).admit({ submissionId: "s", title: "Compare", request: "Compare", plan: { main: route, workers, maxConcurrent: 1, localOnly: false, answer: { deadlineMs: 1500 } } },
+    { provenance: "user_direct", workspace: workspaceKey(db), policyRevision: "p", localOnly: false, recipients: [{ destination: route.destination, inputs: [ref] }], maxWorkers: 4, maxConcurrent: 4 });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 

@@ -11,22 +11,20 @@ import { TaskAdmissions, type TaskAdmissionAuthority, type TaskAdmissionRequest,
 import type { Destination } from "../models/providers.js";
 
 const directive = "Compare two synthetic reports and produce a summary.";
-const budget = { maxTokens: 100, maxCostMicros: 1000 };
-const cap = { maxTokens: 300, maxCostMicros: 3000 };
 const planner: Destination = { model: "fake/planner", place: {at:"provider",name:"Fixture A"} };
 const worker: Destination = { model: "fake/worker", place: {at:"provider",name:"Fixture B"} };
 const other: Destination = { model: "fake/local", place: {at:"here"} };
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 const ref = (id="submission-1", text=directive): TaskInputRef => ({kind:"direct_request",id,digest:digest(text)});
-const route = (destination: Destination, input=ref()): TaskModelPlan => ({destination, fallback:[],inputs:[input],budget:{...budget}});
+const route = (destination: Destination, input=ref()): TaskModelPlan => ({destination, fallback:[],inputs:[input]});
 let root: string, db: OneDb, store: TaskAdmissions;
 beforeEach(()=>{root=mkdtempSync(join(tmpdir(),"solum-admission-"));db=new OneDb({workspaceDir:join(root,"workspace")});store=new TaskAdmissions(db);});
 afterEach(()=>{db.close();rmSync(root,{recursive:true,force:true});});
 const request = (): TaskAdmissionRequest => ({submissionId:"submission-1", title:"Compare reports", request:directive, plan:{main:route(planner),workers:[
   { ...route(worker),id:"w1",role:"reviewer",instruction:"Review synthetic report A",dependsOn:[],deadlineMs:1000 },
   { ...route(other),id:"w2",role:"reviewer",instruction:"Review synthetic report B",dependsOn:[],deadlineMs:1000 },
-],maxConcurrent:2,budget:{...cap},localOnly:false}});
-const authority = (): TaskAdmissionAuthority => ({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"policy-1",localOnly:false,recipients:[planner,worker,other].map(destination=>({destination,inputs:[ref()]})),maxWorkers:2,maxConcurrent:2,budget:{...cap}});
+],maxConcurrent:2,localOnly:false}});
+const authority = (): TaskAdmissionAuthority => ({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"policy-1",localOnly:false,recipients:[planner,worker,other].map(destination=>({destination,inputs:[ref()]})),maxWorkers:2,maxConcurrent:2});
 const count = () => db.countRecords({type:"task"});
 
 describe("durable Task admission (no dispatch)",()=>{
@@ -99,12 +97,18 @@ describe("durable Task admission (no dispatch)",()=>{
   expect(()=>store.admit(wrong,changed)).toThrow("does not match");
   expect(count()).toBe(0);
  });
- it("enforces local-only, dependency graph, aggregate budget and concurrency bounds",()=>{
+ it("reads the plan of an older version with what each worker could use, and it stays the one that was agreed to",()=>{
+  const older=request(),use={maxTokens:100,maxCostMicros:1000};
+  older.plan={...older.plan,main:{...older.plan.main,budget:use},workers:older.plan.workers.map(worker=>({...worker,budget:use})),budget:{maxTokens:300,maxCostMicros:3000}};
+  const run=store.admit(older,authority());
+  expect(store.read(run.id)!.plan).toEqual(older.plan);expect(store.withCurrent(run.id,authority,({plan})=>plan.workers.length)).toBe(2);
+  expect(()=>store.admit({...request(),submissionId:"other",plan:{...older.plan,budget:{maxTokens:-1,maxCostMicros:0}}},authority())).toThrow("bound");
+ });
+ it("enforces local-only, dependency graph and concurrency bounds",()=>{
   const approved=authority();
   expect(()=>store.admit(request(),{...approved,localOnly:true})).toThrow("approved scope");
   const local=request();local.plan.localOnly=true;
   expect(()=>store.admit(local,approved)).toThrow("unapproved recipient");
-  const poor=request();poor.plan.budget.maxTokens=299;expect(()=>store.admit(poor,approved)).toThrow("aggregate budget");
   expect(()=>store.admit(request(),{...approved,maxConcurrent:1})).toThrow("approved scope");
   const cycle=request();cycle.plan.workers[0]!.dependsOn=["w2"];cycle.plan.workers[1]!.dependsOn=["w1"];
   expect(()=>store.admit(cycle,approved)).toThrow("dependency graph");
@@ -176,12 +180,12 @@ describe("durable Task admission (no dispatch)",()=>{
   const names=()=>db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND sql LIKE '%task_admissions%' ORDER BY name").all().map(({name})=>name);
   expect(names()).toEqual(["of_others","task_admission_record_changed","task_admission_record_deleted","task_admission_target_changed"]);
   const mine=db.createRecord({type:"task",title:"Mine",body:"",status:"todo",provenance:"user_direct"}),input:TaskInputRef={kind:"record",id:mine.id,digest:digest("x")};
-  const plan={main:route(worker,input),workers:[{...route(worker,input),id:"w",role:"r",instruction:"i",dependsOn:[],deadlineMs:1000}],maxConcurrent:1,budget:{...cap},localOnly:false};
+  const plan={main:route(worker,input),workers:[{...route(worker,input),id:"w",role:"r",instruction:"i",dependsOn:[],deadlineMs:1000}],maxConcurrent:1,localOnly:false};
   const own={...authority(),recipients:[{destination:worker,inputs:[input]}]},free=vi.fn(),count=()=>db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions WHERE record_id=? AND state='admitted'").get(mine.id)?.n;
   const one=store.admitOwn(mine.id,plan,own,free);
   expect(one).toMatchObject({recordId:mine.id,ownTask:true,state:"admitted"});expect(store.admitOwn(mine.id,plan,own,free)).toEqual(one);expect(free).toHaveBeenCalledTimes(2);
   // Another plan, or another policy, takes the place of the one that waits.
-  const two=store.admitOwn(mine.id,{...plan,budget:{...budget,maxTokens:250,maxCostMicros:2500}},own,free);
+  const two=store.admitOwn(mine.id,{...plan,workers:[{...plan.workers[0]!,deadlineMs:2000}]},own,free);
   expect([store.read(one.id)?.state,store.read(two.id)?.state,count()]).toEqual(["cancelled","admitted",1]);
   // Once it has begun, the user can go on with their task. Before that every change ends it.
   store.begin(two.id);db.updateRecord(mine.id,{status:"in_progress",body:"More"});expect(store.read(two.id)?.state).toBe("admitted");

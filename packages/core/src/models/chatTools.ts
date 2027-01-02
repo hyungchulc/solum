@@ -110,7 +110,7 @@ export interface ToolStep {
   /** The host records a start and its exact authorization with the turn. A receipt never grants permission. */
   taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted"} & (
     {start:"not_started";authorization?:never} |
-    {start:"running";authorization:{source:"home_full_access";scopeDigest:string;requestDigest:string;payloadDigests:string[];acceptsSoftBudget:true}}
+    {start:"running";authorization:{source:"home_full_access";scopeDigest:string;requestDigest:string;payloadDigests:string[]}}
   );
   /** What became of a Task that this chat began. It is written by Solum, not by a model. */
   taskAnswer?: TaskAnswerReceipt;

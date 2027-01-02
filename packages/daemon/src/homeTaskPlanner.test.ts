@@ -4,7 +4,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { updateSettings,Conversations,Harness,setProjectRules,taskModelPayload } from "@solum/core";
+import { updateSettings,Conversations,Harness,LimitLog,UsageLog,setProjectRules,taskModelPayload,type ModelCall } from "@solum/core";
 import { createSolumContext,createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -12,6 +12,7 @@ import { runnable } from "../../../scripts/testing/stand-in.mjs";
 let dir:string,bin:string,ctx:SolumContext,server:http.Server,port:number,token:string;
 const logs=()=>existsSync(join(dir,"prompts.jsonl"))?readFileSync(join(dir,"prompts.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line)):[];
 const count=()=>Number(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions").get()!.n);
+const used=(more:Partial<ModelCall>)=>new UsageLog(ctx.db).record({at:new Date().toISOString(),model:"claude",task:"chat",reason:"",status:"ok",inputTokens:0,cachedInputTokens:0,outputTokens:0,usageSource:"measured",durationMs:1,...more});
 const decisions=()=>logs().filter(item=>item.offer?.tool==="plan_task");
 const freshQuestion="공개 자료에서 최신 요금을 확인해 줘";
 const splitQuestion="아래 표의 요금을 뽑고 의견을 비교하는 일을 각각 맡겨 줘. 가 10, 나 20. 가는 편리하고 나는 조용해.";
@@ -27,7 +28,7 @@ if(process.argv.includes("WebSearch")){
  console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"WebSearch",input:{query:"공개 요금"}}]}}));
  say(JSON.stringify({answer:"현재 요금은 10입니다.",pages:[{title:"공개 자료",url:"https://example.invalid/fixture"}]}));
 }else if(data.offer?.tool==="plan_task"){
- const q=data.question,worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id+" instruction",dependsOn:[],deadlineMs:10000,budget:{maxTokens:100,maxCostMicros:1000}});
+ const q=data.question,worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id+" instruction",dependsOn:[],deadlineMs:10000});
  const named=q.startsWith("Named parallel");
  const plan={tool:"plan_task",title:"Synthetic work",maxConcurrent:2,workers:[worker("a",named?"claude/sonnet":"claude"),worker("b",q==="UNAPPROVED real work"?"grok":named?"codex/fixture-codex":"codex")]};
  if(q===${JSON.stringify(freshQuestion)}){say('{"needsWeb":true}');process.exit(0);}
@@ -138,9 +139,9 @@ it("answers a Korean request in Korean on an English desktop and binds One DB to
 async function access() {
   const preview=await call("GET","/api/task-runs/access");
   expect(preview.status).toBe(200);
-  expect(preview.data).toMatchObject({available:true,maxWorkers:4,budget:{maxTokens:56000,maxCostMicros:175000}});
+  expect(preview.data).toMatchObject({available:true,maxWorkers:4});
   expect(preview.data.recipients.map((item:{model:string})=>item.model)).toEqual(expect.arrayContaining(["claude","codex","codex/fixture-codex"]));
-  return {scopeDigest:preview.data.scopeDigest,acceptsSoftBudget:true};
+  return {scopeDigest:preview.data.scopeDigest};
 }
 it("keeps an automatic pick from planning through consent and exact CLI dispatch in the original language",async()=>{
   install(true);
@@ -214,25 +215,25 @@ it("Full access reserves only the fresh direct plan, runs both exact CLI callbac
     {tools:[{taskProposal:old}]},{tools:[{taskProposal:receipt}]},{message:"",modelUsed:"claude",tools:[{taskAnswer:{runId:receipt.runId}}]},
   ]),{timeout:5000});
   expect((await call("POST","/api/home/ask",sent)).status).toBe(409);
-  expect((await call("POST",route+"/start",{payloadDigests:receipt.authorization.payloadDigests,acceptsSoftBudget:true})).status).toBe(409);
+  expect((await call("POST",route+"/start",{payloadDigests:receipt.authorization.payloadDigests})).status).toBe(409);
   expect((await call("GET","/api/task-runs/"+old.runId)).data.start).toBe("not_started");
   expect(logs().filter(data=>data.inputs&&data.instruction)).toHaveLength(1);
   expect(readFileSync(join(dir,"codex-called"),"utf8").match(/Named parallel real work/g)).toHaveLength(1);
   expect(JSON.stringify(logs())).not.toContain(taskAccess.scopeDigest);
 },15000);
-it("keeps malformed consent, changed settings, Quick Ask and exhausted budgets on review",async()=>{
+it("keeps malformed consent, changed settings, Quick Ask and a used-up budget on review",async()=>{
   const old=await access();
   updateSettings(ctx.db,{models:{monthlyBudgetUsd:2}});
   const fresh=await access();
   expect(fresh.scopeDigest).not.toBe(old.scopeDigest);
-  for(const extra of [{taskAccess:old},{taskAccess:{...fresh,acceptsSoftBudget:false}},{taskAccess:fresh,quick:true}]){
+  for(const extra of [{taskAccess:old},{taskAccess:{...fresh,acceptsSoftBudget:true}},{taskAccess:fresh,quick:true}]){
     const reply=await call("POST","/api/home/ask",{...await draft("Explicit real work"),...extra});
     expect(reply.data.taskProposal).toMatchObject({start:"not_started"});
   }
-  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0.01}});
+  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0.01}});used({costUsd:0.01});
   const limited=await call("POST","/api/home/ask",{...await draft("Explicit real work"),taskAccess:await access()});
   expect(limited.data.taskProposal).toMatchObject({start:"not_started"});
-  expect((await call("GET","/api/task-runs/"+limited.data.taskProposal.runId)).data.startBlocker).toBe("monthly_budget_insufficient");
+  expect((await call("GET","/api/task-runs/"+limited.data.taskProposal.runId)).data.startBlocker).toEqual({key:"{name}: {reason}",params:{name:"Claude",reason:{key:"This month's budget of ${limit} is used up.",params:{limit:0.01}}}});
   expect(ctx.db.sqlite.prepare("SELECT * FROM task_api_starts").all()).toHaveLength(0);
   expect(existsSync(join(dir,"codex-called"))).toBe(false);
 },15000);
@@ -243,7 +244,7 @@ it("isolates the automatic plan from project text while still enforcing the link
   const response=await call("POST","/api/home/ask",{...await draft("Explicit real work"),taskAccess});
   expect(response.data.taskProposal).toMatchObject({start:"not_started"});
   const run=(await call("GET","/api/task-runs/"+response.data.taskProposal.runId)).data;
-  expect(run).toMatchObject({startBlocker:"project_limits",limits:{programs:["claude"]}});
+  expect(run).toMatchObject({startBlocker:{key:expect.stringContaining("A project of this Task does not let")},limits:{programs:["claude"]}});
   expect(JSON.stringify(run.payloads)).not.toContain("Untrusted project instruction");
   expect(decisions()).toHaveLength(2);
   expect(decisions()[1].projects).toBeUndefined();
@@ -347,14 +348,14 @@ async function makeNamedTask(){
   expect(inspect.data.payloads.map((p:{destination:{model:string}})=>p.destination.model)).toEqual(["claude/sonnet","codex/fixture-codex"]);
   expect(inspect.data.workerSummary).toMatchObject({planned:2,notStarted:2,sending:0});
   expect(existsSync(join(dir,"codex-called"))).toBe(false);
-  return {id:receipt.runId,inspect:inspect.data,conversationId:result.data.conversation.id,body:{payloadDigests:inspect.data.payloads.map((p:{digest:string})=>p.digest),acceptsSoftBudget:true}};
+  return {id:receipt.runId,inspect:inspect.data,conversationId:result.data.conversation.id,body:{payloadDigests:inspect.data.payloads.map((p:{digest:string})=>p.digest)}};
 }
 it("runs exact named Claude and Codex workers concurrently through Home's durable Task and records actual result receipts",async()=>{
   updateSettings(ctx.db,{models:{reasoningEffort:"high"}});
   const {id,inspect,conversationId,body}=await makeNamedTask();
   expect(inspect.run.plan).toMatchObject({main:{thinking:"default"},workers:[{thinking:"high"},{thinking:"low"}]});
   installNamedWorkers("success");
-  expect((await call("POST","/api/task-runs/"+id+"/start",{...body,acceptsSoftBudget:false})).status).toBe(400);
+  expect((await call("POST","/api/task-runs/"+id+"/start",{...body,more:true})).status).toBe(400);
   expect(existsSync(join(dir,"claude-worker"))).toBe(false);
   const pending=call("POST","/api/task-runs/"+id+"/start",body);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude-worker"))&&existsSync(join(dir,"codex-worker"))).toBe(true),{timeout:5000});
@@ -370,51 +371,29 @@ it("runs exact named Claude and Codex workers concurrently through Home's durabl
   writeFileSync(join(dir,"workers-release"),"go");
   const done=await pending;expect(done.status,JSON.stringify(done.data)).toBe(200);
   expect(done.data).toMatchObject({start:"finished",workerSummary:{planned:2,succeeded:2,sending:0},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"succeeded",result:"Codex synthetic worker result"}]}});
-  expect(ctx.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(id)).toEqual([{model:"claude",reserved_tokens:100},{model:"codex",reserved_tokens:100}]);
   const home=await call("GET","/api/home/conversation");expect(home.data.conversation.id).toBe(conversationId);
   expect(home.data.turns[0].tools[0].taskProposal.runId).toBe(id);
   // Only the workers were approved here, so Solum tells the results itself. See taskAnswers.test.ts.
   await vi.waitFor(async()=>expect((await call("GET","/api/home/conversation")).data.turns.slice(1)).toMatchObject([{message:"",modelUsed:"solum-local",tools:[{taskAnswer:{runId:id,why:"not_approved"}}]}]));
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
 },15000);
-it("default zero monthly cap permits only exact approved finite named worker plans, while later settings changes still invalidate old approval",async()=>{
-  // Missing stored row is the normal product default, not unknown account authority.
+it("needs no budget, and starts only what was approved under the settings of now",async()=>{
   ctx.db.sqlite.prepare("DELETE FROM settings WHERE key='models.monthlyBudgetUsd'").run();
   const {id,inspect,body}=await makeNamedTask();
   expect(inspect.startBlocker).toBeUndefined();
   installNamedWorkers("success");
-  expect((await call("POST","/api/task-runs/"+id+"/start",{...body,acceptsSoftBudget:false})).status).toBe(400);
   expect((await call("POST","/api/task-runs/"+id+"/start",{...body,payloadDigests:[]})).status).toBe(409);
   expect(existsSync(join(dir,"claude-worker"))).toBe(false);
   const pending=call("POST","/api/task-runs/"+id+"/start",body);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude-worker"))&&existsSync(join(dir,"codex-worker"))).toBe(true),{timeout:5000});
   writeFileSync(join(dir,"workers-release"),"go");
   const done=await pending;expect(done.status).toBe(200);expect(done.data.workerSummary).toMatchObject({succeeded:2});
-  expect(ctx.db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(id)?.reserved_cost).toBe(inspect.run.plan.budget.maxCostMicros);
-  expect(ctx.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(id)).toEqual([{model:"claude",reserved_tokens:100},{model:"codex",reserved_tokens:100}]);
   install();
   const next=await makeNamedTask();
   updateSettings(ctx.db,{models:{monthlyBudgetUsd:1}});
-  expect((await call("GET","/api/task-runs/"+next.id)).data).toMatchObject({startBlocker:"policy_changed",payloads:[]});
+  expect((await call("GET","/api/task-runs/"+next.id)).data).toMatchObject({startBlocker:{key:expect.stringContaining("settings changed")},payloads:[]});
   expect((await call("POST","/api/task-runs/"+next.id+"/start",next.body)).status).toBe(409);
 },15000);
-it("a corrupt stored cap is not silently treated as the uncapped default",async()=>{
-  for(const [key,value] of [["models.monthlyBudgetUsd","not-json"],["models.monthlyBudgetUsd","-1"],["models.tokenLimits",JSON.stringify({codex:-1})],["usage.resetDayOfMonth","null"]]){
-    ctx.db.sqlite.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").run(key,value,new Date().toISOString());
-    const {id,inspect,body}=await makeNamedTask();
-    expect(inspect.startBlocker,key).toBe("budget_configuration_invalid");
-    expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
-    expect(existsSync(join(dir,"codex-called"))).toBe(false);
-    ctx.db.sqlite.prepare("DELETE FROM settings WHERE key=?").run(key);
-  }
-});
-it("a positive monthly cost cap smaller than a micro-dollar remains a cap",async()=>{
-  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0.0000001}});
-  const {id,inspect,body}=await makeNamedTask();
-  expect(inspect.startBlocker).toBe("monthly_budget_insufficient");
-  expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
-  expect(existsSync(join(dir,"codex-called"))).toBe(false);
-});
 it("a named worker that fails is failed beside the result of the other one, and is never asked again by itself",async()=>{
   const {id,body}=await makeNamedTask();installNamedWorkers("failure");
   const pending=call("POST","/api/task-runs/"+id+"/start",body);
@@ -460,11 +439,17 @@ it("accepted Task outlives the requesting view and completes through a fresh aut
   for(const wrong of ["before=yesterday","after=1"])expect((await call("GET","/api/activity/finished?"+wrong)).status).toBe(400);
 },15000);
 
-it("named worker reservation cannot bypass the base provider token cap",async()=>{
-  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0,tokenLimits:{codex:99}}});
+it("starts no named worker of a program whose limit is reached, whether the user or the plan has set it",async()=>{
+  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0,tokenLimits:{codex:99}}});used({model:"codex",inputTokens:99});
   const {id,inspect,body}=await makeNamedTask();
-  expect(inspect.startBlocker).toBe("token_budget_insufficient");
+  expect(inspect.startBlocker).toMatchObject({params:{name:"Codex",reason:{key:"Your limit for Auto of {limit} tokens a month for it is reached."}}});
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
+  updateSettings(ctx.db,{models:{tokenLimits:{codex:0}}});
+  const next=await makeNamedTask();expect(next.inspect.startBlocker).toBeUndefined();
+  const now=new Date();new LimitLog(ctx.db).save("claude",[{window:"seven_day",usedPct:100,reached:true,resetsAt:new Date(now.getTime()+86_400_000).toISOString()}],{now,answered:false});
+  expect((await call("GET","/api/task-runs/"+next.id)).data.startBlocker).toMatchObject({params:{name:"Claude",reason:{key:"Its {window} limit is used up. It resets on {resetsAt}."}}});
+  const refused=await call("POST","/api/task-runs/"+next.id+"/start",next.body);
+  expect([refused.status,refused.data.error]).toEqual([409,expect.stringContaining("Claude: Its weekly limit is used up.")]);
   expect(existsSync(join(dir,"codex-called"))).toBe(false);
-  expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM task_api_starts WHERE run_id=?").get(id)?.n).toBe(0);
+  expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM task_api_starts").get()?.n).toBe(0);
 });

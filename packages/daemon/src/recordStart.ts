@@ -5,7 +5,7 @@ import {
   type Destination, type Effort, type TaskThinking, type ModelProviderInfo, type OneDbRecord, type RecordWork, type StartAgent, type StartModel, type StartPlan, type TaskPlan, type TaskRoutingReason,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { taskRecipients, taskThinking, WORKER } from "./homeTaskPlanner.js";
+import { taskRecipients, taskThinking } from "./homeTaskPlanner.js";
 import { HttpError, refuse } from "./refuse.js";
 import type { TaskLifecycle } from "./taskLifecycle.js";
 import { InputError, optString, reqString, type Input } from "./validate.js";
@@ -78,13 +78,13 @@ function modelsFor({ db }: SolumContext, { installed, exact, here }: Looked, onl
 }
 
 function planFor(record: OneDbRecord, destination: Destination, thinking?: TaskThinking): TaskPlan {
-  const here = destination.place.at === "here", budget = here ? { maxTokens: WORKER.maxTokens, maxCostMicros: 0 } : { ...WORKER };
+  const here = destination.place.at === "here";
   const model = { destination, fallback: [], inputs: [{ kind: "record" as const, id: record.id, digest: recordInputDigest(record) }] };
   return {
     // One worker leaves nothing to put together, so the main model is asked nothing.
-    main: { ...model, budget: { maxTokens: 0, maxCostMicros: 0 } },
-    workers: [{ ...model, thinking, id: "task", role: "Solum", instruction: INSTRUCTION, dependsOn: [], deadlineMs: here ? DEADLINE_MS.here : DEADLINE_MS.away, budget }],
-    maxConcurrent: 1, budget, localOnly: here,
+    main: model,
+    workers: [{ ...model, thinking, id: "task", role: "Solum", instruction: INSTRUCTION, dependsOn: [], deadlineMs: here ? DEADLINE_MS.here : DEADLINE_MS.away }],
+    maxConcurrent: 1, localOnly: here,
   };
 }
 

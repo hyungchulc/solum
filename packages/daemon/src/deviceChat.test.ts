@@ -402,13 +402,13 @@ describe("what Solum asks", () => {
     const held = new Promise<void>((resolve) => { go = resolve; });
     // In the place of the programs.
     ctx!.taskLifecycle = new TaskLifecycle(db, () => ({ run: async (worker, { check }) => { check(worker.destination); got.push(worker); await held; return { text: "Read.", status: "succeeded" }; } }));
-    const plan = (title: string) => ({ tool: "plan_task", title, maxConcurrent: 1, workers: [{ id: "a", recipient: "claude", role: "reader", instruction: `Read about ${title}`, dependsOn: [], deadlineMs: 10_000, budget: { maxTokens: 100, maxCostMicros: 1000 } }] });
+    const plan = (title: string) => ({ tool: "plan_task", title, maxConcurrent: 1, workers: [{ id: "a", recipient: "claude", role: "reader", instruction: `Read about ${title}`, dependsOn: [], deadlineMs: 10_000 }] });
     desk.play(["Herons", "Storks"].map((title) => ({ when: title, raw: '{"tool":"consider_task"}', task: plan(title) })));
     for (const title of ["Herons", "Storks"]) await is(phone, (await phone.ask(`Look into ${title}`)).data.id, "done");
     const asks = (await phone.chat()).asks;
     expect(asks).toEqual([{ id: expect.any(String), kind: "task", title: "Herons", turn: expect.any(Number) }, { id: expect.any(String), kind: "task", title: "Storks", turn: expect.any(Number) }]);
     const [herons, storks] = asks, whole = (await phone.send("GET", `/v1/chat/asks/${herons.id}`)).data, { payloads, run } = ctx!.taskLifecycle.inspect(herons.id);
-    expect(whole).toMatchObject({ title: "Herons", workers: [{ role: "reader", who: { id: "claude", name: "Claude" }, place: "Claude", system: payloads[0]!.system, prompt: payloads[0]!.prompt, sha256: payloads[0]!.digest, tokens: 100, usd: 0.001 }], tokens: run.plan!.budget.maxTokens });
+    expect(whole).toMatchObject({ title: "Herons", workers: [{ role: "reader", who: { id: "claude", name: "Claude" }, place: "Claude", system: payloads[0]!.system, prompt: payloads[0]!.prompt, sha256: payloads[0]!.digest }] });
     expect((await phone.send("POST", `/v1/chat/asks/${herons.id}`, { allow: true })).data.why).toBe("changed");
     const yes = () => phone.send("POST", `/v1/chat/asks/${herons.id}`, { allow: true, shown: whole.shown });
     const both = await Promise.all([yes(), yes()]);

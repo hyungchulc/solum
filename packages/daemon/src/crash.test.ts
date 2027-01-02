@@ -90,10 +90,10 @@ const files = () => readdirSync(join(dir, "workspace", "recovery")).map((name) =
 
 const plan = () => {
   const request = "Synthetic direct task", ref = { kind: "direct_request", id: "one", digest: createHash("sha256").update(request).digest("hex") };
-  const route = (model: string, name: string) => ({ destination: { model, place: { at: "provider", name } }, fallback: [], inputs: [ref], budget: { maxTokens: 100, maxCostMicros: 1000 } });
+  const route = (model: string, name: string) => ({ destination: { model, place: { at: "provider", name } }, fallback: [], inputs: [ref] });
   return {
     submissionId: "one", title: "Compare the offers", request,
-    plan: { main: route("claude", "Claude"), workers: [{ id: "0", role: "fixture", instruction: "Synthetic instruction", dependsOn: [], deadlineMs: 60_000, ...route("claude", "Claude") }], maxConcurrent: 1, budget: { maxTokens: 300, maxCostMicros: 3000 }, localOnly: false },
+    plan: { main: route("claude", "Claude"), workers: [{ id: "0", role: "fixture", instruction: "Synthetic instruction", dependsOn: [], deadlineMs: 60_000, ...route("claude", "Claude") }], maxConcurrent: 1, localOnly: false },
   };
 };
 
@@ -103,7 +103,7 @@ describe("after solumd was killed", () => {
     await ok("PATCH", "/api/settings", { general: { onboardingCompleted: true }, models: { monthlyBudgetUsd: 1 } });
     // A Task.
     const task = await ok("POST", "/api/task-runs", plan()), run = await ok("GET", `/api/task-runs/${task.id}`);
-    void call("POST", `/api/task-runs/${task.id}/start`, { payloadDigests: run.payloads.map(({ digest }: { digest: string }) => digest), acceptsSoftBudget: true }).catch(() => {});
+    void call("POST", `/api/task-runs/${task.id}/start`, { payloadDigests: run.payloads.map(({ digest }: { digest: string }) => digest) }).catch(() => {});
     await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 15_000 });
     // A job with a step that asks a model.
     const { pipeline } = await ok("GET", "/api/scheduler/nightly_maintenance/pipeline");

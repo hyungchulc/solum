@@ -34,14 +34,12 @@ export function taskModelPayload(db:OneDb,runId:string,workerId:string):TaskMode
     inputs.push({kind:ref.kind,text});
   }
   const prompt=JSON.stringify({instruction:worker.instruction,inputs}),sent=sentText(db,run,SYSTEM,prompt);
-  const identity={runId,workerId,destination,digest:hash(JSON.stringify([runId,workerId,destination,SYSTEM,prompt,worker.budget,worker.thinking,...(sent?[sent.system,sent.prompt]:[])]))};
+  const identity={runId,workerId,destination,digest:hash(JSON.stringify([runId,workerId,destination,SYSTEM,prompt,worker.thinking,...(sent?[sent.system,sent.prompt]:[])]))};
   return {...identity,system:SYSTEM,prompt,...(sent&&{sent})};
 }
 export interface TaskModelApproval {
   /** Caller-owned current exact payload grant, checked again immediately before CLI start. Never supplied by a model. */
   permits(payload:TaskPayloadIdentity):boolean;
-  /** Current CLI contracts cannot enforce an exact token/cost ceiling. Explicitly accepting soft bounds is required. */
-  acceptsSoftBudget:boolean;
 }
 /** Trusted core adapter, only for bounded Codex/Claude default and verified named CLI routes.
  * No automatic fallback, even on known-unsent failure; #365 holds the receipt. This adapter is not exposed to Home or MCP. */
@@ -49,7 +47,7 @@ export function taskModelAdapter(db:OneDb,runId:string,approval:TaskModelApprova
   return {run:async(worker:TaskWorkerPlan,{signal,check})=>{
     const here=taskWorkerHere(worker.destination);
     const current=new TaskAdmissions(db).read(runId)?.plan?.workers.find(item=>item.id===worker.id);
-    if(!current||JSON.stringify(current)!==JSON.stringify(worker)||!approval.acceptsSoftBudget||!worker.budget.maxTokens||!worker.budget.maxCostMicros&&!here)throw new TaskWorkerNotSent();
+    if(!current||JSON.stringify(current)!==JSON.stringify(worker))throw new TaskWorkerNotSent();
     const {system,prompt,sent:_,...identity}=taskModelPayload(db,runId,worker.id),run=new TaskAdmissions(db).read(runId)!;
     // Only what every project of the Task allows now.
     const permitted=()=>mayWork(rulesForTask(db,run.recordId),identity.destination)&&taskModelPayload(db,runId,worker.id).digest===identity.digest;
@@ -59,7 +57,7 @@ export function taskModelAdapter(db:OneDb,runId:string,approval:TaskModelApprova
         run:async(modelId,_standing,send)=>{
           if(modelId!==identity.destination.model)throw new TaskWorkerNotSent();
           const answer=await send({system,prompt,effort:taskEffort(worker.thinking)??undefined},{signal,timeoutMs:NO_TIMEOUT,check:actual=>{
-            if(!permitted()||!sameDestination(actual,identity.destination)||!approval.acceptsSoftBudget||approval.permits(identity)!==true)throw new TaskWorkerNotSent();
+            if(!permitted()||!sameDestination(actual,identity.destination)||approval.permits(identity)!==true)throw new TaskWorkerNotSent();
             check(actual);
           }});
           return {reply:answer.text,modelUsed:modelId,usage:answer.usage};

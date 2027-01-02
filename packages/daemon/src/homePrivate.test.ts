@@ -18,7 +18,7 @@ const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={plain:text}}
 fs.appendFileSync(${JSON.stringify(join(dir, "prompts"))},text+"\\n"+process.argv.join(" ")+"\\n");
 const say=(result)=>console.log(JSON.stringify({type:"result",is_error:false,result:typeof result==="string"?result:JSON.stringify(result),usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
-const q=data.question??"",worker={id:"a",recipient:"claude",role:"fixture",instruction:"Synthetic a: "+q.slice(0,200),dependsOn:[],deadlineMs:10000,budget:{maxTokens:100,maxCostMicros:1000}};
+const q=data.question??"",worker={id:"a",recipient:"claude",role:"fixture",instruction:"Synthetic a: "+q.slice(0,200),dependsOn:[],deadlineMs:10000};
 if(data.offer?.tool==="plan_task"){
   const one=data.projects.find(p=>q.includes("in "+p.title));
   fs.writeFileSync(${JSON.stringify(join(dir, "projects"))},JSON.stringify(data.projects));
@@ -149,7 +149,7 @@ it("covers what was said in a project before it was made private", async () => {
 
 const proposal = (answer: { data: any }) => answer.data.tools.find((step: { taskProposal?: object }) => step.taskProposal).taskProposal.runId as string;
 const inspect = async (id: string) => (await call("GET", `/api/task-runs/${id}`)).data;
-const start = (id: string, task: any) => call("POST", `/api/task-runs/${id}/start`, { payloadDigests: [...task.payloads, ...(task.answer?.payload ? [task.answer.payload] : [])].map(({ digest }: { digest: string }) => digest), acceptsSoftBudget: true });
+const start = (id: string, task: any) => call("POST", `/api/task-runs/${id}/start`, { payloadDigests: [...task.payloads, ...(task.answer?.payload ? [task.answer.payload] : [])].map(({ digest }: { digest: string }) => digest) });
 
 it("shows for a Task of a private message what its worker gets, sends exactly that, and gives the real result back", async () => {
   const id = proposal(await send(`WORK, both for ${MAIL}`, true)); expect(sent()).not.toContain(MAIL);
@@ -180,7 +180,7 @@ it("lets only the programs of the project work on its Tasks, and says so before 
   const garden = project("Garden app"); await rules(garden, { privateMode: false, programs: ["codex"] });
   const id = proposal(await send("WORK in Garden app")); sent();
   expect(JSON.parse(readFileSync(join(dir, "projects"), "utf8"))[0]).toMatchObject({ onlyWorkers: ["codex"] });
-  const task = await inspect(id); expect(task).toMatchObject({ startBlocker: "project_limits", limits: { projects: ["Garden app"], programs: ["codex"] } });
+  const task = await inspect(id); expect(task).toMatchObject({ startBlocker: { key: expect.stringContaining("A project of this Task does not let") }, limits: { projects: ["Garden app"], programs: ["codex"] } });
   expect((await start(id, task)).status).toBe(409); expect(sent()).toBe("");
   await rules(garden, { privateMode: false, programs: ["claude"] });
   const now = await inspect(id); expect(now.startBlocker).toBeUndefined(); expect((await start(id, now)).status).toBe(200);

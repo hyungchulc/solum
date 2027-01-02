@@ -2190,9 +2190,8 @@ function homeTaskAccess(call:RouteCall,attempt:HomeAttempt,message:string):HomeT
   const {body}=call,access=body.taskAccess;
   if(!call.managedAuthenticated||!call.taskAuthorized||!call.asked||call.resend||call.byItself||attempt.again||message!==body.message||
     body.device||body.privateMode||body.quick||body.widget||!access||typeof access!=="object"||Array.isArray(access))return;
-  const {scopeDigest,acceptsSoftBudget}=access as Record<string,unknown>;
-  if(Object.keys(access).length===2&&typeof scopeDigest==="string"&&/^[a-f0-9]{64}$/.test(scopeDigest)&&acceptsSoftBudget===true)
-    return {scopeDigest,acceptsSoftBudget};
+  const {scopeDigest}=access as Record<string,unknown>;
+  if(Object.keys(access).length===1&&typeof scopeDigest==="string"&&/^[a-f0-9]{64}$/.test(scopeDigest))return {scopeDigest};
 }
 /** Answers the running turn. When something is added to it, its request is stopped and the same turn asks once more with all of it. */
 async function runHomeTurn(call:RouteCall,attempt:HomeAttempt,conversationId:string) {

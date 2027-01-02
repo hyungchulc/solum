@@ -13,14 +13,13 @@ import type { Destination } from "../models/providers.js";
 
 const text="Synthetic direct task", digest=createHash("sha256").update(text).digest("hex"), ref={kind:"direct_request" as const,id:"fixture-submission",digest};
 const a:Destination={model:"fake/a",place:{at:"provider",name:"Fixture A"}},b:Destination={model:"fake/b",place:{at:"provider",name:"Fixture B"}},c:Destination={model:"fake/c",place:{at:"here"}};
-const budget={maxTokens:100,maxCostMicros:1000},cap={maxTokens:400,maxCostMicros:4000};
-const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{...budget}});
+const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref]});
 const child=(id:string,destination:Destination,dependsOn:string[]=[]):TaskWorkerPlan=>({id,role:"fixture",instruction:`Synthetic ${id}`,dependsOn,deadlineMs:5000,...route(destination)});
 let root:string,db:OneDb,admissions:TaskAdmissions,dispatch:TaskDispatch;
 beforeEach(()=>{root=mkdtempSync(join(tmpdir(),"solum-dispatch-"));db=new OneDb({workspaceDir:root});admissions=new TaskAdmissions(db);dispatch=new TaskDispatch(db);});
 afterEach(()=>{db.close();rmSync(root,{recursive:true,force:true});});
-const approval=():TaskAdmissionAuthority=>({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"v1",localOnly:false,recipients:[a,b,c].map(destination=>({destination,inputs:[ref]})),maxWorkers:3,maxConcurrent:2,budget:{...cap}});
-const request=(workers=[child("a",a),child("b",b),child("c",c,["b"])]):TaskAdmissionRequest=>({submissionId:ref.id,title:"Synthetic Task",request:text,plan:{main:route(a),workers,maxConcurrent:2,budget:{...cap},localOnly:false}});
+const approval=():TaskAdmissionAuthority=>({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"v1",localOnly:false,recipients:[a,b,c].map(destination=>({destination,inputs:[ref]})),maxWorkers:3,maxConcurrent:2});
+const request=(workers=[child("a",a),child("b",b),child("c",c,["b"])]):TaskAdmissionRequest=>({submissionId:ref.id,title:"Synthetic Task",request:text,plan:{main:route(a),workers,maxConcurrent:2,localOnly:false}});
 const result=(text:string,tokens=10):WorkerResult=>({text,status:"succeeded",usage:{tokens,costMicros:20}});
 const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(yes=>{resolve=yes});return{promise,resolve};};
 const states=(id:string)=>dispatch.snapshot(id).workers.map(worker=>[worker.workerId,worker.state]);
@@ -35,12 +34,11 @@ describe("bounded heterogeneous dispatch with fake workers",()=>{
   await vi.waitFor(()=>expect(launched).toEqual(["a","b"]));expect(states(run.id)).toEqual([["a","sending"],["b","sending"],["c","queued"]]);
   fast.resolve(result("B"));await vi.waitFor(()=>expect(launched).toEqual(["a","b","c"]));expect(active.has("a")).toBe(true);
   await vi.waitFor(()=>expect(states(run.id)).toEqual([["a","sending"],["b","succeeded"],["c","succeeded"]]));slow.resolve(result("A"));
-  const final=await driving;expect(max).toBe(2);expect(final.workers.map(({state,result,usage,reserved})=>({state,result,usage,reserved}))).toEqual(["A","B","C"].map(result=>({state:"succeeded",result,usage:{tokens:10,costMicros:20},reserved:{tokens:100,costMicros:1000}})));
+  const final=await driving;expect(max).toBe(2);expect(final.workers.map(({state,result,usage})=>({state,result,usage}))).toEqual(["A","B","C"].map(result=>({state:"succeeded",result,usage:{tokens:10,costMicros:20}})));
   expect((await dispatch.drive(run.id,()=>approved,adapter)).workers).toEqual(final.workers);expect(launched).toHaveLength(3);
  });
  it("holds what waits for a worker that did not succeed, however long the chain, once the rest is done",async()=>{
-  const approved={...approval(),maxWorkers:4,budget:{maxTokens:500,maxCostMicros:5000}},asked=request([child("d",a,["c"]),child("c",a,["a"]),child("a",a),child("b",b)]);
-  asked.plan.budget=approved.budget;
+  const approved={...approval(),maxWorkers:4},asked=request([child("d",a,["c"]),child("c",a,["a"]),child("a",a),child("b",b)]);
   const run=admissions.admit(asked,approved),launched:string[]=[];
   await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{launched.push(worker.id);if(worker.id==="a")throw new TaskWorkerNotSent();check(worker.destination);return result("B");}});
   expect(launched.sort()).toEqual(["a","b"]);
@@ -124,10 +122,18 @@ describe("bounded heterogeneous dispatch with fake workers",()=>{
   expect(workers.map(taskOutcome)).toEqual(["interrupted","cancelled","not_run"]);
   expect(db.sqlite.prepare("SELECT * FROM task_dispatch_workers ORDER BY ordinal").all().map(taskOutcome)).toEqual(["interrupted","cancelled","not_run"]);
  });
- it("retains usage overrun, blocks subsequent queued work and does not claim a hard external cap",async()=>{
-  const approved=approval(),spec=request([child("a",a),child("b",b)]);spec.plan.maxConcurrent=1;const run=admissions.admit(spec,approved);let sent=0;
-  const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{check(worker.destination);sent++;return result("over",101);}});
-  expect(sent).toBe(1);expect(final.workers[0]).toMatchObject({state:"succeeded",overBudget:true,usage:{tokens:101,costMicros:20}});expect(final.workers[1]).toMatchObject({state:"held",reason:"budget",reserved:{tokens:0,costMicros:0}});
+ it("writes down what a worker used and goes on, however much that was",async()=>{
+  const approved=approval(),spec=request([child("a",a),child("b",b)]);spec.plan.maxConcurrent=1;const run=admissions.admit(spec,approved);
+  const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{check(worker.destination);return result(worker.id,5_000_000);}});
+  expect(final.workers.map(({state,reason,usage})=>[state,reason,usage?.tokens])).toEqual([["succeeded",undefined,5_000_000],["succeeded",undefined,5_000_000]]);
+ });
+ it("goes on with a run that an older version held at a budget",async()=>{
+  const approved=approval(),run=admissions.admit(request([child("a",a),child("b",b)]),approved);dispatch.claim(run.id,()=>approved);
+  db.sqlite.exec("UPDATE task_dispatch_workers SET state='succeeded',reason='budget_overrun',result='A',over_budget=1,usage_tokens=101,lease_until=NULL WHERE worker_id='a'; UPDATE task_dispatch_workers SET state='held',reason='budget',lease_until=NULL WHERE worker_id='b'");
+  expect(dispatch.snapshot(run.id).workers.map(taskOutcome)).toEqual(["done","not_run"]);
+  dispatch.again(run.id);
+  const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{check(worker.destination);return result("B");}});
+  expect(final.workers.map(({state,result})=>[state,result])).toEqual([["succeeded","A"],["succeeded","B"]]);
  });
  it("takes no result into another generation of the workspace",async()=>{
   const approved=approval(),run=admissions.admit(request([child("a",a)]),approved),started=deferred<void>(),finish=deferred<WorkerResult>();
@@ -173,11 +179,11 @@ describe("a computer that sleeps while a worker has its part",()=>{
   const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{jump+=HOUR;check(worker.destination);sent++;return result("A");}});
   expect(sent).toBe(1);expect(final.workers[0]!.state).toBe("succeeded");
  });
- it("asks once more when it is certain that nobody got the request, with the same reservation, and never a third time",async()=>{
+ it("asks once more when it is certain that nobody got the request, and never a third time",async()=>{
   const approved=approval(),run=one(5_000,[child("a",a),child("b",b,["a"])]);let calls=0;
   const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{check(worker.destination);if(worker.id==="b")return result("B");
     if(++calls===1){jump+=HOUR;throw new TaskWorkerNotSent();}return result("A");}});
-  expect(calls).toBe(2);expect(final.workers).toMatchObject([{state:"succeeded",askedAgain:true,asleep:{to:expect.any(Number)},reserved:{tokens:100,costMicros:1000}},{state:"succeeded"}]);
+  expect(calls).toBe(2);expect(final.workers).toMatchObject([{state:"succeeded",askedAgain:true,asleep:{to:expect.any(Number)}},{state:"succeeded"}]);
   const spec=request([child("a",a)]);spec.submissionId="again";spec.plan.main.inputs=spec.plan.workers[0]!.inputs=[{...ref,id:"again"}];
   const wide={...approved,recipients:approved.recipients.map(grant=>({...grant,inputs:[{...ref,id:"again"}]}))},next=admissions.admit(spec,wide);calls=0;
   const lost=await dispatch.drive(next.id,()=>wide,{run:async(worker,{check})=>{check(worker.destination);calls++;jump+=HOUR;throw new TaskWorkerNotSent();}});

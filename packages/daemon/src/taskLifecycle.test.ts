@@ -4,7 +4,7 @@ import { existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { ChannelRuntime,MemoryHub,Notices,OneDb,SchedulerEngine,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { ChannelRuntime,MemoryHub,Notices,OneDb,SchedulerEngine,UsageLog,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
 import { ownJobReach } from "./ownJobReach.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
@@ -17,10 +17,10 @@ const signal=()=>new AbortController().signal;
 const claude:Destination={model:"claude",place:{at:"provider",name:"Claude"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}};
 const fixture=(submissionId:string):TaskAdmissionRequest=>{
   const request="Synthetic direct task",ref={kind:"direct_request" as const,id:submissionId,digest:createHash("sha256").update(request).digest("hex")};
-  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{maxTokens:100,maxCostMicros:1000}});
-  return {submissionId,title:"Synthetic task",request,plan:{main:route(claude),workers:[claude,codex].map((destination,i)=>({id:String(i),role:"fixture",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15_000,...route(destination)})),maxConcurrent:2,budget:{maxTokens:300,maxCostMicros:3000},localOnly:false}};
+  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref]});
+  return {submissionId,title:"Synthetic task",request,plan:{main:route(claude),workers:[claude,codex].map((destination,i)=>({id:String(i),role:"fixture",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15_000,...route(destination)})),maxConcurrent:2,localOnly:false}};
 };
-const approve=(api:TaskLifecycle,id:string)=>({payloadDigests:api.inspect(id).payloads.map(item=>item.digest),acceptsSoftBudget:true});
+const approve=(api:TaskLifecycle,id:string)=>({payloadDigests:api.inspect(id).payloads.map(item=>item.digest)});
 const install=(name:string,output:string,hold=false)=>{
   const other=name==="claude"?"codex":"claude";
   const file=join(bin,name);
@@ -67,10 +67,11 @@ it("same-tick privacy reversal invalidates an admitted payload, and a copied pri
   await expect(reopened.start(run.id,exact,signal())).rejects.toThrow("changed");
   await reopened.close();
 });
-it("rejects insufficient aggregate monthly budget and cancellation has no later start",async()=>{
+it("starts nothing once the budget of the month is used up, and cancellation has no later start",async()=>{
+  new UsageLog(db).record({at:new Date().toISOString(),model:"codex",task:"chat",reason:"",status:"ok",inputTokens:1,cachedInputTokens:0,outputTokens:1,costUsd:0.002,usageSource:"measured",durationMs:1});
   updateSettings(db,{models:{monthlyBudgetUsd:0.002}});
   const run=api.admit(fixture("one"));
-  await expect(api.start(run.id,approve(api,run.id),signal())).rejects.toThrow("monthly budget");
+  await expect(api.start(run.id,approve(api,run.id),signal())).rejects.toThrow("This month's budget of $0.002 is used up.");
   api.cancel(run.id);
   expect(api.inspect(run.id).run.state).toBe("cancelled");expect(api.inspect(run.id).payloads).toEqual([]);
   expect(existsSync(join(dir,"codex.started"))).toBe(false);
@@ -109,25 +110,21 @@ it("requires actual managed proof, exact current workspace and explicit direct r
   }finally{for(const s of [unmanaged,server]){s.closeAllConnections();await new Promise<void>(resolve=>s.close(()=>resolve()));}await context.taskLifecycle?.close();}
 });
 
-it("reserves configured provider tokens and monthly cost across independent completed Task starts",async()=>{
+it("counts only what was really used: what an older version set aside for a run stops no later one",async()=>{
   updateSettings(db,{models:{tokenLimits:{claude:150,codex:150},monthlyBudgetUsd:0.01}});
   const old=api.admit(fixture("old"));
-  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'finished',?,?)").run(old.id,old.workspace,3000,new Date().toISOString());
-  db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,"claude",100);
+  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'finished',?,?)").run(old.id,old.workspace,3_000_000,new Date().toISOString());
+  db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,"claude",1_000_000);
   const run=api.admit(fixture("one"));
-  await expect(api.start(run.id,approve(api,run.id),signal())).rejects.toThrow("provider token budget");
-  expect(existsSync(join(dir,"claude.started"))).toBe(false);
-  updateSettings(db,{models:{tokenLimits:{},monthlyBudgetUsd:0.005}});
-  const next=api.admit(fixture("two"));
-  await expect(api.start(next.id,approve(api,next.id),signal())).rejects.toThrow("monthly budget");
+  expect(api.inspect(run.id).startBlocker).toBeUndefined();
 });
 
 it("selected LLM tool creates only one inert Task in its direct conversation; trusted exact current grant starts workers",async()=>{
   const drafts=new Conversations(db),conversationId=db.transaction(()=>drafts.touch(undefined,"Synthetic direct task","claude",false))!;
   const scope:TaskPlannerScope={source:"direct_user_turn",workspace:workspaceKey(db),conversationId,turnId:"user-turn",directMessage:"Synthetic direct task",allowCreate:true,localOnly:false,
-    main:{destination:claude,budget:{maxTokens:100,maxCostMicros:1000}},recipients:[claude,codex].map((destination,i)=>({id:String(i),destination,budget:{maxTokens:100,maxCostMicros:1000},maxWorkers:1})),
-    maxWorkers:2,maxConcurrent:2,budget:{maxTokens:300,maxCostMicros:3000}};
-  const raw={tool:"plan_task",title:"LLM proposed task",maxConcurrent:2,workers:["0","1"].map(id=>({id,recipient:id,role:"fixture",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15000,budget:{maxTokens:100,maxCostMicros:1000}}))};
+    main:{destination:claude},recipients:[claude,codex].map((destination,i)=>({id:String(i),destination,maxWorkers:1})),
+    maxWorkers:2,maxConcurrent:2};
+  const raw={tool:"plan_task",title:"LLM proposed task",maxConcurrent:2,workers:["0","1"].map(id=>({id,recipient:id,role:"fixture",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15000}))};
   let live=true;const current=()=>live;
   const run=api.admitPlanned(raw,scope,current);
   expect(api.admitPlanned(raw,scope,current).id).toBe(run.id);
@@ -135,14 +132,14 @@ it("selected LLM tool creates only one inert Task in its direct conversation; tr
   expect(run.conversationId).toBe(conversationId);expect(db.getRecord(run.recordId)?.body).toBe(scope.directMessage);
   expect(existsSync(join(dir,"claude.started"))).toBe(false);
   const allowed=new Set(api.inspect(run.id).payloads.map(p=>p.digest));
-  await expect(api.startPlanned(run.id,scope,current,{acceptsSoftBudget:true,permits:()=>false},signal())).rejects.toThrow("approval");
+  await expect(api.startPlanned(run.id,scope,current,{permits:()=>false},signal())).rejects.toThrow("approval");
   live=false;
-  await expect(api.startPlanned(run.id,scope,current,{acceptsSoftBudget:true,permits:p=>allowed.has(p.digest)},signal())).rejects.toThrow("approval");
+  await expect(api.startPlanned(run.id,scope,current,{permits:p=>allowed.has(p.digest)},signal())).rejects.toThrow("approval");
   expect(()=>api.admitPlanned(raw,scope,current)).toThrow("enabled");
   live=true;
   install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"A",usage:{input_tokens:2,output_tokens:1},total_cost_usd:0.000002}))');
   install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))');
-  const done=await api.startPlanned(run.id,scope,current,{acceptsSoftBudget:true,permits:p=>allowed.has(p.digest)},signal());
+  const done=await api.startPlanned(run.id,scope,current,{permits:p=>allowed.has(p.digest)},signal());
   expect(done.dispatch.workers.map(w=>w.state)).toEqual(["succeeded","succeeded"]);
 });
 
@@ -302,7 +299,7 @@ it("only a setting that has to do with it makes a waiting Task stale",async()=>{
   updateSettings(db,{usage:{showCompactIndicator:false,showEstimatedBadges:false},models:{limitWarnings:false},privacy:{sentRetentionDays:7}});
   expect(api.inspect(run.id).payloads).toHaveLength(2);expect(api.inspect(run.id).startBlocker).toBeUndefined();
   updateSettings(db,{privacy:{homeWebSearch:false}});
-  expect(api.inspect(run.id)).toMatchObject({payloads:[],startBlocker:"policy_changed"});
+  expect(api.inspect(run.id)).toMatchObject({payloads:[],startBlocker:{key:expect.stringContaining("settings changed")}});
 });
 it("marks what an ordinary quit has cut off, and what the user stopped not",async()=>{
   await api.close();
@@ -310,7 +307,7 @@ it("marks what an ordinary quit has cut off, and what the user stopped not",asyn
   for(const quit of [true,false]){
     api=hang();const run=api.admit(fixture("quit-"+quit)),pending=api.start(run.id,approve(api,run.id),signal());await vi.waitFor(()=>expect(api.hasRunningWorkers()).toBe(true));
     if(quit)await api.close();else api.cancel(run.id);
-    await pending;expect(db.sqlite.prepare("SELECT state,cut_off,reserved_cost FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:Number(quit),reserved_cost:3000});
+    await pending;expect(db.sqlite.prepare("SELECT state,cut_off FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:Number(quit)});
   }
 });
 
@@ -373,10 +370,10 @@ it("stops at the per-worker dispatch boundary when Solum goes incognito in the m
     return {text:`done ${worker.id}`,status:"succeeded"};
   }}));
   const request="Synthetic direct task",ref={kind:"direct_request" as const,id:"dependent",digest:createHash("sha256").update(request).digest("hex")};
-  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{maxTokens:100,maxCostMicros:1000}});
+  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref]});
   const dependent:TaskAdmissionRequest={submissionId:"dependent",title:"Dependent task",request,
     plan:{main:route(claude),workers:[{id:"0",role:"first",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15_000,...route(claude)},
-      {id:"1",role:"second",instruction:"Synthetic instruction",dependsOn:["0"],deadlineMs:15_000,...route(codex)}],maxConcurrent:1,budget:{maxTokens:300,maxCostMicros:3000},localOnly:false}};
+      {id:"1",role:"second",instruction:"Synthetic instruction",dependsOn:["0"],deadlineMs:15_000,...route(codex)}],maxConcurrent:1,localOnly:false}};
   const run=api.admit(dependent),exact=approve(api,run.id);
   const done=await api.start(run.id,exact,signal());
   expect(entered).toBe(true);
@@ -397,9 +394,9 @@ it("says what each queued worker waits for, and what waits for a yes is in the b
   await api.close();
   api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);if(worker.id==="0")await held;return {text:"done",status:"succeeded"};}}));
   const request="Synthetic direct task",ref={kind:"direct_request" as const,id:"chain",digest:createHash("sha256").update(request).digest("hex")};
-  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{maxTokens:100,maxCostMicros:1000}});
+  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref]});
   const worker=(id:string,role:string,destination:Destination,dependsOn:string[]=[])=>({id,role,instruction:"Synthetic instruction",dependsOn,deadlineMs:15_000,...route(destination)});
-  const run=api.admit({submissionId:"chain",title:"Chain",request,plan:{main:route(claude),workers:[worker("0","Research",claude),worker("1","Write",codex,["0"]),worker("2","Check",codex)],maxConcurrent:1,budget:{maxTokens:400,maxCostMicros:4000},localOnly:false}});
+  const run=api.admit({submissionId:"chain",title:"Chain",request,plan:{main:route(claude),workers:[worker("0","Research",claude),worker("1","Write",codex,["0"]),worker("2","Check",codex)],maxConcurrent:1,localOnly:false}});
   expect(await bell()).toMatchObject([{id:`task-waits:${run.id}`,recordId:run.recordId,title:"Chain",seen:false}]);
   const other=api.admit(fixture("other"));expect(await bell()).toHaveLength(2);
   api.cancel(other.id);expect(await bell()).toHaveLength(1);
@@ -502,7 +499,7 @@ it("keeps the limit between two programs on one workspace, and begins nothing tw
   // Nobody drives them any more, as after a crash. Whoever has the lock next sends nothing again.
   const later=new TaskLifecycle(db,adapter,{programs:3});
   expect(later.settleCutOff()).toBe(2);
-  for(const id of [a,b])await expect(later.start(id,{payloadDigests:["0".repeat(64)],acceptsSoftBudget:true},signal())).rejects.toThrow("changed");
+  for(const id of [a,b])await expect(later.start(id,{payloadDigests:["0".repeat(64)]},signal())).rejects.toThrow("changed");
   expect(sent).toHaveLength(4);
   for(const id of [...open.keys()])go(id);
   await Promise.all(both);await other.close();twin.close();await later.close();

@@ -3,7 +3,7 @@ import type { OneDb } from "../db/oneDb.js";
 import type { AssistantReply } from "../models/modelRouter.js";
 import type { Destination } from "../models/providers.js";
 import { classifyTask, runRouted, sameDestination, type Routing } from "../models/routing.js";
-import type { TaskAdmission, TaskBudget, TaskPlan, TaskWorkerPlan } from "./taskAdmission.js";
+import type { TaskAdmission, TaskPlan, TaskWorkerPlan } from "./taskAdmission.js";
 import { forTask, sentText, type SentText } from "./taskPrivacy.js";
 import { taskEffort } from "./taskWorkerRoute.js";
 import { TaskWorkerNotSent, type WorkerReceipt } from "./taskDispatch.js";
@@ -13,8 +13,8 @@ import { getSettings } from "../settings/settings.js";
 import { PERSONAL_TOUCHES_RULE } from "../models/personalTouches.js";
 import { localNowText } from "../models/recordFacts.js";
 
-/** Why no model put the results of a Task together. */
-export type TaskAnswerWhy = "not_approved" | "changed" | "cancelled" | "budget" | "no_results" | "not_sent" | "no_answer" | "interrupted";
+/** Why no model put the results of a Task together. Older versions had others too. */
+export type TaskAnswerWhy = "not_approved" | "changed" | "cancelled" | "no_results" | "not_sent" | "no_answer" | "interrupted";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 /** About 10,000 tokens, shared evenly, so that the most that one worker can add is known before it has run. */
@@ -27,7 +27,7 @@ Return only the answer, in Markdown.`;
 
 export interface TaskAnswerIdentity { runId: string; destination: Destination; digest: string }
 /** What the user approves together with the workers. The prompt is exact but for the two marked places of each worker. */
-export interface TaskAnswerPayload extends TaskAnswerIdentity { system: string; prompt: string; budget: TaskBudget; deadlineMs: number; /** As in `TaskModelPayload`. */ sent?: SentText }
+export interface TaskAnswerPayload extends TaskAnswerIdentity { system: string; prompt: string; deadlineMs: number; /** As in `TaskModelPayload`. */ sent?: SentText }
 
 export const workerModel = ({ destination: { model, place } }: Pick<TaskWorkerPlan, "destination">) => `${"name" in place ? place.name : place.at} (${model})`;
 /** The instructions of the last step: the workers' results put together, and with Personal touches on, the one sentence of #952 so that it may end with a short line of its own. */
@@ -45,9 +45,9 @@ export function taskAnswerPayload(db: OneDb, run: TaskAdmission): TaskAnswerPayl
   if (!plan?.answer || plan.localOnly || plan.main.destination.place.at !== "provider" || record?.type !== "task") return;
   const text = plan.order?.text ?? record.body;
   if (plan.main.inputs.length !== 1 || ref?.kind !== "direct_request" || ref.id !== run.submissionId || ref.digest !== hash(text)) return;
-  const { destination, budget } = plan.main, { deadlineMs } = plan.answer;
+  const { destination } = plan.main, { deadlineMs } = plan.answer;
   const system = systemFor(db), prompt = promptOf(plan, text, () => ({ outcome: "[what became of this worker]", result: `[what this worker returns, at most ${share(plan)} characters]` })), sent = sentText(db, run, system, prompt);
-  return { runId: run.id, destination, digest: hash(JSON.stringify([run.id, "answer", destination, system, prompt, budget, deadlineMs, plan.main.thinking, ...(sent ? [sent.system, sent.prompt] : [])])), system, prompt, budget, deadlineMs, ...(sent && { sent }) };
+  return { runId: run.id, destination, digest: hash(JSON.stringify([run.id, "answer", destination, system, prompt, deadlineMs, plan.main.thinking, ...(sent ? [sent.system, sent.prompt] : [])])), system, prompt, deadlineMs, ...(sent && { sent }) };
 }
 
 /**
