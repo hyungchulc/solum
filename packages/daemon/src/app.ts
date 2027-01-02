@@ -1899,7 +1899,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
   };
-  if(mark&&canonicalHome&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!web){
+  if(mark&&canonicalHome&&chosen!==LOCAL_MODEL&&!findings&&!answered.length){
     const choice=screenChoice(ctx.db,chosen,effort,modelInventory.get(ctx)?.models.find(({id})=>id===withoutAccount(chosen))?.efforts);
     const other=choice.modelId!==chosen||choice.pinnedName!==undefined;
     const soon=await answerMark(ctx.db,{
