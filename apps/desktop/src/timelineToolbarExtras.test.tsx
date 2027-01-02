@@ -55,20 +55,16 @@ describe('copying the text of the screen', () => {
 })
 
 describe('playback button', () => {
-  it('offers Continue when stopped and Pause while playing, and toggles', () => {
+  it('plays when it is stopped and pauses while it plays', () => {
     const toggle = vi.fn()
     const page = render(<PlaybackButton playing={false} onToggle={toggle}/>)
-    const stopped = screen.getByRole('button', { name: 'Continue' })
-    expect(stopped.getAttribute('aria-pressed')).toBe('false')
-    fireEvent.click(stopped)
+    fireEvent.click(screen.getByRole('button', { name: 'Play the captures' }))
     expect(toggle).toHaveBeenCalledTimes(1)
     page.rerender(<PlaybackButton playing onToggle={toggle}/>)
-    const playing = screen.getByRole('button', { name: 'Pause' })
-    expect(playing.getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(playing)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     expect(toggle).toHaveBeenCalledTimes(2)
     page.rerender(<PlaybackButton playing={false} disabled onToggle={toggle}/>)
-    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Play the captures' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
 
@@ -101,6 +97,17 @@ describe('recording controls', () => {
     page.rerender(<RecordingControls capture={capture('waiting', { why: 'scope' })} onChangeCapture={change}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Record the whole screen' }))
     expect(change).toHaveBeenLastCalledWith({ on: true })
+  })
+
+  it('says with one sign that it records, and everything else in words', () => {
+    const words = () => document.querySelector('.timeline-capture > :not(.recording-dot)')!.className
+    const page = render(<RecordingControls capture={capture('recording')}/>)
+    expect([words(), document.querySelectorAll('.recording-dot').length]).toEqual(['sr-only', 1])
+    // The button that pauses it is a sign of its own.
+    page.rerender(<RecordingControls capture={capture('recording')} onChangeCapture={vi.fn()}/>)
+    expect([words(), document.querySelectorAll('.recording-dot').length]).toEqual(['sr-only', 0])
+    page.rerender(<RecordingControls capture={capture('paused')}/>)
+    expect([words(), document.querySelectorAll('.recording-dot').length]).toEqual(['', 1])
   })
 
   it('keeps the button still while waiting for permission or while a change is on its way', () => {

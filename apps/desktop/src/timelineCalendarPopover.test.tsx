@@ -65,7 +65,7 @@ describe('the Timeline calendar popover', () => {
     expect(screen.getByText('December 2026')).toBeTruthy()
   })
 
-  it('chooses a day, an hour and a minute, and only Open Memory hands the moment on', () => {
+  it('chooses a day, an hour and a minute, and only the button below hands the moment on', () => {
     const { onChange, onJump } = mount()
     fireEvent.click(dayButton('Tuesday, January 12, 2027'))
     expect(onChange).toHaveBeenLastCalledWith(at('2027-01-12T09:30:00+09:00'))
@@ -74,7 +74,7 @@ describe('the Timeline calendar popover', () => {
     fireEvent.click(hourButton('3 PM'))
     expect(onChange).toHaveBeenLastCalledWith(at('2027-01-12T15:45:00+09:00'))
     expect(onJump).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Open Memory' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Go to this moment' }))
     expect(onJump).toHaveBeenCalledWith(at('2027-01-12T15:45:00+09:00'))
   })
 

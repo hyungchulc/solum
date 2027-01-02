@@ -57,7 +57,7 @@ describe('locked app shell scrolling', () => {
   })
 
   it('removes bounce on independent dialog and overlay panes without disabling scrolling', () => {
-    for (const selector of ['notice-panel','chat-list','settings-sidebar','memory-browser','command-palette-list','timeline-said','transcript','captions','captions-answers','native-quick-capture-window']) {
+    for (const selector of ['notice-panel','chat-list','settings-sidebar','memory-browser','command-palette-list','timeline-panel','transcript','captions','captions-answers','native-quick-capture-window']) {
       const rule = css.match(new RegExp('\\.'+selector+'\\s*\\{([^}]*)\\}'))?.[1]
       expect(rule,selector).toMatch(/overflow(?:-y)?:\s*auto/)
       expect(rule,selector).toMatch(/overscroll-behavior:\s*none/)

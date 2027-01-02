@@ -25,7 +25,7 @@ function manualClock() {
 }
 
 describe('timeline playback', () => {
-  it('moves one capture back every 0.65 s, as Reprise does', () => {
+  it('moves one capture on every 0.65 s, as Reprise does', () => {
     const clock = manualClock()
     const directions: PlaybackDirection[] = []
     const playback = createTimelinePlayback({ step: direction => { directions.push(direction); return true }, timer: clock.timer })
@@ -35,21 +35,21 @@ describe('timeline playback', () => {
     clock.advance(649)
     expect(directions).toEqual([])
     clock.advance(1)
-    expect(directions).toEqual(['older'])
+    expect(directions).toEqual(['newer'])
     clock.advance(650)
     clock.advance(650)
-    expect(directions).toEqual(['older', 'older', 'older'])
+    expect(directions).toEqual(['newer', 'newer', 'newer'])
     expect(clock.pending()).toBe(1)
   })
 
-  it('can play to the newer side as well', () => {
+  it('can play to the older side as well', () => {
     const clock = manualClock()
     const directions: PlaybackDirection[] = []
-    const playback = createTimelinePlayback({ direction: 'newer', step: direction => { directions.push(direction); return true }, timer: clock.timer })
+    const playback = createTimelinePlayback({ direction: 'older', step: direction => { directions.push(direction); return true }, timer: clock.timer })
     playback.play()
     clock.advance(650)
     clock.advance(650)
-    expect(directions).toEqual(['newer', 'newer'])
+    expect(directions).toEqual(['older', 'older'])
   })
 
   it('stops by itself at the end of the loaded window and leaves no timer behind', () => {

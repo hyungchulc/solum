@@ -10,13 +10,12 @@
  * folded to one width. Nothing here touches the DOM, so the app and its tests share one copy.
  */
 
+import { displayDuration, GAP_THRESHOLD_MS, GAP_WIDTH_MS, type RailCapture, type SpacePause } from '../../../packages/core/src/timeline/timeline'
+export { displayDuration, GAP_THRESHOLD_MS, GAP_WIDTH_MS }
+
 /** One point of the rail is this many seconds of recorded time (Reprise MemoryTimeline.secondsPerPoint). */
 export const SECONDS_PER_POINT = 4
 export const MS_PER_POINT = SECONDS_PER_POINT * 1000
-/** A silence longer than five minutes is folded to a small fixed width (Reprise gapThreshold 300 s). */
-export const GAP_THRESHOLD_MS = 300_000
-/** How much room a folded silence takes: 32 seconds of recorded time (Reprise gapWidth 32 s). */
-export const GAP_WIDTH_MS = 32_000
 /** The rail marks every five minutes (Reprise MemoryTimeRail: 300 s ticks). */
 export const TICK_MS = 300_000
 /** The height of the rail, in points (Reprise MemoryTimeRail .frame(height: 96)). */
@@ -65,17 +64,9 @@ export function timelineEntry(init: TimelineEntryInit): TimelineEntry {
   }
 }
 
-/** A Timeline frame as an entry of the continuous axis. */
-export function entryOfFrame(frame: { id: string; at: number; app: string; bundleId?: string }): TimelineEntry {
-  return timelineEntry({ id: frame.id, timestamp: frame.at, appName: frame.app, bundleID: frame.bundleId ?? '' })
-}
-
-/**
- * How much rail a silence of `intervalMs` takes: itself, or GAP_WIDTH_MS once it is longer than
- * GAP_THRESHOLD_MS (Reprise MemoryTimeline.displayDuration).
- */
-export function displayDuration(intervalMs: number): number {
-  return intervalMs > GAP_THRESHOLD_MS ? GAP_WIDTH_MS : Math.max(0, intervalMs)
+/** A capture of the Timeline as an entry of the continuous axis. */
+export function entryOfCapture(capture: RailCapture): TimelineEntry {
+  return timelineEntry({ id: capture.id, timestamp: capture.at, appName: capture.app, bundleID: capture.bundleId ?? '' })
 }
 
 /**
@@ -140,7 +131,7 @@ export class TimelineAxis {
     if (!first || !last) return 0
     if (date <= first.timestamp) return date - first.timestamp
     if (date >= last.timestamp) return this.extent + date - last.timestamp
-    const next = this.upperBound((index) => entries[index]!.timestamp <= date)
+    const next = this.indexAfter(date)
     const previous = next - 1
     const duration = entries[next]!.timestamp - entries[previous]!.timestamp
     const fraction = (date - entries[previous]!.timestamp) / duration
@@ -175,16 +166,20 @@ export class TimelineAxis {
     return this.dateAt(this.positionOf(from) + by, by) ?? from + by
   }
 
-  /** First index whose predicate turned false, as Reprise's upperBound, clamped to the last entry. */
+  /** The index of the first entry that is later than a moment. How many there are, when none is. */
+  indexAfter(date: number): number {
+    return this.upperBound((index) => this.entries[index]!.timestamp <= date)
+  }
+
+  /** First index whose predicate turned false, as Reprise's upperBound. */
   private upperBound(isBefore: (index: number) => boolean): number {
-    const count = this.entries.length
-    let low = 0, high = count
+    let low = 0, high = this.entries.length
     while (low < high) {
       const middle = (low + high) >> 1
       if (isBefore(middle)) low = middle + 1
       else high = middle
     }
-    return Math.min(low, count - 1)
+    return low
   }
 }
 
@@ -230,23 +225,20 @@ export function buildTimelineSegments(entries: readonly TimelineEntry[], capture
   return segments.sort((a, b) => (a.start === b.start ? compareId(a.id, b.id) : a.start - b.start))
 }
 
-/** The capture the scrub chooses: the nearest screen capture, the earlier one on a tie (Reprise MemoryCalendar.nearest). */
-export function nearestCapture<T extends Pick<TimelineEntry, 'id' | 'timestamp' | 'kind'>>(entries: readonly T[], at: number): T | undefined {
-  let best: T | undefined, distance = Infinity
-  for (const entry of entries) {
-    if (entry.kind === 'meeting') continue
-    const gap = Math.abs(entry.timestamp - at)
-    if (gap < distance || (gap === distance && best !== undefined && entry.timestamp < best.timestamp)) {
-      best = entry
-      distance = gap
-    }
-  }
-  return best
-}
-
 /** How far either side of the middle the rail shows, in display milliseconds, for a rail of this width. */
 export function halfSpanForWidth(widthPx: number): number {
   return Math.max(320, widthPx) * MS_PER_POINT / 2
+}
+
+/** How far past the edge of the rail a capture may be before a wider overview is read (Reprise: + 320 s). */
+export const OVERVIEW_MARGIN_MS = 320_000
+/** How much more than the rail shows the overview covers on both sides (Reprise: span + 1 600 s). */
+export const OVERVIEW_EXTRA_MS = 1_600_000
+
+/** Whether the rail comes near to an end of what it knows while there is more there (Reprise needsTimelineOverview). */
+export function needsTimelineOverview(axis: TimelineAxis, at: number, halfSpan: number, { older, newer }: { older: boolean; newer: boolean }): boolean {
+  const position = axis.positionOf(at), margin = halfSpan + OVERVIEW_MARGIN_MS
+  return older && position < margin || newer && axis.extent - position < margin
 }
 
 export interface RailTick {
@@ -309,23 +301,34 @@ export function railSegments(axis: TimelineAxis, segments: readonly TimelineSegm
 }
 
 export interface RailGapMark {
-  /** Index of the entry after the silence. */
-  index: number
+  /** Display milliseconds from the first entry. */
   position: number
   x: number
+  /** How long nothing was captured. */
+  ms: number
+  /** Why, when Solum knows it. */
+  pause?: SpacePause
 }
 
-/** The diagonal mark in the middle of every folded silence that a rail of `width` shows. */
-export function railGaps(axis: TimelineAxis, current: number, width: number): RailGapMark[] {
-  const center = width / 2
-  const currentPosition = axis.positionOf(current)
-  const marks: RailGapMark[] = []
-  for (const index of axis.gapIndices) {
-    const position = (axis.positions[index - 1]! + axis.positions[index]!) / 2
-    const x = center + (position - currentPosition) / MS_PER_POINT
-    if (x >= 0 && x <= width) marks.push({ index, position, x })
+/**
+ * The diagonal mark in the middle of every silence that a rail of `width` shows: of every folded one, and of every pause that
+ * Solum knows the reason of, however short it was.
+ */
+export function railGaps(axis: TimelineAxis, current: number, width: number, pauses: readonly SpacePause[] = []): RailGapMark[] {
+  const { entries, positions } = axis
+  const silences = new Map(axis.gapIndices.map((index): [number, Omit<RailGapMark, 'x'>] =>
+    [index, { position: (positions[index - 1]! + positions[index]!) / 2, ms: entries[index]!.timestamp - entries[index - 1]!.timestamp }]))
+  const marks = [...silences.values()]
+  for (const pause of pauses) {
+    const index = axis.indexAfter(pause.from), next = entries[index], folded = silences.get(index)
+    // Before the oldest capture and after the newest one there is no silence to mark.
+    if (!index || !next) continue
+    const until = Math.min(pause.until ?? next.timestamp, next.timestamp)
+    if (folded) folded.pause ??= pause
+    else marks.push({ position: axis.positionOf((pause.from + until) / 2), ms: until - pause.from, pause })
   }
-  return marks
+  const center = width / 2, currentPosition = axis.positionOf(current)
+  return marks.map((mark) => ({ ...mark, x: center + (mark.position - currentPosition) / MS_PER_POINT })).filter(({ x }) => x >= 0 && x <= width)
 }
 
 export interface RailIcon {

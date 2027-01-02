@@ -1,6 +1,6 @@
 /**
  * Plays the Timeline on by itself, as Reprise does (MemoryExplorerView.swift:193-199): every 0.65 s the
- * selection moves one capture back, and the playback stops when the selection reaches the end of what is
+ * selection moves one capture on, and the playback stops when the selection reaches the newest one of what is
  * loaded. The loop is a plain controller, without React or a browser, so the rules can be tested on their own.
  *
  * Reasons it stops: the user paused it, the loaded window's end was reached, the user scrolled or dragged,
@@ -11,7 +11,7 @@
 /** Reprise sleeps 0.65 s between two captures (MemoryExplorerView.swift:195). */
 export const PLAYBACK_INTERVAL_MS = 650
 
-/** Which way the playback goes: to older captures, as Reprise does, or to newer ones. */
+/** Which way the playback goes: to newer captures, as Reprise does, or to older ones. */
 export type PlaybackDirection = 'older' | 'newer'
 
 export type PlaybackState = 'stopped' | 'playing'
@@ -46,7 +46,7 @@ export interface TimelinePlaybackOptions {
   step: (direction: PlaybackDirection) => boolean
   /** How far apart two frames are. Reprise's 650 ms by default. */
   intervalMs?: number
-  /** The direction that is played. Older captures, as in Reprise. */
+  /** The direction that is played. Newer captures, as in Reprise. */
   direction?: PlaybackDirection
   /** Whether a frame further ahead is at hand already. Without one, playing at the edge stops before waiting. */
   canStep?: (direction: PlaybackDirection) => boolean
@@ -70,7 +70,7 @@ export interface TimelinePlayback {
 }
 
 export function createTimelinePlayback({
-  step, intervalMs = PLAYBACK_INTERVAL_MS, direction = 'older', canStep, reducedMotion = () => false, timer = defaultTimer, onChange,
+  step, intervalMs = PLAYBACK_INTERVAL_MS, direction = 'newer', canStep, reducedMotion = () => false, timer = defaultTimer, onChange,
 }: TimelinePlaybackOptions): TimelinePlayback {
   let state: PlaybackState = 'stopped'
   let stoppedBy: PlaybackStopReason | undefined

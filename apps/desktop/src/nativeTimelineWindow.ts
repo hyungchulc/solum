@@ -10,8 +10,8 @@ export const nativeTimelineWindow={
   ready:async(theme:'light'|'dark',opening=timelineGeneration())=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('ready_timeline_overlay',{theme,opening})},
   close:async(opening=timelineGeneration())=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('close_timeline_overlay',{opening,maxGapMs:maxFrameGap()})},
 }
-export function timelineInsets(search?:string) {
-  const query=search === undefined ? timelineQuery() : new URLSearchParams(search)
-  const amount=(key:string)=>{const value=Number(query.get(key));return Number.isFinite(value)?Math.min(300,Math.max(0,value)):0}
-  return {top:amount('top'),right:amount('right'),bottom:amount('bottom'),left:amount('left')}
+/** The height of the menu bar, which the window lies behind. */
+export function timelineTop(search?:string) {
+  const value=Number((search === undefined ? timelineQuery() : new URLSearchParams(search)).get('top'))
+  return Number.isFinite(value)?Math.min(300,Math.max(0,value)):0
 }

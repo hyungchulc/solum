@@ -4,11 +4,11 @@
 import type { TimelineFrame } from '../../../packages/core/src/timeline/timeline'
 
 export type PictureSelection={key:string;picture:string;frame:TimelineFrame}
-type Pixels={url:string;width:number;height:number}
-export type LoadedPicture={selection:PictureSelection} & Pixels
+/** A picture that is decoded, as the element that the page shows. */
+export type LoadedPicture={selection:PictureSelection;image:HTMLImageElement}
 export type PictureSnapshot={latest?:PictureSelection;loaded?:LoadedPicture;failed:boolean}
 
-export function createTimelinePictureLoader(load:(picture:string,signal:AbortSignal)=>Promise<Pixels>, changed:(snapshot:PictureSnapshot)=>void){
+export function createTimelinePictureLoader(load:(picture:string,signal:AbortSignal)=>Promise<HTMLImageElement>, changed:(snapshot:PictureSnapshot)=>void){
   let latest:PictureSelection|undefined,pending:PictureSelection|undefined,loaded:LoadedPicture|undefined
   let active:{selection:PictureSelection;stop:AbortController}|undefined
   let failed=false,disposed=false
@@ -18,9 +18,9 @@ export function createTimelinePictureLoader(load:(picture:string,signal:AbortSig
     const selection=pending;pending=undefined
     const work={selection,stop:new AbortController()};active=work
     try {
-      const pixels=await load(selection.picture,work.stop.signal)
+      const image=await load(selection.picture,work.stop.signal)
       if(disposed||active!==work||work.stop.signal.aborted)return
-      if(latest?.key===selection.key || pending)loaded={selection,...pixels}
+      if(latest?.key===selection.key || pending)loaded={selection,image}
     } catch {
       if(disposed||active!==work||work.stop.signal.aborted)return
       // A failed selected frame must not leave an old screenshot standing in for it.
@@ -40,12 +40,6 @@ export function createTimelinePictureLoader(load:(picture:string,signal:AbortSig
     else pending=selection
     publish();void drain()
   }
-  function invalid(image:LoadedPicture){
-    if(disposed||loaded!==image)return
-    loaded=undefined
-    if(latest?.key===image.selection.key)failed=true
-    publish()
-  }
   function dispose(){disposed=true;pending=undefined;latest=undefined;loaded=undefined;active?.stop.abort();active=undefined}
-  return {request,invalid,dispose}
+  return {request,dispose}
 }

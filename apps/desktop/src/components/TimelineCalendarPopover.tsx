@@ -30,7 +30,7 @@ export interface TimelineCalendarPopoverProps {
   now?: number
   /** Called when picking a day, an hour or a minute changes the chosen moment. */
   onChange?: (at: number) => void
-  /** Called by Open Memory with the chosen moment. */
+  /** Called by the button below the days with the chosen moment. */
   onJump: (at: number) => void
   className?: string
 }
@@ -39,7 +39,7 @@ export interface TimelineCalendarPopoverProps {
  * The calendar to jump to a moment, ported from Reprise's CalendarPopover. Its math is RepriseCalendarMath
  * in `packages/core/src/timeline/calendar.ts`. A day or hour with a capture carries a dot, days after today
  * are disabled, and the arrow keys move the chosen day. It keeps the chosen moment inside while picking, and
- * only Open Memory hands it on.
+ * only the button below hands it on.
  */
 export function TimelineCalendarPopover({ value, recorded = NO_CAPTURES, timeZone, now, onChange, onJump, className }: TimelineCalendarPopoverProps) {
   const { t, locale } = useI18n()
@@ -216,7 +216,7 @@ export function TimelineCalendarPopover({ value, recorded = NO_CAPTURES, timeZon
       </div>
       <footer className="timeline-calendar-footer">
         <button type="button" className="btn timeline-calendar-today" onClick={() => pick(latest)}><CalendarDays aria-hidden="true"/>{t('Today')}</button>
-        <button type="button" className="btn primary timeline-calendar-open" onClick={() => onJump(selected)}><ArrowRight aria-hidden="true"/>{t('Open Memory')}</button>
+        <button type="button" className="btn primary timeline-calendar-open" onClick={() => onJump(selected)}><ArrowRight aria-hidden="true"/>{t('Go to this moment')}</button>
       </footer>
     </div>
   )

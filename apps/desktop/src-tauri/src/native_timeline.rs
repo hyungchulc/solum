@@ -432,24 +432,15 @@ pub(crate) fn front_without_focus(window: &WebviewWindow) -> Result<(), String> 
     Ok(())
 }
 
-fn safe_insets(
+/// The height of the menu bar in points of the page. The Dock needs no room: it
+/// is hidden while the Timeline is on the screen.
+fn top_inset(
     position: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
-    work_pos: PhysicalPosition<i32>,
-    work_size: PhysicalSize<u32>,
+    work_area: PhysicalPosition<i32>,
     scale: f64,
-) -> [u32; 4] {
-    let px = |v: i64| ((v.max(0) as f64 / scale.max(1.0)).ceil() as u32).min(300);
-    let x = i64::from(position.x);
-    let y = i64::from(position.y);
-    let wx = i64::from(work_pos.x);
-    let wy = i64::from(work_pos.y);
-    [
-        px(wy - y),
-        px(x + i64::from(size.width) - wx - i64::from(work_size.width)),
-        px(y + i64::from(size.height) - wy - i64::from(work_size.height)),
-        px(wx - x),
-    ]
+) -> u32 {
+    let above = (i64::from(work_area.y) - i64::from(position.y)).max(0);
+    ((above as f64 / scale.max(1.0)).ceil() as u32).min(300)
 }
 /// The canonical conversation lives in the daemon, not in a window mailbox.
 /// Expanding only changes presentation/focus; it carries no prompt, session,
@@ -568,26 +559,21 @@ fn open(app: &tauri::AppHandle, mode: Mode, started: Instant) -> Result<(), Stri
         .map_err(|_| "Timeline unavailable")?
         .or_else(|| app.primary_monitor().ok().flatten())
         .ok_or("Timeline unavailable")?;
-    let insets = if mode == Mode::QuickAsk {
-        [0; 4]
+    let top = if mode == Mode::QuickAsk {
+        0
     } else {
-        safe_insets(
+        top_inset(
             *monitor.position(),
-            *monitor.size(),
             monitor.work_area().position,
-            monitor.work_area().size,
             monitor.scale_factor(),
         )
     };
     let opening = PRESENTATION.begin_mode(mode);
     let query = format!(
-        "timeline=window&quickAsk={}&freeze={}&top={}&right={}&bottom={}&left={}&global={}&generation={}",
+        "timeline=window&quickAsk={}&freeze={}&top={}&global={}&generation={}",
         u8::from(mode == Mode::QuickAsk),
         u8::from(mode == Mode::Freeze),
-        insets[0],
-        insets[1],
-        insets[2],
-        insets[3],
+        top,
         u8::from(crate::native_shortcuts::timeline_registered(app)),
         opening
     );
@@ -1227,17 +1213,12 @@ mod tests {
         assert!(!state.closing(old, ticket));
     }
     #[test]
-    fn insets_have_display_local_scaled_coordinates() {
-        assert_eq!(
-            safe_insets(
-                (-1920, 0).into(),
-                (1920, 1080).into(),
-                (-1920, 48).into(),
-                (1840, 1000).into(),
-                2.0
-            ),
-            [24, 40, 16, 0]
-        );
+    fn the_menu_bar_is_measured_on_its_own_display_in_points_of_the_page() {
+        assert_eq!(top_inset((-1920, -1080).into(), (-1920, -1032).into(), 2.0), 24);
+        assert_eq!(top_inset((0, 0).into(), (0, 75).into(), 2.0), 38);
+        // A display without a menu bar, and one that says something odd.
+        assert_eq!(top_inset((0, 0).into(), (0, 0).into(), 1.0), 0);
+        assert_eq!(top_inset((0, 100).into(), (0, 0).into(), 0.0), 0);
     }
     #[test]
     fn freeze_is_a_third_mode_that_switches_from_the_timeline_like_quick_ask() {
