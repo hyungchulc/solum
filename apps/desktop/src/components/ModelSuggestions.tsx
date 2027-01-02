@@ -158,7 +158,7 @@ export const MODEL_SUGGESTION_TEXT = {
   useLabel: 'Use {model}: {change}',
   useInstead: 'Use instead of {model}',
   useDefault: 'Use as default model',
-  useNowhere: 'Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.',
+  useNowhere: 'With Quota, Solum chooses among the programs. You can choose this model in the chat, or for one kind of work under “Workers and jobs”.',
   useAlready: 'You use this model already.',
   saidUse: '“{model}” is used now. {change}',
   placeDefault: 'Default model',
@@ -206,7 +206,7 @@ export const MODEL_SUGGESTION_TEXT = {
   comparisonVersion: 'Version: {from} → {to}',
   comparisonPricing: 'Price: {from} → {to}',
   comparisonSame: 'The verified facts match your current default model.',
-  comparisonNotManual: 'Your default is {model}, which picks a model for each request, so there is no single model to compare with.',
+  comparisonNotManual: 'With Quota, there is no single model to compare with.',
   comparisonSameAsDefault: 'This is your current default model, so there is no other model to compare with. What changed from the previous version is shown above.',
   comparisonNotListed: 'Solum cannot verify the facts of your current default model ({model}), so nothing is compared.',
   comparisonAmbiguous: 'Your current default model ({model}) is listed with different facts, so nothing is compared.',
@@ -629,7 +629,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
             const comparison = item.comparison.comparison
             const compared = comparison ? comparisonLines(comparison, text, locale) : []
             const switches = use ? modelSwitches(use.settings, { modelId: item.modelId, fast: item.facts.fast === true }) : []
-            const already = use && (use.settings.routingMode === 'manual' ? [use.settings.defaultProvider] : Object.values(use.settings.taskOverrides)).includes(item.modelId)
+            const already = use && [use.settings.routingMode === 'manual' && use.settings.defaultProvider, ...Object.values(use.settings.taskOverrides)].includes(item.modelId)
             const other = switches[0]?.places[0] === 'default' && switches[0].from.split('/')[0] !== item.modelId.split('/')[0]
             return <li key={item.id} className="local-model" aria-label={name}>
               <div className="local-model-head">

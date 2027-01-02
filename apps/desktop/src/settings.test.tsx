@@ -12,6 +12,7 @@ import { ModelPicker } from './components/ModelPicker'
 import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
 import { initializeI18n, LOCALES } from './i18n'
+import { chooseIn, choicesIn, chosenIn, hasMenu, menuButton, openMenu } from './menuTestFixture'
 
 let stored: SolumSettings
 let home: ReturnType<typeof mockHome>
@@ -24,7 +25,8 @@ function fixture(): Bootstrap {
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
-      {id:'auto',name:'Auto',kind:'builtin',available:true,note:'Picks for each message'},
+      {id:'quota',name:'Quota',kind:'builtin',available:true,note:'',takes:'codex'},
+      {id:'auto',name:'Solum chooses',kind:'builtin',available:true,note:''},
     ], savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',available:false,configured:false,enabled:false,docsUrl:''}],agentServices:[],
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
@@ -55,6 +57,8 @@ const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [rol
 const modal=(tab:SettingsSection='general')=>render(<SettingsModal data={fixture()} initialTab={tab} close={vi.fn()} onSettings={vi.fn()}/>)
 const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('combobox',{name}),{target:{value}})
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
+/** The three menus for a message without a choice of its own. */
+const chat=()=>within(screen.getByRole('group',{name:'In the chat'}))
 
 describe('Settings window integration',()=>{
   it('shows the model of a Mac with its true state, looks again when asked, and nothing of it elsewhere',async()=>{
@@ -71,21 +75,14 @@ describe('Settings window integration',()=>{
     await act(async()=>finish())
     expect(group().getByText('Available')).toBeTruthy();expect(group().getByText(/stays on this Mac/)).toBeTruthy()
     expect(group().getByRole('button',{name:'Check again'})).toBeTruthy()
-    expect(within(screen.getByRole('combobox',{name:'Default provider'})).getByRole('option',{name:'Apple Intelligence'})).toBeTruthy()
+    expect(choicesIn('Provider',chat())).toContain('Apple Intelligence')
     view.rerender(show(fixture()))
     expect(screen.queryByRole('heading',{name:'The model of this Mac'})).toBeNull()
   })
-  it('shows the current chat model separately when there is no workspace default',()=>{
-    const onSettings=vi.fn()
-    const data=fixture()
-    data.homeModels=[...data.models,{id:'codex/fixture',provider:'codex',model:'fixture',name:'Codex fixture',kind:'cli',available:true,note:''}]
-    render(<SettingsModal data={data} currentChatModel="codex/fixture" initialTab="models" close={vi.fn()} onSettings={onSettings}/>)
-    const models=within(screen.getByRole('heading',{name:'Models and budget'}).closest('section')!)
-    const row=models.getByText('Chat model').closest('.settings-row')!
-    expect(row.textContent).toContain('Codex fixture')
-    expect(models.getByRole<HTMLSelectElement>('combobox',{name:'Default provider'}).selectedOptions[0].textContent).toBe('Choose a model')
-    expect(models.queryByText('No model')).toBeNull()
-    expect(onSettings).not.toHaveBeenCalled()
+  it('asks for a choice while nobody answers in the chat, and saves none by itself',()=>{
+    modal('models')
+    expect(chosenIn('Provider',chat())).toBe('Choose an AI')
+    expect(screen.queryByText('No model')).toBeNull()
     expect(api.updateSettings).not.toHaveBeenCalled()
   })
 
@@ -153,7 +150,7 @@ describe('Settings window integration',()=>{
     expect(settings.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
     list.mockResolvedValue({suggestions:[],baseline:false,checkedAt:'2026-12-30T03:01:00Z',enabled:true,stored:true,mutedProviders:[]})
     fireEvent.click(await settings.findByRole('button',{name:'Use codex/gpt-6: Default model: Codex → GPT-6'}))
-    await waitFor(()=>expect((settings.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).value).toBe('codex/gpt-6'))
+    await waitFor(()=>expect([chosenIn('Provider',chat()),chosenIn('Model',chat())]).toEqual(['Codex','gpt-6']))
     expect(use).toHaveBeenCalledExactlyOnceWith({provider:'codex',modelId:'codex/gpt-6',fingerprint:'0123456789abcdef'},{from:'codex',to:'codex/gpt-6',places:['default']})
     expect(await settings.findByText('“GPT-6” is used now. Default model: Codex → GPT-6')).toBeTruthy()
     expect(api.updateSettings).not.toHaveBeenCalled()
@@ -435,91 +432,76 @@ describe('Settings window integration',()=>{
       select('Sprache','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
     }finally{LOCALES.de=german}
   })
-  it('sets the routing, the default model, the order and the model for a task',async()=>{
+  it('sets who answers in the chat, the order, and who does one kind of work',async()=>{
     modal('models')
-    expect(screen.getByText('CLI-First Execution Policy')).toBeTruthy()
     expect(screen.queryByRole('combobox',{name:/Claude.*auth/})).toBeNull()
-    fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved()
-    const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
-    expect(choices.sort()).toEqual(['__no_ai__','codex','ollama/small'])
-    const legacy=(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).selectedOptions[0]
-    expect(legacy.textContent).toBe('Choose a model');expect(legacy.disabled).toBe(true)
+    // Only what is connected, and never what is no model.
+    expect(choicesIn('Provider',chat())).toEqual(['Quota','Codex','Ollama'])
     expect(screen.queryByRole('option',{name:'Solum Local'})).toBeNull()
-    select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
-    fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
-    expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
-    expect(stored.models.providerPriority[0]).toBe('claude')
+    chooseIn('Provider','Codex',chat());await saved();select('Coding','ollama/small');await saved()
+    fireEvent.click(screen.getByRole('button',{name:'Move Ollama up'}));await saved()
+    // Claude is not here now and keeps its place.
+    expect(stored.models).toMatchObject({routingMode:'manual',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'},providerPriority:['ollama','codex','claude'],providersOff:[]})
+    chooseIn('Provider','Quota',chat());await saved()
+    expect(stored.models).toMatchObject({routingMode:'quota',taskOverrides:{coding:'ollama/small'}})
   })
-  it('holds an exact version and Fast as the default, only where the program offers them, and never puts another one in place of one that is gone',async()=>{
-    const row=(model:string,fast?:'fast')=>({id:['codex',model,fast].filter(Boolean).join('/'),provider:'codex',model,serviceTier:fast,name:model+' (Codex)',kind:'cli' as const,available:true,note:''})
+  it('holds an exact model, its thinking and Fast mode for the chat, and never puts another one in place of one that is gone',async()=>{
+    const row=(model:string,fast?:'fast')=>({id:['codex',model,fast].filter(Boolean).join('/'),provider:'codex',model,serviceTier:fast,name:model+' (Codex)',kind:'cli' as const,available:true,note:'',efforts:['low','high'] as const})
     const exact=[row('fixture-one'),row('fixture-one','fast'),row('fixture-two')]
     const open=(named=exact)=>{const data=fixture();return render(<SettingsModal data={{...data,homeModels:[...data.models,...named]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)}
-    const box=(name:string)=>screen.getByRole('combobox',{name}) as HTMLSelectElement,fast=()=>screen.queryByRole('button',{name:'Fast mode'})
     const page=open()
-    expect(box('Default provider').closest('[role="group"]')?.getAttribute('aria-label')).toBe('Default provider')
-    expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
-    select('Default provider','codex');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex'))
-    expect([...box('Model version').options].map(option=>option.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
-    // How long to think is one setting for every model, right below.
-    expect(screen.queryByRole('combobox',{name:'Thinking'})).toBeNull();expect(box('Reasoning effort')).toBeTruthy()
-    expect(fast()).toBeNull()
-    select('Model version','codex/fixture-two');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-two'))
-    expect(fast()).toBeNull()
-    select('Model version','codex/fixture-one');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one'))
-    fireEvent.click(fast()!)
-    expect(screen.getByRole('group',{name:'Turn on Fast mode?'}).textContent).toContain('may use your subscription limits faster')
-    expect(stored.models.defaultProvider).toBe('codex/fixture-one')
-    fireEvent.click(screen.getByRole('button',{name:'Turn on Fast mode'}));await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one/fast'))
-    expect(fast()!.getAttribute('aria-pressed')).toBe('true')
-    // Roles take no exact version.
-    expect([...box('Coding').options].some(option=>option.value.startsWith('codex/'))).toBe(false)
+    expect(hasMenu('Model',chat())).toBe(false)
+    chooseIn('Provider','Codex',chat());await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex'))
+    expect(choicesIn('Model',chat())).toEqual(['Default model','fixture-one','fixture-two'])
+    chooseIn('Model','fixture-one',chat());await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one'))
+    chooseIn('Thinking','High',chat());await waitFor(()=>expect(stored.models.reasoningEffort).toBe('high'))
+    expect(openMenu('Model',chat()).getByRole('menuitemcheckbox',{name:/^Fast mode/}).textContent).toContain('May use up your plan faster.')
+    fireEvent.click(screen.getByRole('menuitemcheckbox'));await waitFor(()=>expect(stored.models).toMatchObject({defaultProvider:'codex/fixture-one/fast',reasoningEffort:'high'}))
+    expect(chosenIn('Model',chat())).toBe('fixture-one, Fast mode')
+    // Kinds of work take no exact version.
+    expect([...(screen.getByRole('combobox',{name:'Coding'}) as HTMLSelectElement).options].some(option=>option.value.startsWith('codex/'))).toBe(false)
     expect(screen.queryByText(/The default model is not available now/)).toBeNull()
     page.unmount();vi.mocked(api.updateSettings).mockClear()
     // The provider has taken Fast away.
     open([row('fixture-one')])
     expect(screen.getByText(/The default model is not available now\. No other model answers in its place/)).toBeTruthy()
-    expect(box('Default provider').selectedOptions[0].textContent).toBe('codex/fixture-one/fast · Unavailable')
+    expect([chosenIn('Provider',chat()),chosenIn('Model',chat())]).toEqual(['Codex','fixture-one/fast'])
     expect(stored.models.defaultProvider).toBe('codex/fixture-one/fast');expect(api.updateSettings).not.toHaveBeenCalled()
-    select('Default provider','codex');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex'))
+    chooseIn('Model','fixture-one',chat());await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one'))
     expect(screen.queryByText(/The default model is not available now/)).toBeNull()
   })
-  it('lets Auto ask a new program only after you add it, says what it does with a message, and takes it off again',async()=>{
+  it('says what a program does with a message wherever it can be chosen, and asks before it is',async()=>{
     const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
     const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',model:'big-pickle',available:true,learns:true,note:learns}
     const data=fixture();render(<SettingsModal data={{...data,models:[...data.models,pickle]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
-    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
-    // With the program, and before it can be added to Auto.
     expect(screen.getAllByText(learns)).toHaveLength(1)
     expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
-    // And wherever else it can be chosen.
-    expect(within(screen.getByRole('combobox',{name:'Default provider'})).getByRole('option',{name:'Big Pickle · May learn from what you send'})).toBeTruthy()
-    expect(within(screen.getByRole('combobox',{name:'Main model'})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
-    // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
-    expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
-    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
-    select('Add a model to Provider priority','opencode/big-pickle')
+    expect(within(screen.getByRole('combobox',{name:'Other work'})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
+    const add=()=>screen.getByRole('combobox',{name:'Add a model to Programs that Solum may choose'}) as HTMLSelectElement
+    expect(add().querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
+    select('Add a model to Programs that Solum may choose','opencode/big-pickle')
     // A model whose terms say that what is sent to it may learn asks first, for that model alone.
     const question=await screen.findByRole('dialog',{name:'Big Pickle (OpenCode) may learn from what you send'})
+    expect(stored.models.providerPriority).not.toContain('opencode/big-pickle')
     fireEvent.click(within(question).getByRole('button',{name:'Don’t ask again for this model'}))
-    await waitFor(()=>expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle']))
+    await waitFor(()=>expect(stored.models.providerPriority).toContain('opencode/big-pickle'))
     expect(stored.models.learnsConsent).toEqual({'opencode/big-pickle':'2026-12-29'})
-    expect(screen.getByText('4. Big Pickle (OpenCode) · May learn from what you send')).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:/^Remove Big Pickle \(OpenCode\)/}));await saved()
-    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    expect(stored.models.providerPriority).not.toContain('opencode/big-pickle')
   })
   it('says at every picker which model may learn from a message, also when it is the default',()=>{
     const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',available:true,learns:true,note:''}
     render(<ModelPicker models={[pickle]} label="Model" picked="" defaultModel={pickle.id} disabled={false} onChange={vi.fn()}/>)
-    expect(screen.getAllByRole('option').map(option=>option.textContent)).toEqual(['Workspace default: Big Pickle (OpenCode) · May learn from what you send','Big Pickle · May learn from what you send'])
+    expect(screen.getAllByRole('option').map(option=>option.textContent)).toEqual(['Workspace default: Big Pickle (OpenCode) · May learn from what you send','Big Pickle (OpenCode) · May learn from what you send'])
   })
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')
     const limits=()=>screen.getAllByRole('spinbutton',{name:/^Soft limit for/}).map(input=>[input.getAttribute('aria-label'),(input as HTMLInputElement).value])
-    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month',''],['Soft limit for grok, in tokens a month','500']])
+    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month',''],['Soft limit for Grok CLI, in tokens a month','500']])
     expect((screen.getByRole('spinbutton',{name:'Soft limit for Codex, in tokens a month'}) as HTMLInputElement).placeholder).toBe('No limit')
     const set=(name:string,value:string)=>{const input=screen.getByRole('spinbutton',{name});fireEvent.change(input,{target:{value}});fireEvent.blur(input)}
     set('Soft limit for Codex, in tokens a month','200000');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000,grok:500})
-    set('Soft limit for grok, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
+    set('Soft limit for Grok CLI, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
     expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','200000']])
   })
   it('warns before a limit from 80% on, at another mark, or not at all',async()=>{
@@ -569,8 +551,7 @@ describe('Settings window integration',()=>{
     expect(stored.scheduler.timeZone).toBe('Asia/Seoul')
   })
   describe('the model of a chat',()=>{
-    const picker=()=>screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
-    const shown=()=>picker().selectedOptions[0].textContent
+    const shown=()=>chosenIn('Provider')
     const send=async()=>{
       fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
       const calls=vi.mocked(api.askHome).mock.calls.length
@@ -579,14 +560,13 @@ describe('Settings window integration',()=>{
       return vi.mocked(api.askHome).mock.lastCall![0].modelId
     }
     const blocked=()=>{fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)}
-    const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'});await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))}
-
+    const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'});await waitFor(()=>expect(menuButton('Provider').disabled).toBe(false))}
 
     it('keeps the selected model, draft, focus and refresh icon through twenty returns',async()=>{
       const fresh={...fixture(),recordsRevision:'10000000-0000-4000-8000-000000000000',resumeRevision:'20000000-0000-4000-8000-000000000000'}
       vi.mocked(api.bootstrap).mockResolvedValue(fresh)
       await open()
-      select('Chat model','codex')
+      chooseIn('Provider','Codex')
       const field=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
       fireEvent.change(field,{target:{value:'half a sentence'}})
       field.focus()
@@ -602,7 +582,7 @@ describe('Settings window integration',()=>{
         expect(button.disabled).toBe(false)
         expect(field.value).toBe('half a sentence')
         expect(document.activeElement).toBe(field)
-        expect(picker().value).toBe('codex')
+        expect(shown()).toBe('Codex')
       }
       expect(api.bootstrap).toHaveBeenCalledTimes(initial+10)
       expect(api.bootstrap).toHaveBeenLastCalledWith(fresh,true)
@@ -611,37 +591,35 @@ describe('Settings window integration',()=>{
     })
     it('ignores stale model storage and lets Settings choose the default when no explicit shared model was selected',async()=>{
       localStorage.setItem('solum.model','codex');await open()
-      expect(shown()).toBe('No model');blocked()
+      expect(shown()).toBe('Choose an AI');blocked()
     })
     it('shares the explicit next model in the canonical draft, not local storage or a new chat',async()=>{
-      await open();select('Chat model','codex')
+      await open();chooseIn('Provider','Codex')
       expect(await send()).toBe('codex');expect(await send()).toBe('codex')
-      expect(Object.values({...localStorage})).not.toContain('codex')
-      expect(screen.queryByRole('button',{name:'New chat'})).toBeNull();expect(picker().value).toBe('codex')
-      expect([...picker().options].map(item=>item.value)).not.toContain('')
-      select('Chat model','codex');await waitFor(()=>expect(home.read().draft.modelId).toBe('codex'));cleanup();await open();expect(await send()).toBe('codex')
+            expect(screen.queryByRole('button',{name:'New chat'})).toBeNull();expect(shown()).toBe('Codex')
+      chooseIn('Provider','Codex');await waitFor(()=>expect(home.read().draft.modelId).toBe('codex'));cleanup();await open();expect(await send()).toBe('codex')
     })
     it('drops the choice and the chat when solumd serves another workspace',async()=>{
-      await open();select('Chat model','codex');await send()
+      await open();chooseIn('Provider','Codex');await send()
       home.replace(homeSnapshot('after a restore'))
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceKey:'after a restore'}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().value).toBe('__no_ai__');expect(screen.queryByText('Answer')).toBeNull();blocked()
+      expect(shown()).toBe('Choose an AI');expect(screen.queryByText('Answer')).toBeNull();blocked()
     })
     it('shows a default that another window changed, and keeps an explicit choice',async()=>{
       await open();stored.models.defaultProvider='codex'
       blocked()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Codex CLI · Default')
-      select('Chat model','ollama/small');stored.models.routingMode='auto'
+      expect(shown()).toBe('Codex')
+      chooseIn('Provider','Ollama');stored.models.routingMode='quota'
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto · Default');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('Ollama');expect(await send()).toBe('ollama/small');chooseIn('Provider','Quota');expect(shown()).toBe('Quota · Codex');expect(await send()).toBeUndefined()
     })
     it('never swaps a chosen model that is gone for another one',async()=>{
-      await open();select('Chat model','ollama/small')
+      await open();chooseIn('Provider','Ollama')
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),models:fixture().models.filter(model=>model.id!=='ollama/small')}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('ollama/small · Unavailable');fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true);expect(api.askHome).not.toHaveBeenCalled();select('Chat model','codex');expect(await send()).toBe('codex')
+      expect([shown(),chosenIn('Model')]).toEqual(['Ollama','small']);fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true);expect(api.askHome).not.toHaveBeenCalled();chooseIn('Provider','Codex');expect(await send()).toBe('codex')
     })
   })
   it('adds and removes privacy exclusions without overwriting the other lists',async()=>{

@@ -6,8 +6,8 @@ import { SUMMARY_HEADINGS, summaryOf, transcriptOf, withinSummary, withSummary, 
 import type { MeetingSummary as Summary } from '../../../../packages/core/src/meetings/summary'
 import type { Bootstrap, OneDbRecord } from '../api'
 import { formatNumber, useI18n } from '../i18n'
-import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { everyModel, MODE_NAMES } from '../modelChoice'
+import { isChoosing, workModel } from '../../../../packages/core/src/settings/settings'
+import { everyModel } from '../modelChoice'
 import { setTask } from '../markdown/editing'
 import { useApi } from '../workspace'
 import { Markdown } from './Markdown'
@@ -62,7 +62,7 @@ export function MeetingSummary({ meeting, lines, jump, data, defaultModel, summa
   // Not the default of the workspace, because that may be a model somewhere else.
   const [picked, setPicked] = useState(LOCAL)
   const [onDevice, setOnDevice] = useState(false)
-  const modelId = picked || defaultModel
+  const modelId = picked || workModel(defaultModel)
   const model = everyModel(data).find(({ id }) => id === modelId)
   // Whatever is said to stay here is also asked for that way, so solumd refuses if the model has moved elsewhere since.
   const here = onDevice || modelId === LOCAL || model?.kind === 'local'
@@ -108,7 +108,7 @@ export function MeetingSummary({ meeting, lines, jump, data, defaultModel, summa
         </div>
         <p className="muted">{modelId === LOCAL ? t('Solum picks the sentences that sound like a decision or something to do. No model gets the transcript.')
           : here ? t('The transcript stays on this computer.')
-          : isChoosing(modelId) ? t('{mode} gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]), count })
+          : isChoosing(modelId) ? t('Solum gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.', { count })
           : t('{model} gets the name of the meeting and the whole transcript, {count} characters.', { model: nameOf(modelId), count })}</p>
       </>}
   </section>

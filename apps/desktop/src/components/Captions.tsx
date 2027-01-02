@@ -6,7 +6,7 @@ import type { Bootstrap, SolumSettings } from '../api'
 import { LEFT_OUT, listened, useCaptionsOverlay } from '../captionsOverlay'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
-import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { isChoosing, workModel } from '../../../../packages/core/src/settings/settings'
 import { useComputer } from '../computer'
 import { useSaidBesideExcluded } from '../appsInFront'
 import { macEngine } from '../macCaptions'
@@ -14,7 +14,7 @@ import { whereNow, WHY_NOT } from '../macSpeech'
 import { microphone } from '../microphone'
 import { MICROPHONE_SETTINGS } from '../microphonePermission'
 import { MICROPHONE_DENIED } from '../recorder'
-import { everyModel, MODE_NAMES } from '../modelChoice'
+import { everyModel } from '../modelChoice'
 import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
@@ -60,7 +60,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
   const names = useMemo(() => { const names = new Intl.DisplayNames([locale], { type: 'language' }); return (code: string) => names.of(code) ?? code }, [locale])
 
   useEffect(() => () => speech.clear(), [])
-  const modelId = picked || (defaultModel === 'solum-local' ? 'auto' : defaultModel)
+  const standard = defaultModel === 'solum-local' ? 'auto' : workModel(defaultModel), modelId = picked || standard
   const model = everyModel(data).find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
   /** What the page says about a translation. When any of it changes, also from another window, it is not what the user allowed. */
   const terms = JSON.stringify([to, modelId, stays])
@@ -192,10 +192,10 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
           <button className="btn primary" disabled={local === undefined || cannot || !local && !elsewhere} onClick={() => { setElsewhere(false); listen() }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>
-        <ModelPicker models={data.models} every={everyModel(data)} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
+        <ModelPicker models={data.models} every={everyModel(data)} label={t('Model for translations and answers')} picked={picked} defaultModel={standard} disabled={false} onChange={setPicked} learn={learn}/>
         <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
         <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
-          : isChoosing(modelId) ? t('{mode} gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]) })
+          : isChoosing(modelId) ? t('Solum gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.')
           : t('{model} gets every caption while it translates, and what was said last for every answer. That can be many requests.', { model: model?.name ?? modelId })}</p>
         {!stays && <p className="muted">{t('Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.')}</p>}
       </fieldset>

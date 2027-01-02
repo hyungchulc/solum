@@ -42,7 +42,7 @@ it('says how long it was asked to think and which yes allowed it, once each', as
   ]))
   view(); await waitFor(() => expect(items()).toHaveLength(4))
   const [list, picked, tool, old] = items().map(({ textContent }) => textContent!)
-  expect(list).toContain('Thinking: Low'); expect(list).toMatch(/Allowed by: your list for Auto · your yes to the bill of your own API key \(version 2026-12-30, .*2026\)/)
+  expect(list).toContain('Thinking: Low'); expect(list).toMatch(/Allowed by: the programs that Solum may choose · your yes to the bill of your own API key \(version 2026-12-30, .*2026\)/)
   expect(picked!.match(/Thinking/g)).toHaveLength(1); expect(picked).toContain('Allowed by: your choice of this model · your yes to “Bypass permissions” for version 2.1.0')
   expect(tool).toContain('Allowed by: your yes to exactly this call')
   expect(old).not.toMatch(/Thinking|Allowed by/)

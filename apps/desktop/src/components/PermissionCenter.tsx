@@ -6,13 +6,13 @@ import { ShieldOff } from 'lucide-react'
 import type { Permission, PermissionList, PermissionLogEntry } from '../api'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
-import { everyModel } from '../modelChoice'
+import { programIn } from '../../../../packages/core/src/models/accountIds'
+import { everyModel, orderedName } from '../modelChoice'
 import { nativeNotices } from '../nativeNotices'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
 import { AGENT_WAYS, agentWords } from './AgentAsks'
 import { RIGHTS } from './PairedDevices'
-import { orderedName } from '../modelChoice'
 import { usesManagedDaemon } from '../daemonConnection'
 import { Disclosure, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 
@@ -83,7 +83,10 @@ function useTexts(data: ViewProps['data']) {
       case 'app-plugin': return [t('Solum starts this program when you use it, and for its jobs if you let it run by itself.'), ...(item.gaps?.includes('network') ? [t('Nothing keeps it from the network, so it can reach everything in Solum.')] : [])]
       case 'forest': return [t(CHATS[item.chats ?? 'none'])]
       case 'cli': return [t(item.level === 'free' ? 'For a message in the chat where you have chosen it, it uses its own tools and asks nobody.' : 'For a message in the chat, it uses its own tools and checks itself what is safe.')]
-      case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
+      case 'models': {
+        const may = item.models ?? [], there = item.auto ? may.filter(id => data.models.some(row => row.available && programIn(row.id) === programIn(id))) : []
+        return [t(item.auto ? 'Solum may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (there.length ? there : may).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
+      }
       case 'capture': return [t('Solum keeps pictures and text of the whole screen in use, unless you pause it.')]
       case 'speech-program': return [t('Solum starts this program with all your rights to turn recordings into text, as long as it is the same file.')]
       case 'meetings': return item.id !== 'meetings:notice' ? [t('A meeting that you record has the sound of the call app too.')]

@@ -24,6 +24,15 @@ export const PICK_TEXTS = [
   "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
   "It ran in Manual this time, because what you had allowed does not fit the installed program now. Look at it in Security.",
+  // Stored by versions in which Auto could answer in the chat.
+  "First available in your list for {task}.",
+  "The others in your list come first for this kind of task.",
+  "First available in your list for {task} with a {tier}.",
+  "You asked for a quick answer, so Auto looks for a {tier}.",
+  "You asked for care, so Auto looks for a {tier}.",
+  "It is long or comes with files or findings, so Auto looks for a {tier}.",
+  "It looks like {task}, so Auto looks for a {tier}.",
+  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
 ] as const;
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
@@ -364,7 +373,7 @@ export const ERROR_TEXTS = [
   ...Object.values(GROK_COMPATIBILITY_NOTES),
   GROK_MISSING_TEXT,
 
-  // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
+  // models/routing.ts: why a model was asked. The first is above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",
   "It looks like {task}, so Solum looks for a {tier}.",
   "Your limits for {task} make it a {tier}.",

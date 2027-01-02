@@ -14,6 +14,7 @@ import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeM
 import { useLearnChoice } from './LearnConsent'
 import { VoiceInput } from './VoiceInput'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { programIn } from '../../../../packages/core/src/models/accountIds'
 import { isOllama,MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { DashboardSummaryDisclosure } from './DashboardSummaryDisclosure'
@@ -36,7 +37,7 @@ import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNex
 import { useChatScroll } from '../useChatScroll'
 import { useForChat } from '../widgets'
 import { PrivateModeButton, PrivateModeNote, privateNow } from './PrivateModeChoice'
-import { ComposerModels, HomeTaskAccess, type TaskAccess } from './HomeTaskAccess'
+import { HomeTaskAccess, type TaskAccess } from './HomeTaskAccess'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 import { ContextMenuArea } from '../contextMenu'
 import { messageMenuItems, quoted, taskFromText } from '../contextMenus'
@@ -96,11 +97,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const sharedPick=canonical.draft.modelId??''
   const requestedModel=sharedPick||defaultModel
   const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models.some(item=>item.id===id&&item.kind==='local')
-  const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
+  const model=onDevice&&!isLocal(requestedModel)?'quota':requestedModel
   // The inspector mirrors the shared selection, never owns it.
   useEffect(()=>{if(canonical.ready)selectModel(model===requestedModel?sharedPick:model)},[canonical.ready,model,requestedModel,sharedPick,selectModel])
   const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&searchesWeb(models,model)
-  // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
+  // Only already enabled tools and their exact current grant are offered. No new grants or other provider.
   const mine=useMyTools('chat',visible,true)
   const tools=!onDevice&&offersTools(model,mine)
   const [localFiles,setLocalFiles]=useState<AttachmentMeta[]>([])
@@ -187,7 +188,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
   const others=models.some(item=>item.available&&item.id!=='solum-local'&&!isChoosing(item.id))
-  /** Nobody can answer now: there is no AI, or none of those that Auto may ask is there. */
+  /** Nobody can answer now: there is no AI, or none of those that Solum may ask is there. */
   const withoutAi=alone||!modelAvailable&&(isChoosing(model)||!others)
   const last=messages.at(-1)
   const withheld=!onDevice&&(messages.some(m=>m.onDevice)||!!canonical.snapshot?.earlier?.here)
@@ -243,7 +244,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
               <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<>{legacyHistory&&<button type="button" className="btn" onClick={()=>setOlder(true)}>{t('Show older chats')}</button>} <button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button></>}
             {older&&<OlderChatsWindow data={data} incognito={false} close={()=>setOlder(false)}/>}
           </section>}
-          {active&&<HomeTurn active={active} live={live} several={!!next.items.length} identity={identity} nameOf={nameOf} model={nameOf(active.modelId??'auto')} deciding={deciding} decide={decision=>void decide(decision)} cancel={()=>void cancel()} stop={t('Cancel')}
+          {active&&<HomeTurn active={active} live={live} several={!!next.items.length} identity={identity} nameOf={nameOf} model={nameOf(active.modelId??'quota')} deciding={deciding} decide={decision=>void decide(decision)} cancel={()=>void cancel()} stop={t('Cancel')}
             steps={active.tools?.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} messageMenu={messageMenu}/>}
           <NextMessages next={next} nameOf={nameOf}/>
         </div>
@@ -274,9 +275,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ComposerModels name={isChoosing(model)?t(MODE_NAMES[model]):models.find(item=>item.id===model)?.name??model}>
-              <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
-            </ComposerModels>
+            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'quota':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} defaultEffort={data.settings?.models?.reasoningEffort} disabled={!canonical.ready||preparing||canonical.conflict} change={canonical.editDraft} learn={learn} onDevice={onDevice} connect={openModelSettings}/>
             <HomeTaskAccess key={draftKey} enabled={!!taskAccess} disabled={!canonical.ready||preparing||canonical.conflict} change={grant=>setConsent(grant&&{workspace:draftKey,grant})}/>
             <PrivateModeButton canonical={canonical} disabled={!canonical.ready||preparing||canonical.conflict}/>
             {/* A call that waits for a yes hears nothing said, so speech stays in the field and is never sent by itself. */}
@@ -290,7 +289,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {canonical.snapshot?.privateMode!=='settings'&&<PrivateModeNote canonical={canonical}/>}
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
           {/* Only the way to Setup. What is written here, its files, its model and its privacy stay as they are. */}
-          {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
+          {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'No program is connected that Solum may ask.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
           {!modelAvailable&&!withoutAi&&<span role="status">{t(!sharedPick&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {!modelAvailable&&isOllama(model)&&openLocalModels&&<button type="button" className="btn" onClick={openLocalModels}>{t('Local models in Ollama')}</button>}
           {!!contextNotes.length&&(excludesHistory||web||tools?<details className="home-context-details"><summary>{contextNotes.join(' · ')}</summary>
@@ -333,7 +332,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const onDevice=!!data.settings?.privacy?.homeLocalOnly
   const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models.some(item=>item.id===id&&item.kind==='local')
   const requestedModel=picked||defaultModel
-  const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
+  const model=onDevice&&!isLocal(requestedModel)?'quota':requestedModel
   const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&searchesWeb(models,model)
   const modelAvailable=availabilityOfChoice(models,model)
   const provider=providerOfChoice(models,model)
@@ -427,7 +426,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
+            <HomeModelControls models={models.filter(item=>onDevice?isLocal(item.id):item.kind!=='cli'||FORGETTING_CLIS.includes(programIn(item.id)))} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'quota':defaultModel} effort={effort} defaultEffort={data.settings.models.reasoningEffort} disabled={busy} change={({modelId='',effort})=>{selectModel(modelId);setEffort(effort)}} learn={learn} onDevice={onDevice} connect={openModelSettings} forgets/>
             <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice} chat={{last:turns.at(-1),count:turns.length,asking:false,running:busy}}/>
             <button className="send" disabled={locked||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>

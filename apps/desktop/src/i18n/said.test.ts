@@ -13,8 +13,8 @@ describe('an error of Solum', () => {
   })
   it('translates a reason only when it has a key itself', () => {
     const own: SolumText = { key: 'It returned no answer.' }
-    const failed = (reason: string | SolumText): SolumText => ({ key: 'No model in your Auto list could answer. {reasons}', params: { reasons: [{ key: '{name}: {reason}', params: { name: 'ollama:x', reason } }, { key: '{name}: {reason}', params: { name: 'It is not available.', reason: own } }] } })
-    expect(inLocale(failed(own), 'ko')).toBe('자동 선택 목록의 모델이 모두 답하지 못했습니다. ollama:x: 답을 보내지 않았습니다.\nIt is not available.: 답을 보내지 않았습니다.')
+    const failed = (reason: string | SolumText): SolumText => ({ key: 'No program could answer. {reasons}', params: { reasons: [{ key: '{name}: {reason}', params: { name: 'ollama:x', reason } }, { key: '{name}: {reason}', params: { name: 'It is not available.', reason: own } }] } })
+    expect(inLocale(failed(own), 'ko')).toBe('답할 수 있는 프로그램이 없었습니다. ollama:x: 답을 보내지 않았습니다.\nIt is not available.: 답을 보내지 않았습니다.')
     // A command can say the same words. They are its own then.
     expect(inLocale(failed('It returned no answer.'), 'ko')).toContain('ollama:x: It returned no answer.\n')
   })

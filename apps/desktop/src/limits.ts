@@ -1,7 +1,9 @@
 import type { HitLimit } from '../../../packages/core/src/models/limits'
 import { LIMIT_NAMES } from '../../../packages/core/src/models/limits'
 import type { Routing } from '../../../packages/core/src/models/routing'
-import { formatMoment, translate, type SupportedLocale } from './i18n'
+import type { Bootstrap } from './api'
+import { formatMoment, intlLocale, translate, type SupportedLocale } from './i18n'
+import { quotaPercent } from './quotaPresentation'
 
 export const windowName = (locale: SupportedLocale, window: keyof typeof LIMIT_NAMES) => translate(locale, '{window} limit', { window: translate(locale, LIMIT_NAMES[window]) })
 
@@ -10,6 +12,19 @@ export const hitText = (locale: SupportedLocale, { window, resetsAt }: HitLimit)
   window ? translate(locale, '{window} limit reached', { window: translate(locale, LIMIT_NAMES[window]) }) : translate(locale, 'Limit reached'),
   resetsAt ? translate(locale, 'resets {time}', { time: formatMoment(locale, resetsAt) }) : translate(locale, 'reset time not known'),
 ].join(' · ')
+
+/** The time of day, with its day when that is not today. */
+function untilText(locale: SupportedLocale, at: string, now: number): string {
+  const day = new Date(at).toDateString() !== new Date(now).toDateString()
+  return new Date(at).toLocaleString(intlLocale(locale), { ...(day && (Date.parse(at) - now < 6 * 86_400_000 ? { weekday: 'short' } : { month: 'short', day: 'numeric' })), hour: 'numeric', minute: '2-digit' })
+}
+
+/** What is left of a plan, short enough to stand beside a name. Nothing while that is not known. */
+export function roomText(locale: SupportedLocale, { state, left, resetsAt }: NonNullable<Bootstrap['models'][number]['room']>, now = Date.now()): string | undefined {
+  if (state !== 'used') return left === undefined ? undefined : quotaPercent(locale, left).compact
+  if (!resetsAt) return translate(locale, 'Limit reached')
+  return Date.parse(resetsAt) > now ? translate(locale, 'Limit reached until {time}', { time: untilText(locale, resetsAt, now) }) : undefined
+}
 
 const STANDS_IN = ['Solum could not reach the service, so a model on this computer answered, as you chose in Settings.', 'Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.'] as const
 

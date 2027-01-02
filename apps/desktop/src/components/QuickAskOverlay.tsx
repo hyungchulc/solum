@@ -5,6 +5,7 @@ import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {timelineGeneration} from '../timelinePresentation'
 import {TimelineConversation} from './TimelineConversation'
 import type {Identity} from './AssistantIdentity'
+import {MenusInFlow} from './MenuButton'
 
 // Measure the intrinsic panel, never the viewport we are resizing. A streamed
 // answer may change again while the previous size is on its way to the OS.
@@ -62,7 +63,9 @@ export function QuickAskOverlay({workspaceKey,identity,policyLocalOnly,modelDefa
     return()=>document.removeEventListener('keydown',key)
   })
   return <section ref={panel} className="quick-ask-panel" aria-label={t('Quick Ask')}>
-    <TimelineConversation workspaceKey={workspaceKey} identity={identity} policyLocalOnly={policyLocalOnly} modelDefault={modelDefault} pictureChoice={pictureChoice}
-      nativeOverlay quickAsk beforeClose={beforeClose} onClose={()=>void closeNow()} onExpandHome={()=>nativeTimelineWindow.expandHome(workspaceKey)}/>
+    <MenusInFlow.Provider value>
+      <TimelineConversation workspaceKey={workspaceKey} identity={identity} policyLocalOnly={policyLocalOnly} modelDefault={modelDefault} pictureChoice={pictureChoice}
+        nativeOverlay quickAsk beforeClose={beforeClose} onClose={()=>void closeNow()} onExpandHome={()=>nativeTimelineWindow.expandHome(workspaceKey)}/>
+    </MenusInFlow.Provider>
   </section>
 }

@@ -186,13 +186,13 @@ describe('new model suggestions (#527 desktop UI)', () => {
   it('explains why a comparison is unavailable instead of inventing one', async () => {
     summary = summaryOf(2)
     listAnswer = answerOf([
-      makeSuggestion('ollama/qwen4:72b', { comparison: { defaultModel: 'auto', comparison: null, unavailable: 'not-manual' } }),
+      makeSuggestion('ollama/qwen4:72b', { comparison: { defaultModel: 'quota', comparison: null, unavailable: 'not-manual' } }),
       makeSuggestion('ollama/qwen5:32b', { comparison: { defaultModel: 'claude/opus', comparison: null, unavailable: 'default-not-in-catalog' } }),
     ])
     await show()
     await waitFor(() => expect(screen.getByText('2 new')).toBeTruthy())
     await openList('Review new models (2)')
-    expect(screen.getByText(/Your default is auto, which picks a model for each request/)).toBeTruthy()
+    expect(screen.getByText('With Quota, there is no single model to compare with.')).toBeTruthy()
     expect(screen.getByText(/Solum cannot verify the facts of your current default model \(claude\/opus\)/)).toBeTruthy()
     expect(screen.queryByText(/Compared with your current default model/)).toBeNull()
   })
@@ -539,13 +539,13 @@ describe('Use it', () => {
 
   it('has one press for each model that stands in a role, and none where nothing of the provider does', async () => {
     listAnswer = answerOf([codex('codex/gpt-6')])
-    const again = show({ routingMode: 'auto', taskOverrides: { chat: 'codex/gpt-5', coding: 'codex/gpt-5', writing: 'codex/gpt-4' } })
-    expect((await screen.findByRole('button', { name: 'Use codex/gpt-6: Chat, Coding: GPT-5 (Codex) → GPT-6' })).textContent).toBe('Use instead of GPT-5 (Codex)')
+    const again = show({ routingMode: 'quota', taskOverrides: { chat: 'codex/gpt-5', coding: 'codex/gpt-5', writing: 'codex/gpt-4' } })
+    expect((await screen.findByRole('button', { name: 'Use codex/gpt-6: Other work, Coding: GPT-5 (Codex) → GPT-6' })).textContent).toBe('Use instead of GPT-5 (Codex)')
     expect(screen.getByRole('button', { name: 'Use codex/gpt-6: Writing: codex/gpt-4 → GPT-6' })).toBeTruthy()
-    again({ routingMode: 'auto', taskOverrides: { chat: 'claude' } })
-    expect(screen.getByText(/^Solum picks the model by itself now/)).toBeTruthy()
+    again({ routingMode: 'quota', taskOverrides: { chat: 'claude' } })
+    expect(screen.getByText(/^With Quota, Solum chooses among the programs\./)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Use codex/ })).toBeNull()
-    again({ routingMode: 'auto', taskOverrides: { chat: 'codex/gpt-6' } })
+    again({ routingMode: 'quota', taskOverrides: { chat: 'codex/gpt-6' } })
     expect(screen.getByText('You use this model already.')).toBeTruthy()
   })
 

@@ -9,6 +9,7 @@ import { SearchView } from './components/SearchView'
 import { mockHome,homeConversationFixture,homeTurnFixture } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 import { translate } from './i18n'
+import { menuButton } from './menuTestFixture'
 import { describeSchedule, readSchedule, writeSchedule } from './schedule'
 
 const record=(id:string,title:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title,type:'note',body:'Text of '+title,status:'inbox',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-20T10:00:00Z',updatedAt:'2026-12-20T10:00:00Z',...more})
@@ -18,7 +19,7 @@ const fixture=():Bootstrap=>({
   budget:{limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
   models:[
     {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''},
-    {id:'ollama/small',name:'Small',kind:'local',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
+    {id:'ollama/small',name:'Small',kind:'local',available:true,note:''},{id:'quota',name:'Quota',kind:'builtin',available:true,note:''},
   ],
   savedViews: [], captures: {total:0,listed:0}, records:[record('a','Budget'),record('b','Trip',{bookmarkedAt:'2026-12-21T10:00:00Z'})],
   dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
@@ -240,7 +241,7 @@ describe('Search',()=>{
     const daemon=mockHome()
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const composer=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
-    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    await waitFor(()=>expect(menuButton('Provider').disabled).toBe(false))
     fireEvent.change(composer,{target:{value:'quarterly budget'}})
     expect(screen.queryByRole('button',{name:'Find records and memory'})).toBeNull()
     expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull()

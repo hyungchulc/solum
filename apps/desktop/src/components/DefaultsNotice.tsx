@@ -7,7 +7,7 @@ import { Disclosure, errorMessage } from './ui'
 
 const CHANGES = [
   { path: 'general.defaultLandingView', tab: 'general', id: 'settings-general-defaultLandingView', text: 'Solum now starts with the Dashboard.' },
-  { path: 'models.reasoningEffort', tab: 'models', id: 'settings-models-reasoningEffort', text: 'Thinking is automatic now.' },
+  { path: 'models.reasoningEffort', tab: 'models', id: 'settings-models-chat', text: 'Thinking is automatic now.' },
 ] as const
 
 export function DefaultsNotice({ data, refresh, openSettings }: { data: Bootstrap; refresh: () => Promise<unknown>; openSettings: (tab: 'general' | 'models', place?: string) => void }) {

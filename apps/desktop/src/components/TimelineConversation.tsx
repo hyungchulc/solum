@@ -9,6 +9,7 @@ import type {Mark} from '../timelineDraw'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {MODE_NAMES} from '../modelChoice'
 import {HomeModelControls,availabilityOfChoice} from './HomeModelControls'
+import {brandNameOf} from './ProgramBrand'
 import {PrivateModeButton,PrivateModeNote,privateNow} from './PrivateModeChoice'
 import {DictateButton,type DictateControl} from './VoiceInput'
 import type {VoiceHost} from './voiceParts'
@@ -73,7 +74,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const defaultModel=modelDefault??currentInventory?.defaultModel
   const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models?.some(item=>item.id===id&&item.kind==='local')===true
   const requestedModel=draft.modelId??defaultModel
-  const model=requestedModel&&localOnly&&!isLocal(requestedModel)?'auto':requestedModel
+  const model=requestedModel&&localOnly&&!isLocal(requestedModel)?'quota':requestedModel
   const available=!!model&&availabilityOfChoice(models??[],model)&&(!localOnly||isLocal(model))
   // Only what the daemon said for this window: Home asks for the yes itself, and there it can be given.
   const unasked=(id:string)=>currentInventory?.models.find(item=>item.id===id)?.learns===true
@@ -85,7 +86,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     : pictureChoice==='local_only' ? 'The model gets the text of the whole screen and where the marked part is. Only a model on this computer that can see pictures gets the picture of the marked part; a model outside this computer gets nothing of it.'
     : pictureChoice==='never' ? 'The model gets the text of the whole screen and where the marked part is. No model gets the picture of the marked part.'
     : "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures gets the picture of the marked part. A model outside this computer, such as an official API model whose company’s model list says it takes images, asks you first."
-  const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
+  const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':brandNameOf(id))
   // The same help as on Home. solumd leaves the web out when that is off in the settings.
   const mine=useMyTools('chat',true,true)
   const web=!localOnly&&!!model&&searchesWeb(models??[],model),tools=!localOnly&&!!model&&offersTools(model,mine)
@@ -295,8 +296,8 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
       {details&&<div className="actions">
         {!!draft.value.trim()&&<span role="status" className="muted"><kbd>↵</kbd> {search.selected?t('Open the result'):t('Ask')}</span>}
-        {models&&defaultModel&&model?<HomeModelControls needsConsentInHome={unasked} models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
-        {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
+        {models&&defaultModel&&model?<HomeModelControls needsConsentInHome={unasked} models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'quota':defaultModel} effort={model!==requestedModel?undefined:draft.effort} defaultEffort={currentInventory?.defaultEffort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))} onDevice={localOnly}/>:<span className="muted" role="status">{t('Answer model')}: {model?friendly(model):t('Loading…')}</span>}
+        {localOnly&&!isChoosing(model??'')&&<span className="muted">{t('Only on this computer')}</span>}
       </div>}
       <WhyNotSent why={why} tried={tried} words={!!draft.value.trim()}/>
       {snapshot?.privateMode!=='settings'&&<PrivateModeNote canonical={canonical}/>}

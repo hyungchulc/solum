@@ -44,7 +44,7 @@ export function ModelPrograms({changed,unnamed=false,inline=false}:{inline?:bool
     {here?.map(program=>{
       const {command,found,gone,chosen,choice} = program, name = programLabel(program), listed = brandOfModel(command, name), label = t('Which {name} Solum uses',{name})
       return <div key={command}>
-        <Row label={<span className="program-name">{listed&&<ProgramMark id={listed} size={18}/>}{name}</span>} id={choice?`program-${command}`:undefined}>{choice && (found.length>1||chosen!==undefined) && <select id={`program-${command}`} className="field" aria-label={label} disabled={!!busy} value={gone?'gone':chosen??''} onChange={event=>void choose(command,event.target.value)}>
+        <Row label={<span className="program-name">{listed&&<ProgramMark id={listed}/>}{name}</span>} id={choice?`program-${command}`:undefined}>{choice && (found.length>1||chosen!==undefined) && <select id={`program-${command}`} className="field" aria-label={label} disabled={!!busy} value={gone?'gone':chosen??''} onChange={event=>void choose(command,event.target.value)}>
           <option value="">{t('The first one that is found')}</option>
           {gone && <option value="gone" disabled>{t('Gone: {path}',{path:gone})}</option>}
           {found.map(one=><option key={one.path} value={one.path} disabled={one.is!=='unknown'&&one.is!==program.meant}>{[one.shown,one.version].filter(Boolean).join(' · ')}</option>)}

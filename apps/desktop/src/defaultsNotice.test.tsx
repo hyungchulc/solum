@@ -29,7 +29,7 @@ const fixture = (notice: FirstDayDefaultsNotice | undefined): Bootstrap => ({
 const base = (extra: Partial<Bootstrap>): Bootstrap => ({
   ...fixture(undefined), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
-  models: [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }, { id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }],
+  models: [{ id: 'auto', name: 'Solum chooses', kind: 'builtin', available: true, note: '' }, { id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }],
   records: [], savedViews: [], captures: { total: 0, listed: 0 }, dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: '' } } },
   exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [], ...extra,
@@ -127,7 +127,7 @@ describe('the line about the defaults of today (#939)', () => {
     expect(line.textContent).toContain('Thinking is automatic now.')
     fireEvent.click(within(line).getByRole('button', { name: 'Change it back here' }))
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
-    await waitFor(() => expect(document.activeElement?.id).toBe('settings-models-reasoningEffort'))
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-models-chat'))
     expect(within(dialog).getByRole('tab', { name: /Models/ }).getAttribute('aria-selected')).toBe('true')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     fireEvent.click(within(document.querySelector<HTMLElement>('.defaults-notice')!).getByRole('button', { name: 'Close' }))

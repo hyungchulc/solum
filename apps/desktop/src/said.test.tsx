@@ -8,7 +8,8 @@ import { HomeView } from './components/HomeView'
 import { mockHome } from './homeTestFixture'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { OnboardingModal } from './components/OnboardingModal'
-import { initializeI18n } from './i18n'
+import { initializeI18n, translate } from './i18n'
+import { menuButton } from './menuTestFixture'
 
 beforeEach(()=>{ localStorage.clear(); act(()=>initializeI18n().setPreference('ko')) })
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); act(()=>initializeI18n().setPreference('en')) })
@@ -34,7 +35,7 @@ it('translates what Solum Local says, but neither the notes it quotes nor anothe
     await act(async()=>{ fireEvent.click(screen.getByRole('button',{name:'메시지 보내기'})) })
   }
   render(<HomeView data={{settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],conversations:[],evaluatedDashboards:[],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}}/>)
-  await waitFor(()=>expect((screen.getByRole('combobox',{name:'채팅 모델'}) as HTMLSelectElement).disabled).toBe(false))
+  await waitFor(()=>expect(menuButton(translate('ko','Provider')).disabled).toBe(false))
   await answer('solum-local')
   expect(screen.getByText('작업 공간에서 찾은 내용')).toBeTruthy(); expect(screen.getByText('It is not available.')).toBeTruthy()
   expect(screen.getByText(/목록에서 채팅에 쓸 수 있는 첫 모델입니다\./)).toBeTruthy()
@@ -59,16 +60,12 @@ it('translates the notes about models, with their names as they are',async()=>{
   const model = (id:string,note:string,available=true) => ({id,name:id,kind:id.startsWith('ollama/')?'local':'cli',available,note})
   const show = (models:unknown[]) => {
     vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false}})
-    render(<OnboardingModal data={{models,memoryStatuses:[],activeMemorySystem:'memory-forest',workspaceKey:'key',settings:{models:{routingMode:'auto',defaultProvider:'solum-local',providerPriority:['ollama/local']},privacy:{telemetryAsked:false,telemetryShare:false}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}}} as unknown as Bootstrap} refresh={async()=>{}} defaultModel="auto" close={()=>{}}/>)
+    render(<OnboardingModal data={{models,memoryStatuses:[],activeMemorySystem:'memory-forest',workspaceKey:'key',settings:{models:{routingMode:'quota',defaultProvider:'solum-local',providerPriority:['ollama/local']},privacy:{telemetryAsked:false,telemetryShare:false}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}}} as unknown as Bootstrap} refresh={async()=>{}} defaultModel="quota" close={()=>{}}/>)
   }
-  show([{...model('ollama/local','Runs on this computer.'),name:'Local (Ollama)'},model('auto','Picks for each message and says why. It may ask Claude, Runs on this computer. (Ollama).'),
+  show([{...model('ollama/local','Runs on this computer.'),name:'Local (Ollama)'},model('quota','Uses the program with the most left until its reset.'),
     model('claude','Runs through the claude command, with the account signed in there. It receives your message and matching notes.'),
     model('new','A note from a newer Solum.')])
-  expect(screen.getByText('메시지마다 모델을 고르고 이유를 알려줍니다. 사용할 수 있는 모델: Local (Ollama).')).toBeTruthy()
+  expect(screen.getByText('초기화까지 가장 여유 있는 프로그램을 씁니다.')).toBeTruthy()
   expect(screen.getByText('claude 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 메모가 전달됩니다.')).toBeTruthy()
   expect(screen.getByText('A note from a newer Solum.')).toBeTruthy()
-  cleanup()
-  // A saved mode stays visible, but a notice supplied by unverified program inventory is not used.
-  show([model('auto','None of the models Auto may ask is available.',false), model('claude','Runs through the claude command.',true), model('codex','Runs through the codex command.',true)])
-  expect(screen.queryByText('자동 선택에 쓸 수 있는 모델이 없습니다.')).toBeNull()
 })

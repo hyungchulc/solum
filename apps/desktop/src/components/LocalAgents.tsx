@@ -6,11 +6,12 @@ import { useI18n } from '../i18n'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { ForestGrantsCard, type ForestGrantsClient } from './ForestGrantsCard'
-import { ProgramLogo } from './ProgramLogo'
+import { ProgramMark } from './ProgramBrand'
 import { CopyText, Disclosure, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 type Program = LocalAgentsState['programs'][number]
 const LOOK_MS = 10_000
+const MARKS = { claude: 'claude', codex: 'codex', grok: 'grok-cli', grokBuild: 'grok-build', antigravity: 'antigravity', opencode: 'opencode' } as const
 
 /** One press from the row of an agent to what it may read and do (issue 524). */
 function AgentRights({ agentId, name, workspaceKey }: { agentId: string; name: string; workspaceKey?: string }) {
@@ -87,7 +88,7 @@ export function LocalAgents({ enabled, refresh, workspaceKey, active = true, onB
     const { cli, name: called, here, file, entry, agent, problem } = one, works = !!agent && entry === 'ok'
     return <li key={cli} className="py-3 space-y-2">
       <div className="flex flex-wrap items-center gap-3">
-        <ProgramLogo cli={cli}/>
+        <ProgramMark id={MARKS[cli]} size={32}/>
         <div className="min-w-0 flex-1 basis-64"><strong>{called}</strong>
           <p className="muted text-sm">{agent ? seen(called, agent) : here ? t('Solum is not added to it.') : t('Solum does not find it on this computer.')}</p>
           {here && <p className="muted text-xs break-all">{file}</p>}</div>

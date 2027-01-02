@@ -11,17 +11,17 @@ import {initializeI18n} from './i18n'
 const invoke=vi.hoisted(()=>vi.fn())
 vi.mock('@tauri-apps/api/core',()=>({invoke}))
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async()=>()=>{})}))
-const choices=[{id:'auto',name:'Auto',kind:'builtin' as const,available:true,note:''},{id:'codex',name:'Codex',kind:'cli' as const,available:true,note:'',efforts:['high' as const]}]
+const choices=[{id:'quota',name:'Quota',kind:'builtin' as const,available:true,note:''},{id:'codex',name:'Codex',kind:'cli' as const,available:true,note:'',efforts:['high' as const]}]
 const fixtureApps=[{id:'21:3:0',name:'Fixture Editor'},{id:'21:3:1',name:'Fixture Viewer'}]
 beforeEach(()=>{
   act(()=>initializeI18n().setPreference('en'))
-  vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'key',defaultModel:'auto',models:choices})
+  vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'key',defaultModel:'quota',models:choices})
   vi.spyOn(nativeQuickAsk,'apps').mockResolvedValue(fixtureApps)
   vi.spyOn(nativeQuickAsk,'launch').mockResolvedValue()
   vi.spyOn(nativeTimelineWindow,'expandHome').mockResolvedValue()
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();invoke.mockReset();window.history.replaceState({},'','/')})
-const mount=(close=vi.fn())=>render(<QuickAskOverlay workspaceKey="key" policyLocalOnly={false} modelDefault="auto" close={close}/>)
+const mount=(close=vi.fn())=>render(<QuickAskOverlay workspaceKey="key" policyLocalOnly={false} modelDefault="quota" close={close}/>)
 const askInput=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
 describe('Quick Ask compact presentation',()=>{
   it('shows no pre-open history or app lookup, and uses the same canonical draft for explicit Ask',async()=>{
@@ -30,7 +30,7 @@ describe('Quick Ask compact presentation',()=>{
     await waitFor(()=>expect(askInput().disabled).toBe(false))
     expect(screen.queryByText('Old question')).toBeNull()
     expect(screen.queryByRole('group',{name:'Quick Ask mode'})).toBeNull()
-    expect(screen.queryByRole('combobox',{name:'Chat model'})).toBeNull()
+    expect(screen.queryByRole('group',{name:'Answer model'})).toBeNull()
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(askInput().rows).toBe(1)
     expect(nativeQuickAsk.apps).not.toHaveBeenCalled()
@@ -55,7 +55,7 @@ describe('Quick Ask compact presentation',()=>{
   })
   it('shows the chosen name and icon of the assistant',async()=>{
     mockHome('key')
-    render(<QuickAskOverlay workspaceKey="key" identity={{assistantName:'Mochi',assistantIcon:'rabbit'}} policyLocalOnly={false} modelDefault="auto" close={vi.fn()}/>)
+    render(<QuickAskOverlay workspaceKey="key" identity={{assistantName:'Mochi',assistantIcon:'rabbit'}} policyLocalOnly={false} modelDefault="quota" close={vi.fn()}/>)
     const ask=screen.getByRole('button',{name:'Ask Mochi'})
     expect(ask.querySelector('[data-assistant-icon="rabbit"]')).toBeTruthy()
     expect(await screen.findByRole('textbox',{name:'Message Mochi'})).toBeTruthy()
@@ -114,7 +114,7 @@ describe('Quick Ask compact presentation',()=>{
     await screen.findByRole('listbox')
     fireEvent.change(input,{target:{value:''}})
     expect(screen.queryByRole('listbox')).toBeNull()
-    expect(screen.queryByRole('combobox',{name:'Chat model'})).toBeNull()
+    expect(screen.queryByRole('group',{name:'Answer model'})).toBeNull()
     fireEvent.keyDown(input,{key:'ArrowUp',isComposing:true})
     expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
     fireEvent.keyDown(input,{key:'ArrowUp'})
@@ -138,7 +138,7 @@ describe('Quick Ask compact presentation',()=>{
     fireEvent.keyDown(input,{key:'Escape'})
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(input.value).toBe('new')
-    expect(screen.queryByRole('combobox',{name:'Chat model'})).toBeNull()
+    expect(screen.queryByRole('group',{name:'Answer model'})).toBeNull()
     expect(nativeQuickAsk.launch).not.toHaveBeenCalled()
   })
   it('drops a pending launch if the draft changes while it is being flushed',async()=>{
@@ -165,7 +165,7 @@ describe('Quick Ask compact presentation',()=>{
     await screen.findByText('No matching apps')
     fireEvent.keyDown(askInput(),{key:'Escape'})
     expect(screen.queryByText('No matching apps')).toBeNull()
-    expect(screen.queryByRole('combobox',{name:'Chat model'})).toBeNull()
+    expect(screen.queryByRole('group',{name:'Answer model'})).toBeNull()
     expect(askInput().value).toBe('No match')
     expect(daemon.ask).not.toHaveBeenCalled()
   })

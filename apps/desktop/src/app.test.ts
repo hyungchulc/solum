@@ -25,6 +25,7 @@ import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
 import { createSidebarPreset, type LayoutPresetId } from '../../../packages/core/src/settings/layoutPresets'
 import { mockHome } from './homeTestFixture'
+import { menuButton } from './menuTestFixture'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { emptyLiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
@@ -438,7 +439,8 @@ describe('HIG design contracts', () => {
       for (const [, before] of source('./components/' + file).matchAll(/([\s\S]{0,160})<table\b/g)) expect(before, file).toMatch(/table-wrap|markdown-table|places\.map/)
     }
     expect(rule('.toolbar-heading h1')).toContain('flex-shrink: 0')
-    expect(css).toMatch(/@supports \(field-sizing: content\) \{\s*:is\(\.composer,\.timeline-conversation-compose\) \.home-model-controls \.model-picker \{ field-sizing:content; max-inline-size:100%; \}/)
+    // The menus of the message field are as wide as what is chosen, and cut no name.
+    for (const file of ['menuButton.css', 'homeModelControls.css']) expect(source('./components/' + file), file).not.toMatch(/text-overflow|line-clamp/)
     expect(css).toContain('[data-macos-overlay="true"] .timeline > .timeline-header { padding-left: 88px; }')
   })
 
@@ -454,8 +456,7 @@ describe('HIG design contracts', () => {
     expect(css).toContain('.settings-list { padding: 0; }')
     expect(css).toContain('.settings-group-body .settings-list { padding: 16px; }')
     // A role's disclosure has the same room above the summary as below it.
-    expect(css).toContain('.settings-role > .disclosure { padding: 0 16px; }')
-    expect(css).toContain('.settings-role > .disclosure > summary { padding-block: 10px; }')
+    expect(css).toContain(':is(.settings-group-body, .settings-role) > .disclosure > summary { padding-block: 10px; }')
     // "Answer details" opens below the buttons over the full answer width, and compact lists keep caption text.
     expect(rule('.chat-answer-actions')).toContain('display:flex')
     expect(rule('.chat-answer-actions')).toContain('flex-wrap:wrap')
@@ -774,7 +775,7 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue(llmFixture())
     const chat = vi.spyOn(api, 'askHome').mockRejectedValue(new Error('Model offline'))
     render(h(App)); await screen.findByRole('heading', { name: 'Home' })
-    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    await waitFor(()=>expect(menuButton('Provider').disabled).toBe(false))
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Solum' }), { target: { value: 'Remember this idea' } })
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Memory' }))
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Home' }))
@@ -810,7 +811,7 @@ describe('desktop workflow preservation', () => {
     home.ask.mockImplementation(async req=>home.accept(req,{reply:'Noted',modelUsed:'claude',conversation}))
     const chat=home.ask
     const { container } = render(h(HomeView, { data: llmFixture(), refresh, visible: true, picked: '', defaultModel: 'claude', selectModel: vi.fn() }))
-    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    await waitFor(()=>expect(menuButton('Provider').disabled).toBe(false))
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     const dataTransfer = { types: ['Files'], files: [file], items: [] }
     const composer = container.querySelector('.composer')!
@@ -1379,21 +1380,6 @@ describe('desktop workflow preservation', () => {
     expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
   })
 
-  it('only switches on Auto explicitly, with a list of programs that can answer', async () => {
-    const {settings,complete}=first(unset('auto','claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:true}])
-    fireEvent.click(await screen.findByText('Which one answers?'))
-    const autoBox=()=>screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement
-    await waitFor(()=>expect(autoBox().checked).toBe(false))
-    fireEvent.click(autoBox())
-    // Auto and Quota are no tiles between the programs any more.
-    expect(screen.queryByRole('radio',{name:/^Auto/})).toBeNull()
-    expect(screen.queryByRole('radio',{name:/^Quota/})).toBeNull()
-    expect(tile(/^Claude/).checked).toBe(false)
-    next();await done()
-    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
-    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'auto',providerPriority:['claude','codex']}})
-  })
-
   it('does not adopt a remote AI when setup is finished during a sign-in check', async () => {
     const data=unset('claude'),clis=[{id:'claude',name:'Claude',signedIn:true}]
     const {settings,signIn,complete}=first(data,clis)
@@ -1407,18 +1393,13 @@ describe('desktop workflow preservation', () => {
     expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,memoryChoiceOffered:true}})
   })
 
-  it('starts with a real model on this computer and keeps routing opt-in', async () => {
-    const local=(...names:string[])=>{const data=unset('auto','claude');data.models.push(...names.map(name=>({...data.models[0],id:'ollama/'+name,name:'Ollama · '+name,kind:'local' as const,available:true,note:'',command:'ollama'})));return data}
+  it('starts with a real model on this computer, whoever else is signed in', async () => {
+    const local=(...names:string[])=>{const data=unset('claude');data.models.push(...names.map(name=>({...data.models[0],id:'ollama/'+name,name:'Ollama · '+name,kind:'local' as const,available:true,note:'',command:'ollama'})));return data}
     const {settings,complete}=first(local('nomic-embed-text','qwen4'),[{id:'claude',name:'Claude',signedIn:false}])
     await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))
     next();await done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
-    cleanup()
-    first(local('qwen4','gemma5'),[{id:'claude',name:'Claude',signedIn:false}])
-    fireEvent.click(await screen.findByText('Which one answers?'))
-    // Two models that can answer: Auto is a separate switch and stays off until asked.
-    await waitFor(()=>expect((screen.getByRole('checkbox',{name:'Auto'}) as HTMLInputElement).checked).toBe(false))
     cleanup()
     first(local('qwen4'),[{id:'claude',name:'Claude',signedIn:true}])
     await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))

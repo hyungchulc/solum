@@ -5,12 +5,11 @@ import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from '
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
-import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { defaultModelOf, isChoosing, SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
 import { VIEW_MODES } from '../../../../packages/core/src/db/recordViews'
 import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
-import { said } from '../i18n/said'
 import { BackupPanel } from './BackupPanel'
 import { IncognitoSettings } from './Incognito'
 import { SyncPanel } from './SyncPanel'
@@ -56,7 +55,7 @@ import { DoctorPanel } from './DoctorPanel'
 import { RecoveryPanel } from './RecoveryPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { createLoginItemController, nativeLoginItem, type LoginItemResult } from '../loginItem'
-import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
+import { Programs, Workers } from './ModelChoice'
 import { DevicePermissions, DevicePermissionLink, PermissionSummary } from './DevicePermissions'
 import { appleConnectionClient } from '../appleConnections'
 import { readNativePermissions } from '../devicePermissions'
@@ -64,7 +63,7 @@ import { permissionEvent, reopenForPermissions } from '../macPermissions'
 import { useComputer } from '../computer'
 import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
-import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, hasModelSelection, isLanguageModel, pickable } from '../modelChoice'
+import { counted, countedName, everyModel, hasModelSelection, isLanguageModel, MODE_NAMES, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
 import { MeetingSettings } from './MeetingSettings'
@@ -225,8 +224,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, freeze, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, tryModel, help = () => {} }: {
-  currentChatModel?: string
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, freeze, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, tryModel, help = () => {} }: {
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; /** The freeze shortcut of this device (issue 954), only in the Mac app. */ freeze?:DeviceShortcut; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
@@ -399,18 +397,15 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
     .map(({ id }) => ({ value: id, label: modelLabel(id, data.models, t) }))
   // Keep a previously selected version visible if its program or model has disappeared.
   const allModels = everyModel(data)
-  const forDefault = allModels.filter(model => !model.account && isAnswerModel(model) && (model.available || model.id === settings.models.defaultProvider))
-  const defaultGone = hasModelSelection(settings.models.defaultProvider) && !availabilityOfChoice(forDefault, settings.models.defaultProvider)
-  const currentChatName = currentChatModel && hasModelSelection(currentChatModel) && modelLabel(currentChatModel, allModels, t)
-  const modelGroup = settings.models.routingMode === 'manual' ? settings.models.defaultProvider : settings.models.routingMode
+  const forDefault = allModels.filter(model => isChoosing(model.id) || isAnswerModel(model)), defaultModel = defaultModelOf(settings.models)
+  const defaultGone = !isChoosing(defaultModel) && hasModelSelection(defaultModel) && !availabilityOfChoice(forDefault, defaultModel)
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
-  const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
-  const limited = [...new Set([...counted(data.models).filter(model => model.available && (model.kind === 'cli' && !model.id.includes('/') || !!apiChoice(model.id) || model.kind === 'cli' && forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
+  const named = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
+  const limited = [...new Set([...counted(data.models).filter(model => model.available && (model.kind === 'cli' && !model.id.includes('/') || !!apiChoice(model.id) || model.kind === 'cli' && named.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: countedName(data.models, id, t) }))
   // The models whose yes for the terms as they are now stands. Shown to see and take back each one.
   const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
   const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
-  const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
   const plugin = settings.memory.activeSystem.startsWith('custom:') ? settings.memory.activeSystem : undefined
   const pane = () => {
     switch (tab) {
@@ -540,11 +535,17 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
       </>
       case 'models': return <>
         <AiProgramsPanel key={data.workspaceKey} data={data} refresh={onData}/>
-        <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login, unless you add an API key of your own below. Solum never reads CLI tokens or uses them to call provider APIs.')}</p></div></div>
-        <Presets {...choice}/>
-        <Group title={t('Execution')} hint={t('Auto picks by the kind of message and how hard it is. Quota picks by what is left of your subscriptions. With both, Auto picks how strong a model answers and Quota picks whose. Manual always asks the default provider. You can still pick another model in the chat, and that always counts.')}>
-          <RoutingMode {...choice}/>
+        <p className="settings-hint settings-group">{t('Solum asks each program as it is on this computer, with the login that it already has. It never reads that login.')}</p>
+        <Group title={t('Who answers')}>
+          <Row label={t('In the chat')} hint={t('For every message without a choice of its own. “Quota” takes the program with the most left of its plan.')}>
+            <HomeModelControls id="settings-models-chat" models={forDefault} picked={defaultModel} defaultModel="solum-local" effort={settings.models.reasoningEffort === 'auto' ? undefined : settings.models.reasoningEffort} disabled={busy} label={t('In the chat')}
+              change={({ modelId: id, effort }) => { if (id) pickModel(id, () => void save({ models: isChoosing(id) ? { routingMode: 'quota', reasoningEffort: effort ?? 'auto' } : { routingMode: 'manual', defaultProvider: id, reasoningEffort: effort ?? 'auto' } })) }}/>
+          </Row>
+          {!hasModelSelection(defaultModel) && !forDefault.some(model => model.available && !isChoosing(model.id)) && <div className="settings-list"><p role="status">{t('No AI is connected yet.')}</p></div>}
+          {defaultGone && <div className="settings-list"><p role="status">{t('The default model is not available now. No other model answers in its place. Choose another one here.')}</p></div>}
         </Group>
+        <Programs {...choice}/>
+        <Workers {...choice} options={providerOptions}/>
         <AiAccounts key={'accounts:'+data.workspaceKey} changed={onData}/>
         <ModelKeys key={'keys:'+data.workspaceKey} changed={onData}/>
         <Group title={t('Model discovery')}>
@@ -560,34 +561,22 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
           </Row>)}
         </Group>}
         <Group title={t('Models and budget')}>
-          {currentChatName&&currentChatModel!==modelGroup&&<Row label={t('Chat model')}>{currentChatName}</Row>}
-          <Row label={t('Default provider')} id="settings-models-defaultProvider" hint={t('For every message without a choice of its own. A version and Fast mode are here only where the program really offers them.')}>
-            <HomeModelControls models={forDefault} picked={settings.models.defaultProvider} defaultModel="solum-local" disabled={false} setting={{ id: 'settings-models-defaultProvider', label: t('Default provider') }}
-              change={({ modelId: id }) => { if (id) pickModel(id, () => void change('models', 'defaultProvider', id)) }}/>
-          </Row>
-          {!hasModelSelection(settings.models.defaultProvider) && !forDefault.length && !currentChatName && <div className="settings-list"><p role="status">{t('No AI is connected yet.')}</p></div>}
-          {defaultGone && <div className="settings-list"><p role="status">{t('The default model is not available now. No other model answers in its place. Choose another one here.')}</p></div>}
-          {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           <Row label={t('Set a monthly limit')} id="settings-models-monthlyLimit" hint={t('Only the cost that a provider reports counts.')}>
             <button id="settings-models-monthlyLimit" type="button" role="switch" className="mac-switch" aria-label={t('Set a monthly limit')} aria-checked={settings.models.monthlyBudgetUsd>0} disabled={busy} onClick={()=>void change('models','monthlyBudgetUsd',settings.models.monthlyBudgetUsd>0?0:10)}><span/></button>
           </Row>
           {settings.models.monthlyBudgetUsd>0&&<>
             {field('models','monthlyBudgetUsd','Monthly limit (USD)')}
             {field('usage','quotaWarningThresholdPct','Tell me when this much of it is used (%)')}
-            {field('usage','resetDayOfMonth','Your budget starts again on day',undefined,'The day of each month when your own limit starts over. The limits of Claude, Codex and Grok each start over at their own time.')}
+            {field('usage','resetDayOfMonth','Your budget starts again on day',undefined,'The day of each month when your own limit starts over. The limit of each plan starts over at its own time.')}
           </>}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home, propose a Task and a project for longer work. Review each Task by default, or turn on Full access in Home for text work. Scheduled jobs still need your approval.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama or Apple Intelligence answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
-          <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
-            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
-        <Roles {...choice} options={providerOptions}/>
-        <AutoAndQuota {...choice}/>
         <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.')}>
           {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
         </Group>
-        <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked.')}>
+        <Group title={t('Soft limits for a month')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Solum then does not choose the model by itself until the period starts over. A model that you pick yourself is always asked.')}>
           {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0} zeroAsBlank placeholder={t('No limit')}
             min={SETTING_RANGES['models.tokenLimits'][0]} max={SETTING_RANGES['models.tokenLimits'][1]} onChange={tokens=>change('models','tokenLimits',{[model]:tokens as number})}/></Row>)}
           {!limited.length && <p className="muted">{t('No model outside this computer is installed.')}</p>}
@@ -631,7 +620,7 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
         {numberWithSwitch({ id:'settings-scheduler-evalAlertPct', switchLabel:'Tell me when an evaluation scores below', fieldLabel:'Score below (%)', hint:'By top 1 for retrieval and grounded answers for answers.', value:settings.scheduler.evalAlertPct, onValue:50, range:SETTING_RANGES['scheduler.evalAlertPct'], onChange:value=>change('scheduler','evalAlertPct',value) })}
-        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions,...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
+        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t(MODE_NAMES.auto)},...providerOptions,...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
         {appleConnectionClient.here() ? <div id="device-permissions" tabIndex={-1}>

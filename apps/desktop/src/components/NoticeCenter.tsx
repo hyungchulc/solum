@@ -10,7 +10,7 @@ import { openedModels } from '../openedModels'
 import { jobName } from '../i18n/jobLabels'
 import { windowName } from '../limits'
 import { failureText, lateReason, lateText } from '../runText'
-import { cliNames } from './DoctorPanel'
+import { brandNameOf } from './ProgramBrand'
 import { formatBytes, SpaceUsed } from './StoragePanel'
 import { FIRST_CAPTURE, NEEDS_PERMISSION, SCREEN_HOW } from './ScreenRecording'
 import { useOnline } from './OfflineNotice'
@@ -120,7 +120,7 @@ function useWords(memory:MemorySystemKind) {
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {
         const limit=notice.window?windowName(locale,notice.window):t('limit')
-        return {title:t(notice.reached?'{model}: {limit} reached':'{model}: {limit} almost used up',{model:cliNames[notice.model]??notice.model,limit}),
+        return {title:t(notice.reached?'{model}: {limit} reached':'{model}: {limit} almost used up',{model:brandNameOf(notice.model),limit}),
           detail:[notice.usedPct===undefined?'':t('{percent}% used',{percent:formatNumber(locale,notice.usedPct)}),notice.resetsAt?t('resets {time}',{time:formatMoment(locale,notice.resetsAt)}):''].filter(Boolean).join(' · ')}
       }
       case 'disk_space': {

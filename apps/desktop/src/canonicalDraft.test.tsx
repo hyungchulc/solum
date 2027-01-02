@@ -9,6 +9,7 @@ import {activeFixture,mockHomeNext} from './homeNextFixture'
 import {homeConversationFixture,homeSnapshot,homeTurnFixture,mockHome} from './homeTestFixture'
 import {useCanonicalHome,type SharedHomeDraft} from './useCanonicalHome'
 import {homeError,homeReason} from './homeError'
+import {chooseIn,chosenIn} from './menuTestFixture'
 
 function deferred<T>(){
   let resolve!:(value:T)=>void,reject!:(error:Error)=>void
@@ -120,7 +121,7 @@ describe('editing the shared draft',()=>{
     expect(sent).toEqual([null])
     const options=screen.queryByRole('button',{name:'Options',expanded:false})
     if(options)fireEvent.click(options)
-    expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).value).toBe('codex')
+    expect(chosenIn('Provider')).toBe('Codex')
     change('계속해 줘')
     await act(async()=>{expect(await guard.current!()).toBe(true)})
     timeline.unmount();render(overlay());await tick()
@@ -139,7 +140,7 @@ describe('editing the shared draft',()=>{
     const data={settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',models,homeModels:models,records:[],evaluatedDashboards:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
     const home=<HomeView data={data} visible refresh={async()=>{}} picked="" defaultModel="claude" selectModel={()=>{}}/>
     const page=render(home);await tick()
-    fireEvent.change(screen.getByRole('combobox',{name:'Chat model'}),{target:{value:'codex'}})
+    chooseIn('Provider','Codex')
     change('Where does it live?');fireEvent.blur(field());await tick(350)
     page.unmount()
     const quick=render(overlay());await tick()
@@ -161,7 +162,7 @@ describe('editing the shared draft',()=>{
     expect(screen.getAllByText('Where does it live?')).toHaveLength(1)
     expect(screen.getAllByText('Near water.')).toHaveLength(1)
     expect(field().value).toBe('다음 질문')
-    expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).value).toBe('codex')
+    expect(chosenIn('Provider')).toBe('Codex')
     expect(daemon.ask).toHaveBeenCalledTimes(1)
   })
 

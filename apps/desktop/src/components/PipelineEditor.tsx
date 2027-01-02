@@ -9,9 +9,9 @@ import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocal
 import { errorText, inLocale, saidLines } from '../i18n/said'
 import { jobName } from '../i18n/jobLabels'
 import { lateText, summaryText, waitText } from '../runText'
-import { MODE_NAMES, modelName as nameOfModel, pickable } from '../modelChoice'
+import { modelName } from '../modelChoice'
 import { describeSchedule } from '../schedule'
-import { OnDeviceSwitch } from './ModelPicker'
+import { ModelOptions, OnDeviceSwitch } from './ModelPicker'
 import { useRowDrag, type RowPlace } from './rowDrag'
 import { formatBytes } from './StoragePanel'
 import { dialogPart } from './Part'
@@ -105,7 +105,7 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
           {step.waits && <p className="muted">{waitText(step.waits, t, locale)}</p>}
           <Outcome run={step}/>
           {info && <Counts info={info} run={step}/>}
-          {step.prompt && <details><summary className="muted">{t('The prompt, for {model}', { model: modelName(step.prompt.modelId, models, t) })}</summary><pre className="pipeline-text">{step.prompt.prompt}</pre></details>}
+          {step.prompt && <details><summary className="muted">{t('The prompt, for {model}', { model: modelName(models, step.prompt.modelId, t) })}</summary><pre className="pipeline-text">{step.prompt.prompt}</pre></details>}
           {!!step.pages?.length && <Pages pages={step.pages}/>}
           {step.log !== undefined && <details open={detail.steps.filter(({ hasLog }) => hasLog).length === 1}><summary className="muted">{t(step.kind === 'prompt' ? 'The answer' : 'Log')}</summary><pre className="pipeline-text">{step.log}</pre></details>}
         </li>
@@ -113,8 +113,6 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
     </div>}
   </Modal>
 })
-
-const modelName = (id: string, models: Bootstrap['models'], t: ReturnType<typeof useI18n>['t']) => isChoosing(id) ? t(MODE_NAMES[id]) : nameOfModel(models, id, t)
 
 /** What the form is about: a new prompt, a copy of one, or one that is there. */
 interface Writing { of?: PipelineStep; first: PromptSettings }
@@ -139,13 +137,12 @@ const PromptForm = dialogPart(function PromptForm({ writing: { of, first }, now,
       <label>{t('Prompt')}<textarea className="field" required rows={7} maxLength={20_000} value={draft.prompt} onChange={event => change({ prompt: event.target.value })}/></label>
       <label>{t('Model')}<select className="field" required value={draft.modelId} onChange={event => change({ modelId: event.target.value })}>
         <option value="" disabled>{t('Choose a model')}</option>
-        {draft.modelId && !model && <option value={draft.modelId}>{draft.modelId + ' · ' + t('Unavailable')}</option>}
-        {pickable(models).filter(({ id }) => id !== LOCAL).map(({ id, available }) => <option key={id} value={id} disabled={!available && id !== draft.modelId}>{modelName(id, models, t)}{available ? '' : ' · ' + t('Unavailable')}</option>)}
+        <ModelOptions models={models.filter(({ id }) => id !== LOCAL)} picked={draft.modelId}/>
       </select></label>
       <OnDeviceSwitch checked={draft.onDevice} disabled={busy} onChange={onDevice => change({ onDevice })}/>
       {elsewhere ? <p role="alert">{t('This message may only go to a model on this computer. Choose one of those.')}</p> : draft.modelId && <p className="muted">{here ? t('Each time it runs, a model on this computer gets this prompt and nothing else of yours.')
-        : isChoosing(draft.modelId) ? t('Each time it runs, {mode} gives this prompt to a model of your list. It gets nothing else of yours.', { mode: t(MODE_NAMES[draft.modelId]) })
-        : t('Each time it runs, {model} gets this prompt and nothing else of yours.', { model: modelName(draft.modelId, models, t) })}</p>}
+        : isChoosing(draft.modelId) ? t('Each time it runs, Solum chooses who gets this prompt, and nothing else of yours.')
+        : t('Each time it runs, {model} gets this prompt and nothing else of yours.', { model: modelName(models, draft.modelId, t) })}</p>}
       {gone && <p role="alert">{t('This step was removed somewhere else meanwhile. Copy what you want to keep, and add it as a new one.')}</p>}
       {theirs && <div role="alert" className="space-y-2"><p>{t('This step was changed somewhere else meanwhile. When you save, yours takes the place of this:')}</p><pre className="pipeline-text">{theirs.name + '\n\n' + theirs.prompt}</pre></div>}
       {error && <p role="alert">{error}</p>}
@@ -357,7 +354,7 @@ export function PipelineEditor({ job, jobs, models, memory, workspaceDir, latest
         <dl className="pipeline-facts">
           <div><dt>{t('Goes in')}</dt>{info.reads.map(text => <dd key={text}>{t(text)}</dd>)}</div>
           <div><dt>{t('Comes out')}</dt>{info.writes.map(text => <dd key={text}>{t(text)}</dd>)}</div>
-          <div><dt>{t('Model')}</dt><dd>{step.pass ? modelName(step.pass.modelId, models, t) : step.prompt ? modelName(step.prompt.modelId, models, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'own' ? 'What you picked for this eval' : 'No model')}</dd></div>
+          <div><dt>{t('Model')}</dt><dd>{step.pass ? modelName(models, step.pass.modelId, t) : step.prompt ? modelName(models, step.prompt.modelId, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'own' ? 'What you picked for this eval' : 'No model')}</dd></div>
           <div><dt><label htmlFor={'failure-' + step.id}>{t('If it fails')}</label></dt><dd><select id={'failure-' + step.id} className="field" value={step.onFailure}
             onChange={event => void patch(step, { onFailure: event.target.value as PipelineStep['onFailure'] }, t('{step} was changed.', { step: name }))}>
             <option value="stop">{t('Steps that wait for it do not run')}</option><option value="continue">{t('All other steps go on')}</option></select></dd></div>

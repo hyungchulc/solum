@@ -10,6 +10,7 @@ import { ModelPicker } from './components/ModelPicker'
 import { useLearnChoice } from './components/LearnConsent'
 import { initializeI18n } from './i18n'
 import { initializeTheme } from './theme'
+import { chooseIn } from './menuTestFixture'
 
 const NOTE = 'Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
 const PICKLE = { id: 'opencode/big-pickle', name: 'Big Pickle (OpenCode)', kind: 'cli' as const, command: 'opencode', model: 'big-pickle', available: true, learns: true, note: NOTE }
@@ -23,7 +24,8 @@ function fixture(): Bootstrap {
     models: [
       { id: 'codex', name: 'Codex', kind: 'cli', command: 'codex', available: true, note: 'Detected' },
       { id: 'ollama/small', name: 'Small', kind: 'local', command: 'ollama', available: true, note: 'On this computer' },
-      { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: 'Picks for each message' },
+      { id: 'quota', name: 'Quota', kind: 'builtin', available: true, note: '', takes: 'codex' },
+      { id: 'auto', name: 'Solum chooses', kind: 'builtin', available: true, note: '' },
       PICKLE,
     ],
     savedViews: [], captures: { total: 0, listed: 0 }, records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
@@ -47,7 +49,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const modal = (tab: SettingsSection = 'models') => render(<SettingsModal data={fixture()} initialTab={tab} close={vi.fn()} onSettings={vi.fn()} />)
-const select = (name: string, value: string) => fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } })
+const choose = (name: string) => chooseIn('Provider', name, within(screen.getByRole('group', { name: 'In the chat' })))
 const question = () => screen.queryByRole('dialog', { name: QUESTION })
 
 function PickerHost({ data, onPick }: { data: Bootstrap; onPick: (id: string) => void }) {
@@ -58,7 +60,7 @@ function PickerHost({ data, onPick }: { data: Bootstrap; onPick: (id: string) =>
 describe('a model whose terms say that what is sent to it may learn', () => {
   it('asks before it is chosen, says what happens to the text, and Cancel keeps the old choice', () => {
     modal('models')
-    select('Default provider', 'opencode/big-pickle')
+    choose('OpenCode')
     const asked = question()!
     expect(asked).toBeTruthy()
     expect(within(asked).getByText(NOTE)).toBeTruthy()
@@ -75,16 +77,16 @@ describe('a model whose terms say that what is sent to it may learn', () => {
 
   it('Use once lets the choice stand without keeping a yes, and asks again the next time it is picked', async () => {
     modal('models')
-    select('Default provider', 'opencode/big-pickle')
+    choose('OpenCode')
     fireEvent.click(screen.getByRole('button', { name: 'Use once' }))
     await waitFor(() => expect(stored.models.defaultProvider).toBe('opencode/big-pickle'))
     expect(api.allowLearnOnce).toHaveBeenCalledWith('opencode/big-pickle')
     expect(stored.models.learnsConsent).toEqual({})
     expect(question()).toBeNull()
     // Nothing was kept, so picking it again asks again.
-    select('Default provider', 'codex')
+    choose('Codex')
     await waitFor(() => expect(stored.models.defaultProvider).toBe('codex'))
-    select('Default provider', 'opencode/big-pickle')
+    choose('OpenCode')
     expect(question()).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(stored.models.defaultProvider).toBe('codex')
@@ -92,21 +94,21 @@ describe('a model whose terms say that what is sent to it may learn', () => {
 
   it('Don’t ask again keeps the yes for this model and the current terms, and a newer terms version asks again', async () => {
     modal('models')
-    select('Default provider', 'opencode/big-pickle')
+    choose('OpenCode')
     fireEvent.click(screen.getByRole('button', { name: 'Don’t ask again for this model' }))
     await waitFor(() => expect(stored.models.learnsConsent).toEqual({ 'opencode/big-pickle': OPENCODE_TERMS_VERSION }))
     await waitFor(() => expect(stored.models.defaultProvider).toBe('opencode/big-pickle'))
     expect(api.allowLearnOnce).not.toHaveBeenCalled()
     // The same terms again ask nothing.
-    select('Default provider', 'codex')
+    choose('Codex')
     await waitFor(() => expect(stored.models.defaultProvider).toBe('codex'))
-    select('Default provider', 'opencode/big-pickle')
+    choose('OpenCode')
     await waitFor(() => expect(stored.models.defaultProvider).toBe('opencode/big-pickle'))
     expect(question()).toBeNull()
     // A yes to older terms does not count: OpenCode changed them, so Solum asks again.
     cleanup(); stored.models.learnsConsent = { 'opencode/big-pickle': '2025-01-01' }; stored.models.defaultProvider = 'solum-local'
     modal('models')
-    select('Default provider', 'opencode/big-pickle')
+    choose('OpenCode')
     expect(question()).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(stored.models.defaultProvider).toBe('solum-local')
@@ -119,7 +121,7 @@ describe('a model whose terms say that what is sent to it may learn', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Take back the yes for Big Pickle (OpenCode)' }))
     await waitFor(() => expect(stored.models.learnsConsent).toEqual({}))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Take back the yes for Big Pickle (OpenCode)' })).toBeNull())
-    select('Default provider', 'opencode/big-pickle')
+    choose('OpenCode')
     expect(question()).toBeTruthy()
   })
 
