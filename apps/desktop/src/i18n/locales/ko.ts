@@ -7098,6 +7098,8 @@ export const ko = {
   "Command-line program": "명령줄 프로그램",
   "Check CLI capabilities": "CLI 기능 확인 실행",
   "Could not check CLI capabilities.": "CLI 기능을 확인하지 못했습니다.",
+  "Let agents read the Timeline": "에이전트의 타임라인 읽기 허용",
+  "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.": "끄면 에이전트가 어떤 도구로도 화면의 글을 받지 않습니다. 타임라인, 검색, 순간의 id로 읽기가 모두 해당합니다.",
   "Probe completed": "확인 완료",
   "Probe could not verify the CLI": "CLI를 검증하지 못함",
   "CLI version": "CLI 버전",

@@ -75,7 +75,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
-    tailscaleBridgeEnabled: false,
+    tailscaleBridgeEnabled: false, agentTimelineEnabled: true,
   },
   // Nobody reads pages of the memory to write questions about them before the user picks who.
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "", questionModel: "" },

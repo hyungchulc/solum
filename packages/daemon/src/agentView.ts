@@ -1,9 +1,12 @@
 import {
-  captureWindow, excludedNow, KEPT_BACK, linesAround, mayAnswerFrom, summaryOf, transcriptOf,
+  captureWindow, excludedNow, getSettings, KEPT_BACK, linesAround, mayAnswerFrom, summaryOf, transcriptOf,
   type LinesPlace, type OneDb, type OneDbRecord, type RecordSearchHit, type SpokenLine, type TimelinePlace,
 } from "@solum/core";
 
 type TimelineLines = ReturnType<typeof linesAround>;
+
+/** Said in place of the screen history when the user has switched the Timeline off for agents (#957). */
+export const TIMELINE_OFF_NOTE = "The user has switched off the Timeline for agents in Solum's settings, so no text of the screen is given.";
 
 /**
  * What an agent gets of a text, over MCP and through the inbox. The model behind it is somebody else's service, so everything counts
@@ -12,15 +15,18 @@ type TimelineLines = ReturnType<typeof linesAround>;
  * - Nothing of a capture whose app, site, title or text is excluded.
  * - Nothing of a record whose title, tags or properties have an excluded word. They say what all of it is about.
  * - Of any other text, not the lines with such a word and not the next one, and nothing under a heading with one.
+ * - Nothing of a moment of the screen when the user has switched the Timeline off for agents in Solum's settings (#957).
  *
  * `keptBack` says afterwards that there was something, and never what. An answer to words that the agent has chosen must not say it:
  * whoever may try one word after the other would learn what is there.
  */
 export class AgentView {
   keptBack = false;
+  /** Whether agents may read the Timeline: the moments of the screen (#957). On unless the user switched it off. */
+  readonly timeline: boolean;
   private readonly excluded: ReturnType<typeof excludedNow>;
 
-  constructor(private readonly db: OneDb) { this.excluded = excludedNow(db); }
+  constructor(private readonly db: OneDb) { this.excluded = excludedNow(db); this.timeline = getSettings(db).connections.agentTimelineEnabled !== false; }
 
   /** Goes into an answer whose agent has not chosen the words. */
   get said() { return this.keptBack ? { keptBack: true as const } : {}; }
@@ -57,6 +63,7 @@ export class AgentView {
 
   /** Undefined when nothing of it may go out. */
   record<T extends OneDbRecord>(record: T): T | undefined {
+    if (record.type === "capture" && !this.timeline) return undefined;
     if (!this.any(record)) return undefined;
     // Who speaks stands between the halves of a word in a transcript, so that one is looked at line by line in any case.
     const held = record.type !== "capture" && (record.properties.kind === "meeting" || this.excluded.in(record.body)) ? this.held(record.body) : new Set<number>();
@@ -66,6 +73,7 @@ export class AgentView {
 
   /** Whether anything of a record may go out. */
   any(record: OneDbRecord): boolean {
+    if (record.type === "capture" && !this.timeline) return false;
     const out = !this.mayGo(record) || this.excluded.has(record.title, record.tags, record.properties) || record.type === "capture" && (this.excluded.in(record.body) || isSpoken(record) && this.line(record));
     return !(out && this.keep());
   }
@@ -102,12 +110,14 @@ export class AgentView {
     return { summary, total: lines.length, lines: this.spoken(lines, from, until) };
   }
 
-  frames(place: TimelinePlace): ReturnType<typeof captureWindow> & { keptBack?: true } {
+  frames(place: TimelinePlace): ReturnType<typeof captureWindow> & { keptBack?: true; timelineOff?: true } {
+    if (!this.timeline) return { frames: [], older: false, newer: false, timelineOff: true };
     const window = captureWindow(this.db, place, undefined, (id) => { const record = this.db.getRecord(id); return !!record && !!this.record(record); });
     return { ...window, ...this.said };
   }
 
-  lines(place: LinesPlace): TimelineLines & { keptBack?: true } {
+  lines(place: LinesPlace): TimelineLines & { keptBack?: true; timelineOff?: true } {
+    if (!this.timeline) return { lines: [], timelineOff: true };
     const found = linesAround(this.db, place), before = found.earlier ? linesAround(this.db, { until: found.earlier }).lines.slice(-2).map(({ text }) => text) : [];
     const held = this.heldLines(found.lines, found.later, before);
     const lines = found.lines.map((line, index) => {

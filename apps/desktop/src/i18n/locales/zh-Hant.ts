@@ -2,6 +2,8 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
+  "Let agents read the Timeline": "允許代理程式讀取時間軸",
+  "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.": "關閉後，任何工具都不會向代理程式提供螢幕上的文字，包括時間軸、搜尋或依時刻的 id 讀取。",
   "Nothing new": "沒有新內容",
   "When it tells you": "通知時機",
   "Only when there is something new. A run that finds nothing new stays silent.": "只有在有新內容時才通知。沒有新內容的執行會保持靜默。",

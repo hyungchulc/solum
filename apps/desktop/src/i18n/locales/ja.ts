@@ -7098,6 +7098,8 @@ export const ja = {
   "Command-line program": "コマンドラインプログラム",
   "Check CLI capabilities": "CLI 機能を確認",
   "Could not check CLI capabilities.": "CLI 機能を確認できませんでした。",
+  "Let agents read the Timeline": "エージェントにタイムラインの読み取りを許可",
+  "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.": "オフにすると、どのツールからもエージェントに画面のテキストを渡しません。タイムライン、検索、瞬間の id による読み取りが含まれます。",
   "Probe completed": "確認完了",
   "Probe could not verify the CLI": "CLI を検証できませんでした",
   "CLI version": "CLI バージョン",

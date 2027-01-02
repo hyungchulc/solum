@@ -7096,6 +7096,8 @@ export const en = {
   "Command-line program": "Command-line program",
   "Check CLI capabilities": "Check CLI capabilities",
   "Could not check CLI capabilities.": "Could not check CLI capabilities.",
+  "Let agents read the Timeline": "Let agents read the Timeline",
+  "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.": "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.",
   "Probe completed": "Probe completed",
   "Probe could not verify the CLI": "Probe could not verify the CLI",
   "CLI version": "CLI version",

@@ -2,6 +2,8 @@
 import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
+  "Let agents read the Timeline": "Permitir que agentes leiam a Linha do tempo",
+  "Off: no agent gets the text of the screen from any tool, such as the Timeline, a search or a moment by its id.": "Desativado, nenhum agente recebe o texto da tela de nenhuma ferramenta: nem a Linha do tempo, nem uma busca, nem um momento pelo id.",
   "Nothing new": "Nada de novo",
   "When it tells you": "Quando ela avisa você",
   "Only when there is something new. A run that finds nothing new stays silent.": "Só quando há algo novo. A execução que não encontra nada novo fica em silêncio.",

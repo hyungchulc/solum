@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ForestReadGrants, KEPT_BACK, updateSettings, type CreateRecordInput } from "@solum/core";
-import { fromConnection } from "./agentView.js";
+import { fromConnection, TIMELINE_OFF_NOTE } from "./agentView.js";
 import { createSolumContext, type SolumContext } from "./app.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -163,6 +163,52 @@ describe("the timeline", () => {
     expect((await tool("db_query", { type: "capture" })).records).toEqual([]);
     expect((await tool("db_get_record", { ids: ["s3"] })).records).toEqual([]);
     expect(await tool("db_search", { query: "4711" })).toEqual({ hits: [] });
+  });
+});
+
+describe("the Timeline switch for agents (#957)", () => {
+  const shot = (id: string, minute: number, body: string, appName = "Notes", properties: Record<string, unknown> = {}) =>
+    add({ id, type: "capture", title: "Window", body, startAt: at(minute), properties: { appName, ...properties } });
+  beforeEach(() => {
+    shot("screen", 0, "A secret screen word osprey.");
+    shot("said", 5, "Hello from the meeting.", "Zoom", { kind: "transcript", endAt: at(5, 30) });
+    add({ id: "note", type: "note", title: "Keep", body: "A record with osprey." });
+  });
+
+  it("is on by default, so what was allowed before it stays allowed", async () => {
+    expect(ctx.db.sqlite.prepare("SELECT 1 FROM settings WHERE key = 'connections.agentTimelineEnabled'").get()).toBeUndefined();
+    expect((await tool("timeline_window")).frames).toMatchObject([{ id: "screen", text: "A secret screen word osprey." }]);
+    expect((await tool("timeline_lines", { at: at(5, 15) })).lines).toMatchObject([{ id: "said", text: "Hello from the meeting." }]);
+    expect(ids((await tool("db_search", { query: "osprey" })).hits).sort()).toEqual(["note", "screen"]);
+    expect(ids((await tool("db_get_record", { ids: ["screen", "note"] })).records).sort()).toEqual(["note", "screen"]);
+    expect(await tool("db_search", { query: "hello" })).toMatchObject({ hits: [{ recordId: "said" }] });
+  });
+
+  it("gives no text of the screen from any tool once the user switches it off, and says why", async () => {
+    updateSettings(ctx.db, { connections: { agentTimelineEnabled: false } });
+    expect(await tool("timeline_window")).toEqual({ frames: [], older: false, newer: false, timelineOff: true, note: TIMELINE_OFF_NOTE });
+    expect(await tool("timeline_lines", { at: at(5, 15) })).toEqual({ lines: [], timelineOff: true, note: TIMELINE_OFF_NOTE });
+    // A search still finds records, and no moment of the screen.
+    const searched = await tool("db_search", { query: "osprey" });
+    expect([ids(searched.hits), searched.timelineOff, searched.note]).toEqual([["note"], true, TIMELINE_OFF_NOTE]);
+    expect(await tool("db_search", { query: "secret", type: "capture" })).toEqual({ hits: [], timelineOff: true, note: TIMELINE_OFF_NOTE });
+    expect(await tool("db_search", { query: "secret" })).toEqual({ hits: [], timelineOff: true, note: TIMELINE_OFF_NOTE });
+    // A moment is not opened by its id either, though a record is.
+    const opened = await tool("db_get_record", { ids: ["screen", "said", "note"] });
+    expect([ids(opened.records), opened.missing, opened.timelineOff, opened.note]).toEqual([["note"], [], true, TIMELINE_OFF_NOTE]);
+    // No tool of the server gives a word of the screen.
+    for (const [name, args] of [
+      ["db_query", {}], ["db_query", { type: "capture" }], ["db_query", { search: "osprey" }], ["db_search", { query: "osprey" }],
+      ["db_search", { query: "secret" }], ["db_search", { query: "secret", type: "capture" }], ["db_get_record", { ids: ["screen", "said"] }],
+      ["timeline_window", {}], ["timeline_window", { around: at(0) }], ["timeline_lines", { at: at(5, 15) }], ["meeting_read", {}], ["settings_get", {}], ["scheduler_list", {}], ["usage_status", { calls: 5 }],
+    ] as const) {
+      const answer = await tool(name, args as Record<string, unknown>);
+      expect(JSON.stringify(answer), `${name} ${JSON.stringify(args)}`).not.toMatch(/secret screen word|Hello from the meeting/);
+    }
+    // On again, the same tools read the Timeline as before.
+    updateSettings(ctx.db, { connections: { agentTimelineEnabled: true } });
+    expect((await tool("timeline_window")).frames).toMatchObject([{ id: "screen" }]);
+    expect(ids((await tool("db_search", { query: "osprey" })).hits).sort()).toEqual(["note", "screen"]);
   });
 });
 

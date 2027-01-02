@@ -111,7 +111,7 @@ describe("settings", () => {
     [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }], [{ general: { voiceLanguage: "ko" } }],
     [{ models: { defaultProvider: " " } }], [{ models: { accessToken: "not-a-real-token" } }], [{ models: { taskOverrides: { other: "codex" } } }],
     [{ models: { monthlyBudgetUsd: -1 } }], [{ models: { monthlyBudgetUsd: NaN } }], [{ advanced: { dataRetentionDays: 1.5 } }], [{ advanced: { daemonPort: 1 } }], [{ privacy: { gateStrictness: "off" } }],
-    [{ connections: { captureIntervalSec: 0 } }], [{ connections: { repriseCaptureEnabled: "true" } }], [{ privacy: { excludeApps: "Notes" } }],
+    [{ connections: { captureIntervalSec: 0 } }], [{ connections: { repriseCaptureEnabled: "true" } }], [{ connections: { agentTimelineEnabled: "true" } }], [{ privacy: { excludeApps: "Notes" } }],
     [{ privacy: { excludeApps: [3] } }], [{ constructor: {} }], [JSON.parse('{"__proto__":{"theme":"dark"}}')],
   ])("refuses %j", (raw) => {
     expect(() => validateSettingsPatch(raw)).toThrow(TypeError);
