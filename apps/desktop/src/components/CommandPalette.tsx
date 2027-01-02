@@ -2,7 +2,7 @@ import {Impact,memoryLocation,type Status} from './MemoryChoice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
   BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Pencil, Play, Plug, Plus, Puzzle,
-  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
+  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageCircleQuestion, MessageSquare, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
 import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit } from '../api'
@@ -14,7 +14,7 @@ import { LayoutDashboard } from 'lucide-react'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
-import { pressed, shownKeys, type ShortcutId } from '../shortcuts'
+import { pressed, shownKeys, speakKeys, type ShortcutId } from '../shortcuts'
 import { errorMessage, memoryNames, recordTypes } from './ui'
 import { StillIndexing } from './StillIndexing'
 import {
@@ -31,6 +31,10 @@ export interface PaletteActions {
   openMoment: (hit: RecordSearchHit) => void
   newRecord: () => void
   quickCapture: () => void
+  /** Only where the Mac app has its small window. With the keys that open it everywhere, when they are on. */
+  quickAsk?: { open: () => void; keys?: string }
+  /** Begins to listen in the chat. Only where speech can be recognized. */
+  speak?: () => void
   timeline: () => void
   /** Only in the Mac app. */
   draw?: () => void
@@ -68,6 +72,8 @@ interface Item {
   keywords?: string[]
   icon: ReactNode
   shortcut?: ShortcutId
+  /** Keys that are no row of the list, as this computer writes them. */
+  keys?: string
   run: () => void | Promise<unknown>
   /** Changing the memory in use asks once more, as the Memory view does not switch on a stray key. */
   confirm?: true
@@ -199,6 +205,8 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     const command = (item: Omit<Item, 'group'>) => items.push({ ...item, group: 'actions' })
     command({ id: 'action:new-record', title: t('New record'), keywords: ['new record', 'create', '새 기록', '추가'], icon: <Plus />, run: actions.newRecord })
     command({ id: 'action:quick-capture', title: t('Quick note'), keywords: ['quick note', 'note', 'task', '빠른 메모', '메모'], icon: <SquarePen />, shortcut: 'quickCapture', run: actions.quickCapture })
+    if (actions.quickAsk) command({ id: 'action:quick-ask', title: t('Quick Ask'), keywords: ['quick ask', 'ask', 'question', '빠른 질문', '질문', 'クイック質問'], icon: <MessageCircleQuestion />, ...(actions.quickAsk.keys && { keys: actions.quickAsk.keys }), run: actions.quickAsk.open })
+    if (actions.speak) command({ id: 'action:speak', title: t('Speak in the chat'), keywords: ['speak', 'voice', 'dictate', 'microphone', '말하기', '음성', '받아쓰기', '音声'], icon: <Mic />, ...(speakKeys(data.settings.general) && { shortcut: 'speak' as const }), run: actions.speak })
     command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: 'timeline', run: actions.timeline })
     if (actions.draw) command({ id: 'action:draw', title: t('Draw and ask'), keywords: ['draw', 'ask', 'mark', 'screen', 'explain', '그리기', '질문', '화면', '描く', '質問', '画面'], icon: <Pencil />, shortcut: 'freeze', run: actions.draw })
     command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
@@ -240,7 +248,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       })
     }
     return items
-  }, [actions, dark, data.activeMemorySystem, data.appPlugins, data.incognito?.session, data.jobs, data.memoryStatuses, identity.assistantName, identity.assistantIcon, locale, recording, t])
+  }, [actions, dark, data.activeMemorySystem, data.appPlugins, data.incognito?.session, data.jobs, data.memoryStatuses, data.settings.general, identity.assistantName, identity.assistantIcon, locale, recording, t])
 
   /** Only a command that is still there can be confirmed. */
   const [approved,setApproved]=useState(false)
@@ -391,7 +399,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         {sections.map(section => <div role="group" aria-label={t(groupLabels[section.group])} key={section.group} className="command-palette-group">
           <div className="command-palette-heading" aria-hidden>{t(groupLabels[section.group])}</div>
           {section.items.map(item => {
-            const position = flat.indexOf(item), keys = item.shortcut && shownKeys(item.shortcut, data.settings.general)[0]
+            const position = flat.indexOf(item), keys = item.keys ?? (item.shortcut && shownKeys(item.shortcut, data.settings.general)[0])
             return <div role="option" id={optionId(position)} key={section.group + item.id} aria-selected={position === index}
               className="command-palette-option" onMouseMove={() => { if (position !== index) choose(position) }}
               onMouseDown={event => event.preventDefault()} onClick={() => void execute(item)}>

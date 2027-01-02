@@ -55,7 +55,7 @@ export function DrawQuestion({ question, drawn, place, away, card, field, microp
   useEffect(() => {
     // The field has no focus while it listens, and macOS makes a sound for each key that nothing takes.
     const again = (event: globalThis.KeyboardEvent) => { if (event.key === ' ' && event.repeat && held.current) event.preventDefault() }
-    const up = (event: globalThis.KeyboardEvent) => { if (event.key === ' ') { held.current = false; clearTimeout(hold.current); microphone.current?.letGo() } }
+    const up = (event: globalThis.KeyboardEvent) => { if (event.key === ' ') { held.current = false; clearTimeout(hold.current); microphone.current?.letGo(event.timeStamp) } }
     window.addEventListener('keydown', again); window.addEventListener('keyup', up)
     return () => { clearTimeout(hold.current); window.removeEventListener('keydown', again); window.removeEventListener('keyup', up) }
   }, [microphone])
@@ -70,7 +70,7 @@ export function DrawQuestion({ question, drawn, place, away, card, field, microp
     if (event.key !== ' ' || text || sending || !microphone.current || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
     event.preventDefault()
     if (event.repeat) return
-    const since = Date.now()
+    const since = event.timeStamp
     held.current = true
     clearTimeout(hold.current)
     hold.current = setTimeout(() => microphone.current?.hold(since), HOLD_MS)

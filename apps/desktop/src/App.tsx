@@ -50,6 +50,7 @@ import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation, type Setti
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
 import { ariaKeys, isApplePlatform, pressed, shownKeys, speakKeys, type ShortcutId } from './shortcuts'
+import { formatShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 import { anyComputer, ComputerHere } from './computer'
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
@@ -248,7 +249,7 @@ export default function App() {
   /** The keyboard handler takes the newest one from here. */
   const toggleMeeting = useRef(()=>{})
   /** The same for the key for speaking, where no microphone button is in view. */
-  const speakInChat = useRef(()=>{})
+  const speakInChat = useRef((_since?:number)=>{})
   /** A click in the menu bar, and whether it said to go incognito or to leave. */
   const incognitoFromTray = useRef<(on:boolean)=>Promise<void>>(async()=>{})
   const incognitoTurn = useRef<Promise<unknown>>(Promise.resolve())
@@ -405,7 +406,7 @@ export default function App() {
         // The microphone button that is in view has taken it already.
         const taken = event.defaultPrevented
         event.preventDefault()
-        if (!taken && !event.repeat && !document.querySelector('dialog[open]')) speakInChat.current()
+        if (!taken && !event.repeat && !document.querySelector('dialog[open]')) speakInChat.current(event.timeStamp)
         return
       }
       if (canDrawAndAsk() && hit('freeze')) {
@@ -831,9 +832,10 @@ export default function App() {
   /** The same chat, without leaving the dashboard for it. */
   const showChat = () => { if (page!=='Dashboard') { focusComposer(); return } setPageWindow(undefined);setChatBeside(true);toComposer() }
   const beside = page==='Dashboard'&&chatBeside
-  speakInChat.current = () => {
-    if (!data.speaksHere && !voiceSpeech.supported()) return
-    speakSoon(general.voiceShortcut)
+  const hears = !!data.speaksHere || voiceSpeech.supported()
+  speakInChat.current = since => {
+    if (!hears) return
+    speakSoon(since===undefined?undefined:{shortcut:general.voiceShortcut,since})
     if (page === 'Dashboard') setChatBeside(true); else showView('Home')
   }
   const closeBeside = () => { setChatBeside(false); requestAnimationFrame(()=>chatButton.current?.focus()) }
@@ -855,6 +857,8 @@ export default function App() {
     openMoment: hit => showMoment(momentOf(hit)),
     newRecord: () => openForm({kind:'new'}),
     quickCapture: openCapture,
+    ...(isNativeQuickAsk()&&{quickAsk:{open:openQuickAsk,...(quickAskEnabled&&quickAskValid&&{keys:formatShortcut(quickAskShortcut,isApplePlatform())})}}),
+    ...(hears&&{speak:()=>speakInChat.current()}),
     timeline: () => showTimeline(true),
     // A moment later, so that the palette is not in the picture any more.
     ...(canDrawAndAsk() && { draw: () => { setTimeout(openDraw, 100) } }),
