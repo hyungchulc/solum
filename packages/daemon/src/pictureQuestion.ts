@@ -26,12 +26,15 @@ export interface PictureConsentTo {
   name?: string;
 }
 
-/** What the asking code knows: the model, who gets the picture, and the attachment of the marked part to show. */
+/** What the asking code knows: the model, who gets the picture, and the attachments of the marked part and of the whole screen (#954) to show. */
 export interface PictureAskTarget {
   model: string;
   to: PictureConsentTo;
   attachmentId: string;
   attachmentName: string;
+  /** The whole screen beside the marked part, when it also goes out (#954): the window shows both. */
+  wholeAttachmentId?: string;
+  wholeAttachmentName?: string;
 }
 
 /** Asks the user; resolves with their answer, or undefined when the question was closed without one. */
@@ -65,7 +68,10 @@ export class PictureQuestion implements PictureWaitingRun {
       during.throwIfAborted();
       const call: ToolCall = {
         id: randomUUID(), server: { id: "solum", name: "Solum" }, tool: "picture_consent", readOnly: true, input: {},
-        picture: { model: target.model, to: target.to, attachmentId: target.attachmentId, attachmentName: target.attachmentName },
+        picture: {
+          model: target.model, to: target.to, attachmentId: target.attachmentId, attachmentName: target.attachmentName,
+          ...(target.wholeAttachmentId && target.wholeAttachmentName ? { wholeAttachmentId: target.wholeAttachmentId, wholeAttachmentName: target.wholeAttachmentName } : {}),
+        },
       };
       this.open = { call, settle, fail };
       show(call);

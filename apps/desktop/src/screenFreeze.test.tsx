@@ -13,7 +13,7 @@ const FROZEN = {
   app: 'Browser', title: 'A projector page', text: 'The lamp is behind the panel.', picture: '/9j/AAAA',
 }
 let home: HomeSnapshot, close: () => void
-const file = (n: number) => ({ attachment: { id: 'text-' + n, name: 'A projector page.txt', kind: 'file' } as never, picture: { id: 'part-' + n, name: 'A projector page.jpg', kind: 'image' } as never })
+const file = (n: number) => ({ attachment: { id: 'text-' + n, name: 'A projector page.txt', kind: 'file' } as never, picture: { id: 'part-' + n, name: 'A projector page.jpg', kind: 'image' } as never, whole: { id: 'whole-' + n, name: 'A projector page (whole screen).jpg', kind: 'image' } as never })
 const domRect = (left: number, top: number, width: number, height: number): DOMRect => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect
 
 beforeEach(() => {
@@ -111,12 +111,12 @@ describe('freezing the screen to draw on it', () => {
     expect(button('Undo').disabled).toBe(false)
     expect(button('Clear the drawing').disabled).toBe(false)
     expect(button('Ask about this part').disabled).toBe(false)
-    // Lifting the pen (pointerup) already took the marked part along and went straight to the question.
-    await waitFor(() => expect(take).toHaveBeenCalledExactlyOnceWith(FROZEN.id, { region: { x: 0.2, y: 0.2, width: 0.4, height: 0.4 }, picture: '/9j/' }))
+    // Lifting the pen (pointerup) already took the marked part along and went straight to the question, with the whole frozen screen beside it (#954).
+    await waitFor(() => expect(take).toHaveBeenCalledExactlyOnceWith(FROZEN.id, { region: { x: 0.2, y: 0.2, width: 0.4, height: 0.4 }, picture: '/9j/', whole: '/9j/' }))
     const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message Solum' })
     await waitFor(() => expect(document.activeElement).toBe(field))
     await waitFor(() => expect(home.draft.value).toBe('Explain the part that I marked.'))
-    await waitFor(() => expect(home.draft.attachmentIds).toEqual(['text-1', 'part-1']))
+    await waitFor(() => expect(home.draft.attachmentIds).toEqual(['text-1', 'part-1', 'whole-1']))
     expect(api.askHome).not.toHaveBeenCalled()
     expect(document.querySelector('.screen-freeze')!.getAttribute('data-stage')).toBe('ask')
     // Escape leaves the question first, keeps the mark, and only the next Escape closes the overlay.

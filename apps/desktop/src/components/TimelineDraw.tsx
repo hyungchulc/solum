@@ -3,7 +3,7 @@ import type { AnnotationPoint, AnnotationRect } from '../../../../packages/core/
 import { isImeEvent } from '../commandPalette'
 import { useI18n } from '../i18n'
 import { pressed } from '../shortcuts'
-import { cutOut, nudge, pointInPicture, regionOf, smoothPath, type Mark } from '../timelineDraw'
+import { cutOut, nudge, pointInPicture, regionOf, smoothPath, wholePicture, type Mark } from '../timelineDraw'
 
 export interface Drawing {
   /** Whether the part went along with the question. Until then the drawing stays. */
@@ -53,7 +53,9 @@ export function TimelineDraw({ image, drawing, children }: { image: RefObject<HT
     if (!region || busy || !drawing) return
     setBusy(true)
     const picture = image.current ? cutOut(image.current, region) : undefined
-    if (!await drawing.use({ region, ...(picture && { picture }) })) setBusy(false)
+    // The whole picture goes beside the marked part, only together with it (#954).
+    const whole = picture && image.current ? wholePicture(image.current) : undefined
+    if (!await drawing.use({ region, ...(picture && { picture }), ...(whole && { whole }) })) setBusy(false)
   }
   const key = (event: KeyboardEvent) => {
     // Escape goes on to the timeline, which leaves the drawing first.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cutOut, nudge, pointInPicture, regionOf, smoothPath } from './timelineDraw'
+import { cutOut, nudge, pointInPicture, regionOf, smoothPath, wholePicture } from './timelineDraw'
 
 afterEach(() => vi.restoreAllMocks())
 const rounded = (value: object) => JSON.parse(JSON.stringify(value, (_, part) => typeof part === 'number' ? Math.round(part * 1000) / 1000 : part))
@@ -48,5 +48,22 @@ describe('drawing on a picture of the timeline', () => {
     url.mockReturnValue('data:image/png;base64,AAAA')
     expect(cutOut(image, { x: 0, y: 0, width: 1, height: 1 })).toBeUndefined()
     expect(cutOut(document.createElement('img'), { x: 0, y: 0, width: 1, height: 1 })).toBeUndefined()
+  })
+
+  it('takes the whole picture with the mark in it, small enough to go beside the marked part, and leaves it out when that fails (#954)', () => {
+    const image = Object.defineProperties(document.createElement('img'), { naturalWidth: { value: 4000 }, naturalHeight: { value: 2000 } }), drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as never)
+    const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,/9j/')
+    expect(wholePicture(image)).toBe('/9j/')
+    // The whole picture from its own top-left corner, at most 1280 pixels long.
+    expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 4000, 2000, 0, 0, 1280, 640)
+    // A web view that has no JPEG gives a PNG instead: no whole picture goes.
+    url.mockReturnValue('data:image/png;base64,AAAA')
+    expect(wholePicture(image)).toBeUndefined()
+    // Over the bound that the daemon and the models accept: no whole picture goes.
+    url.mockReturnValue(`data:image/jpeg;base64,${'A'.repeat(2_000_004)}`)
+    expect(wholePicture(image)).toBeUndefined()
+    // A picture without its own size cannot be cut.
+    expect(wholePicture(document.createElement('img'))).toBeUndefined()
   })
 })

@@ -7148,4 +7148,8 @@ export const sv: LoadedTexts = {
   "You have not chosen a memory yet.": "Du har inte valt ett minne \u00e4n.",
   "{name} is in use now.": "{name} anv\u00e4nds nu.",
   "Do not show this again": "Visa inte igen",
+  "{model} would get the whole screen and the part that you marked.": "{model} skulle få hela skärmen och delen som du markerade.",
+  "The whole screen": "Hela skärmen",
+  "The part that you marked": "Delen som du markerade",
+  "The picture of the whole screen cannot be used.": "Bilden av hela skärmen kan inte användas.",
 }

@@ -60,6 +60,17 @@ describe("pictures to a model that positively sees pictures", () => {
     });
   });
 
+  it("gives the marked part and the whole screen together, up to two pictures (#954)", async () => {
+    const whole: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("WHOLE-SCREEN")]).toString("base64") };
+    expect(MODEL_IMAGE_LIMITS.count).toBe(2);
+    await withOllama({ vision: true }, async (seen) => {
+      const answer = await askModel("ollama/seer:1b", { system: "Be brief.", prompt: "What is marked?", images: [picture, whole] });
+      expect(answer.text).toBe("Invented answer");
+      const chat = seen.find(({ path }) => path === "/api/chat")!;
+      expect(chat.body.messages[1]).toEqual({ role: "user", content: "What is marked?", images: [picture.dataBase64, whole.dataBase64] });
+    });
+  });
+
   it("refuses the picture for an Ollama model without vision, sending no chat request at all", async () => {
     await withOllama({ vision: false }, async (seen) => {
       const failure = await refusal("ollama/seer:1b", [picture]);
@@ -92,7 +103,7 @@ describe("pictures to a model that positively sees pictures", () => {
     await withOllama({ vision: true }, async (seen) => {
       const notJpeg: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.from("<svg/>").toString("base64") };
       const tooBig: ModelImage = { mimeType: "image/jpeg", dataBase64: Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(MODEL_IMAGE_LIMITS.bytes)]).toString("base64") };
-      for (const images of [[notJpeg], [tooBig], [picture, picture]]) {
+      for (const images of [[notJpeg], [tooBig], [picture, picture, picture]]) {
         await expect(askModel("ollama/seer:1b", { system: "Be brief.", prompt: "What is marked?", images })).rejects.toThrow("The picture of the marked part cannot be used.");
       }
       expect(seen.some(({ path }) => path === "/api/chat")).toBe(false);

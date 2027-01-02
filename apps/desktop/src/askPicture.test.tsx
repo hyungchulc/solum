@@ -45,6 +45,36 @@ describe('a picture of the marked part that would go to a model outside this com
     }
   })
 
+  it('shows the whole screen beside the marked part when both go out, and never passes over a missing whole screen (#954)', async () => {
+    const both: ToolCall = {
+      id: 'p2', server: { id: 'solum', name: 'Solum' }, tool: 'picture_consent', readOnly: true, input: {},
+      picture: {
+        model: 'ollama/seer:1b', to: { kind: 'company', name: 'Ollama' },
+        attachmentId: 'part-1', attachmentName: '2026-12-30 14.00 Browser.jpg',
+        wholeAttachmentId: 'whole-1', wholeAttachmentName: '2026-12-30 14.00 Browser (whole screen).jpg',
+      },
+    }
+    api.pictureQuestion.mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,/9j/crop', wholeDataUrl: 'data:image/jpeg;base64,/9j/whole' })
+    await shown(<AllowCall call={both} model="Seer (Ollama)" busy={false} decide={decide} />)
+    expect(screen.getByAltText('2026-12-30 14.00 Browser (whole screen).jpg').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/whole')
+    expect(screen.getByAltText('2026-12-30 14.00 Browser.jpg').getAttribute('src')).toBe('data:image/jpeg;base64,/9j/crop')
+    expect(text()).toContain('Seer (Ollama) would get the whole screen and the part that you marked.')
+    expect(text()).toContain('The whole screen')
+    expect(text()).toContain('The part that you marked')
+    // The five answers stay the same for both pictures.
+    for (const name of ['Always', 'This time only', 'Only the text on the screen (OCR)', 'Only an AI on this computer', 'Not allowed']) {
+      expect(screen.getByRole('button', { name }), name).toBeTruthy()
+    }
+    cleanup()
+    // A whole screen that was promised but not given is said aloud, and only the part that is really there is shown.
+    api.pictureQuestion.mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,/9j/crop' })
+    await shown(<AllowCall call={both} model="Seer (Ollama)" busy={false} decide={decide} />)
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(text()).toContain('The picture of the whole screen cannot be used.')
+    expect(screen.queryByAltText('2026-12-30 14.00 Browser (whole screen).jpg')).toBeNull()
+    expect(screen.getByAltText('2026-12-30 14.00 Browser.jpg')).toBeTruthy()
+  })
+
   it('names another computer, and says when it cannot tell where the model runs', async () => {
     await ask({ kind: 'computer', name: 'ollama.elsewhere.test' })
     expect(text()).toContain('It goes to the computer ollama.elsewhere.test, which is not this computer.')

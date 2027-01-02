@@ -130,7 +130,7 @@ describe('protected native timeline window',()=>{
       fireEvent.click(button('Use this part'))
       // What was taken of this moment before is replaced.
       await waitFor(()=>expect(home.draft).toMatchObject({attachmentIds:['text-1','part-1'],value:'Explain the part that I marked.'}))
-      expect(take.mock.lastCall).toEqual(['moment',{region:{x:0.2,y:0.2,width:expect.closeTo(0.4),height:expect.closeTo(0.4)},picture:'/9j/'}])
+      expect(take.mock.lastCall).toEqual(['moment',{region:{x:0.2,y:0.2,width:expect.closeTo(0.4),height:expect.closeTo(0.4)},picture:'/9j/',whole:'/9j/'}])
       await waitFor(()=>expect(screen.queryByRole('application')).toBeNull())
       expect(document.activeElement).toBe(question())
       expect(screen.getByText(/A model on this computer that can see pictures gets the picture of the marked part/)).toBeTruthy()

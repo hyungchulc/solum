@@ -1,8 +1,9 @@
 import type { AnnotationPoint, AnnotationRect } from '../../../packages/core/src/capture/annotation'
 import { computeAnnotationCropRect, fitCropWithinMaxEdge } from '../../../packages/core/src/capture/annotationCrop'
+import { ANNOTATION_CROP_BYTES_LIMIT } from '../../../packages/core/src/capture/annotationCropDelivery'
 
-/** What was marked: where it is, from 0 to 1 of the picture, and that part of it as Base64 of a JPEG, when it could be cut out. */
-export interface Mark { region: AnnotationRect; picture?: string }
+/** What was marked: where it is, from 0 to 1 of the picture, that part of it as Base64 of a JPEG when it could be cut out, and the whole picture the same way when it could be made small enough (#954). */
+export interface Mark { region: AnnotationRect; picture?: string; whole?: string }
 interface Size { width: number; height: number }
 
 /** An underline or a dot marks something too. */
@@ -51,6 +52,31 @@ export function cutOut(image: HTMLImageElement, region: AnnotationRect): string 
     const canvas = Object.assign(document.createElement('canvas'), fitCropWithinMaxEdge({ width, height }, MAX_EDGE))
     canvas.getContext('2d')!.drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height)
     return /^data:image\/jpeg;base64,(.+)$/.exec(canvas.toDataURL('image/jpeg', 0.85))?.[1]
+  } catch {
+    return undefined
+  }
+}
+
+/** How many bytes a Base64 string stands for, or -1 when it is not one. */
+function base64Bytes(data: string): number {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 !== 0) return -1
+  return data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
+}
+
+/**
+ * The whole picture, with the marked part in it, as Base64 of a JPEG (#954): the frozen screen or captured frame is shown
+ * as it is, only made smaller so that its longer edge is at most MAX_EDGE. Without it (a web view that cannot draw this
+ * picture) or when the JPEG is over the bound that the daemon and the models accept, undefined: only the marked part goes.
+ */
+export function wholePicture(image: HTMLImageElement): string | undefined {
+  try {
+    const { naturalWidth: width, naturalHeight: height } = image
+    if (!(width > 0 && height > 0)) return undefined
+    const canvas = Object.assign(document.createElement('canvas'), fitCropWithinMaxEdge({ width, height }, MAX_EDGE))
+    canvas.getContext('2d')!.drawImage(image, 0, 0, width, height, 0, 0, canvas.width, canvas.height)
+    const data = /^data:image\/jpeg;base64,(.+)$/.exec(canvas.toDataURL('image/jpeg', 0.85))?.[1]
+    const bytes = data === undefined ? -1 : base64Bytes(data)
+    return bytes >= 2 && bytes <= ANNOTATION_CROP_BYTES_LIMIT ? data : undefined
   } catch {
     return undefined
   }

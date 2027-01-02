@@ -192,7 +192,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     const {id}=moment,before=taken[id]??[]
     let markedFiles:string[]=[]
     const done=await action(async()=>{
-      const {attachment,picture}=await api.homeMoment(id,...(mark?[mark]:[])),files=[attachment,...(picture?[picture]:[])],ids=files.map(file=>file.id)
+      const {attachment,picture,whole}=await api.homeMoment(id,...(mark?[mark]:[])),files=[attachment,...(picture?[picture]:[]),...(whole?[whole]:[])],ids=files.map(file=>file.id)
       markedFiles=ids
       setTaken(all=>({...all,[id]:ids}));setAdded(all=>[...all,...files])
       editDraft(now=>({attachmentIds:[...new Set([...now.attachmentIds.filter(file=>!mark||!before.includes(file)),...ids])],

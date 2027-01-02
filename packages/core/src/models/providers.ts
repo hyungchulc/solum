@@ -59,8 +59,8 @@ export interface ModelImage {
   dataBase64: string;
 }
 
-/** Most pictures one request may carry, and the most bytes of one: the same bound that the app accepts for a marked part. */
-export const MODEL_IMAGE_LIMITS = { count: 1, bytes: 1_500_000 } as const;
+/** Most pictures one request may carry, and the most bytes of one: the same bound that the app accepts for a marked part. Two go when the whole screen accompanies the marked part (#954). */
+export const MODEL_IMAGE_LIMITS = { count: 2, bytes: 1_500_000 } as const;
 
 /** Whether a model can positively be given pictures here, and whether it positively runs on this computer. */
 export interface ModelPictureSupport {
@@ -186,10 +186,10 @@ interface CliProvider {
   picture?: {
     /** True only when this program's own help output declares the documented picture input; anything else is false. */
     declared(help: unknown): boolean;
-    /** The arguments added to the command for a request that carries a picture. */
-    args(): string[];
-    /** Where the picture is written in the folder of this run (0600, removed right after the run). Missing when it goes in the input. */
-    file?: string;
+    /** The arguments added to the command for a request that carries `count` pictures. */
+    args(count: number): string[];
+    /** Where the picture at `index` is written in the folder of this run (0600, removed right after the run). Missing when it goes in the input. */
+    file?(index: number): string;
     /** The message written to the program's input for a request that carries a picture (base64 JPEG). Missing keeps `input`. */
     input?(request: ModelRequest, pictures: readonly string[]): string;
   };
@@ -233,6 +233,8 @@ const PROMPT_FILE = "prompt.txt";
 const SERVER_FILE = "tools.json", TOKEN = "SOLUM_TOOLS_TOKEN";
 /** The picture of a marked part in the folder of one run: only its user can read it, and it is removed right after the run. */
 const PICTURE_FILE = "picture.jpg";
+/** The file of the picture at `index` in the folder of one run: the marked part keeps its name, a second (the whole screen) adds its number (#954). */
+const codexPictureFile = (index: number) => index === 0 ? PICTURE_FILE : `picture-${index + 1}.jpg`;
 const OTHER_TOOL = Symbol();
 
 /** The block of one option in a program's help: its declaration and the indented lines under it, or undefined when absent. */
@@ -533,11 +535,12 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     // A picture of a marked part is attached to the first message as a file in the folder of this run (#954), and only
-    // when `codex exec --help` declares `--image`. The bound form `--image=<name>` keeps the last `-` as the prompt.
+    // when `codex exec --help` declares `--image <FILE>...`. Each picture is its own file, named with the bound form
+    // `--image=<name>`, which keeps the last `-` as the prompt. Two go when the whole screen accompanies the mark.
     picture: {
       declared: codexPictureInput,
-      args: () => [`--image=${PICTURE_FILE}`],
-      file: PICTURE_FILE,
+      args: (count) => Array.from({ length: count }, (_, index) => `--image=${codexPictureFile(index)}`),
+      file: codexPictureFile,
     },
     web: {
       args: (args) => args.map((arg, index) => args[index - 1] === "--web-search" ? "live" : arg),
@@ -946,10 +949,10 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
-    // The picture of a marked part is written only for a program that reads it from a file of this folder, for its user
+    // Each picture of a marked part is written only for a program that reads it from files of this folder, for its user
     // alone (0600), and is removed right after the run below.
-    const pictureFile = pictures.length && provider.picture?.file ? join(cwd, provider.picture.file) : undefined;
-    if (pictureFile) await writeFile(pictureFile, Buffer.from(pictures[0]!, "base64"), { mode: 0o600 });
+    const pictureFiles = pictures.length && provider.picture?.file ? pictures.map((_, index) => join(cwd, provider.picture!.file!(index))) : [];
+    for (const [index, file] of pictureFiles.entries()) await writeFile(file, Buffer.from(pictures[index]!, "base64"), { mode: 0o600 });
     for (const [file, text] of Object.entries(provider.files ?? {})) {
       await mkdir(dirname(join(cwd, file)), { recursive: true });
       await writeFile(join(cwd, file), text);
@@ -985,7 +988,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       : grokCommand && grokEvidence ? grokArgsFor(grokEvidence, rawBase) : rawBase;
     const chosen = model ?? request.model;
     const insertAt = grokCommand ? 0 : 1;
-    const pictureArgs = pictures.length && provider.picture ? provider.picture.args() : [];
+    const pictureArgs = pictures.length && provider.picture ? provider.picture.args(pictures.length) : [];
     const args = base.toSpliced(insertAt, 0, ...account?.args ?? [], ...pictureArgs, ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
     const grokAuth = grokCommand ? grokLoginPath(account?.env ?? process.env, account?.home ?? grokEvidence?.identity.profile) : undefined;
@@ -1026,8 +1029,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         && !eventsOf(stdout).some((event) => event.type === "text" || event.type === "end")) continue;
       break;
     }
-    // The picture of a marked part is removed as soon as the program has ended; a run that threw removes the folder below.
-    if (pictureFile) await rm(pictureFile, { force: true }).catch(() => {});
+    // The pictures of a marked part are removed as soon as the program has ended; a run that threw removes the folder below.
+    for (const file of pictureFiles) await rm(file, { force: true }).catch(() => {});
     const { code, stderr: diagnostics } = outcome!;
     const stderr = command === "codex" ? codexDiagnostic(diagnostics) : diagnostics;
     if (pieces) stdout += pieces.rest();

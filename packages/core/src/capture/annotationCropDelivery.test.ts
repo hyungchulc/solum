@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ANNOTATION_CROP_DELIVERY_REASONS, ANNOTATION_CROP_MARKER, annotationCropDeliveryNote, annotationCropPair,
-  decideAnnotationCropDelivery, isPictureConsentAnswer, pictureOutsideChoiceOf, type AnnotationCropDeliveryInput,
+  annotationWholeName, annotationWholePicture, decideAnnotationCropDelivery, isPictureConsentAnswer, pictureOutsideChoiceOf,
+  type AnnotationCropDeliveryInput,
 } from "./annotationCropDelivery.js";
 
 const open: AnnotationCropDeliveryInput = {
@@ -112,6 +113,21 @@ describe("decideAnnotationCropDelivery", () => {
     // The note stands under the text of the screen, so it does not say "below".
     expect(annotationCropDeliveryNote("needs_consent")).not.toContain("below");
   });
+
+  it("says that the whole screen goes beside the marked part, and what its order is, when the whole picture is part of the message (#954)", () => {
+    const sent = annotationCropDeliveryNote("picture_sent", true);
+    expect(sent).toContain("The pictures of the marked part and of the whole screen are attached to this message");
+    expect(sent).toContain("the marked part is first and the whole screen second");
+    for (const reason of ANNOTATION_CROP_DELIVERY_REASONS) {
+      const note = annotationCropDeliveryNote(reason, true);
+      if (reason === "picture_sent") expect(note).toContain("whole screen");
+      // Nothing goes when it is held back: the note names both pictures that are not included.
+      else expect(note).toMatch(/^Not included: the pictures of the marked part and of the whole screen\./);
+    }
+    // Without a whole picture the words stay as they were.
+    expect(annotationCropDeliveryNote("choice_text_only")).toMatch(/^Not included: the picture of that part\./);
+    expect(annotationCropDeliveryNote("picture_sent")).toContain("The picture of the marked part is attached to this message:");
+  });
 });
 
 describe("annotationCropPair", () => {
@@ -134,5 +150,17 @@ describe("annotationCropPair", () => {
 
   it("names the line that marks a text as the text of a mark", () => {
     expect(ANNOTATION_CROP_MARKER).toBe("Marked by the user: a part of this screen,");
+  });
+
+  it("finds the whole screen of a mark beside the crop by its own name, and never takes the crop for it (#954)", () => {
+    const whole = { name: annotationWholeName(jpg.name), kind: "image", mimeType: "image/jpeg" };
+    expect(whole.name).toBe("2026-12-30 14.00 Browser (whole screen).jpg");
+    expect(annotationCropPair([txt, whole, jpg])).toEqual({ text: txt, picture: jpg });
+    expect(annotationWholePicture([txt, jpg, whole], jpg)).toBe(whole);
+    expect(annotationWholePicture([txt, jpg], jpg)).toBeUndefined();
+    expect(annotationWholePicture([txt, jpg, { ...whole, mimeType: "image/png" }], jpg)).toBeUndefined();
+    expect(annotationWholePicture([txt, jpg, { ...whole, kind: "file" }], jpg)).toBeUndefined();
+    expect(annotationWholePicture([txt, jpg, { ...whole, name: "other (whole screen).jpg" }], jpg)).toBeUndefined();
+    expect(annotationWholePicture(undefined as unknown as typeof jpg[], jpg)).toBeUndefined();
   });
 });

@@ -407,6 +407,7 @@ export const ERROR_TEXTS = [
   "Only the Mac app can notice calls.",
   "Stale call: it is over, or it was decided already.",
   "The picture of the marked part cannot be used.",
+  "The picture of the whole screen cannot be used.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",

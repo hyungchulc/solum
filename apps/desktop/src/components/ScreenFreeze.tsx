@@ -11,7 +11,7 @@ import { pressed } from '../shortcuts'
 import { useI18n, type MessageKey } from '../i18n'
 import { SCREEN_SETTINGS } from '../devicePermissions'
 import { freezeBoxOnScreen, placeFreezePanel } from '../freezePanelPlace'
-import { nudge, pointInPicture, smoothPath, cutOut, type Mark } from '../timelineDraw'
+import { nudge, pointInPicture, smoothPath, cutOut, wholePicture, type Mark } from '../timelineDraw'
 import { useApi } from '../workspace'
 import type { Identity } from './AssistantIdentity'
 import { TimelineConversation, type TimelineDictation } from './TimelineConversation'
@@ -186,9 +186,11 @@ export function ScreenFreeze({ workspaceKey, identity, policyLocalOnly, modelDef
     const area = freezeRegion(chosen)
     if (!area) return
     const picture = image.current ? cutOut(image.current, area) : undefined
+    // The whole frozen screen goes beside the marked part, only together with it (#954).
+    const whole = picture && image.current ? wholePicture(image.current) : undefined
     setBusy(true)
     try {
-      const taken = await takeMark.current?.({ region: area, ...(picture && { picture }) })
+      const taken = await takeMark.current?.({ region: area, ...(picture && { picture }), ...(whole && { whole }) })
       if (taken) { setStage('ask'); setBox(undefined); changeStroke(undefined) }
     } finally { setBusy(false) }
   }
