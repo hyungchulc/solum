@@ -54,7 +54,7 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
   useEffect(() => {
     // The field has no focus while it listens, and macOS makes a sound for each key that nothing takes.
     const again = (event: globalThis.KeyboardEvent) => { if (event.key === ' ' && event.repeat && held.current) event.preventDefault() }
-    const up = (event: globalThis.KeyboardEvent) => { if (event.key === ' ') { held.current = false; clearTimeout(hold.current); microphone.current?.letGo() } }
+    const up = (event: globalThis.KeyboardEvent) => { if (event.key === ' ') { held.current = false; clearTimeout(hold.current); microphone.current?.letGo(event.timeStamp) } }
     window.addEventListener('keydown', again); window.addEventListener('keyup', up)
     return () => { clearTimeout(hold.current); window.removeEventListener('keydown', again); window.removeEventListener('keyup', up) }
   }, [microphone])
@@ -69,7 +69,7 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
     if (event.key !== ' ' || text || sending || !microphone.current || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
     event.preventDefault()
     if (event.repeat) return
-    const since = Date.now()
+    const since = event.timeStamp
     held.current = true
     clearTimeout(hold.current)
     hold.current = setTimeout(() => microphone.current?.hold(since), HOLD_MS)
@@ -98,7 +98,7 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
     {(said || words || problem || blocked) && <div ref={answer} className="draw-question-answer" role="region" aria-label={t('Answer')} tabIndex={0}>
       {words && <Written text={words} writing={busy}/>}
       {picture && (picture.place === 'picture' ? <AnswerDrawingParts drawing={picture}/> : <AnswerDrawing drawing={picture} live/>)}
-      {call && <AllowCall call={call} model={question.named(call.position?.model ?? call.picture?.model ?? active?.modelId ?? '')} busy={question.deciding} decide={decision => void question.decide(decision)}/>}
+      {active && call && <AllowCall call={call} model={question.named(call.position?.model ?? call.picture?.model ?? active.modelId ?? '')} busy={question.deciding(active)} decide={decision => void question.decide(active, decision)}/>}
       {said && <p role="status" className={call ? 'sr-only' : 'muted'}>{said}</p>}
       {problem && <p role="alert">{problem}</p>}
       {blocked && <p role="status" className="muted">{blocked}</p>}

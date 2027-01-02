@@ -60,8 +60,8 @@ function VoiceButtons(props: VoiceProps) {
   </>
 }
 
-/** What a microphone button tells its window about the microphone, so Escape can end it before anything else. `hold` and `letGo` are for a key that is held elsewhere, since this time. */
-export interface DictateControl { on: () => boolean; cancel: () => void; hold: (since: number) => void; letGo: () => void }
+/** What a microphone button tells its window about the microphone, so Escape can end it before anything else. `hold` and `letGo` are for a key that is held elsewhere, with the times of its events. */
+export interface DictateControl { on: () => boolean; cancel: () => void; hold: (since: number) => void; letGo: (at: number) => void }
 
 /** Home's pair of buttons shares one voice with the conversation beside it; a question about the screen creates its own. */
 export interface DictateButtonProps {
@@ -147,7 +147,7 @@ function Dictate(props: DictateButtonProps) {
   })
   useEffect(() => {
     if (!control) return
-    control.current = { on: () => voice.get().step !== 'off', cancel: () => { held.current = undefined; voice.cancel() }, hold: since => { press('pointer'); if (held.current) held.current.at = since }, letGo: () => letGo('pointer') }
+    control.current = { on: () => voice.get().step !== 'off', cancel: () => { held.current = undefined; voice.cancel() }, hold: since => press('pointer', since), letGo: at => letGo('pointer', at) }
     return () => { control.current = undefined }
   })
 
