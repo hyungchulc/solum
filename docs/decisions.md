@@ -256,3 +256,5 @@ Decided by the owner after using the packaged app.
   a crash or a quit cuts off is "Interrupted" and can be run again.
 - **No budget for a Task.** How much a search or an analysis needs shows only while it is done, so a number set before would end good work
   or nothing. What counts is a limit that the user has set and what is left of their plan, and both are looked at before a start.
+- **The results are always put together**, by another program when the one of the chat cannot, and after the next start when Solum ended
+  before. Asking twice after a crash costs a little of the plan. A list of parts that nobody put together is not what was ordered.

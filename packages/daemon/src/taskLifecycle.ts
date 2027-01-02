@@ -81,21 +81,23 @@ export class TaskLifecycle {
     this.dispatch = new TaskDispatch(db,Date.now,{...places,driven:runId=>db.sqlite.prepare("SELECT 1 FROM task_api_starts WHERE run_id=? AND state='running'").get(runId)!==undefined});
     installTaskLifecycleSchema(db);
     this.answers = new TaskAnswers(db,this.admissions,this.dispatch,{closing:()=>this.closing,running:runId=>this.active.has(runId),
-      current:run=>{const {workspace,policyRevision,localOnly}=this.policy();return !localOnly&&run.workspace===workspace&&run.policyRevision===policyRevision&&!!run.plan&&this.withinProjects(run.recordId,run.plan);}});
+      allowed:(run,to)=>run.workspace===workspaceKey(db)&&!isSafeMode(db.workspaceDir)&&(to.place.at==="here"||!this.policy().localOnly)&&mayWork(rulesForTask(db,run.recordId),to)});
     this.settleAnswers();
   }
-  /** Says in the chat what a run that nobody drives any more has brought, also after an incognito session. It asks no model. */
+  /** The answer to a run that is over, where a stop of Solum, safe mode or an incognito session has held it up. */
   settleAnswers() {
     try{this.answers.settle();}catch(error){console.error(`The results of a Task: ${(error as Error).message}`);}
   }
   /** Only for the solumd that has just got the lock of this workspace, before its first Task: whoever else drove a Task is gone then.
    * Nothing begins again by itself. */
   settleCutOff():number {
-    return this.db.transaction(()=>{
+    const cutOff=this.db.transaction(()=>{
       const runs=this.db.sqlite.prepare("SELECT run_id FROM task_api_starts WHERE state='running'").all();
       for(const {run_id} of runs)this.finish(String(run_id));
       return runs.length;
     });
+    if(cutOff)this.settleAnswers();
+    return cutOff;
   }
   /** A run is over. What has not come back by now is interrupted, and the user can have it run again. */
   private finish(runId:string) {
@@ -223,12 +225,12 @@ export class TaskLifecycle {
       payload=>bound.allowCreate===true&&bound.localOnly===false&&current(bound)&&grant.permits(payload)===true);
   }
   /** What stands in the way of a start now, in words for the user. It is asked again in the transaction that starts. */
-  private stopped(recordId:string,plan:TaskPlan):SolumText|undefined {
+  private stopped(recordId:string,plan:TaskPlan,workers=plan.workers):SolumText|undefined {
     if(isSafeMode(this.db.workspaceDir))return {key:"Solum is in safe mode, so no task starts."};
     if(this.barred(plan))return CHANGED;
     if(this.db.sqlite.prepare(SAME_RUNS).get(recordId))return {key:"This task is being worked on already."};
     if(!this.withinProjects(recordId,plan))return {key:"A project of this Task does not let all of these programs work on it. Ask for the Task again, or change what the project may use. The model that puts the results together counts too."};
-    for(const {destination:{model,place}} of plan.workers){
+    for(const {destination:{model,place}} of workers){
       const reason=whyFull(this.db,model,place.at==="here");
       if(reason)return {key:"{name}: {reason}",params:{name:"name" in place?place.name:model,reason}};
     }
@@ -241,7 +243,7 @@ export class TaskLifecycle {
   inspect(runId:string) {
     const run=this.admissions.read(runId);
     if(!run||run.workspace!==workspaceKey(this.db)) throw new HttpError(404,"Task not found.");
-    const row=this.db.sqlite.prepare("SELECT state,cut_off,answer_state FROM task_api_starts WHERE run_id=?").get(runId),stands=row&&this.stands({id:runId,state:run.state,start_state:row.state,cut_off:row.cut_off});
+    const row=this.db.sqlite.prepare("SELECT state,cut_off,answer_state,answer_why FROM task_api_starts WHERE run_id=?").get(runId),stands=row&&this.stands({id:runId,state:run.state,start_state:row.state,cut_off:row.cut_off});
     const current=run.plan&&run.state==="admitted"&&run.policyRevision===this.authority(run.plan).policyRevision&&!this.barred(run.plan);
     const payloads=current&&!row?run.plan!.workers.map(worker=>taskModelPayload(this.db,runId,worker.id)):[];
     const snapshot=this.dispatch.snapshot(runId),start=!row?"not_started" as const:row.state==="running"&&this.active.has(runId)?"running" as const:"finished" as const;
@@ -251,7 +253,8 @@ export class TaskLifecycle {
     const workerSummary={planned:run.plan?.workers.length??dispatch.workers.length,notStarted:Math.max(0,(run.plan?.workers.length??0)-dispatch.workers.length),
       queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0};
     for(const worker of dispatch.workers)workerSummary[worker.state]++;
-    const again=start==="finished"&&!!run.plan&&run.state!=="cancelled"&&workerSummary.succeeded<run.plan.workers.length&&row?.answer_state!=="due"&&row?.answer_state!=="sending";
+    const apart=row?.answer_state==="plain"&&workerSummary.planned>1&&row.answer_why!==null;
+    const again=start==="finished"&&!!run.plan&&run.state!=="cancelled"&&(workerSummary.succeeded<workerSummary.planned||apart)&&row?.answer_state!=="due"&&row?.answer_state!=="sending";
     const answer=this.answerView(run,!!current&&!row);
     const {projects,programs}=rulesForTask(this.db,run.recordId),limits={privateMode:isPrivateTask(this.db,run),projects,...(programs&&{programs})};
     return {run,dispatch,start,...(stands==="interrupted"&&{interrupted:true as const}),...(again&&{again:true as const}),payloads,limits,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker})};
@@ -272,10 +275,10 @@ export class TaskLifecycle {
     assertNotIncognito(this.db);
     const digests=strings(object(raw,["payloadDigests"]).payloadDigests);
     const inspected=this.inspect(runId), plan=inspected.run.plan;
-    // The last step goes only when its own digest is among them. Without it the user has approved the workers and nothing else.
-    const last=inspected.answer?.payload?.digest,answerDigest=last&&digests.includes(last)?last:undefined;
+    // That the results are put together needs no yes of its own.
+    const workers=digests.filter(digest=>digest!==inspected.answer?.payload?.digest);
     if(!plan||inspected.start!=="not_started"||!inspected.payloads.length||
-      digests.length!==inspected.payloads.length+Number(!!answerDigest)||inspected.payloads.some(payload=>!digests.includes(payload.digest))||signal.aborted)
+      workers.length!==inspected.payloads.length||inspected.payloads.some(payload=>!workers.includes(payload.digest))||signal.aborted)
       throw new HttpError(409,"Task or exact payload approval changed. Nothing started.");
     allowed(plan,inspected.run.ownTask);
     const authority=()=>this.authority(plan);
@@ -291,30 +294,33 @@ export class TaskLifecycle {
       if(row?.state!=="admitted"||row.request_digest!==inspected.run.requestDigest) throw new HttpError(409,"Task changed.");
       this.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',0,?)").run(runId,current.workspace,new Date().toISOString());
       this.admissions.begin(runId);
-      if(inspected.run.conversationId)this.answers.expect(runId,answerDigest);
+      if(inspected.run.conversationId)this.answers.expect(runId);
     });
     return ()=>this.drive(runId,signal,this.approval(plan,inspected.payloads,before,signal,currentGrant),authority);
   }
-  private requireStart(recordId:string,plan:TaskPlan) {
-    const stop=this.stopped(recordId,plan);
+  private requireStart(recordId:string,plan:TaskPlan,workers=plan.workers) {
+    const stop=this.stopped(recordId,plan,workers);
     if(stop)throw refuse(409,stop.key,stop.params);
   }
-  /** What has not come back once more, as it was ordered: after a stop of Solum, or when a worker failed. Who has returned a result keeps it. */
+  /** What has not come back once more, as it was ordered: after a stop of Solum, when a worker failed, or when nobody could put the results
+   * together. Who has returned a result keeps it. */
   again(runId:string) {
     this.requireOpen();
     assertNotIncognito(this.db);
-    const {run,again}=this.inspect(runId),plan=run.plan;
+    const {run,again,dispatch}=this.inspect(runId),plan=run.plan;
     if(!again||!plan)throw refuse(409,"There is nothing in this task to run again.");
     allowed(plan,run.ownTask);
+    const left=plan.workers.filter(({id})=>!dispatch.workers.some(({workerId,state})=>workerId===id&&state==="succeeded"));
     this.db.transaction(()=>{
       assertNotIncognito(this.db);
-      const joins=this.db.sqlite.prepare("SELECT 1 FROM task_api_starts WHERE run_id=? AND answer_digest IS NOT NULL").get(runId)!==undefined;
-      this.requireStart(run.recordId,plan);
+      this.requireStart(run.recordId,plan,left);
+      if(run.conversationId)this.answers.expect(runId);
+      if(!left.length)return;
       this.admissions.again(runId,this.policy().policyRevision);
       this.dispatch.again(runId);
       this.db.sqlite.prepare("UPDATE task_api_starts SET state='running',started_at=?,finished_at=NULL,cut_off=0,again=again+1 WHERE run_id=?").run(new Date().toISOString(),runId);
-      if(run.conversationId)this.answers.expect(runId,joins?taskAnswerPayload(this.db,this.admissions.peek(runId)!)?.digest:undefined);
     });
+    if(!left.length){this.answers.tell(runId);return this.inspect(runId);}
     const authority=()=>this.authority(plan),signal=new AbortController().signal;
     const payloads=plan.workers.map(worker=>taskModelPayload(this.db,runId,worker.id));
     void this.drive(runId,signal,this.approval(plan,payloads,authority(),signal),authority).catch(()=>{/* it is in its receipt */});

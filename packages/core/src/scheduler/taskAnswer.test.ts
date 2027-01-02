@@ -7,7 +7,7 @@ import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { TaskAdmissions, type TaskAdmission } from "./taskAdmission.js";
-import { askTaskAnswer, taskAnswerPayload } from "./taskAnswer.js";
+import { askTaskAnswer, taskAnswerPayload, taskJoiners } from "./taskAnswer.js";
 import { updateSettings } from "../settings/settings.js";
 import { PERSONAL_TOUCHES_RULE } from "../models/personalTouches.js";
 
@@ -33,7 +33,7 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(join(root, "go"))})) { co
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 it("gives the last step its deadline in working time: a sleep does not use it up, and a model that takes too long is stopped", async () => {
-  const ask = () => askTaskAnswer(db, taskAnswerPayload(db, run)!, run.plan!, [], { signal: new AbortController().signal, admit() {} });
+  const ask = () => askTaskAnswer(db, run, run.plan!.main, [], { signal: new AbortController().signal, admit() {} });
   const answer = ask(), up = os.uptime;
   await vi.waitFor(() => expect(existsSync(join(root, "asked"))).toBe(true), { timeout: 5_000 });
   vi.spyOn(os, "uptime").mockImplementation(() => up() + 3_600);
@@ -41,6 +41,15 @@ it("gives the last step its deadline in working time: a sleep does not use it up
   expect((await answer).reply).toBe("Together");
   rmSync(join(root, "go"));
   await expect(ask()).rejects.toThrow("Claude was stopped.");
+});
+
+it("has the model of the chat first, and then each one that has given a result", () => {
+  const to = (model: string) => ({ destination: { model, place: { at: "provider" as const, name: model } } }), route = { fallback: [], inputs: [] };
+  const workers = ["claude", "codex", "grok", "codex"].map((model, index) => ({ id: String(index), role: "r", instruction: "i", dependsOn: [], deadlineMs: 1, thinking: "low" as const, ...to(model), ...route }));
+  const plan = { ...run.plan!, main: { ...to("claude"), ...route, thinking: "high" as const }, workers };
+  const receipts = workers.map(({ id }) => ({ workerId: id, state: id === "2" ? "failed" as const : "succeeded" as const, late: false }));
+  expect(taskJoiners(plan, receipts).map(({ destination, thinking }) => [destination.model, thinking])).toEqual([["claude", "high"], ["codex", "low"]]);
+  expect(taskJoiners(plan, [])).toHaveLength(1);
 });
 
 it("may end the answer of a long piece of work with a short line of its own, with the time where the user is, only while Personal touches are on (#952)", async () => {
@@ -55,7 +64,7 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: "Together"
   expect(on.system).toContain(PERSONAL_TOUCHES_RULE);
   // The prompt that is approved keeps its shape, with the time as a marked place that is filled in when the answer is written.
   expect(JSON.parse(on.prompt)).toMatchObject({ onUserComputer: "[the time where the user is when this answer is written]" });
-  const answer = await askTaskAnswer(db, on, run.plan!, [], { signal: new AbortController().signal, admit() {} });
+  const answer = await askTaskAnswer(db, run, run.plan!.main, [], { signal: new AbortController().signal, admit() {} });
   expect(answer.reply).toBe("Together");
   const asked = JSON.parse(readFileSync(got, "utf8")) as { prompt: string; instructions: string };
   expect(asked.instructions).toContain(PERSONAL_TOUCHES_RULE);

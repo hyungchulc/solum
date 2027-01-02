@@ -147,7 +147,7 @@ current status. It must not treat that receipt or the selected LLM's
 decision as approval; `startTaskRun` still requires exact reviewed payload
 digests, checked again by the dispatcher.
 **Confirm** opens the exact texts in place. After reviewing them, choose **Approve and start task** to send.
-A changed plan or failed read closes that view. The approval covers the last step too, when there is one.
+A changed plan or failed read closes that view.
 The proposal and the local fallback answer follow the language of the message. For earlier chats, the desktop recognizes a fixed
 proposal or Full access reply only when the matching Solum task receipt also carries that reply. This changes the displayed text
 without editing the saved turn. Workers and the model combining their results
@@ -208,44 +208,41 @@ changes, scheduled jobs and third-party actions retain their own controls.
 
 ### One answer from several workers
 
-A plan of two or more workers has a last step, `plan.answer`: the main model, which is
-the one that the user talks to, puts what the workers returned together. The host adds
-it, not the model that plans. It has a deadline of its own (5 minutes).
+When more than one worker was asked and at least one returned something, a model puts the
+results together in one answer. That needs no yes of its own: it belongs to what the user
+ordered. `TaskAnswers` (`packages/daemon/src/taskAnswers.ts`) tells it in the chat that
+began the Task, in one turn without a message of the user.
 
-`GET /api/task-runs/:id` shows it as `answer.payload`: destination, system text, digest, and the prompt with two marked places for each worker, its outcome and its
-result, with the most characters that can go in. `start` takes the digest of that step
-beside those of the workers. All workers are still needed. Without the digest of the last
-step the workers run and the main model is asked nothing. The same holds for a plan from
-before this step.
-
-When the workers are done, `TaskAnswers` (`packages/daemon/src/taskAnswers.ts`) tells it
-in the chat that began the Task, in one turn without a message of the user:
-
-- The request goes out only when, at that moment, the digest is the approved one, the Task
-  and the policy revision are unchanged, nothing is local-only, Solum is not incognito, at least one worker returned a result, and the chat
-  is still there. The mark `sending` is written in the same transaction as these checks,
-  right before the send.
-- `sending` is never taken back. A second window, a crash or a restart finds it and asks
-  nobody. After a restart or an incognito session Solum tells what it knows.
-- Whenever no model answers, Solum writes the answer itself, in the language of the app:
-  each worker with its model, its outcome and the start of its result as a quotation, and
-  why nobody put them together. `answer.why` holds the reason. For a Task that the user
-  stopped before anything came back, nothing is written.
+- The model that the user talks to is asked first, then each program that has just given
+  one of the results (`taskJoiners`). One with nothing left of a limit comes last. When
+  nobody answers, all are asked once more 15 seconds later.
+- Nobody is asked when the user stopped the Task, when nothing came back, and when the
+  settings or a project let no model have the results: only on this computer, safe mode,
+  or the programs of a project. Other changes of the settings do not matter here.
+- What did not come back is named in a line of Solum below the answer, with what became
+  of it. The model is told so, and says only what its answer cannot cover.
+- What one worker returned is the answer as it is. There is nothing to put together.
+- Only when no model could do it, Solum lists the results itself, in the language of the
+  message, with the reason (`answer.why`). **Run again** then asks for that step alone.
+  For a Task that the user stopped before anything came back, nothing is written.
+- The step has a deadline of its own (5 minutes). Before the request goes out
+  `answer_state` is `sending`. A stop of Solum, safe mode and an incognito session hold it
+  up; afterwards `TaskAnswers.settle` goes on with it. That can send the same request a
+  second time. It only returns text, so that does no harm.
 - The turn carries a receipt (`tools[].taskAnswer`) with the workers, their models and
-  outcomes from Solum's own ledger. The chat shows it below the answer, because the text
-  of the answer is only the word of a model.
+  outcomes from Solum's own ledger. The chat shows it below the answer.
 - Results are data. They go as JSON values beside a fixed system text that says so, in a
   request without tools, web, history, records or memory.
+
+`GET /api/task-runs/:id` shows the step before the start as `answer.payload`: destination,
+system text and the prompt with two marked places for each worker. `start` takes its digest
+beside those of the workers, and does not need it.
 
 When Home reads the record of a Task for a later message, it gets the results of the
 workers with it, so a follow-up finds what each of them returned.
 
 A worker that needs one that did not succeed is `held` with `dependency_failed` once
 nothing else runs.
-
-Not there: workers of other providers, or on this computer in a plan of the chat, a worker that gets the result
-of another one, a yes for more than one Task, and a request that is made up for after a
-restart. The tests use stand-in programs and no real account.
 
 ### What becomes of the Task that Home made
 

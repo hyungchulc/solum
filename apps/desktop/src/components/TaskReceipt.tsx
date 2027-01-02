@@ -4,7 +4,7 @@ import {formatMoment,useI18n,type MessageKey} from '../i18n'
 import {inLocale} from '../i18n/said'
 import {useApi} from '../workspace'
 import {errorMessage} from './ui'
-import {TaskThinking,WHY} from './TaskAnswerReceipt'
+import {TaskThinking} from './TaskAnswerReceipt'
 import {HiddenKinds} from './PrivateModeTry'
 
 type Proposal=NonNullable<ToolStep['taskProposal']>
@@ -176,7 +176,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
     {state?.run.plan?.answer&&state.run.plan.main&&<p className="task-receipt-final"><strong>{t('Last step: put the results together')}</strong> <span className="muted">{destination(state.run.plan.main.destination)}</span> <TaskThinking value={state.run.plan.main.thinking}/></p>}
     {readOk&&!approvable&&(detailed||blocker)&&!!state?.payloads.length&&hasPreview(state)&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.sent?.system??payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.sent?.prompt??payload.prompt}</pre>{payload.sent&&<TakenOut hidden={payload.sent.hidden}/>}</div>)}{lastStep}</details>}
     {!!told?.state&&state?.start!=='running'&&told.state!=='none'&&(telling||detailed)&&<div className="muted">
-      <p role="status">{told.state==='sending'?t('Putting the results together…'):told.state==='model'?t('The results were put together in Home.'):told.state==='plain'?t(WHY[told.why!]??'The results were listed in Home.'):t('The results come to Home next.')}</p>
+      <p role="status">{told.state==='sending'?t('Putting the results together…'):told.state==='model'?t('The results were put together in Home.'):told.state==='plain'?t('The results were listed in Home.'):t('The results come to Home next.')}</p>
     </div>}
     {reviewingNow&&state?.run.plan&&<div ref={reviewPanel} tabIndex={-1} className="task-receipt-approval" role="group" aria-label={t('Review exact task payloads')}>
       <p>{t('The listed worker destinations receive exactly these system and prompt texts after approval. No worker starts from a proposal alone.')}</p>

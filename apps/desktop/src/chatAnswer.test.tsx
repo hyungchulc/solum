@@ -62,5 +62,5 @@ it('shows by the receipts of Solum who gave which part of a Task, who put it tog
   fireEvent.click(within(receipt).getByRole('button',{name:'Open task in One DB'}));expect(open).toHaveBeenCalledExactlyOnceWith('task')
   expect(container.querySelector('.chat-answer-details')).toBeNull()
   rerender(view({why:'no_answer'}))
-  expect(receipt.textContent).toContain('It is not asked again.');expect(receipt.textContent).not.toContain('Put together')
+  expect(receipt.textContent).not.toContain('Put together')
 })
