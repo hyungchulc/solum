@@ -41,6 +41,16 @@ it('allows a first conversation completed between polls without treating newly o
   expect(reopened.result.current).toBeUndefined()
 })
 
+it('tells the Timeline while an answer is on its way, so its edge can glow until it is answered', async () => {
+  const daemon=mockHome('key',snapshot([previous],{active:{id:'active-fixture',message:'Active question',phase:'running',modelId:'claude',startedAt:'2030-01-01',onDevice:false}}))
+  const models=[{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']
+  const onAsking=vi.fn()
+  render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="claude" onAsking={onAsking}/>)
+  await waitFor(()=>expect(onAsking).toHaveBeenLastCalledWith(true))
+  daemon.set({active:undefined,turns:[previous,homeTurnFixture('Active question',{reply:'Active answer'})]})
+  await waitFor(()=>expect(onAsking).toHaveBeenLastCalledWith(false),{timeout:3000})
+})
+
 it('keeps active approval visible, appends the exact new answer only, and Home still displays all turns in one shared session',async()=>{
   const daemon=mockHome('key',snapshot([previous],{active:{id:'active-fixture',message:'Active question',phase:'waiting',modelId:'claude',startedAt:'2030-01-01',onDevice:false,waiting:{id:'call-fixture',server:{id:'fixture',name:'Fixture'},tool:'read',readOnly:true,input:{value:'invented'}}}}))
   const models=[{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''}] as Bootstrap['models']

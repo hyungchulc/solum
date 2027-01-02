@@ -39,7 +39,7 @@ export interface TimelineDictation { host: VoiceHost; control?: RefObject<Dictat
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,visible=true,onClose,go,openRecord,openSource,moment,drawing=false,onDraw,takeMark,dictation}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;visible?:boolean;onClose?:()=>void;go?:(hit:RecordSearchHit)=>void;openRecord?:(id:string)=>void;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>;dictation?:TimelineDictation}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,pictureChoice='',quickAsk=false,visible=true,onClose,go,openRecord,openSource,moment,drawing=false,onDraw,takeMark,dictation,onAsking}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;/** What the user chose about a picture of the screen going to a model outside this computer. */pictureChoice?:import('../../../../packages/core/src/types').PictureOutsideChoice;quickAsk?:boolean;visible?:boolean;onClose?:()=>void;go?:(hit:RecordSearchHit)=>void;openRecord?:(id:string)=>void;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark?:Mark)=>Promise<boolean>)|undefined>;dictation?:TimelineDictation;/** Told whether an answer is on its way, so the Timeline can glow while it waits. */onAsking?:(asking:boolean)=>void}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,refresh,retryLocal,useRemote}=canonical
   const live=useLiveAnswer(canonical),next=useNextMessages(canonical),byItself=useWentOutByItself(snapshot)
@@ -100,6 +100,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       noteOverlayAsk(workspaceKey,now?.conversation?.id??null,turnCount(now),(isRunning(now?.active)?1:0)+(now?.next?.length??0))
     }})
   const [pending,setPending]=useState(false)
+  /** An answer is on its way: the conversation was just handed a question, or a turn is running. */
+  const asking=isRunning(snapshot?.active)||sending
+  const askingReport=useRef(onAsking);askingReport.current=onAsking
+  useEffect(()=>{askingReport.current?.(asking)},[asking])
+  useEffect(()=>()=>{askingReport.current?.(false)},[])
   const operating=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const latest=useRef(canonical);latest.current=canonical
