@@ -3,6 +3,14 @@ import type { LoadedTexts } from '../index'
 
 export const ptBR: LoadedTexts = {
   "Welcome to Solum": "Boas-vindas ao Solum",
+  "This is the shortcut of freezing the screen. Choose another one.": "Este é o atalho para congelar a tela. Escolha outro.",
+  "Freeze shortcut": "Atalho para congelar a tela",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "Congela a tela para desenhar nela e perguntar sobre uma parte, de qualquer app.",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "Congela a tela para desenhar nela e perguntar sobre uma parte, enquanto o Solum está em primeiro plano.",
+  "Global freeze on this device": "Congelar a tela globalmente neste dispositivo",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "Desativado por padrão. Isso pode substituir atalhos de outros apps e congelar a tela de qualquer app.",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "O Solum está no modo anônimo, então não escuta. Saia do modo anônimo e tente de novo.",
+  "The frozen screen could not be opened.": "Não foi possível abrir a tela congelada.",
   "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "As instruções integradas do Solum sempre se aplicam, mesmo quando a caixa de regras está vazia. Elas fazem parte do Solum e não podem ser editadas aqui; as regras que você escrever abaixo são adicionadas a elas.",
   "Choose one memory for this workspace.": "Escolha uma memória para este espaço de trabalho.",
   "Replace {from} with {to}?": "Substituir {from} por {to}?",

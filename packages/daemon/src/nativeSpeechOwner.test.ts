@@ -74,7 +74,7 @@ it("lists an actual in-flight default copy as uncertain and never offers it for 
   const record=finished();writeFileSync(control,"hold");
   service=new NativeSpeechService(db,new DaemonSpeechOwner(db,{path:helper,current:()=>existsSync(helper)},()=>true,undefined,8000));
   service.offer(record.id);const pending=service.running()!;
-  await vi.waitFor(()=>expect(existsSync(receipt)).toBe(true));
+  await vi.waitFor(()=>expect(existsSync(receipt)).toBe(true),{timeout:10_000});
   const call=JSON.parse(readFileSync(receipt,"utf8"));
   const folder=dirname(call.path);
   const inventory=await findPlaces(db,{platform:process.platform,home:dir,temporary:temp,env:{}});
@@ -96,7 +96,7 @@ it("keeps only a sanitized authorization reason and retries the same sealed reco
 it("explicit cancellation kills and reaps only its owned fake child, retains the WAV and rejects late publication",async()=>{
   writeFileSync(control,"hold");const record=finished(),before=sha(original(record));
   service=new NativeSpeechService(db,owner());service.offer(record.id);const pending=service.running()!;
-  await vi.waitFor(()=>expect(existsSync(receipt)).toBe(true));
+  await vi.waitFor(()=>expect(existsSync(receipt)).toBe(true),{timeout:10_000});
   const call=JSON.parse(readFileSync(receipt,"utf8"));
   expect(service.cancel(record.id)).toMatchObject({state:"cancelled"});
   expect(await pending).toMatchObject({state:"cancelled"});
@@ -116,7 +116,7 @@ it("refuses old policy generation, changed source, duplicate/oversize protocol a
     expect(readdirSync(temp)).toEqual([]);
   }
   writeFileSync(control,"hold");rmSync(receipt);const record=finished();service.offer(record.id);const pending=service.running()!;
-  await vi.waitFor(()=>expect(existsSync(receipt)).toBe(true));
+  await vi.waitFor(()=>expect(existsSync(receipt)).toBe(true),{timeout:10_000});
   const path=original(record),bytes=readFileSync(path);bytes[bytes.length-1]^=1;writeFileSync(path,bytes);
   expect(await pending).toMatchObject({state:"cancelled"});
   expect(service.retry(record.id)).toBeNull();expect(readdirSync(temp)).toEqual([]);

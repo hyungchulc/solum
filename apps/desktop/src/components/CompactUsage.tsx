@@ -6,7 +6,8 @@ import type { Bootstrap, ModelLimit } from '../api'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { ago } from '../limits'
 import { counted, countedName } from '../modelChoice'
-import { quotaGroups,quotaPercent,quotaGroupName,withoutQuota } from '../quotaPresentation'
+import { useQuotaPreview } from './useQuotaPreview'
+import { groupLabel, quotaGroups,quotaPercent,quotaGroupName,withoutQuota } from '../quotaPresentation'
 
 /** A missing, reset or stale reading is not a current quota. Never infer utilization from a limit error. */
 export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'remaining'; percent: number } | { kind: 'reset' | 'stale' | 'reached' | 'unknown' } {
@@ -44,12 +45,13 @@ function quotaProviders(data: Bootstrap, live?:QuotaStatus[]) {
     .map(model => ({ model, status:live?.find(x=>x.model===model.id), activity: data.providerActivity?.find(item=>item.model===model.id && Number.isFinite(Date.parse(item.at))), windows: (data.limits ?? []).filter(limit => limit.model === model.id && (!limit.window || Object.hasOwn(LIMIT_NAMES, limit.window)))
       .sort((a,b) => windows.indexOf(a.window ?? '') - windows.indexOf(b.window ?? '')) }))
     .map(item => ({ ...item, windows: quotaReadings(item.windows as QuotaRow[], item.status) }))
-    .filter(({ windows, activity, status }) => status?.signedIn!==false && (windows.length || activity || status?.signedIn===true))
+    .filter(({ windows, activity, status, model }) => (status ? status.signedIn : model.signedIn)!==false && (windows.length || activity || (status ? status.signedIn : model.signedIn)===true))
     .sort((a,b) => rank(a.model.id) - rank(b.model.id))
 }
 
 export function CompactUsage({ data, live, current, open }: { data: Bootstrap; live?:QuotaStatus[]; current: boolean; open: () => void }) {
   const { t, locale } = useI18n()
+  const dock = useQuotaPreview()
   const show = data.settings.usage.showCompactIndicator
   const all = show ? quotaProviders(data,live) : []
   // Keep full window groups together and the footer small; any remaining services are available in Usage.
@@ -63,13 +65,13 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
     return () => clearInterval(timer)
   }, [providers.length])
   const now = Date.now()
-  return <button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
+  return <div className="usage-dock" ref={dock}><button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
     <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
     {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status }) => <span className="compact-quota-provider" key={model.id}>
       <span className="compact-quota-name">{countedName(data.models,model.id,t)}</span>
       {status?.failed && windows.length>0 && <small className="compact-quota-reset">{t('The check failed')} · {t('Reported {ago}.',{ago:ago(locale,status.at,now)})}</small>}
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
-      {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</span>}{group.windows.map(limit => {
+      {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{groupLabel(group.name).short}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
         const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')
         const amount=state.kind==='remaining'?quotaPercent(locale,state.percent):undefined
@@ -86,5 +88,5 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
       })}</span>)}
     </span>)}{all.length > providers.length && <small>{t('{count} more services in Usage',{count:formatNumber(locale,all.length-providers.length)})}</small>}</span> : <small>{t('No quota reported')}</small>)}
     <span className="sr-only">{t('Open usage dashboard')}</span>
-  </button>
+  </button></div>
 }

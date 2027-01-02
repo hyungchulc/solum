@@ -25,6 +25,7 @@ const OTHERS = [
   'Solum did not listen. The speech recognition of this app may send the sound to its maker, such as Apple or Google, and you have not allowed that for voice input.',
   'Solum did not listen. This chat stays on this computer or private mode is on, and the speech recognition of this app may send the sound to its maker, such as Apple or Google.',
   'Solum may recognize speech on this Mac now. Hold the button and speak.',
+  'Solum is incognito, so it does not listen. Leave incognito and try again.',
 ] as const satisfies readonly MessageKey[]
 
 export interface VoiceState {

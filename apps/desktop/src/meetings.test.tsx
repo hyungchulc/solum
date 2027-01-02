@@ -27,7 +27,7 @@ const api = {
   makeMeetingTasks: vi.fn(), undoMeetingTasks: vi.fn(),
   autoSummary: vi.fn(async () => ({ completion: null, speech: { here: false, canAsk: false } })),
 }
-const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', provider: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', kind: 'cloud', provider: 'anthropic' }]
+const models = [{ id: 'auto', name: 'Auto', available: true, kind: 'builtin', provider: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', available: true, kind: 'cloud', provider: 'anthropic' }]
 const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
 const play = vi.fn(async () => {})
 const show = async (records: OneDbRecord[], opened?: string) => {

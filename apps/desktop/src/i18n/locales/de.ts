@@ -3,6 +3,14 @@ import type { LoadedTexts } from '../index'
 
 export const de: LoadedTexts = {
   "Welcome to Solum": "Willkommen bei Solum",
+  "This is the shortcut of freezing the screen. Choose another one.": "Dies ist das Tastenkürzel fürs Einfrieren des Bildschirms. Wähle ein anderes.",
+  "Freeze shortcut": "Tastenkürzel fürs Einfrieren des Bildschirms",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "Friert den Bildschirm ein, um darauf zu zeichnen und nach einem Teil davon zu fragen – aus jeder App.",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "Friert den Bildschirm ein, um darauf zu zeichnen und nach einem Teil davon zu fragen, während Solum im Vordergrund ist.",
+  "Global freeze on this device": "Bildschirm einfrieren auf diesem Gerät",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "Standardmäßig aus. Dies kann Tastenkürzel in anderen Apps überschreiben und den Bildschirm aus jeder App heraus einfrieren.",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum ist im Inkognito-Modus und hört daher nicht zu. Verlasse den Inkognito-Modus und versuche es erneut.",
+  "The frozen screen could not be opened.": "Der eingefrorene Bildschirm konnte nicht geöffnet werden.",
   "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "Die eingebauten Anweisungen von Solum gelten immer, auch wenn das Regelfeld leer ist. Sie sind Teil von Solum und lassen sich hier nicht bearbeiten; die Regeln, die du unten schreibst, kommen zu ihnen hinzu.",
   "Choose one memory for this workspace.": "Wähle einen Speicher für diesen Arbeitsbereich.",
   "Replace {from} with {to}?": "{from} durch {to} ersetzen?",

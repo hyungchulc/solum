@@ -35,15 +35,36 @@ fn packaged_origin(dev: bool, label: &str, url: Option<&url::Url>) -> bool {
 fn trusted_main(dev: bool, label: &str, focused: bool, url: Option<&url::Url>) -> bool {
     focused && packaged_origin(dev, label, url)
 }
+/// Only the focused main window may run device permission actions (#989).
 pub(crate) fn trusted(window: &WebviewWindow) -> bool {
     trusted_main(tauri::is_dev(), window.label(), window.is_focused().unwrap_or(false),
         window.url().ok().as_ref())
+}
+/// The main window, or the app's own focused overlay while this opening owns it (#954).
+fn trusted_owned(dev: bool, label: &str, focused: bool, owned: bool, url: Option<&url::Url>) -> bool {
+    !dev
+        && focused
+        && (label == "main" || (label == crate::native_timeline::LABEL && owned))
+        && url.is_some_and(|url|
+            url.scheme() == "tauri" && url.host_str() == Some("localhost")
+                && url.port().is_none() && url.username().is_empty() && url.password().is_none())
+}
+/// Speech recognition may also be asked from the frozen-screen overlay for voice (#954).
+fn trusted_window(window: &WebviewWindow) -> bool {
+    let overlay = window.label() == crate::native_timeline::LABEL && crate::native_timeline::owns(window);
+    trusted_owned(
+        tauri::is_dev(),
+        window.label(),
+        window.is_focused().unwrap_or(false),
+        overlay,
+        window.url().ok().as_ref(),
+    )
 }
 pub(crate) fn packaged_main(window: &WebviewWindow) -> bool {
     packaged_origin(tauri::is_dev(), window.label(), window.url().ok().as_ref())
 }
 fn usable(window: &WebviewWindow) -> bool {
-    trusted(window) && window.path().resource_dir().ok().and_then(|root|
+    trusted_window(window) && window.path().resource_dir().ok().and_then(|root|
         crate::managed_daemon::bundled_speech_path(&root)).is_some()
 }
 
@@ -52,7 +73,10 @@ extern "C" {
     fn solum_speech_permission_result() -> i32;
 }
 
-// Explicit actions in the focused main window, including the last Setup step.
+// Explicit actions in the focused main window, including the last Setup step, and the
+// owned frozen-screen overlay for voice (#954). Invoke only from the explicit permission
+// buttons: of a transcript, of a message that is spoken in Home (#184) or on the frozen
+// screen (#954). No startup, automatic retry, quick-capture, onboarding, or background calls.
 #[tauri::command]
 pub async fn request_speech_recognition(window: WebviewWindow) -> Result<SpeechRecognitionPermission, String> {
     if !usable(&window) {
@@ -93,6 +117,26 @@ pub async fn request_speech_recognition(window: WebviewWindow) -> Result<SpeechR
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_focused_owned_solum_window_can_enter_permission_action() {
+        let local = url::Url::parse("tauri://localhost/").unwrap();
+        let overlay = crate::native_timeline::LABEL;
+        assert!(trusted_owned(false, "main", true, false, Some(&local)));
+        // The overlay of the app itself (#954), only while the app owns this opening.
+        assert!(trusted_owned(false, overlay, true, true, Some(&local)));
+        assert!(!trusted_owned(false, overlay, true, false, Some(&local)));
+        assert!(!trusted_owned(false, overlay, false, true, Some(&local)));
+        assert!(!trusted_owned(true, "main", true, false, Some(&local)));
+        assert!(!trusted_owned(false, "timeline", true, true, Some(&local)));
+        assert!(!trusted_owned(false, "main", false, false, Some(&local)));
+        for value in ["http://localhost:1420/", "https://tauri.localhost/", "tauri://other/", "tauri://localhost:42/", "tauri://user@localhost/"] {
+            let url = url::Url::parse(value).unwrap();
+            assert!(!trusted_owned(false, "main", true, false, Some(&url)), "{value}");
+            assert!(!trusted_owned(false, overlay, true, true, Some(&url)), "{value}");
+        }
+        assert!(!trusted_owned(false, "main", true, false, None));
+        assert!(!trusted_owned(false, overlay, true, true, None));
+    }
     #[test]
     fn only_focused_packaged_main_can_enter_permission_action() {
         let local = url::Url::parse("tauri://localhost/").unwrap();

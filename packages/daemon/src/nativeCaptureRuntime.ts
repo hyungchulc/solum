@@ -1,4 +1,4 @@
-import { captureDelay, noteInterruption, awaitingCaptureScope, captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type OneDb } from "@solum/core";
+import { captureDelay, noteInterruption, awaitingCaptureScope, captureChoice, getSettings, isIncognito, isPausedForSpace, mayCapture, type CaptureStatus, type CaptureWait, type FreezeOutcome, type OneDb } from "@solum/core";
 import type { NativeCapturePort } from "./nativeCaptureOwner.js";
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -213,6 +213,29 @@ export class NativeCaptureRuntime {
       port.close();
     }
     return this.status();
+  }
+
+  /**
+   * One picture of the screen now, for the freeze-and-draw overlay (#954). It does not need recording to be on: the
+   * user's own ask for this one picture is the consent. What stands in the way of recording in Solum (incognito, a
+   * full disk) refuses it, and the helper keeps every other rule. Nothing is stored and the helper is closed again.
+   */
+  async freeze(ask = false): Promise<FreezeOutcome> {
+    if (!this.launch || this.closed) return { state: "refused", reason: "unsupported" };
+    const blocked = this.blocked();
+    if (blocked) return { state: "refused", reason: blocked === "incognito" ? "incognito" : "disk" };
+    let port: NativeCapturePort;
+    try { port = this.launch(() => true); } catch { return { state: "refused", reason: "helper" }; }
+    if (!port.freeze) { port.close(); return { state: "refused", reason: "unsupported" }; }
+    this.looks.add(port);
+    try {
+      return await port.freeze(ask);
+    } catch {
+      return { state: "refused", reason: "helper" };
+    } finally {
+      this.looks.delete(port);
+      port.close();
+    }
   }
 
   async close(): Promise<void> {

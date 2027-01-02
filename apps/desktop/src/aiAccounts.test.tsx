@@ -144,7 +144,7 @@ describe('an account elsewhere in the app', () => {
     expect(save).toHaveBeenCalledWith(['claude', 'codex', WORK])
     cleanup()
     render(<HomeModelControls models={models} picked="" defaultModel="claude" disabled={false} change={vi.fn()}/>)
-    expect([...(screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement).options].map(option => option.value)).toEqual(['claude', 'codex'])
+    expect([...(screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement).options].map(option => option.value)).toEqual(['', 'codex', 'claude'])
   })
   it('has its own line in the sidebar, and numbers from before a change of account are gone', () => {
     const at = new Date().toISOString(), limit = (model: string, usedPct: number) => ({ model, window: 'seven_day', usedPct, reached: false, over: false, room: false, at, resetsAt: new Date(Date.now() + 86_400_000).toISOString() })

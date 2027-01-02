@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {api} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
@@ -10,7 +10,7 @@ const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
 type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
 let home:HomeSnapshot
-const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',pictureOutside:'' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
+const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',pictureOutside:'' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'' as const,elsewhere:false,privateMode:false,speaksHere:false,incognito:false}})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
@@ -42,7 +42,7 @@ beforeEach(()=>{
   vi.spyOn(nativeTimelineWindow,'finishClose').mockResolvedValue()
   vi.spyOn(nativeTimelineWindow,'ready').mockResolvedValue()
 })
-afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers();window.history.replaceState({},'','/')})
 
 /** The conversation lies over the picture only when it is wanted (#956). */
 const openChat=async()=>{const button=await screen.findByRole('button',{name:'Find a moment'});if(button.getAttribute('aria-pressed')!=='true')fireEvent.click(button)}
@@ -251,7 +251,7 @@ describe('protected native timeline window',()=>{
     expect(screen.getByRole('log').textContent).not.toContain('Gemini')
     expect(home.turns).toHaveLength(2)
     expect((model as HTMLSelectElement).value).toBe('claude')
-    expect((screen.getByRole('option',{name:'Grok CLI · Unavailable'}) as HTMLOptionElement).disabled).toBe(true)
+    expect(screen.queryByRole('option',{name:/Grok CLI/})).toBeNull()
     fireEvent.change(model,{target:{value:'codex'}})
     const effort=await screen.findByRole('combobox',{name:'Thinking'})
     fireEvent.change(effort,{target:{value:'high'}})
@@ -323,10 +323,33 @@ describe('protected native timeline window',()=>{
     const model=await screen.findByRole('combobox',{name:'Chat model'})
     expect(model.textContent).not.toContain('Cloud (Ollama)')
     expect(model.textContent).not.toContain('Claude')
-    expect(model.textContent).toContain('Test (Ollama)')
+    expect(within(within(model).getByRole('group',{name:'Ollama'})).getByRole('option',{name:'Test'})).toBeTruthy()
     fireEvent.change(input,{target:{value:'invented local question'}})
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'invented local question',onDevice:true})))
+  })
+  it('opens the frozen screen from the overlay and takes one picture of the screen then (#954)',async()=>{
+    const freeze=vi.spyOn(api,'freezeScreen').mockResolvedValue({freeze:{state:'frozen',id:'12345678-1234-4234-8234-123456789abc',at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}})
+    vi.spyOn(api,'releaseFreeze').mockResolvedValue({released:true})
+    render(<NativeTimelineWindow/>)
+    await screen.findByRole('heading',{name:'No captures yet'})
+    fireEvent.click(screen.getByRole('button',{name:'Freeze screen'}))
+    expect(await screen.findByRole('application',{name:'Frozen screen to draw on'})).toBeTruthy()
+    expect(freeze).toHaveBeenCalledExactlyOnceWith(false)
+    expect(screen.queryByRole('heading',{name:'No captures yet'})).toBeNull()
+  })
+  it('opens straight into the frozen screen from the freeze shortcut, without the timeline first (#954)',async()=>{
+    window.history.replaceState({},'','/?timeline=window&quickAsk=0&freeze=1&generation=3')
+    const freeze=vi.spyOn(api,'freezeScreen').mockResolvedValue({freeze:{state:'frozen',id:'12345678-1234-4234-8234-123456789abc',at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}})
+    vi.spyOn(api,'releaseFreeze').mockResolvedValue({released:true})
+    const timeline=vi.spyOn(api,'timeline')
+    render(<NativeTimelineWindow/>)
+    expect(await screen.findByRole('application',{name:'Frozen screen to draw on'})).toBeTruthy()
+    expect(freeze).toHaveBeenCalledExactlyOnceWith(false)
+    expect(timeline).not.toHaveBeenCalled()
+    expect(screen.queryByRole('heading',{name:'No captures yet'})).toBeNull()
+    // It paints at once and does not wait for a timeline picture.
+    await waitFor(()=>expect(nativeTimelineWindow.ready).toHaveBeenCalledOnce())
   })
   it('restricts monitor inset values to finite nonnegative display padding',()=>{
     expect(timelineInsets('?top=24&right=-5&bottom=99999&left=NaN')).toEqual({top:24,right:0,bottom:300,left:0})

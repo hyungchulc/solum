@@ -3,6 +3,14 @@ import type { LoadedTexts } from '../index'
 
 export const zhHans: LoadedTexts = {
   "Welcome to Solum": "欢迎使用 Solum",
+  "This is the shortcut of freezing the screen. Choose another one.": "这是冻结屏幕的快捷键。请选择其他快捷键。",
+  "Freeze shortcut": "冻结屏幕快捷键",
+  "Freezes the screen to draw on it and ask about a part of it, from any app.": "冻结屏幕以便在上面绘制并询问所选部分，可在任何应用中使用。",
+  "Freezes the screen to draw on it and ask about a part of it, while Solum is in front.": "当 Solum 在前台时，冻结屏幕以便在上面绘制并询问所选部分。",
+  "Global freeze on this device": "在此设备上全局冻结屏幕",
+  "Off by default. This can override shortcuts in other apps and freeze the screen from any app.": "默认关闭。这可能会覆盖其他应用的快捷键，并允许从任何应用冻结屏幕。",
+  "Solum is incognito, so it does not listen. Leave incognito and try again.": "Solum 处于无痕模式，因此不会收听。请退出无痕模式后重试。",
+  "The frozen screen could not be opened.": "无法打开冻结的屏幕。",
   "Solum's built-in instructions always apply, even when the rules box is empty. They are built into Solum and cannot be edited here; the rules you write below are added to them.": "即使规则框为空，Solum 的内置说明也始终生效。内置说明属于 Solum，无法在此编辑；你在下方写的规则会添加到它们之上。",
   "Choose one memory for this workspace.": "请为此工作区选择一个记忆系统。",
   "Replace {from} with {to}?": "将 {from} 替换为 {to}？",

@@ -14,4 +14,5 @@ export * from "./momentStore.js";
 export * from "./quickCapture.js";
 export * from "./quickWrite.js";
 export * from "./quickWriteModel.js";
+export * from "./screenFreeze.js";
 
