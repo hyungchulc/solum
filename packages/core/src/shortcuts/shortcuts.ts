@@ -135,7 +135,7 @@ const PRINTED: Record<string, string> = {
 export function matchesKeys(event: ShortcutKeyboardEvent, keys: string, mac: boolean): boolean {
   if (event.isComposing) return false;
   // Written in another way on each layout, so only what it writes counts.
-  if (keys === "?") return event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey;
+  if (keys === "?" || keys === "+") return event.key === keys && !event.metaKey && !event.ctrlKey && !event.altKey;
   const parsed = parseKeys(keys);
   if (!parsed) return false;
   const plain = parsed.modifiers.every((modifier) => modifier === "Shift");

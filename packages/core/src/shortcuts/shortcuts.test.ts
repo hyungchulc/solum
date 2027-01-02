@@ -35,15 +35,19 @@ describe("the keys of the app itself", () => {
     expect(matchesKeys(press({ key: "Enter", isComposing: true }), "Enter", true)).toBe(false);
   });
 
-  it("know a question mark wherever it is", () => {
+  it("know a question mark and a plus wherever they are", () => {
     expect(matchesKeys(press({ key: "?", code: "Slash", shiftKey: true }), "?", true)).toBe(true);
     expect(matchesKeys(press({ key: "?", code: "Minus", shiftKey: true }), "?", false)).toBe(true);
     expect(matchesKeys(press({ key: "/", code: "Slash" }), "?", true)).toBe(false);
     expect(matchesKeys(press({ key: "?", metaKey: true, shiftKey: true }), "?", true)).toBe(false);
+    expect(matchesKeys(press({ key: "+", code: "Equal", shiftKey: true }), "+", true)).toBe(true);
+    expect(matchesKeys(press({ key: "+", code: "BracketRight" }), "+", false)).toBe(true);
+    expect(matchesKeys(press({ key: "=", code: "Equal" }), "+", true)).toBe(false);
+    expect(matchesKeys(press({ key: "+", metaKey: true }), "+", true)).toBe(false);
   });
 
   it("are written as they are printed", () => {
-    for (const [keys, mac, other] of [["Command+Comma", "⌘,", "Win+,"], ["CommandOrControl+Alt+Slash", "⌘⌥/", "Ctrl+Alt+/"], ["Shift+Left", "⇧←", "Shift+←"], ["Escape", "Esc", "Esc"], ["?", "?", "?"]]) {
+    for (const [keys, mac, other] of [["Command+Comma", "⌘,", "Win+,"], ["CommandOrControl+Alt+Slash", "⌘⌥/", "Ctrl+Alt+/"], ["Shift+Left", "⇧←", "Shift+←"], ["Escape", "Esc", "Esc"], ["?", "?", "?"], ["+", "+", "+"]]) {
       expect([formatShortcut(keys!, true), formatShortcut(keys!, false)]).toEqual([mac, other]);
     }
   });
