@@ -38,7 +38,7 @@ export function FirstScreenUsage({ data, live, open }: { data: Bootstrap; live?:
   return <>
     {week && <div className="first-week">
       <h4>{t('Last 7 days')}</h4>
-      <UsageSummary total={week}/>
+      <UsageSummary total={week} marked={data.settings.usage.showEstimatedBadges}/>
     </div>}
     <CompactUsage data={data} live={live} current={false} open={open}/>
   </>

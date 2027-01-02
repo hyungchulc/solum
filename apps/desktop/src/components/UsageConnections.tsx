@@ -9,7 +9,7 @@ import { formatCurrency, formatMoment, formatNumber, useI18n } from '../i18n'
 import { inLocale } from '../i18n/said'
 import { counted } from '../modelChoice'
 import { cliName, cliOrder } from '../cliOrder'
-import { ago, windowName } from '../limits'
+import { ago, unreportedText, windowName } from '../limits'
 import { groupLabel, quotaGroups, quotaPercent, quotaGroupName, quotaName, withoutQuota } from '../quotaPresentation'
 import { compactQuotaState, quotaReadings } from './CompactUsage'
 import { useModelKeys } from './ModelKeys'
@@ -68,38 +68,34 @@ function connections({ data, report, live }: Props) {
   return { installed: programs.length, rows: rows.sort((a, b) => a.order - b.order || a.base.localeCompare(b.base)) }
 }
 
-function ApiTotals({ totals }: { totals: ModelUsageTotal[] }) {
+function ApiTotals({ totals, marked }: { totals: ModelUsageTotal[]; marked: boolean }) {
   const { t, locale } = useI18n()
   const number = (n: number) => formatNumber(locale, n)
   const calls = totals.reduce((n, row) => n + row.calls, 0)
   if (!calls) return <span className="quota-stat">{t('No requests yet.')}</span>
   const tokens = totals.reduce((n, row) => n + row.inputTokens + row.outputTokens, 0)
-  const unknown = totals.reduce((n, row) => n + row.unknownCalls, 0)
-  const estimated = totals.some(row => row.estimatedCalls)
+  const reported = totals.some(row => row.unknownCalls < row.calls)
   const priced = totals.filter(row => row.costUsd !== undefined)
   const cost = priced.reduce((n, row) => n + (row.costUsd ?? 0), 0)
-  const partial = totals.some(row => row.callsWithoutCost || row.costUsd === undefined)
   return <>
     <span className="quota-stat">{t('Requests')} <b>{number(calls)}</b></span>
-    <span className="quota-stat">{t('Tokens')} <b>{unknown === calls ? t('Not reported') : number(tokens)}</b>
-      {unknown < calls && (unknown > 0 || estimated) && <small>{t(unknown ? 'Incomplete' : 'Estimated')}</small>}
-    </span>
-    <span className="quota-stat">{priced.length
-      ? <><b>{t('{cost} reported', { cost: formatCurrency(locale, cost) })}</b>{partial && <small>{t('Incomplete')}</small>}</>
-      : t('No cost reported')}</span>
+    <span className="quota-stat">{reported ? <>{t('Tokens')} <b>{number(tokens)}</b></> : t('No tokens reported')}
+      {marked && totals.some(row => row.estimatedCalls) && <small>{t('Estimated')}</small>}</span>
+    <span className="quota-stat">{priced.length ? <b>{t('{cost} reported', { cost: formatCurrency(locale, cost) })}</b> : t('No cost reported')}</span>
   </>
 }
 
-function ApiRow({ info, report }: { info: ApiKeyInfo; report?: UsageReport }) {
-  const totals = report?.totals.filter(row => apiChoice(row.model)?.slot === info.slot)
+const totalsOf = ({ slot }: ApiKeyInfo, report?: UsageReport) => report?.totals.filter(row => apiChoice(row.model)?.slot === slot)
+function ApiRow({ info, report, marked }: { info: ApiKeyInfo; report?: UsageReport; marked: boolean }) {
+  const totals = totalsOf(info, report)
   const label = apiKeyLabel(info)
   const name = <strong dir="auto">{label}</strong>
-  const stats = <span className="quota-stats">{totals ? <ApiTotals totals={totals}/> : '…'}</span>
+  const stats = <span className="quota-stats">{totals ? <ApiTotals totals={totals} marked={marked}/> : '…'}</span>
   return <li>{totals?.length
     ? <details><summary><ChevronRight aria-hidden="true"/>{name}{stats}</summary>
         <div className="usage-breakdown">
           {totals.map(row => <div className="api-model-row" key={row.model}>
-            <span dir="auto">{apiChoice(row.model)?.model}</span><span className="quota-stats"><ApiTotals totals={[row]}/></span>
+            <span dir="auto">{apiChoice(row.model)?.model}</span><span className="quota-stats"><ApiTotals totals={[row]} marked={marked}/></span>
           </div>)}
         </div>
       </details>
@@ -111,7 +107,7 @@ export function UsageConnections(props: Props) {
   const { data, report, busy, refresh, error } = props
   const { t, locale } = useI18n()
   const { keys, error: keyError } = useModelKeys()
-  const registered = keys?.filter(key => key.hasKey)
+  const registered = keys?.filter(key => key.hasKey), asked = registered?.flatMap(key => totalsOf(key, report) ?? []) ?? []
   const { installed, rows } = connections(props)
   const places = data.settings.models.routingMode.includes('quota')
     ? report?.quota?.filter(({ model }) => data.models.some(({ id, available }) => id === model && available)) ?? [] : []
@@ -136,7 +132,6 @@ export function UsageConnections(props: Props) {
           const raw = quotaName(data.models, id, status, t)
           const name = raw.startsWith(label) ? cliName(base, label) + raw.slice(label.length) : raw
           const asks = data.models.some(model => model.id === id && model.available)
-          const measured = own.some(limit => ['remaining','reached'].includes(compactQuotaState(limit, now).kind))
           if (!own.length && !status && !places.some(place => place.model === id))
             return <li className="subscription-quota-card" key={id}><div className="usage-flat-row"><span/><strong dir="auto">{name}</strong>
               <span className="quota-snapshot">{t('No quota reported')}</span>
@@ -153,7 +148,6 @@ export function UsageConnections(props: Props) {
                 </span>
               </summary>
               <div className="usage-breakdown">
-                {data.settings.usage.showEstimatedBadges && measured && <span className="usage-provenance">{t('Measured')}</span>}
                 {groups.map(group => {
                   const { full, short } = groupLabel(group.name ?? ''), heading = group.title ?? (full !== short ? full : undefined)
                   return <div className="subscription-quota-group" key={group.name ?? ''}>
@@ -179,9 +173,10 @@ export function UsageConnections(props: Props) {
       <div className="usage-panel-heading"><h3 id="usage-api">{t('Your own API keys')}</h3>
         {report && <span className="usage-note">{t('Last {days} days', { days: report.days })}</span>}
       </div>
-      <p className="usage-note">{t('Counted by Solum from its own requests. Use outside Solum is not in it.')}</p>
+      <p className="usage-note">{t('Counted by Solum from its own requests. Use outside Solum is not in it.')} {unreportedText(locale, {
+        tokens: asked.reduce((n, row) => n + row.unknownCalls, 0), cost: asked.reduce((n, row) => n + row.callsWithoutCost, 0) })}</p>
       <ul className="usage-connections" aria-labelledby="usage-api">{registered.map(info =>
-        <ApiRow key={info.slot} info={info} report={report}/>)}</ul>
+        <ApiRow key={info.slot} info={info} report={report} marked={data.settings.usage.showEstimatedBadges}/>)}</ul>
     </section>}
   </>
 }

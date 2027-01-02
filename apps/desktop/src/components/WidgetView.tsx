@@ -1,6 +1,6 @@
 import { UsagePart } from './WidgetUsage'
 import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from 'react'
-import type { WidgetValues } from '../api'
+import type { Bootstrap, WidgetValues } from '../api'
 import { intlLocale, useI18n } from '../i18n'
 import { timeLeft } from '../schedule'
 import { dateOf, dayKey, longDate, shortDate, StatusDot } from './ui'
@@ -73,14 +73,14 @@ function Buttons({ part, acts, busy }: { part: Extract<Part, { kind: 'buttons' }
   })}</div>
 }
 
-function Body({ part, name, acts, busy }: { part: Part; name: string; acts: WidgetActs; busy: boolean }): ReactNode {
+function Body({ part, name, models, acts, busy }: { part: Part; name: string; models: Bootstrap['models']; acts: WidgetActs; busy: boolean }): ReactNode {
   const { t, locale } = useI18n()
   switch (part.kind) {
     case 'kpi': return <p className="metric-value">{new Intl.NumberFormat(intlLocale(locale)).format(part.value)}</p>
     case 'record_list': case 'check_list': return <Records part={part} acts={acts} busy={busy}/>
     case 'progress': return <div className="local-model-progress"><progress aria-label={name} max={part.total || 1} value={part.done}/><span className="muted">{t('{done} of {total} done', { done: part.done, total: part.total })}</span></div>
     case 'chart': return <div className={part.tone && 'status-' + part.tone}><Suspense fallback={<p role="status" className="muted">{t('Loading…')}</p>}><DayCounts label={name} days={part.days} line={part.style === 'line'}/></Suspense></div>
-    case 'usage': return <UsagePart part={part}/>
+    case 'usage': return <UsagePart part={part} models={models}/>
     case 'clock': return <Clock zone={part.zone}/>
     case 'countdown': return <Countdown part={part} open={acts.open}/>
     case 'text': return <p className="whitespace-pre-wrap break-words" dir="auto">{part.text}</p>
@@ -90,14 +90,14 @@ function Body({ part, name, acts, busy }: { part: Part; name: string; acts: Widg
   }
 }
 
-/** Draws what a widget says, the same in the chat before it is saved and on the first screen. It knows nothing but these values. */
-export function WidgetView({ values, acts = {}, busy = false }: { values: WidgetValues; acts?: WidgetActs; busy?: boolean }) {
+/** Draws what a widget says, the same in the chat before it is saved and on the first screen. It knows nothing but these values and what the models are called. */
+export function WidgetView({ values, models, acts = {}, busy = false }: { values: WidgetValues; models: Bootstrap['models']; acts?: WidgetActs; busy?: boolean }) {
   const id = useId()
   return <div className="space-y-3">{values.parts.map((part, index) => {
     const title = part.title
     return <section key={index} aria-labelledby={title ? id + index : undefined} data-part={part.kind}>
       {(title || part.tone && part.kind !== 'chart') && <h4 id={id + index} className="flex items-center gap-2">{part.tone && part.kind !== 'chart' && <StatusDot tone={part.tone}/>}<span dir="auto">{title}</span></h4>}
-      <Body part={part} name={title ?? values.title} acts={acts} busy={busy}/>
+      <Body part={part} name={title ?? values.title} models={models} acts={acts} busy={busy}/>
     </section>
   })}</div>
 }

@@ -549,10 +549,10 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
           onMove={direction => moveBy(card.id, direction)} onShrink={() => spanBy(card.id, -1)} onGrow={() => spanBy(card.id, 1)}
           onResizeStart={event => resizeStart(event, card.id, span)} onHide={() => hideCard(card.id)}
           widget={own} onEditWidget={own ? () => setChanging(changing === own.id ? undefined : own.id) : undefined} onRemoveWidget={own ? () => void removeWidget(own) : undefined}
-          widgetForm={own && changing === own.id ? <WidgetForm key={own.id + own.updatedAt} made={own} busy={working} close={() => setChanging(undefined)} ask={inChat && (() => inChat({ change: { id: own.id, title: own.widget.title } }))}
+          widgetForm={own && changing === own.id ? <WidgetForm key={own.id + own.updatedAt} made={own} models={data.models} busy={working} close={() => setChanging(undefined)} ask={inChat && (() => inChat({ change: { id: own.id, title: own.widget.title } }))}
             save={widget => changeWidget('change', async () => { const now = await api.changeWidget(own.id, { widget, seen: own.updatedAt, agreed: true }); return { said: t('“{name}” is changed.', { name: widget.title }), undo: () => api.changeWidget(own.id, { widget: own.widget, seen: now.updatedAt, agreed: true }) } })}/> : undefined}
           running={card.kind === 'live-activity' && activity.running > 0} icon={card.kind === 'today-calendar' ? <CalendarDays aria-hidden="true"/> : undefined} contextItems={() => cardMenu(card)}>
-          {card.kind === 'widget' ? <WidgetCard made={own} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
+          {card.kind === 'widget' ? <WidgetCard made={own} models={data.models} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
         </FirstScreenCard>
       })}
     </div>
@@ -575,7 +575,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
           <button type="button" className="btn" aria-label={t('Show {item} on the first screen', { item: name })} onClick={() => showCard(card.id)}>{t('Show')}</button>
         </li>
       })}</ul> : <p className="muted">{t('Every card is on the screen.')}</p>}
-      <AddWidget busy={working} ask={inChat && ((question = t('Make me a widget that shows') + ' ') => inChat({ question }))}
+      <AddWidget models={data.models} busy={working} ask={inChat && ((question = t('Make me a widget that shows') + ' ') => inChat({ question }))}
         add={widget => changeWidget('add', async () => { const { id, updatedAt } = await api.addWidget({ widget }); return { said: t('“{name}” is on the first screen.', { name: widget.title }), undo: () => api.removeWidget(id, updatedAt) } })}/>
     </section>}
     {stored.status === 'unverified' && <div className="space-y-2"><p role="alert" className="muted">{t('The arrangement could not be read or saved. Refresh before changing it.')}</p>

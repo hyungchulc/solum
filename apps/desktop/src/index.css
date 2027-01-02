@@ -243,10 +243,12 @@
   /* `anywhere` lets a column shrink to one letter, so whole words keep the column and the wrapper scrolls. Text beside them, such as a path or a hash, can still break. */
   th, td { padding: 10px 14px; overflow-wrap: break-word; }
   td .muted { overflow-wrap: anywhere; }
-  th { font: 500 calc(11px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); letter-spacing: 0.02em; color: var(--label-tertiary); background: var(--fill-subtle); white-space: nowrap; }
-  td { border-top: 1px solid var(--separator); }
-  tbody td:first-child { font-weight: 500; color: var(--label-primary); }
-  tr:hover td { background: var(--fill-subtle); }
+  thead th { font: 500 calc(11px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); letter-spacing: 0.02em; color: var(--label-tertiary); background: var(--fill-subtle); white-space: nowrap; }
+  /* The name of a row is a cell like the others of its row, whichever element it is. */
+  tbody :is(th, td) { border-top: 1px solid var(--separator); }
+  tbody th { text-align: start; }
+  tbody :is(th, td):first-child { font-weight: 500; color: var(--label-primary); }
+  tbody tr:hover :is(th, td) { background: var(--fill-subtle); }
   [role="alert"] { color: var(--destructive); overflow-wrap: anywhere; }
   [data-dragging="true"] { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 }
@@ -769,7 +771,7 @@
 .usage-kpi .metric-widget { padding: 0; border: 0; box-shadow: none; }
 .usage-kpi .metric-value { font-size: clamp(calc(20px * var(--text-scale)),2.5vw,calc(28px * var(--text-scale))); }
 .usage-provenance { display: inline-flex; align-items: center; padding: 3px 7px; border: 1px solid var(--border-subtle); border-radius: 5px; font: var(--type-caption); color: var(--label-secondary); background: var(--fill-subtle); }
-.usage-kpi > .usage-provenance { margin-block-start: 12px; }
+.usage-kpi > .usage-provenance { margin-block-start: 8px; }
 .usage-spend { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .quota-radial { flex-shrink: 0; }
 .usage-charts { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
@@ -1436,7 +1438,6 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 /* The same room above the first line in every row: limits, a sentence or the models of a key. */
 .usage-breakdown { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:8px 6px 16px 34px; }
 .usage-breakdown:empty { display:none; }
-.usage-breakdown > .usage-provenance { justify-self:start; }
 .subscription-quota-group { min-inline-size:0; }
 .subscription-quota-group + .subscription-quota-group { border-block-start:1px solid var(--separator); padding-block-start:12px; }
 .subscription-quota-group h4 { font:var(--type-callout); font-weight:550; overflow-wrap:anywhere; margin:0; }

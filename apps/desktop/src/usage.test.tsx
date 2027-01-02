@@ -71,18 +71,18 @@ describe('Usage dashboard',()=>{
     vi.mocked(api.usage).mockResolvedValue(limited)
     view(fixture(),undefined,openModelSettings)
     const tokens=(await screen.findByText('Tokens in 30 days')).closest('.usage-kpi') as HTMLElement
-    expect(within(tokens).getByText('1,600')).toBeTruthy();expect(within(tokens).getByText('Incomplete')).toBeTruthy()
+    expect(within(tokens).getByText('1,600')).toBeTruthy();expect(within(tokens).getByText('Estimated')).toBeTruthy()
     const spend=screen.getByText('Reported spend').closest('.usage-kpi') as HTMLElement
-    expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
+    expect(spend.textContent).toContain('$8.00')
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
     expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
-    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Incomplete: .*Auto passes over it\.ClaudeEstimated/)
-    expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
-    expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
+    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Some requests reported no tokens, .*Auto passes over it\.Claude25%/)
+    expect(screen.getByText('1 request reported no tokens. 3 requests reported no cost.')).toBeTruthy()
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
-    expect(within(card('Claude')).getByText('Measured')).toBeTruthy();expect(within(card('Claude')).getByText('$8.00 reported')).toBeTruthy()
-    expect(within(card('Codex')).getByText('Incomplete')).toBeTruthy();expect(within(card('Codex')).getByText('No cost reported')).toBeTruthy()
+    expect(card('Claude').textContent).toBe('Claude1,500 tokens6 requests · 0 failed$8.00 reported')
+    expect(card('Codex').textContent).toBe('Codex100 tokens4 requests · 1 failedNo cost reported')
     expect(within(card('ollama/small')).getByText('Estimated')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/Incomplete|Measured/)
     for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
     const feed=screen.getByRole('region',{name:'Recent requests'})
     for(const text of ['Coding','Your choice for coding.','Answered','Limit reached','Codex says that its limit is used up.']) expect(within(feed).getByText(text)).toBeTruthy()
@@ -104,19 +104,28 @@ describe('Usage dashboard',()=>{
     expect(history.contains(screen.getByText('You reached your warning mark for this budget.'))).toBe(false)
   })
 
-  it('calls a total measured only when every request reported it, and shows no gauge without a budget',async()=>{
+  it('says nothing beside numbers that were all reported, and shows no gauge without a budget',async()=>{
     const measured=report();measured.totals=[total('claude',{costUsd:0})];measured.budget={...budget,limitUsd:0,callsWithoutCost:0,warning:false}
     vi.mocked(api.usage).mockResolvedValue(measured)
     view();await screen.findByText('Reported spend')
-    expect(screen.getAllByText('Measured')).toHaveLength(3);expect(screen.queryByText('Incomplete')).toBeNull()
+    expect(screen.queryByText('Estimated')).toBeNull();expect(screen.queryByText(/reported no/)).toBeNull()
     expect(screen.queryByRole('img')).toBeNull();expect(screen.getByText('No budget cap')).toBeTruthy()
+  })
+
+  it('has no zero where nothing was reported',async()=>{
+    const silent=report();silent.totals=[total('codex',{calls:3,unknownCalls:3,callsWithoutCost:3})];silent.budget={...budget,callsWithoutCost:3}
+    vi.mocked(api.usage).mockResolvedValue(silent)
+    view()
+    expect((await screen.findByText('Tokens in 30 days')).closest('.usage-kpi')!.textContent).toBe('Tokens in 30 days–Not reported')
+    expect(card('Codex').textContent).toBe('CodexNo tokens reported3 requests · 0 failedNo cost reported')
+    expect(screen.getByText('3 requests reported no tokens. 3 requests reported no cost.')).toBeTruthy()
   })
 
   it('refreshes, and hides the badges when the user wants that',async()=>{
     const data=fixture();data.settings.usage.showEstimatedBadges=false
     const refresh=vi.fn(async()=>{})
     view(data,refresh);await screen.findByText('Reported spend')
-    for(const badge of ['Estimated','Measured','Incomplete']) expect(screen.queryByText(badge)).toBeNull()
+    expect(screen.queryByText('Estimated')).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Refresh'}))
     await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(2));expect(refresh).toHaveBeenCalledOnce()
   })
@@ -135,7 +144,8 @@ describe('Usage dashboard',()=>{
   it('speaks Korean',async()=>{
     act(()=>initializeI18n().setPreference('ko'))
     view();await screen.findByText('최근 30일 토큰 수')
-    for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달','실측']) expect(screen.getByText(label)).toBeTruthy()
+    for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달']) expect(screen.getByText(label)).toBeTruthy()
+    expect(screen.getAllByText('추정')).toHaveLength(2)
     expect(screen.queryByText('Reported spend')).toBeNull()
     expect(screen.getByRole('heading',{name:'사용 기록'})).toBeTruthy();expect(screen.queryByRole('heading',{name:'변경 내역'})).toBeNull()
   })
@@ -213,7 +223,7 @@ describe('limits that programs report',()=>{
     expect(list.queryByText('60% left')).toBeNull()
     expect(screen.getByRole('heading',{name:'Limits of your subscriptions'}).compareDocumentPosition(screen.getByText('Reported spend')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('button',{name:'Refresh subscription quotas'}).compareDocumentPosition(screen.getByRole('heading',{name:'History'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(list.getAllByText('Measured')).toHaveLength(1);expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
+    expect(list.queryByText('Measured')).toBeNull();expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
     expect(list.getByText('No quota reported')).toBeTruthy()
   })
 
@@ -382,7 +392,7 @@ describe('limits that programs report',()=>{
     expect(screen.queryByText('Your own API keys')).toBeNull()
   })
 
-  it('shows registered API slots with their own Solum totals, retaining partial, absent and zero costs',async()=>{
+  it('shows registered API slots with their own Solum totals, says once what is missing from them, and keeps absent and zero costs apart',async()=>{
     const key={vendor:'openai-api' as const,slot:'openai-api',chosen:[],models:[],hasKey:true,ready:true}
     vi.mocked(api.modelKeys).mockResolvedValue([key,{...key,slot:'openai-api@1a2b3c4d',name:'Work'},
       {...key,slot:'openai-api@1a2b3c4e',name:'No calls'},{...key,slot:'openai-api@1a2b3c4f',name:'Removed',hasKey:false,ready:false}])
@@ -398,7 +408,8 @@ describe('limits that programs report',()=>{
     const summary=rows[0]!.querySelector('summary')!
     expect(summary.textContent).toContain('100')
     expect(summary.textContent).toContain('$0.00 reported')
-    expect(summary.textContent).toContain('Incomplete')
+    expect(summary.textContent).not.toContain('Incomplete')
+    expect(screen.getByText('Counted by Solum from its own requests. Use outside Solum is not in it. 1 request reported no tokens. 1 request reported no cost.')).toBeTruthy()
     expect(apis.textContent).not.toMatch(/Removed|777|1a2b3c4/)
     expect(rows[1]!.textContent).toContain('Work')
     expect(rows[1]!.textContent).toContain('$1.50 reported')
@@ -406,7 +417,7 @@ describe('limits that programs report',()=>{
     expect(rows[2]!.querySelector('details')).toBeNull()
     fireEvent.click(summary)
     expect(rows[0]!.querySelector('details')!.open).toBe(true)
-    expect(rows[0]!.textContent).toContain('No cost reported')
+    expect(rows[0]!.querySelectorAll('.api-model-row')[1]!.textContent).toBe('secondRequests 1No tokens reportedNo cost reported')
     expect(rows[0]!.textContent).toContain('Estimated')
   })
 

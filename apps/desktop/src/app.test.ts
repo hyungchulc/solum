@@ -297,6 +297,12 @@ describe('HIG design contracts', () => {
     expect(css).toContain('.memory-system-card[data-active-memory] { border-color: var(--label-secondary); }');
   });
 
+  it('gives the grey of a header only to the header row of a table, and not to the names of its rows', () => {
+    const grey = [...css.matchAll(/^ *([^{}\n]*\bth\b[^{}\n]*) \{[^}]*background/gm)].map(([, selector]) => selector)
+    expect(grey.length).toBeGreaterThan(0)
+    for (const selector of grey) expect(selector).toMatch(/^thead th$|:hover/)
+  })
+
   it('meets WCAG AA for text in both themes, and more contrast makes the muted text readable', () => {
     const rgb = (value: string, base: readonly number[]): number[] => {
       const hex = /^#([0-9a-f]{6})$/i.exec(value)

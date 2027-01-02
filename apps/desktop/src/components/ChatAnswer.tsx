@@ -149,7 +149,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
     <TaskAnswerReceipts steps={answer.tools} onOpenRecord={onOpenRecord}/>
     <JobProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome}/>
-    <WidgetProposals steps={answer.tools} visible={visible} onReviewHome={onReviewHome} onOpenRecord={onOpenRecord}/>
+    <WidgetProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome} onOpenRecord={onOpenRecord}/>
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
     {!!looked.failed.length&&<p className="chat-answer-warning" role="status">{t('Could not look here, so something may be there all the same: {places}',{places:looked.failed.map(whereText).join(' · ')})}</p>}
