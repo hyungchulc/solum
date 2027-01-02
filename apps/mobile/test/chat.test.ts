@@ -56,7 +56,7 @@ describe("the chat on the phone", () => {
   it("says who answers, shows the answer while it is written, and has what was said on the computer", async () => {
     await pair(); desk.play([SLOW]);
     chat().open();
-    await sees(() => expect(state()).toMatchObject({ known: true, who: { id: "claude", name: "Claude" }, turns: [], trouble: undefined }));
+    await sees(() => expect(state()).toMatchObject({ known: true, who: { id: "claude", name: "Claude Code" }, turns: [], trouble: undefined }));
     expect(chat().ask("What is a heron?")).toBe(true);
     await sees(() => expect(state()).toMatchObject({ mine: [], now: { text: "What is a heron?", answer: "Herons ", state: "running" } }));
     // The question goes with the time zone of the phone, so that the computer reads "today" there (#902).

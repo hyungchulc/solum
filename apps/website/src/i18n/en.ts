@@ -209,7 +209,7 @@ const docs: DocsText = {
           id: "models",
           h: "Choose models and add a key",
           p: [
-            "Under Settings → Models, Auto picks a model by the kind of message and how hard it is, Quota picks by what is left of each subscription and when it resets, and both can be on. Each answer says which model answered and who chose it.",
+            "In the chat you choose who answers in three menus of the message field: the provider, its model, and how long that model thinks. With Quota, Solum takes the connected program with the most left of its plan until the reset. Workers and jobs choose for themselves, by the work and by what is left. Each answer says which model answered and who chose it.",
             "You can add your own API key for OpenAI, Anthropic, xAI, or Google (Gemini) as a second way beside the CLIs. The company bills you for each use, and Solum asks for your yes to that first. Keys stay in the secure storage of this computer (macOS keychain, Linux Secret Service keyring, or Windows Credential Manager). These models get no tools and no web search.",
           ],
         },

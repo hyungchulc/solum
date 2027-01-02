@@ -7,7 +7,7 @@
 .composer { container-type: inline-size; }
 :is(.composer, .timeline-conversation-compose) .home-model-controls { flex: 1 1 0; gap: 0; }
 :is(.composer, .timeline-conversation-compose) .home-model-controls:not(:has(.menu-list)) { flex-wrap: nowrap; }
-:is(.composer, .timeline-conversation-compose) .home-model-controls .menu-button { padding-inline: 6px; border-color: transparent; background: none; }
+:is(.composer, .timeline-conversation-compose) .home-model-controls .menu-button { padding-inline: 5px; border-color: transparent; background: none; }
 :is(.composer, .timeline-conversation-compose) .home-model-controls .menu-button:is(:enabled:hover, [aria-expanded="true"]) { background: var(--fill-subtle); }
 /* A letter says less than the name that it stands for, so it goes first. */
 :is(.composer, .timeline-conversation-compose) [data-compact="one"] > .menu-button > [data-letter] { display: none; }
