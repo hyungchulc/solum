@@ -54,11 +54,13 @@ it('shows who answers with the chosen name and icon, and the model beside it',()
 
 it('says below the answer of a Task whose work it was put together from, and leads to its record',()=>{
   const open=vi.fn(),workers=[{role:'Prices',thinking:'high',model:'claude/sonnet',place:'Claude',state:'done'},{role:'Reviews',model:'codex',place:'Codex',/* as receipts of earlier versions have it */state:'unclear' as unknown as 'interrupted'},{role:'Maps',model:'ollama/gemma',place:'here',state:'done'}] as const
-  const view=(told:object)=><ChatAnswer answer={homeTurnFixture('',{reply:'One answer',tools:[{server:'Solum',tool:'task_results',input:{},outcome:'answered',text:'',taskAnswer:{runId:'run',recordId:'task',title:'Compare hotels',workers:[...workers],...told}}]})} modelName={name} onOpenRecord={open}/>
+  const view=(told:object,reply='One answer')=><ChatAnswer answer={homeTurnFixture('',{reply,tools:[{server:'Solum',tool:'task_results',input:{},outcome:'answered',text:'',taskAnswer:{runId:'run',recordId:'task',title:'Compare hotels',workers:[...workers],...told}}]})} modelName={name} onOpenRecord={open}/>
   const {rerender,container}=render(view({model:'claude'}))
   expect(container.textContent).toContain('Put together from the work of Claude, gemma. Open task in One DB')
   fireEvent.click(screen.getByRole('button',{name:'Open task in One DB'}));expect(open).toHaveBeenCalledExactlyOnceWith('task')
   expect(container.querySelector('.chat-answer-details')).toBeNull()
+  // The line stands below an answer, so it has the language of that and not of the app.
+  rerender(view({model:'claude'}, '호텔 세 곳을 비교했습니다.'));expect(container.textContent).toContain('Claude, gemma의 결과를 하나로 정리했습니다.')
   // What came of one worker, or was only listed, was put together by nobody.
   rerender(view({why:'no_answer'}));expect(container.textContent).not.toContain('Put together')
 })

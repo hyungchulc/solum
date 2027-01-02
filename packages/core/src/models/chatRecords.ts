@@ -87,8 +87,8 @@ export function recordReceipt(db:OneDb,hit:Pick<RecordSearchHit,"recordId"|"type
   const places=row.properties.kind==="meeting"?new Map([...transcriptPlaces(body),...summaryPlaces(body)]):undefined,{startLine,endLine,text}=around(lines,line,hit.excerpt,size);
   const source=checkedChatRecordContext({sources:[{recordId:row.id,type:row.type,title:row.title,at:hit.at,updatedAt:row.updatedAt,cited:false,...(hit.inText&&{line}),...(hit.inText&&places?.has(line)&&{ms:places.get(line)})}]})?.sources[0];
   if(!source)return;
-  // What the workers of a Task returned stays with its run, so the record alone would not say it.
-  const results=()=>row.type==="task"?taskResultsText(db,row.id):undefined;
+  // The notes of a Task have only what came of it together, and this can be another part of them.
+  const results=()=>row.type==="task"?taskResultsText(db,row.id,text):undefined;
   const hash=()=>{const record=db.getRecord(row.id);return record&&mayAnswerFrom(db,record)&&createHash("sha256").update(JSON.stringify([record,results()])).digest("hex");};
   const before=hash();
   if(!before)return;

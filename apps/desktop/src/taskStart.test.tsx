@@ -11,7 +11,7 @@ let work:RecordWork,plan:StartPlan,run:any
 const local:StartPlan={target:'local',reason:'cloud_unavailable',onlyHere:false,models:[{id:'claude',name:'Claude Code',place:{at:'provider',name:'Claude'}},{id:'ollama/gemma',name:'gemma (Ollama)',place:{at:'here'}}]}
 const refresh=vi.fn(async()=>{}),close=vi.fn()
 beforeEach(()=>{
-  HTMLDialogElement.prototype.showModal=function(){this.open=true};HTMLDialogElement.prototype.close=function(){this.open=false}
+  Element.prototype.scrollIntoView=vi.fn();HTMLDialogElement.prototype.showModal=function(){this.open=true};HTMLDialogElement.prototype.close=function(){this.open=false}
   work={};plan=local
   const worker={id:'task',role:'Solum',instruction:'Do it',dependsOn:[],destination:claude,fallback:[],inputs:[]}
   run={run:{id:'run-a',recordId:record.id,state:'admitted',ownTask:true,plan:{main:{destination:claude},workers:[worker]}},dispatch:{workers:[{workerId:'task',state:'sending',late:false}],waiting:[]},start:'running',startedAt,limits:{privateMode:false,projects:[]},workerSummary:{planned:1,succeeded:0,failed:0}}
@@ -40,14 +40,34 @@ it('starts at one press with whom the user has picked, and shows it at work',asy
   expect(screen.getByRole('region',{name:'Task'}).textContent).toContain('Working');expect(press('Do this')).toBeNull();expect(press('Do this again')).toBeNull()
   await act(async()=>{fireEvent.click(stop()!)});expect(api.cancelTaskRun).toHaveBeenCalledExactlyOnceWith('run-a')
 })
-it('brings back state and result, and leaves it to the user to call the task done',async()=>{
-  vi.useFakeTimers();await show();await click('Do this');expect(api.startRecord).toHaveBeenCalledExactlyOnceWith(record.id,{model:'claude'})
+/** Its worker is done, and this is what the record has by now. */
+const ends=async(stored:Partial<OneDbRecord>)=>{
+  const read=vi.spyOn(api,'recordsOf').mockResolvedValue({records:[{...record,body:record.body+'\n\n## Result · 2 Jan\n\nThe red one',...stored}]})
   work={run:{runId:'run-a',state:'done',startedAt},last:'run'}
   run={...run,start:'finished',startedAt:undefined,workerSummary:{planned:1,succeeded:1,failed:0},dispatch:{workers:[{workerId:'task',state:'succeeded',result:'The red one',late:false}],waiting:[]}}
   await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
-  expect(text()).toContain('The red one');expect(press('Do this again')).toBeTruthy()
+  expect(read).toHaveBeenCalledExactlyOnceWith([record.id])
+}
+/** The same form as before, and not a new one that begins at its top. */
+const form=()=>screen.getByLabelText('Title')
+it('shows the result in the notes when it ends, and leaves what is not done by it to the user',async()=>{
+  vi.useFakeTimers();await show();await click('Do this');expect(api.startRecord).toHaveBeenCalledExactlyOnceWith(record.id,{model:'claude'})
+  const before=form();await ends({});expect(form()).toBe(before)
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([screen.getByRole('heading',{name:'Result · 2 Jan'}).closest('.card')])
+  expect(screen.getByRole('heading',{name:'Result · 2 Jan'})).toBeTruthy();expect(screen.getAllByText('The red one')).toHaveLength(1);expect(text()).not.toContain('The red one')
+  expect(press('Do this again')).toBeTruthy()
   const update=vi.spyOn(api,'update').mockResolvedValue({record});await click('Mark as done')
   expect(update).toHaveBeenCalledExactlyOnceWith(record.id,{status:'done'},{status:'todo'})
+})
+it('shows the task as done when nothing is left of it',async()=>{
+  vi.useFakeTimers();await show();await click('Do this');await ends({status:'done'})
+  expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('done');expect(press('Mark as done')).toBeNull()
+})
+it('keeps what the user has written meanwhile, and shows the result beside it',async()=>{
+  vi.useFakeTimers();await show();await click('Do this')
+  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Compare three bikes'}})
+  await ends({status:'done'})
+  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Compare three bikes');expect(text()).toContain('The red one')
 })
 it('says what solumd refuses, and can be pressed again',async()=>{
   vi.mocked(api.startRecord).mockRejectedValueOnce(new Error('Claude: Its weekly limit is used up.'))

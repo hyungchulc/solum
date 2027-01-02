@@ -51,7 +51,8 @@ function Details({run:{run,limits:{privateMode,programs,projects}},modelName,t}:
   const {plan,conversationId}=run
   return <details className="task-details"><summary>{t('Details')}</summary>
     <p>{t(conversationId?'Each one got your message and its own part of the work. Files, notes and your memory did not go along.':'It got what this task says. Files, other notes and your memory did not go along.')}</p>
-    <ul>{plan?.workers.map(({id,role,instruction,destination})=><li key={id}>{conversationId?<><strong>{role}</strong> <span className="muted">{modelName(destination.model)}</span><p className="whitespace-pre-wrap">{instruction}</p></>:modelName(destination.model)}</li>)}
+    <ul>{plan?.workers.map(({id,role,instruction,destination,tried})=><li key={id}>{conversationId?<><strong>{role}</strong> <span className="muted">{modelName(destination.model)}</span><p className="whitespace-pre-wrap">{instruction}</p></>:modelName(destination.model)}
+      {tried&&<p>{t('{names} had it first and returned nothing.',{names:tried.map(({model})=>modelName(model)).join(', ')})}</p>}</li>)}
       {plan?.answer&&<li>{t('{name} puts the results together into one answer.',{name:modelName(plan.main.destination.model)})}</li>}</ul>
     {privateMode&&<p>{t('This Task runs in private mode.')}</p>}
     {programs&&<p>{t('Set in the project {projects}: only {programs} may work on it.',{projects:projects.join(', '),programs:programs.map(taskProgramName).join(', ')||'–'})}</p>}
@@ -67,7 +68,7 @@ export function TaskReceiptList({steps,onReviewHome,...around}:Around&{steps?:re
 }
 
 /** A Task as it stands now: who does which part, how far they are, and what came of it. */
-export function TaskReceipt({proposal:{runId,recordId,title},message,visible=true,modelName=id=>id,onOpenRecord,blocked=false,onOpenModelSettings}:Around&{proposal:Proposal;/** The record has changes that are not saved, so it cannot start now. */blocked?:boolean}) {
+export function TaskReceipt({proposal:{runId,recordId,title},message,visible=true,modelName=id=>id,onOpenRecord,blocked=false,notes,onOpenModelSettings}:Around&{proposal:Proposal;/** The record has changes that are not saved, so it cannot start now. */blocked?:boolean;/** What the record around it shows, or null until that has been read after the end. */notes?:string|null}) {
   const app=useI18n(),api=useApi(),locale=message?languageOfMessage(message,app.locale):app.locale
   const t:T=(key,params)=>translate(locale,key,params)
   const [run,setRun]=useState<Run>(),[busy,setBusy]=useState<'start'|'cancel'>(),[failure,setFailure]=useState(''),[lost,setLost]=useState('')
@@ -91,13 +92,13 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
     finally{lock.current=false;if(alive.current){setBusy(undefined);await look()}}
   }
   const openRecord=async()=>{try{await onOpenRecord?.(recordId)}catch(error){if(alive.current)setFailure(errorMessage(error))}}
-  const workers=run?.run.plan?.workers??[],found=new Map(run?.dispatch.workers.map(worker=>[worker.workerId,worker])),done=run?.workerSummary.succeeded??0
+  const workers=run?.run.plan?.workers??[],found=new Map(run?.dispatch.workers.map(worker=>[worker.workerId,worker])),done=run?.workerSummary.succeeded??0,joining=telling&&workers.length>1
   const status=():string|undefined=>{
     if(!run)return
     if(cancelled)return t('Cancelled')
     if(waits)return t('Not started')
     if(working)return [t('Working'),...(workers.length>1?[t('{done} of {total} done',{done,total:workers.length})]:[])].join(' · ')
-    if(telling)return t('Putting the results together…')
+    if(joining)return t('Putting the results together…')
     return t(run.interrupted?'Interrupted':done&&done===run.workerSummary.planned?'Done':done?'Partly done':run.workerSummary.failed?'Failed':'Did not run')
   }
   /** Only what is known: when nothing of this computer ran, and what came of this part after that. */
@@ -115,8 +116,8 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
     const line=<><StatusDot tone={tone}/><span className="task-part">{run?.run.ownTask?program:<><strong>{role}</strong> <span className="muted">{program}</span></>}</span><span className="muted">{t(label)}{took&&<> · <span className="tabular-nums">{took}</span></>}</span></>
     return <li key={id}>{worker?.result&&!run?.run.ownTask?<details><summary>{line}</summary><Result text={worker.result} t={t}/></details>:<div className="task-line">{line}</div>}{why&&<p className="muted">{why}</p>}</li>
   }
-  // The chat says itself what came of its Tasks. A task of One DB has no other place for it.
-  const result=run?.run.ownTask&&workers.map(({id})=>found.get(id)?.result).find(Boolean),blocker=waits?run.startBlocker:undefined
+  // The chat and the notes of a task say themselves what came of it, except notes that somebody is writing in at the moment.
+  const came=run?.run.ownTask&&workers.map(({id})=>found.get(id)?.result).find(Boolean),result=came&&notes!==null&&!notes?.includes(came.trim())?came:undefined,blocker=waits?run.startBlocker:undefined
   return <section className="task-receipt" aria-label={t('Task')}>
     <header><strong>{title}</strong>{run&&<span className="muted"><span role="status">{status()}</span>{working&&run.startedAt&&<> · <span className="tabular-nums">{clockText(now-Date.parse(run.startedAt))}</span></>}</span>}</header>
     {!waits&&!!workers.length&&<ul className="task-parts">{workers.map(row)}</ul>}
@@ -125,8 +126,8 @@ export function TaskReceipt({proposal:{runId,recordId,title},message,visible=tru
     <div className="actions">
       {waits&&!blocker&&<button type="button" className="btn primary" disabled={!!busy||blocked} onClick={()=>void act('start',()=>api.startTaskRun(runId))}>{t('Start')}</button>}
       {run?.again&&<button type="button" className="btn" disabled={!!busy} onClick={()=>void act('start',()=>api.runTaskAgain(runId))}>{t('Run again')}</button>}
-      {(working||telling||waits)&&<button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',()=>api.cancelTaskRun(runId))}>{t(busy==='cancel'?'Stopping…':'Cancel')}</button>}
-      {onOpenRecord&&run&&!working&&!telling&&!cancelled&&<button type="button" className="btn" onClick={()=>void openRecord()}>{t('Open task in One DB')}</button>}
+      {(working||joining||waits)&&<button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',()=>api.cancelTaskRun(runId))}>{t(busy==='cancel'?'Stopping…':'Cancel')}</button>}
+      {onOpenRecord&&run&&!working&&!joining&&!cancelled&&<button type="button" className="btn" onClick={()=>void openRecord()}>{t('Open task in One DB')}</button>}
       {lost&&<button type="button" className="btn" onClick={()=>void look()}>{t('Try again')}</button>}
     </div>
     {!waits&&run?.run.plan&&<Details run={run} modelName={modelName} t={t}/>}
