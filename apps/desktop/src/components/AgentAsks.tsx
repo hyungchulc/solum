@@ -84,7 +84,7 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
   </dl>{flag && <DirectiveWarning text={[title, body, ...tags ?? []].join('\n')}/>}</>
 }
 
-/** #903: records that look like the one an agent asks to add. A notice only; nothing is merged or dropped. */
+/** issue 903: records that look like the one an agent asks to add. A notice only; nothing is merged or dropped. */
 function Similar({ to }: { to?: AgentAsk['similar'] }) {
   const { t } = useI18n()
   const rows = [...(to?.candidates ?? []), ...(to?.staysFinished ?? [])]

@@ -25,7 +25,7 @@ export function ChangeReceipt({ change, visible = true, onOpenRecord, onUndone }
     if (visible) void look()
     return () => { alive.current = false }
   }, [api, recordId, receiptId, visible])
-  // #903: the new record may look like one that is here already. Only ids and why were kept with the step, so the records are
+  // issue 903: the new record may look like one that is here already. Only ids and why were kept with the step, so the records are
   // read fresh by id: one that is gone leaves nothing to show. Nothing is merged or dropped because of it.
   const notes = [...(similar?.candidates ?? []), ...(similar?.staysFinished ?? [])], noteKey = notes.map(({ recordId: id }) => id).join(',')
   useEffect(() => {
