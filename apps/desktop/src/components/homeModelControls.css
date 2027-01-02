@@ -14,6 +14,9 @@
 :is(.composer, .timeline-conversation-compose) :is([data-compact="one"] > .menu-button:has(> [data-logo]), [data-compact="mark"] > .menu-button) :is(.provider-name, .menu-button-value:has(> .provider-name:only-child)) { display: none; }
 .home-model-controls[data-measure] .menu-button { flex-shrink: 0; }
 .home-model-controls[data-measure] .menu-button-value { white-space: nowrap; }
+/* Quick Ask draws a menu into the row below the three. What is beside them stays on their line, and the menu may have the room of the results. */
+.timeline-conversation-compose .actions:has(.menu-list[data-in-flow]) { align-items: baseline; }
+.timeline-conversation .timeline-conversation-compose:has(.menu-list[data-in-flow]) { max-height: calc(var(--overlay-limit, 580px) - 2px); }
 @container (max-width: 400px) {
   .home-composer-actions .home-model-controls { order: -1; flex-basis: 100%; }
 }
