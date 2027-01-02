@@ -1612,18 +1612,30 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-grid[data-glide] > .first-card[data-placed] { transition: transform 160ms ease-out, z-index 0s 160ms; }
 .first-grid > .first-card[data-placed][data-dragging] { z-index: 5; box-shadow: 0 12px 32px var(--shadow-color); transition: none; will-change: transform; }
 .first-card-in { padding: 20px; }
-.first-card[data-sized] > .first-card-in { display: flex; flex-direction: column; block-size: 100%; }
-.first-card[data-sized] .first-card-body { flex: 1; min-block-size: 0; overflow: hidden; }
-.first-card[data-sized] .first-card-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
-@container first-card (max-height: 150px) {
-  .first-card-in { padding: 9px 14px; }
-  .first-card-in > h3 { margin-block-end: 6px; }
-}
-.first-card-in > h3 { flex: none; display: flex; align-items: center; gap: 6px; font: var(--type-headline); margin-block-end: 10px; min-block-size: 24px; -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
-.first-card-in > h3 svg { inline-size: 15px; block-size: 15px; }
-.first-card-in > h3 > .first-card-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
-.first-card-in > h3 .first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
-.first-card-in > h3 .first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
+.first-card[data-sized] > .first-card-in { display: flex; flex-direction: column; block-size: 100%; overflow: hidden; }
+.first-card-in > h3 { flex: none; display: flex; align-items: center; gap: 6px; font: var(--type-headline); min-block-size: 24px; -webkit-user-select: none; user-select: none; cursor: grab; touch-action: pan-y; }
+.first-card-in > h3 > svg { flex: none; inline-size: 15px; block-size: 15px; }
+.first-card-name { min-inline-size: 0; overflow-wrap: anywhere; hyphens: auto; }
+.first-card[data-sized] .first-card-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.first-card-total { display: none; font-variant-numeric: tabular-nums; }
+.first-card-menu-button { flex: none; margin-inline-start: auto; min-block-size: 24px; inline-size: 26px; }
+.first-card-menu-button svg { inline-size: 16px; block-size: 16px; }
+/* What a card says, in whole lines (see CardFace.tsx). Its last line opens the rest, which scrolls here. */
+.first-card-body { min-inline-size: 0; }
+.first-card[data-sized] .first-card-body { flex: 1 1 0; min-block-size: 0; }
+.first-card-content { margin-block-start: 10px; }
+.first-card[data-sized] .first-card-content, .first-card-body[data-open] > .first-card-content { max-block-size: var(--first-card-most); }
+.first-card[data-sized] .first-card-body:not([data-open]) > .first-card-content { clip-path: inset(-8px -8px calc(-1 * var(--first-card-past))); }
+.first-card-body[data-open] > .first-card-content { overflow-y: auto; margin-inline: -8px; padding-inline: 8px; overscroll-behavior: contain; }
+.first-card[data-sized] [data-out="over"], .first-card:not([data-sized]) .first-card-body:not([data-open]) [data-extra] { display: none; }
+.first-card[data-sized] [data-out="below"] { visibility: hidden; }
+.first-card-more { display: block; block-size: calc(24px * var(--text-scale)); margin-inline-start: -5px; padding-inline: 5px; border-radius: var(--radius-control); font: var(--type-callout); color: var(--label-secondary); white-space: nowrap; }
+.first-card-more:hover { background: var(--fill-subtle); color: var(--label-primary); }
+.first-card .evil-chart-fill { block-size: 140px; overflow: hidden; }
+.first-card[data-sized] .evil-chart-fill { block-size: clamp(40px, 40cqb, 140px); }
+/* A chart with a card of its own is as high as that card. */
+.first-card[data-sized] .first-card-body:has([data-part="chart"]:only-child) :is(.first-card-content, .space-y-3, [data-part], [data-part] > div, .evil-chart), .first-card[data-sized] .first-card-body:has([data-part="chart"]:only-child) { display: flex; flex-direction: column; flex: 1 1 0; min-block-size: 0; }
+.first-card[data-sized] [data-part="chart"]:only-child .evil-chart-fill { flex: 1 1 0; min-block-size: 14px; }
 .first-grid[data-held] { -webkit-user-select: none; user-select: none; }
 .first-grid[data-held="move"], .first-grid[data-held="move"] * { cursor: grabbing; }
 /* The edges and the corner of a card change its size. They lie over the gap between the cards, so they take no room in one. */
@@ -1660,9 +1672,10 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .first-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin-block: 6px; }
 /* Metadata stays whole: a long title takes a second line and then an ellipsis, and a narrow card moves the date to its own line. */
 .first-list button:not(.icon) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; inline-size: 100%; padding: 5px; border-radius: var(--radius-control); text-align: start; overflow-wrap: anywhere; }
+.first-list button:has(> .status-dot) { flex-wrap: nowrap; }
 .first-list button:hover { background: var(--fill-subtle); }
 .first-list .status-dot { flex: none; }
-.first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; }
+.first-row-main { display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-inline-size: 0; max-inline-size: max-content; }
 .first-row-main > .chip { flex: none; }
 .first-row-main > .line-clamp-2 { min-inline-size: 0; }
 .first-meta { flex: none; margin-inline-start: auto; white-space: nowrap; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
@@ -1674,6 +1687,106 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 }
 .first-list [data-over] button { color: var(--label-secondary); }
 .first-list [data-now] { border-block-start: 2px solid var(--accent); }
+.first-next { font: var(--type-callout); color: var(--label-secondary); }
+/* What was just done in it stays in view with its Undo, on one line. */
+.first-card[data-sized] .first-card-content:has(> :is(.done-card, [role="alert"])) { display: flex; flex-direction: column; }
+.first-card[data-sized] .first-card-content > :is(.done-card, [role="alert"]) { order: -1; flex: none; margin: 0 0 4px; }
+.first-card[data-sized] .first-card-content > .done-card { align-items: center; inline-size: auto; padding: 0; border: 0; background: none; }
+.first-card[data-sized] .first-card-content > .done-card p.muted, .first-card[data-sized] .first-card-body:not([data-open]) .done-card ~ .done-card { display: none; }
+/* A small card says the essential part: what it is about in one line, without second headings. Its menu comes with the pointer. `em` is the size of the text here. */
+@container first-card (max-height: 12em) or (max-width: 14em) {
+  .first-card-in { padding: 14px; }
+  .first-card-menu-button { position: absolute; z-index: 2; inset-block-start: 5px; inset-inline-end: 5px; background: var(--bg-elevated); opacity: 0; }
+  .first-card:hover .first-card-menu-button, .first-card-menu-button:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+  .first-card .live-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .first-card .live-row > svg { display: none; }
+}
+@container first-card (max-width: 14em) {
+  .first-card .metric-value { font-size: min(calc(24px * var(--text-scale)), 14cqi); }
+}
+@container first-card (max-height: 5.4em) or (max-width: 14em) {
+  .first-card .clock-seconds { display: none; }
+}
+@container first-card (max-height: 12em) {
+  .first-card-in { padding: clamp(1px, 50cqb - 21px, 10px) 14px; }
+  .first-card:where(:has([data-part="chart"]:only-child)) .first-card-in { padding-block-end: clamp(5px, 50cqb - 17px, 10px); }
+  .first-card-in > h3 { min-block-size: 0; }
+  .first-card[data-sized] .first-card-name { -webkit-line-clamp: 1; }
+  .first-card-total { display: inline; }
+  .first-card-content { margin-block-start: 4px; }
+  /* What an entry says begins below the name of the card. */
+  .first-card .first-list { margin: 0 -5px; }
+  .first-card .first-list button:not(.icon) { padding-block: 1px; }
+  .first-card .first-list li:has(> input) { padding-inline-start: 5px; }
+  .first-card .first-list input { margin-block-start: 4px; }
+  .first-card .metric-value { margin-block-start: 0; }
+  .first-card[data-kind="onedb-board"] h4, .first-card .live-activity > p, .first-card .live-activity > div > h4, .first-card .live-projects, .first-card .live-activity .empty-state :is(.icon-well, p), .first-card .chart-table, .first-card [data-part="usage"] p.text-xs { display: none; }
+  .first-card .live-activity .empty-state { padding: 0; align-items: flex-start; text-align: start; }
+  .first-card .live-activity .empty-state h3 { margin: 0; font: var(--type-callout); color: var(--label-secondary); }
+  .first-card .live-activity ul { margin-inline: -5px; }
+  .first-card .live-row { padding-block: 1px; }
+  /* The time of day and the programs say by themselves what these two are about. */
+  .first-card:is([data-kind="today-calendar"], [data-kind="usage"]) .first-card-name { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+  .first-card[data-kind="today-calendar"] .first-card-in > h3 > svg { display: none; }
+  .first-card:is([data-kind="today-calendar"], [data-kind="usage"]) .first-card-content { margin-block-start: 0; }
+  .first-next { display: flex; color: inherit; }
+  .first-next > :first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; }
+  .first-next > :last-child { flex: none; align-self: end; white-space: nowrap; }
+  .first-card[data-kind="usage"] .first-card-content { display: flex; flex-direction: column; gap: 4px; }
+  .first-card[data-kind="usage"] .usage-dock { order: -1; }
+  .first-card[data-kind="usage"] .first-week { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0; }
+  .first-card[data-kind="usage"] .first-week h4 { margin: 0; }
+  .first-card[data-kind="usage"] .compact-quota-list { margin: 0; gap: 2px 18px; }
+  .first-card[data-kind="usage"] .compact-quota-provider { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; padding: 0; border: 0; }
+  .first-card[data-kind="usage"] :is(.compact-quota-window:not([data-least]), .compact-quota-group-name, .compact-quota-label, .compact-quota-reset, progress) { display: none; }
+}
+@container first-card (max-height: 12em) and (max-width: 14em) {
+  .first-card :is(.first-clock > span, .metric-hint, .live-row .muted) { display: none; }
+  .first-next { flex-wrap: wrap; }
+}
+/* One or two lines. */
+@container first-card (max-height: 5.4em) {
+  .first-card-content { --first-card-lines: 1; margin-block-start: 0; }
+  .first-card .first-next > :first-child, .first-card .line-clamp-2 { -webkit-line-clamp: 1; }
+  .first-card .first-card-content > :is(.muted, [role="alert"]), .first-card .live-activity .empty-state h3, .first-card .live-row-title, .first-card :is([data-part="text"], [data-part="usage"]) p:not(.text-xs) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--first-card-lines); overflow: hidden; }
+  .first-card[data-sized] .first-card-content > .done-card { order: 0; }
+  .first-card .first-list button:not(.icon) { flex-wrap: nowrap; }
+  .first-card .first-list [data-now] { border: 0; }
+  .first-card :is(.first-lead, .first-clock > span, .metric-hint, .live-row .muted), .first-card[data-kind="usage"]:has(.compact-quota-list) .first-week, .first-card :is([data-part="usage"], [data-part$="_list"], [data-part="text"], [data-part="buttons"], [data-part="chart"]) h4 { display: none; }
+  .first-card[data-kind="today-calendar"] .first-card-content { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+  .first-card[data-kind="today-calendar"] .first-next { flex: 1 1 10em; flex-wrap: nowrap; min-inline-size: 0; }
+  .first-card[data-kind="today-calendar"] .first-list { flex: 1 0 100%; }
+  /* A number, and beside it what it is of. */
+  .first-card :is([data-part="kpi"], [data-part="clock"], [data-part="countdown"], [data-part="progress"]) { display: flex; align-items: baseline; gap: 0 8px; }
+  .first-card [data-part] > h4, .first-card [data-part="usage"] p { margin: 0; }
+  .first-card [data-part="countdown"] > p, .first-card [data-part="progress"] > div { min-inline-size: 0; }
+  .first-card [data-part="progress"] > div { flex: 1; flex-wrap: nowrap; gap: 8px; }
+  .first-card .local-model-progress progress { inline-size: 0; min-inline-size: 24px; }
+  .first-card :is(.metric-value, .local-model-progress .muted, [data-part="countdown"] > p > *) { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* What it says stands beside its name, where there is room for that, and where there is none for a second line. */
+@container first-card ((max-height: 5.4em) and (min-width: 19em)) or (max-height: 3em) {
+  .first-card[data-sized] > .first-card-in { flex-direction: row; align-items: center; gap: 14px; padding-block: 4px; }
+  .first-card .first-card-in > h3 { flex: 0 1 auto; max-inline-size: 60%; }
+  .first-card:is([data-kind="today-calendar"], [data-kind="usage"]) .first-card-in > h3 { margin-inline-end: -14px; }
+  .first-card[data-sized] .first-card-body { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+  .first-card[data-kind="usage"] .compact-quota-list { display: flex; flex-wrap: wrap; }
+}
+@container first-card (min-height: 3.6em) and (max-height: 5.4em) and (min-width: 19em) {
+  .first-card-content { --first-card-lines: 2; }
+}
+@container first-card (max-height: 5.4em) and (max-width: 19em) {
+  .first-card .metric-value { font: var(--type-title3); }
+  .first-card .first-next, .first-card .first-list:has([data-next]) li:not([data-next]) { display: none; }
+  /* A button says by itself what it is for. */
+  .first-card:has([data-part="buttons"]:only-child) .first-card-name { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+  .first-card[data-sized]:has([data-part="buttons"]:only-child) .first-card-body { display: flex; flex-direction: column; justify-content: center; }
+}
+@container first-card (max-height: 5.4em) and (max-width: 14em) {
+  .first-card .first-list .first-when { min-inline-size: 0; }
+  .first-card .first-list .first-meta { display: none; }
+}
+@media (hover: none) { .first-card .first-card-menu-button { opacity: 1; } }
 .dashboard-chat-dock, .chat-place { display: contents; }
 .first-row[data-on] > .dashboard-chat-dock {
   position: absolute;

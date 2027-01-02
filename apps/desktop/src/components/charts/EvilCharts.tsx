@@ -10,21 +10,25 @@ import type { ModelUsageTotal } from '../../api'
 import { formatDate, formatNumber, intlLocale, useI18n } from '../../i18n'
 import { textScaleOf, useTheme } from '../../theme'
 
-function ChartFrame({ label, table, children }: { label: string; table?: ReactNode; children: (width: number) => ReactNode }) {
+/** With `height`, index.css says how high the chart is, as in a card that somebody has made smaller, and this is only what it begins with. */
+function ChartFrame({ label, table, height, children }: { label: string; table?: ReactNode; height?: number; children: (width: number, height: number) => ReactNode }) {
   const { t } = useI18n()
-  const ref = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(640)
+  const ref = useRef<HTMLDivElement>(null), fills = height !== undefined
+  const [size, setSize] = useState({ width: 640, height: height ?? 0 })
   useEffect(() => {
     const element = ref.current!
-    const update = (size: number) => { if (size > 0) setWidth(Math.max(120, Math.round(size))) }
-    update(element.getBoundingClientRect().width)
+    const update = ({ width, height }: { width: number; height: number }) => {
+      const next = { width: Math.max(fills ? 40 : 120, Math.round(width)), height: fills ? Math.round(height) : 0 }
+      if (width > 0) setSize(now => now.width === next.width && now.height === next.height ? now : next)
+    }
+    update(element.getBoundingClientRect())
     if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(entries => update(entries[0]?.contentRect.width ?? 0))
+    const observer = new ResizeObserver(entries => { if (entries[0]) update(entries[0].contentRect) })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
-  return <div className="evil-chart" ref={ref} role="group" aria-label={label}>
-    {table ? <div aria-hidden="true">{children(width)}</div> : children(width)}
+  }, [fills])
+  return <div className="evil-chart" role="group" aria-label={label}>
+    <div ref={ref} className={fills ? 'evil-chart-fill' : undefined} aria-hidden={table ? true : undefined}>{children(size.width, size.height)}</div>
     {table && <details className="chart-table"><summary>{t('View as table')}</summary>{table}</details>}
   </div>
 }
@@ -110,20 +114,24 @@ export function BudgetGauge({ percent, label, warning = false }: { percent: numb
   </svg>
 }
 
+/** Below this height there is only room for the bars or the line themselves. */
+const BARE = 72
 /** A count for each day, for a widget. Its color is the one of the state around it, or else the accent. */
 export function DayCountChart({ label, days, line = false }: { label: string; days: { day: string; count: number }[]; line?: boolean }) {
   const { t, locale } = useI18n()
   const scale = textScaleOf(useTheme().textSize), color = 'var(--status-color, var(--accent))'
   const date = (day: unknown) => formatDate(locale, String(day) + 'T00:00:00'), short = (day: unknown) => new Date(String(day) + 'T00:00:00').toLocaleDateString(intlLocale(locale), days.length > 7 ? { month: 'numeric', day: 'numeric' } : { weekday: 'short' })
   const table = <ChartTable label={label} columns={[t('Date'), t('Count')]} rows={days.map(({ day, count }) => [date(day), count])}/>
-  const parts = [
+  const tip = <Tooltip key="tip" cursor={{ fill: 'var(--border-subtle)', stroke: 'none' }} content={({ active, payload, label: day }) => active && payload?.length ? <ChartTooltip label={date(day)} rows={[{ name: label, value: Number(payload[0].value) }]}/> : null}/>
+  const axes = [
     <CartesianGrid key="grid" vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>,
     <XAxis key="x" dataKey="day" tickLine={false} axisLine={false} minTickGap={8} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 * scale }} tickFormatter={short}/>,
     <YAxis key="y" width={28 * scale} tickLine={false} axisLine={false} allowDecimals={false} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 * scale }}/>,
-    <Tooltip key="tip" cursor={{ fill: 'var(--border-subtle)', stroke: 'none' }} content={({ active, payload, label: day }) => active && payload?.length ? <ChartTooltip label={date(day)} rows={[{ name: label, value: Number(payload[0].value) }]}/> : null}/>,
   ]
-  const shape = { height: 140, data: days, margin: { top: 8, right: 8, bottom: 0, left: 0 }, accessibilityLayer: false }
-  return <ChartFrame label={label} table={table}>{width => line
-    ? <LineChart width={width} {...shape}>{parts}<Line type="linear" dataKey="count" stroke={color} strokeWidth={2} dot={{ r: 2, fill: color, stroke: 'none' }} isAnimationActive={false}/></LineChart>
-    : <BarChart width={width} {...shape}>{parts}<Bar dataKey="count" fill={color} radius={[3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false}/></BarChart>}</ChartFrame>
+  return <ChartFrame label={label} table={table} height={140}>{(width, height) => {
+    const bare = height < BARE, parts = bare ? tip : [...axes, tip], shape = { width, height, data: days, margin: bare ? { top: 3, right: 3, bottom: 1, left: 3 } : { top: 8, right: 8, bottom: 0, left: 0 }, accessibilityLayer: false }
+    return line
+      ? <LineChart {...shape}>{parts}<Line type="linear" dataKey="count" stroke={color} strokeWidth={2} dot={bare ? false : { r: 2, fill: color, stroke: 'none' }} isAnimationActive={false}/></LineChart>
+      : <BarChart {...shape}>{parts}<Bar dataKey="count" fill={color} radius={bare ? 1 : [3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false}/></BarChart>
+  }}</ChartFrame>
 }

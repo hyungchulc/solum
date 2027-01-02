@@ -164,14 +164,14 @@ it('keeps an example badge and due date whole when its card is narrow, with the 
 })
 
 describe('with the pointer', () => {
-  const ROW = 1088
+  const ROW = 1090
   let row: { width: number; height: (card: HTMLElement) => number }
   beforeEach(() => { row = layBoard({ width: ROW, height: () => 100 }) })
   const boxOf = (name: string) => {
-    const { transform, inlineSize, blockSize } = cardOf(name).style, [left, top] = transform.match(/-?\d+/g)!.map(Number)
+    const { transform, inlineSize, blockSize } = cardOf(name).style, [left, top] = transform.match(/-?\d+/g)!.map(Number) as [number, number]
     return { left, top, width: parseInt(inlineSize), height: blockSize ? parseInt(blockSize) : 100 }
   }
-  const boxes = () => Object.fromEntries(shown().map(name => [name, boxOf(name!)]))
+  const boxes = (): Record<string, ReturnType<typeof boxOf>> => Object.fromEntries(shown().map(name => [name!, boxOf(name!)]))
   /** Presses 10 pixels into the card and goes that far. Nothing pulls, unless `pulls` is said. */
   const drag = (name: string, across: number, down: number, { pulls = false, done = true, from = cardOf(name).querySelector<Element>('h3')! } = {}) => act(async () => {
     const { left, top } = boxOf(name), more = { ctrlKey: !pulls }
@@ -215,7 +215,7 @@ describe('with the pointer', () => {
     expect(boxes()).toEqual(before); expect(document.querySelector('.first-landing')).toBeNull(); expect(cardOf('Usage').hasAttribute('data-dragging')).toBe(false)
     await act(async () => { pointer('up', window, 400, 30) })
     // Put down where it came from, it changes nothing either.
-    await drag('Usage', 2, 9); expect(boxes()).toEqual(before)
+    await drag('Usage', 2, 9, { pulls: true }); expect(boxes()).toEqual(before)
     expect(api.saveDashboardLayout).not.toHaveBeenCalled()
   })
 
@@ -248,7 +248,8 @@ describe('with the pointer', () => {
     expect(boxOf('Today').top).toBe(220); expect(selects()).toBe(true)
     await act(async () => { pointer('up', window, 600, 270) })
     expect(selects()).toBe(false)
-    const now = boxes(); expect(now.Today!.top).toBe(228); cleanup(); await show(); expect(boxes()).toEqual(now)
+    // Notices and Latest notes stood below it, and are above it now.
+    const now = boxes(); expect(now.Today!.top).toBe(114); cleanup(); await show(); expect(boxes()).toEqual(now)
   })
 
   it.each([0, 1])('recognizes a released button only if the initial mask reported it (%i)', async buttons => {
@@ -259,7 +260,7 @@ describe('with the pointer', () => {
       pointer('move', window, 600, 270, { buttons: 0 })
       pointer('up', window, 600, 270)
     })
-    expect(boxOf('Today').top).toBe(buttons === 0 ? 228 : 0)
+    expect(boxOf('Today').top).toBe(buttons === 0 ? 114 : 0)
     expect(api.saveDashboardLayout).toHaveBeenCalledTimes(buttons === 0 ? 1 : 0)
   })
 

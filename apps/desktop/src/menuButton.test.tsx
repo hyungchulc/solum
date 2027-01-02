@@ -42,6 +42,17 @@ describe('a menu button', () => {
     expect(around).not.toHaveBeenCalled()
   })
 
+  it('can also only open what can be done, where nothing is chosen', () => {
+    const choose = vi.fn()
+    render(<MenuButton label="Options for Notes" entries={[{ id: 'up', label: 'Move up', disabled: true }, { id: 'hide', label: 'Hide' }]} onChoose={choose}>…</MenuButton>)
+    const opens = screen.getByRole('button', { name: 'Options for Notes' })
+    expect(opens.textContent).toBe('…')
+    fireEvent.click(opens)
+    expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['Move up', 'Hide'])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
+    expect(choose).toHaveBeenCalledExactlyOnceWith('hide'); expect(document.activeElement).toBe(opens)
+  })
+
   it('begins a new word after a moment', () => {
     vi.useFakeTimers()
     show(); fireEvent.click(button())

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { CalendarDays, MoreHorizontal, Plus, Undo2, X } from 'lucide-react'
 import { arrangeDashboard, moveDashboardCard, orderedDashboardCards, placeDashboardCards, setDashboardCardHidden, withWidgetCards, type DashboardCard, type DashboardCardKind, type DashboardLayout } from '../../../../packages/core/src/settings/dashboardLayout'
+import { roundShare, sharesOfRow, type ArrangedCard } from '../../../../packages/core/src/settings/dashboardPlaces'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import type { Bootstrap, Notice, OneDbRecord, SavedWidget } from '../api'
@@ -11,6 +12,7 @@ import { jobName } from '../i18n/jobLabels'
 import { timeLeft } from '../schedule'
 import { useWidgets, widgetsForChat } from '../widgets'
 import { useApi } from '../workspace'
+import { CardFace, CardList } from './CardFace'
 import { useCardBoard, type BoardChange } from './cardBoard'
 import { DashboardPicker } from './Dashboard'
 import { FirstScreenUsage } from './FirstScreenUsage'
@@ -20,7 +22,7 @@ import { modelLabel } from './ModelPicker'
 import { MorningBrief } from './MorningBrief'
 import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { StoppedCalendars } from './StoppedCalendars'
-import { dateOf, errorMessage, memoryNames, shortDate, StatusDot } from './ui'
+import { ClockTime, dateOf, errorMessage, memoryNames, shortDate, StatusDot } from './ui'
 import { WidgetCard } from './WidgetCard'
 import { AddWidget, WidgetForm } from './WidgetForms'
 import { useContextMenu, type ContextMenuItem } from '../contextMenu'
@@ -37,16 +39,21 @@ const SHOWN = 8, NOTES = 4
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
 /** By how many pixels an arrow key changes the size of a card, and with Shift. */
 const STEP = 16, LONG_STEP = 64
+/** The form of a widget is as high as it needs to be, and not narrower than this. */
+const FORM_WIDTH = 340
+const withRoomForForm = (card: ArrangedCard, row: number): ArrangedCard => {
+  const width = Math.max(card.width, sharesOfRow({ left: 0, width: Math.min(FORM_WIDTH, row) }, row).width)
+  return { id: card.id, width, ...(card.x !== undefined && { x: Math.min(card.x, roundShare(1 - width)) }) }
+}
 
 /** The time, with every second that somebody can see it. */
-function useNow(visible: boolean) {
+function useNow() {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!visible) return
     const tick = () => { if (document.visibilityState !== 'hidden') setNow(Date.now()) }
     tick(); const timer = setInterval(tick, 1000); document.addEventListener('visibilitychange', tick)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
-  }, [visible])
+  }, [])
   return now
 }
 
@@ -75,27 +82,27 @@ export function todayOf(data: Pick<Bootstrap, 'records' | 'jobs' | 'nextRuns'>, 
   return entries.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
 }
 
-function Today({ data, now, open, go }: { data: Bootstrap; now: number; open: (id: string) => void; go: (place: Place) => void }) {
-  const { t, locale } = useI18n()
+function Today({ data, open, go }: { data: Bootstrap; open: (id: string) => void; go: (place: Place) => void }) {
+  const { t, locale } = useI18n(), now = useNow()
   // The list only changes with the data or the minute, and the time beside it each second.
   const minute = Math.floor(now / 60_000)
   const entries = useMemo(() => todayOf(data, minute * 60_000, job => jobName(job.id, job.type, job.name, t)), [data, minute, t])
   const time = (at: number) => new Date(at).toLocaleTimeString(intlLocale(locale), { hour: 'numeric', minute: '2-digit' })
   const over = (entry: Entry) => entry.at !== undefined && (entry.end ?? entry.at) < now
   const next = entries.find(entry => entry.at !== undefined && entry.at > now)
-  // What is over makes room first.
-  const listed = entries.length > SHOWN ? [...entries.filter(entry => !over(entry)), ...entries.filter(over)].slice(0, SHOWN).sort((a, b) => entries.indexOf(a) - entries.indexOf(b)) : entries
-  const mark = listed.findIndex(entry => entry.at !== undefined && !over(entry))
+  // What is over makes room first, and of that what is over for longest.
+  const extra = new Set([...entries.filter(entry => !over(entry)), ...entries.filter(over).reverse()].slice(SHOWN))
+  const mark = entries.find(entry => entry.at !== undefined && !over(entry))
+  // How long it is until then stands apart, so that it is still there when a small card cuts the title.
+  const [beforeIt, afterIt] = next ? t('Next: {what}, {when}', { what: next.title, when: '\n' }).split('\n') : []
   return <>
-    <p className="first-clock"><span>{new Date(now).toLocaleDateString(intlLocale(locale), { weekday: 'long', month: 'long', day: 'numeric' })}</span><time>{new Date(now).toLocaleTimeString(intlLocale(locale))}</time></p>
-    {next && <p className="muted">{t('Next: {what}, {when}', { what: next.title, when: timeLeft(next.at! - now, locale, t) })}</p>}
+    <p className="first-clock"><span>{new Date(now).toLocaleDateString(intlLocale(locale), { weekday: 'long', month: 'long', day: 'numeric' })}</span><ClockTime now={new Date(now)}/></p>
+    {next && <p className="first-next"><span>{beforeIt}</span><span>{timeLeft(next.at! - now, locale, t)}{afterIt}</span></p>}
     <StoppedCalendars records={data.records} always fresh={data}/>
     {!entries.length && <div className="space-y-2"><p className="muted">{t('Events and what is due today will show here.')}</p>
       <button type="button" className="btn" onClick={() => go('Connections')}>{t('Connect a calendar')}</button></div>}
-    <ul className="first-list">{listed.map((entry, i) => <li key={entry.id} data-over={over(entry) || undefined} data-now={i === mark || undefined}>
-      <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler')}>
-        <span className="first-when">{entry.at === undefined ? t('Today') : time(entry.at)}</span><LineTitle title={entry.title} example={entry.record && isExample(entry.record)}/></button></li>)}</ul>
-    {entries.length > listed.length && <button type="button" className="btn" onClick={() => go('One DB')}>{t('{count} more', { count: entries.length - listed.length })}</button>}
+    <CardList items={entries} extra={entry => extra.has(entry)} marks={entry => ({ 'data-over': over(entry) || undefined, 'data-now': entry === mark || undefined, 'data-next': entry === next || undefined })}>{entry => <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler')}>
+      <span className="first-when">{entry.at === undefined ? t('Today') : time(entry.at)}</span><LineTitle title={entry.title} example={entry.record && isExample(entry.record)}/></button>}</CardList>
   </>
 }
 
@@ -108,13 +115,11 @@ function Tasks({ data, card, open, go, newRecord }: { data: Bootstrap; card: Das
   if (board) return <DashboardPicker boards={[board]} records={data.records} onRecordSelect={record => open(record.id)}/>
   if (groups.every(({ items }) => !items.length)) return <div className="space-y-2"><p className="muted">{t('Tasks you add will show here.')}</p>
     <button type="button" className="btn" onClick={() => newRecord ? newRecord() : go('One DB')}>{t('Write your first task')}</button></div>
-  const more = groups.reduce((sum, { items }) => sum + Math.max(0, items.length - SHOWN / 2), 0)
   return <>{groups.filter(({ items }) => items.length).map(({ label, items }) => <section key={label} aria-label={t(label)}>
     <h4>{t(label)} <span className="muted">{items.length}</span></h4>
-    <ul className="first-list">{items.slice(0, SHOWN / 2).map(task => <li key={task.id}><button type="button" onClick={() => open(task.id)}>
-      <LineTitle title={task.title} example={isExample(task)}/>{task.dueAt && <span className="first-meta muted">{shortDate(task.dueAt, locale)}</span>}</button></li>)}</ul>
-  </section>)}
-  {!!more && <button type="button" className="btn" onClick={() => go('One DB')}>{t('{count} more', { count: more })}</button>}</>
+    <CardList items={items} extra={(_, at) => at >= SHOWN / 2} total={items.length}>{task => <button type="button" onClick={() => open(task.id)}>
+      <LineTitle title={task.title} example={isExample(task)}/>{task.dueAt && <span className="first-meta muted">{shortDate(task.dueAt, locale)}</span>}</button>}</CardList>
+  </section>)}</>
 }
 
 function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string) => void; go: (place: Place, recordId?: string) => void }) {
@@ -128,8 +133,8 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
   }, [api, data])
   if (!notices) return <p className="muted" role="status">{t(failed ? 'The notices could not be read. Solum tries it again.' : 'Loading…')}</p>
   if (!notices.length) return <p className="muted">{t('No notices.')}</p>
-  return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : notice.kind === 'job_done' ? notice.taskId : undefined) }}>
-    {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<LineTitle title={words(notice).title}/></button></li>)}</ul>
+  return <CardList items={notices} extra={(_, at) => at >= NOTES} total={notices.length}>{notice => <button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : notice.kind === 'job_done' ? notice.taskId : undefined) }}>
+    {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<LineTitle title={words(notice).title}/></button>}</CardList>
 }
 
 type CardAct = MenuEntry & ContextMenuItem
@@ -149,15 +154,8 @@ function FirstScreenCard({ card, name, place, count, editable, board, acts, form
   return <section ref={context.ref} onContextMenu={context.onContextMenu} data-card-id={card.id} className="card first-card" data-kind={card.kind} data-running={running || undefined}
     onPointerDown={editable ? event => board.current?.grab(event, card.id) : undefined} aria-label={name} aria-describedby={describedBy}>
     <span id={describedBy} className="sr-only">{t('Card {name}, {place} of {count}', { name, place, count })}</span>
-    <div className="first-card-in">
-      <h3>
-        {icon}<span className="first-card-name" dir="auto">{name}</span>
-        {editable && <MenuButton className="icon first-card-menu-button" label={t('Card options for {name}', { name })} entries={acts()} onChoose={id => void acts().find(act => act.id === id)?.run?.()}><MoreHorizontal aria-hidden="true"/></MenuButton>}
-      </h3>
-      {form}
-      <div className="first-card-body">{children}</div>
-    </div>
-    {editable && <>
+    <CardFace name={name} icon={icon} form={form} menu={editable && <MenuButton className="icon first-card-menu-button" label={t('Card options for {name}', { name })} entries={acts()} onChoose={id => void acts().find(act => act.id === id)?.run?.()}><MoreHorizontal aria-hidden="true"/></MenuButton>}>{children}</CardFace>
+    {editable && !form && <>
       <span className="first-card-edge" data-edge="end" onPointerDown={resizes('end')}/>
       <span className="first-card-edge" data-edge="bottom" onPointerDown={resizes('bottom')}/>
       <button type="button" className="first-card-resize" aria-label={t('Resize {item}', { item: name })} aria-describedby={keys} title={t('Resize {item}', { item: name })} onPointerDown={resizes('corner')} onKeyDown={step} onBlur={endSteps}><span aria-hidden="true"/></button>
@@ -216,13 +214,18 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   }
   const addCard = useRef<HTMLButtonElement>(null), undoes = useRef<HTMLButtonElement>(null), focusUndo = useRef(false)
   const sizeOf = useCallback((card: DashboardCard) => widgets?.find(({ id }) => id === card.widgetId)?.widget.size, [widgets])
+  /** The card whose widget is changed by hand, as large as it is without the form. */
+  const behindForm = useRef<ArrangedCard>(undefined)
   const { grid, marks, board, width, inOrder } = useCardBoard(
-    useCallback((row: number) => layout && arrangeDashboard(layout, row, sizeOf), [layout, sizeOf]),
+    useCallback((row: number) => {
+      const now = layout && arrangeDashboard(layout, row, sizeOf), id = changing && layout?.cards.find(card => card.widgetId === changing)?.id
+      behindForm.current = id ? now?.cards.find(card => card.id === id) : undefined
+      return now && { ...now, cards: now.cards.map(card => card === behindForm.current ? withRoomForForm(card, row) : card) }
+    }, [changing, layout, sizeOf]),
     change => keep(change),
   )
   const base = layout ? orderedDashboardCards(layout, width) : [], shown = base.filter(card => !card.hidden), hidden = base.filter(card => card.hidden)
   const empty = !!layout && !shown.length
-  const now = useNow(shown.some(({ kind }) => kind === 'today-calendar'))
   const nameOf = (card: DashboardCard) => card.label ?? widgetOf(card)?.widget.title ?? t(names[card.kind])
   // In incognito, the chat keeps nothing, so a widget is changed by hand there.
   const inChat = data.incognito?.session ? undefined : askInChat
@@ -235,17 +238,18 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void latest.current() }, LOOK_MS)
     return () => clearInterval(timer)
   }, [empty])
-  const notes = useMemo(() => data.records.filter(record => record.type === 'note' && record.status !== 'archived').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, NOTES), [data.records])
+  const notes = useMemo(() => data.records.filter(record => record.type === 'note' && record.status !== 'archived').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [data.records])
   const answering = data.models.filter(model => model.available && !model.account && isLanguageModel(model,data.settings.memory?.embeddingModel))
   const chosen = chatModel && everyModel(data).find(item => item.id === chatModel && item.available && (isLanguageModel(item,data.settings.memory?.embeddingModel) || isChoosing(item.id)))
   const body = useCallback((card: DashboardCard): ReactNode => {
     switch (card.kind) {
+      case 'today-calendar': return <Today data={data} open={open} go={go}/>
       case 'live-activity': return <LiveActivity activity={activity} models={data.homeModels ?? data.models} onOpenModelSettings={openModelSettings}/>
       case 'onedb-board': return <Tasks data={data} card={card} open={open} go={go} newRecord={newRecord}/>
       case 'notifications': return <Notices data={data} open={open} go={go}/>
-      case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><LineTitle title={note.title} example={isExample(note)}/></button></li>)}</ul>
+      case 'notes': return notes.length ? <CardList items={notes} extra={(_, at) => at >= NOTES}>{note => <button type="button" onClick={() => open(note.id)}><LineTitle title={note.title} example={isExample(note)}/></button>}</CardList>
         : <div className="space-y-2"><p className="muted">{t('Notes you write will show here.')}</p>{writeNote && <button type="button" className="btn" onClick={() => writeNote()}>{t('Write your first note')}</button>}</div>
-      case 'connections': return <>{chosen&&<p className="muted">{t('Chat model')} · {modelLabel(chosen.id,everyModel(data),t)}</p>}{(answering.length>0||!chosen)&&<p className="muted">{answering.length ? t('AI that can answer: {names}', { names: [...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ') }) : t('No AI is connected yet.')}</p>}<div className="flex flex-wrap gap-2 mt-2">{!answering.length&&!chosen&&<button type="button" className="btn" onClick={openModelSettings}>{t('Connect an AI')}</button>}<button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></div></>
+      case 'connections': return <>{chosen&&<p className="muted"><span className="first-lead">{t('Chat model')} · </span>{modelLabel(chosen.id,everyModel(data),t)}</p>}{(answering.length>0||!chosen)&&<p className="muted">{answering.length ? <><span className="first-lead">{t('AI that can answer: {names}', { names: '' })}</span>{[...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ')}</> : t('No AI is connected yet.')}</p>}<div className="flex flex-wrap gap-2 mt-2">{!answering.length&&!chosen&&<button type="button" className="btn" onClick={openModelSettings}>{t('Connect an AI')}</button>}<button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></div></>
       case 'usage': return <FirstScreenUsage data={data} live={quotas} open={() => go('Usage')}/>
       default: return null
     }
@@ -280,7 +284,8 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     if (!layout || !editing || !card) return Promise.resolve(false)
     const before = what === 'stepped' && steps.current?.id === id ? steps.current.before : layout
     steps.current = what === 'stepped' ? { id, before } : undefined
-    const next = placeDashboardCards(layout, cards.map(place => ({ ...place, size: sizeOf(base.find(one => one.id === place.id)!) })), width)
+    const { current: behind } = behindForm
+    const next = placeDashboardCards(layout, cards.map(place => ({ ...place, ...(place.id === behind?.id && { width: behind.width, height: behind.height, x: place.id === id ? place.x : behind.x ?? place.x }), size: sizeOf(base.find(one => one.id === place.id)!) })), width)
     return apply(next, what === 'moved' ? movedTo(id, cards.map(({ id }) => id)) : what === 'fitted' ? t('{item} is as high as its content again.', { item: nameOf(card) }) : t('{item} is now {width} pixels wide and {height} high.', { item: nameOf(card), ...size }), before)
   }
   /** One place further in the order. Once somebody has put a card anywhere, it changes places with the next one. */
@@ -365,7 +370,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
           form={own && changing === own.id ? <WidgetForm key={own.id + own.updatedAt} made={own} models={data.models} busy={working} close={() => setChanging(undefined)} ask={inChat && (() => inChat({ change: { id: own.id, title: own.widget.title } }))}
             save={widget => changeWidget('change', async () => { const now = await api.changeWidget(own.id, { widget, seen: own.updatedAt, agreed: true }); return { said: t('“{name}” is changed.', { name: widget.title }), undo: () => api.changeWidget(own.id, { widget: own.widget, seen: now.updatedAt, agreed: true }) } })}/> : undefined}
           running={card.kind === 'live-activity' && activity.running > 0} icon={card.kind === 'today-calendar' ? <CalendarDays aria-hidden="true"/> : undefined}>
-          {card.kind === 'widget' ? <WidgetCard made={own} models={data.models} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
+          {card.kind === 'widget' ? <WidgetCard made={own} models={data.models} failed={failed} look={look} refresh={refresh} acts={{ open, writeNote, ask: askInChat && (question => askInChat({ question })) }}/> : body(card)}
         </FirstScreenCard>
       })}
       <div ref={marks} aria-hidden="true"/>

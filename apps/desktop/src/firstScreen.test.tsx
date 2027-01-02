@@ -127,7 +127,7 @@ describe('the first screen', () => {
 
   it('opens first, with what goes on, what today has, and what waits', async () => {
     await open()
-    expect(card('Connections').getByText('AI that can answer: Claude Code')).toBeTruthy()
+    expect(card('Connections').getAllByText('Claude Code').map(line => line.textContent)).toContain('AI that can answer: Claude Code')
     for (const name of ['What Solum is doing', 'Today', 'Tasks', 'Notices', 'Latest notes', 'Connections']) expect(card(name)).toBeTruthy()
     expect(card('Tasks').getByRole('button', { name: 'Write the letter' })).toBeTruthy()
     expect(card('Latest notes').getByRole('button', { name: 'Thoughts' })).toBeTruthy()
@@ -149,13 +149,14 @@ describe('the first screen', () => {
     expect([card('Tasks').queryByText('No open tasks.'), card('Tasks').queryByText('Over')]).toEqual([null, null])
   })
 
-  it('counts all that a list of tasks stands for, and says how many more there are', async () => {
+  it('counts all that a list of tasks stands for, and opens the others in the card', async () => {
     data.records = [...['One', 'Two', 'Three', 'Four', 'Five'].map(title => record(title, { type: 'task' })), record('From the examples', { type: 'task', properties: { demo: true } })]
     await open()
     const todo = card('Tasks').getByRole('region', { name: 'To Do' })
-    expect([within(todo).getByRole('heading').textContent, within(todo).getAllByRole('listitem').length]).toEqual(['To Do 6', 4])
+    expect([within(todo).getByRole('heading').textContent, within(todo).getAllByRole('listitem').filter(entry => !entry.hasAttribute('data-extra')).length]).toEqual(['To Do 6', 4])
     fireEvent.click(card('Tasks').getByRole('button', { name: '2 more' }))
-    await screen.findByRole('heading', { name: 'One DB', level: 1 })
+    expect(card('Tasks').getByRole('button', { name: 'Show less' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeTruthy()
   })
 
   it('has the whole of a long title where the pointer rests', async () => {
@@ -278,7 +279,7 @@ describe('the first screen', () => {
     const made = { id: 'w-1', widget: bills(), createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }
     mockWidgets([made]); vi.mocked(api.dashboardLayout).mockResolvedValue({ layout: createDefaultDashboardLayout() })
     await open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Card options for Bills' })); fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit Bills' })); fireEvent.click(screen.getByRole('button', { name: 'Change it in the chat' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Card options for Bills' })); fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' })); fireEvent.click(screen.getByRole('button', { name: 'Change it in the chat' }))
     await waitFor(() => expect(document.activeElement).toBe(field()))
     expect(screen.getByText('Changes “Bills”')).toBeTruthy()
     fireEvent.change(field(), { target: { value: 'smaller' } }); fireEvent.keyDown(field(), { key: 'Enter' })
@@ -297,29 +298,25 @@ describe('the first screen', () => {
     await waitFor(() => expect(field().value).toBe('Half a thought\n\nWhat is next?')); expect(home.ask).not.toHaveBeenCalled()
   })
 
-  it('gives a card on a right click Hide, Smaller and Larger, and saves what was chosen', async () => {
+  it('gives a card the same menu on a right click as its button, and saves what was chosen', async () => {
     const stop = installContextMenu({ development: false, onRefresh: vi.fn() })
     try {
       vi.spyOn(api, 'dashboardLayout').mockResolvedValue({ layout: createDefaultDashboardLayout() })
       const save = vi.spyOn(api, 'saveDashboardLayout').mockImplementation(async layout => ({ layout }))
       render(<><App/><ContextMenuLayer/></>)
+      const today = () => screen.getByRole('region', { name: 'Today' }), items = () => screen.getAllByRole('menuitem').map(item => item.textContent)
       await screen.findByRole('region', { name: 'Today' })
-      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
-      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Hide', 'Smaller', 'Larger'])
-      const cardIn = (call: number) => (save.mock.calls[call]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.find(item => item.id === 'today-calendar')!
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Smaller' }))
+      fireEvent.click(await card('Today').findByRole('button', { name: 'Card options for Today' }))
+      const offered = items(); expect(offered).toEqual(['Move up', 'Move down', 'Fit to content', 'Hide', 'Reset the dashboard'])
+      fireEvent.click(card('Today').getByRole('button', { name: 'Card options for Today' }))
+      fireEvent.contextMenu(today()); expect(items()).toEqual(offered)
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' }))
       await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
-      expect(cardIn(0).span).toBe(1)
-      // One step larger brings it back to the span of its kind, which is no longer written out.
-      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Larger' }))
-      await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
-      expect(cardIn(1).span).toBeUndefined()
+      expect((save.mock.calls[0]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.map(({ id }) => id).slice(0, 3)).toEqual(['live-activity', 'onedb-board', 'today-calendar'])
       // Hide takes it off the screen, and the layout keeps it as hidden.
-      fireEvent.contextMenu(screen.getByRole('region', { name: 'Today' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
+      fireEvent.contextMenu(today()); fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
       await waitFor(() => expect(screen.queryByRole('region', { name: 'Today' })).toBeNull())
-      expect(cardIn(2).hidden).toBe(true)
+      expect((save.mock.calls[1]![0] as ReturnType<typeof createDefaultDashboardLayout>).cards.find(({ id }) => id === 'today-calendar')!.hidden).toBe(true)
     } finally { stop() }
   })
 })
