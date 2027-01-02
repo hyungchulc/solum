@@ -94,7 +94,7 @@ export function DrawQuestion({ question, drawn, place, away, field, microphone, 
     {(said || words || problem || blocked) && <div className="draw-question-answer" role="region" aria-label={t('Answer')} tabIndex={0}>
       {words && <Written text={words} writing={busy}/>}
       {picture && (picture.place === 'picture' ? <AnswerDrawingParts drawing={picture}/> : <AnswerDrawing drawing={picture}/>)}
-      {call && <AllowCall call={call} model={question.named(call.position?.model ?? call.picture?.model ?? active?.modelId ?? '')} busy={question.deciding} decide={decision => void question.decide(decision)}/>}
+      {active && call && <AllowCall call={call} model={question.named(call.position?.model ?? call.picture?.model ?? active.modelId ?? '')} busy={question.deciding(active)} decide={decision => void question.decide(active, decision)}/>}
       {said && <p role="status" className="muted">{said}</p>}
       {problem && <p role="alert">{problem}</p>}
       {blocked && <p role="status" className="muted">{blocked}</p>}

@@ -116,7 +116,7 @@ describe("the record of a Task, after its answer is in the chat", () => {
     db.sqlite.prepare("UPDATE home_conversation SET active_id = NULL, active_phase = NULL WHERE singleton = 1").run();
     // Another one goes on beside it.
     db.sqlite.exec("CREATE TABLE home_aside (active_id TEXT PRIMARY KEY, active_phase TEXT); INSERT INTO home_aside VALUES('turn-0', 'running')");
-    expect(closures.answered(run.id)).toBeUndefined();
+    expect(closures.answered(run.id, result)).toBeUndefined();
     db.sqlite.exec("UPDATE home_aside SET active_phase = 'interrupted'");
     expect(closures.settle(() => result)).toBe(1);
     expect(db.getRecord(run.recordId)!.status).toBe("done");

@@ -22,7 +22,7 @@ export interface QuickAskKey {
   changeShortcut: (shortcut: string) => Promise<unknown>; toggle: (on: boolean) => void; open: () => void
 }
 
-const problemOf = ({ enabled, status, failed, conflict }: Anywhere): MessageKey | undefined =>
+const problemOf = ({ enabled, status, failed, conflict }: Omit<Anywhere, 'toggle' | 'disabled'>): MessageKey | undefined =>
   conflict ? 'This shortcut conflicts with another Solum or system shortcut.'
     : failed ? 'The device shortcut preference could not be saved.'
       : status === 'release_failed' ? 'The previous shortcut could not be released. Quit Solum to release it.'
