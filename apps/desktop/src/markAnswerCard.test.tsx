@@ -15,6 +15,16 @@ const drawn = (text: string) =>
     ],
   }) + '\n```'
 const answer = drawn('The lamp shines through the panel.')
+const pictureDrawn = (text: string) =>
+  text + '\n\n```solum-drawing\n' + JSON.stringify({
+    place: 'picture',
+    shapes: [
+      { kind: 'line', from: { x: 0.1, y: 0.2 }, to: { x: 0.5, y: 0.2 } },
+      { kind: 'circle', x: 0.5, y: 0.5, r: 0.2 },
+      { kind: 'label', x: 0.2, y: 0.3, text: 'lens' },
+    ],
+  }) + '\n```'
+const pictureAnswer = pictureDrawn('The lamp shines through the panel.')
 
 const writeText = vi.fn(async (_: string) => {})
 const created = { record: { id: 'note-1', type: 'note', title: 'x' } }
@@ -58,6 +68,9 @@ describe('the answer card beside the mark', () => {
     // Nothing is loaded or linked from what a model wrote.
     expect(card.querySelectorAll('script,img,a,iframe,image,foreignObject')).toHaveLength(0)
     expect(card.querySelector('[href],[src]')).toBeNull()
+    // A card-placed drawing stays in the card and makes no overlay on any picture.
+    expect(document.querySelector('.answer-on-picture')).toBeNull()
+    expect(card.getAttribute('data-drawing-place')).toBe('card')
   })
 
   it('stands beside the mark on the side of the picture that has room', () => {
@@ -181,5 +194,61 @@ describe('the answer card beside the mark', () => {
     view.rerender(<MarkAnswerCard mark={mark} question="Q" text="Half of it." running={false} incomplete onClose={vi.fn()} onNextQuestion={vi.fn()} />)
     expect(within(card).getByText('This answer is not complete.')).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'Enlarge' })).toBeTruthy()
+  })
+
+  it('lays a picture-placed drawing over the picture itself, not in the card body, and still reads its parts aloud', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+    const { card } = renderCard({ text: pictureAnswer })
+    // The card body has no canvas of its own for this drawing.
+    expect(card.getAttribute('data-drawing-place')).toBe('picture')
+    expect(card.querySelector('figure.answer-drawing')).toBeNull()
+    expect(card.querySelector('.answer-on-picture')).toBeNull()
+    // The shapes lie over the picture, in the picture's own box: 1000×500 here.
+    const overlay = document.querySelector('.answer-on-picture') as HTMLElement
+    expect(overlay).toBeTruthy()
+    expect(overlay.parentElement).toBe(card.parentElement)
+    const svg = overlay.querySelector('svg')!
+    expect(svg.getAttribute('viewBox')).toBe('0 0 1000 500')
+    const line = svg.querySelector('line')!
+    expect([line.getAttribute('x1'), line.getAttribute('y1'), line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['100', '100', '500', '100'])
+    const circle = svg.querySelector('circle')!
+    expect([circle.getAttribute('cx'), circle.getAttribute('cy'), circle.getAttribute('r')]).toEqual(['500', '250', '100'])
+    expect(svg.querySelector('text')!.textContent).toBe('lens')
+    // VoiceOver still reads the drawing as an ordered list of its parts from the card.
+    const parts = within(card).getByRole('list', { name: 'Parts of the drawing' })
+    expect(within(parts).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Line from 10%, 20% to 50%, 20%',
+      'Circle at 50%, 50% with radius 20%',
+      'Label “lens” at 20%, 30%',
+    ])
+    // The raw block never shows as text, and nothing is loaded or linked.
+    expect(card.textContent).not.toContain('solum-drawing')
+    expect(overlay.querySelectorAll('script,img,a,iframe,image,foreignObject')).toHaveLength(0)
+    expect(overlay.querySelector('[href],[src]')).toBeNull()
+    // Copying still carries the sentences and the parts in words.
+    fireEvent.click(within(card).getByRole('button', { name: 'Copy answer' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('The lamp shines through the panel.\n\nLine from 10%, 20% to 50%, 20%\nCircle at 50%, 50% with radius 20%\nLabel “lens” at 20%, 30%')
+  })
+
+  it('adds the picture-placed drawing to the picture once the block is whole, never while it is arriving', () => {
+    const partial = 'The lamp shines through the panel.\n\n```solum-drawing\n{"place":"picture","shapes":[{"kind":"line","from":{"x":0.1,"y":0.2}'
+    const { card, view } = renderCard({ text: partial, running: true })
+    expect(document.querySelector('.answer-on-picture')).toBeNull()
+    expect(card.querySelector('figure.answer-drawing')).toBeNull()
+    expect(card.textContent).not.toContain('solum-drawing')
+    view.rerender(<MarkAnswerCard mark={mark} question="Q" text={pictureAnswer} running onClose={vi.fn()} onNextQuestion={vi.fn()} status="Answering…" />)
+    expect(document.querySelector('.answer-on-picture')).toBeTruthy()
+    expect(card.querySelector('figure.answer-drawing')).toBeNull()
+    expect(within(card).getByRole('list', { name: 'Parts of the drawing' })).toBeTruthy()
+  })
+
+  it('removes the picture drawing with the card, and keeps it beside a private answer that cannot be saved as a note', () => {
+    const { card, view } = renderCard({ text: pictureAnswer, allowNote: false })
+    expect(document.querySelector('.answer-on-picture')).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: 'Save as note' })).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: 'Close the answer' }))
+    // Closing unmounts the card in Timeline; a card that leaves takes the drawing on the picture with it.
+    view.unmount()
+    expect(document.querySelector('.answer-on-picture')).toBeNull()
   })
 })
