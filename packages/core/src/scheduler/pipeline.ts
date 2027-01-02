@@ -328,10 +328,17 @@ function reachesFurther({ kind, prompt }: PipelineStep, from: PipelinesThen["rea
   // 0 is no limit, and for a number of days it is never.
   const above = (now: number, before: number) => before > 0 && (now === 0 || now > before);
   if (Object.hasOwn(DAYS, kind)) {
-    return DAYS[kind as keyof typeof DAYS].some((field) => {
+    const daysFurther = DAYS[kind as keyof typeof DAYS].some((field) => {
       const before = from.settings.advanced[field], now = to.settings.advanced[field];
       return unread(`advanced.${field}`) || now > 0 && (before === 0 || now < before);
     });
+    // The cap on what captures take (GB) deletes more when it is on where it was off, or made smaller.
+    const cutsMore = (() => {
+      if (kind !== "old_captures") return false;
+      const before = from.settings.advanced.captureStorageLimitGB, now = to.settings.advanced.captureStorageLimitGB;
+      return unread("advanced.captureStorageLimitGB") || now > 0 && (before === 0 || now < before);
+    })();
+    return daysFurther || cutsMore;
   }
   // No other step asks a model that sends anything. A pass in a forest is always more: Solum is an agent there only after a new yes.
   if (STEPS[kind]?.model !== "chosen") return false;

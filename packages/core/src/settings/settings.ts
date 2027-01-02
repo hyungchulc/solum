@@ -93,7 +93,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, versionRetentionDays: 0, backupDir: "", backupsKept: 7 },
+  // A cap on what captures take, in GB, as Reprise kept one. Off until the user turns it on, so no workspace loses captures by default.
+  advanced: { dataRetentionDays: 0, captureStorageLimitGB: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, versionRetentionDays: 0, backupDir: "", backupsKept: 7 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -168,7 +169,10 @@ const SHORTCUTS = {
   "general.quickWriteTypeShortcut": { name: "quickWriteTypeShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
 } as const;
 
-/** Inclusive. All are whole numbers except the budget. */
+/** Budgets and the storage cap may be fractional; the rest are whole numbers. */
+const FRACTIONAL = new Set(["models.monthlyBudgetUsd", "advanced.captureStorageLimitGB"]);
+
+/** Inclusive. All are whole numbers except the budget and the storage cap. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
   "general.answerPauseMs": [500, 15_000],
@@ -197,6 +201,8 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "usage.resetDayOfMonth": [1, 31],
   "scheduler.evalAlertPct": [0, 100],
   "advanced.dataRetentionDays": [0, 36_500],
+  /** In GB. 0 turns the cap off; a positive value is read through captureLimitBytes (0.1 to 10,000 GB). */
+  "advanced.captureStorageLimitGB": [0, 10_000],
   "advanced.shrinkCapturePicturesDays": [0, 36_500],
   "privacy.sentRetentionDays": [0, 36_500],
   "advanced.soundRetentionDays": [0, 36_500],
@@ -312,7 +318,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   }
   if (typeof value === "number") {
     const [min, max] = SETTING_RANGES[path]!;
-    const whole = path !== "models.monthlyBudgetUsd";
+    const whole = !FRACTIONAL.has(path);
     if (!(value >= min && value <= max) || (whole && !Number.isInteger(value))) {
       throw whole ? told(TypeError, "{setting} must be a whole number from {min} to {max}.", { setting: path, min, max })
         : new TypeError(`${path} must be a number from ${min} to ${max}.`);
