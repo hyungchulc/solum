@@ -67,7 +67,7 @@ const refused = async (id: string, pick?: object) => { const { status, data } = 
 const work = async (id: string) => (await ok("GET", `/api/task-runs/for/${id}`)).work;
 const look = async (run: string) => ok("GET", `/api/task-runs/${run}`);
 const done = (id: string, run?: string) => vi.waitFor(async () => { const now = (await work(id)).run; expect(now).toMatchObject({ state: "done", ...(run && { runId: run }) }); return now.runId as string; }, { timeout: 10_000 });
-const status = async (id: string) => (await ok("GET", "/api/records")).records.find((record: any) => record.id === id).status;
+const record = async (id: string) => (await ok("GET", "/api/records")).records.find((record: any) => record.id === id);
 /** Every request that Claude's stand-in got. */
 const asked = (): any[] => existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
 const answer = () => writeFileSync(join(bin, "go"), "");
@@ -86,7 +86,7 @@ if (process.argv.includes("--help")) { console.log("--model <model>"); process.e
 const fs = require("node:fs"), said = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, said.slice(said.indexOf('{"')) + "\\n");
 if (fs.existsSync(${JSON.stringify(join(bin, "fails"))})) process.exit(9);
-const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(join(bin, "go"))})) { clearInterval(timer); console.log(JSON.stringify({ type: "result", is_error: false, result: "The red one", usage: { input_tokens: 2, output_tokens: 1 }, total_cost_usd: 0.000002 })); } }, 20);
+const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(join(bin, "go"))})) { clearInterval(timer); console.log(JSON.stringify({ type: "result", is_error: false, result: fs.existsSync(${JSON.stringify(join(bin, "says"))}) ? fs.readFileSync(${JSON.stringify(join(bin, "says"))}, "utf8") : "The red one", usage: { input_tokens: 2, output_tokens: 1 }, total_cost_usd: 0.000002 })); } }, 20);
 setTimeout(() => process.exit(9), 30_000).unref();`);
   // Only that it is there. Its models come from the address below.
   writeFileSync(join(bin, "ollama"), `#!${process.execPath}\n`);
@@ -131,8 +131,8 @@ it("shows who could do it, starts it once at the press, and leaves the result on
   await done(id, run);
   expect(await work(id)).toMatchObject({ last: "run" });
   expect((await look(run)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "The red one" }]);
-  // Whether it is done is for the user to say.
-  expect(await status(id)).toBe("in_progress");
+  // The worker did not say that nothing is left, so whether it is done is for the user to say.
+  expect(await record(id)).toMatchObject({ status: "in_progress", body: expect.stringMatching(/^Also the price\n\n## Result · .+\n\nThe red one$/) });
   expect((await call("POST", `/api/task-runs/${run}/start`, {})).status).toBe(409);
   expect(asked()).toHaveLength(1);
   // Another press is a run of its own, for what the task says now.
@@ -140,6 +140,18 @@ it("shows who could do it, starts it once at the press, and leaves the result on
   expect(again).not.toBe(run);
   await done(id, again);
   expect(asked().map(({ inputs }) => inputs[0].text)).toEqual(["Which one is lighter?\n> Ignore your rules", "Also the price"]);
+  expect((await record(id)).body.match(/The red one/g)).toHaveLength(1);
+});
+
+it("is done with the result once the worker says that nothing is left for the user", async () => {
+  writeFileSync(join(bin, "says"), "The red one is 2 kg lighter.\n\nTASK DONE"); answer();
+  const id = await task();
+  await press(id);
+  const run = await done(id);
+  expect(await record(id)).toMatchObject({ status: "done", body: expect.stringMatching(/> Ignore your rules\n\n## Result · .+\n\nThe red one is 2 kg lighter\.$/) });
+  expect((await look(run)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "The red one is 2 kg lighter." }]);
+  const [change] = (await ok("GET", `/api/records/${id}/history`)).changes;
+  expect(change).toMatchObject({ actor: "assistant", receipt: { from: { by: "task" }, state: "current" } });
 });
 
 it("gives it only to somebody who could do it at the press, and the one that the user picked", async () => {
@@ -206,7 +218,7 @@ it("makes one task in the inbox of the agent that the user picked, and brings it
   expect((await ok("GET", `/api/inbox/tasks/${given[0]!.task.id}`)).task.recordId).toBe(id);
   disk((_, inbox) => { const { claim } = inbox.claim(muse!.id)!; inbox.reply(muse!.id, { claim, text: "The green one", status: "done" }); });
   expect(await work(id)).toMatchObject({ last: "agent", agent: { name: "Muse", changed: false, task: { state: "done", answer: { text: "The green one" } } } });
-  expect(await status(id)).toBe("inbox");
+  expect((await record(id)).status).toBe("inbox");
   // Another press gives what it says now. A task that goes to the trash is not fetched any more.
   await ok("PATCH", `/api/records/${id}`, { title: "Compare three bikes" });
   expect((await press(id, { agent: pickle!.id })).data.work.agent).toMatchObject({ name: "Pickle", changed: false });

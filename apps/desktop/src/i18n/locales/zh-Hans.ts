@@ -832,6 +832,7 @@ export const zhHans: LoadedTexts = {
   "Undo: {what}": "撤销：{what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "之后它在别处被更改或使用，因此无法在这里撤销。",
   "Your assistant, as you asked in the chat": "你的助理，按你在对话中的要求",
+  "Solum, with the result of this task": "Solum，写入了此任务的结果",
   "This was undone.": "此操作已撤销。",
   "What agents have added": "智能体添加的内容",
   "Added in the last day, after your yes": "过去一天内经你同意添加",

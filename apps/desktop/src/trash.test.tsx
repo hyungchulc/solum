@@ -117,9 +117,9 @@ it('shows what a record was like before each change, and goes back there',async(
 })
 
 it('offers Undo in the history only for a change of an assistant, an agent or a paired device that can be taken back',async()=>{
-  const receipt=(id:string,state:'current'|'changed'|'undone',from:{by:'home'}|{by:'agent';way:string;name?:string}|{by:'device';name:string})=>({receipt:{id,from,state}})
+  const receipt=(id:string,state:'current'|'changed'|'undone',from:{by:'home'}|{by:'task'}|{by:'agent';way:string;name?:string}|{by:'device';name:string})=>({receipt:{id,from,state}})
   vi.spyOn(api,'recordHistory').mockResolvedValue({createdAt:at,changes:[
-    {...change(9,'edit',{status:'todo'}),actor:'assistant',...receipt('r9','current',{by:'home'})},{...change(8,'edit',{title:'Old'}),actor:'assistant',...receipt('r8','undone',{by:'home'})},
+    {...change(9,'edit',{status:'todo'}),actor:'assistant',...receipt('r9','current',{by:'home'})},{...change(8,'edit',{title:'Old'}),actor:'assistant',...receipt('r8','undone',{by:'task'})},
     {...change(5,'create'),actor:'mcp_http',...receipt('r5','changed',{by:'agent',way:'mcp_http',name:'codex'})},
     {...change(4,'edit',{status:'todo'}),actor:'device',...receipt('r4','current',{by:'device',name:'Phone'})}]})
   const undo=vi.spyOn(api,'undoRecordChange').mockResolvedValue({state:'undone'})
@@ -128,7 +128,7 @@ it('offers Undo in the history only for a change of an assistant, an agent or a 
   const entries=within(await screen.findByRole('list',{name:'History'})).getAllByRole('listitem')
   // Its own row says who made it, so there is no second line about that.
   expect(entries).toHaveLength(4); expect(entries[3]!.textContent).toContain('A paired device (“Phone”)')
-  expect(entries[0]!.textContent).toContain('Your assistant, as you asked in the chat'); expect(entries[1]!.textContent).toContain('This was undone.'); expect(entries[2]!.textContent).toContain('An agent at the MCP address (“codex”)')
+  expect(entries[0]!.textContent).toContain('Your assistant, as you asked in the chat'); expect(entries[1]!.textContent).toMatch(/Solum, with the result of this task.*This was undone\./); expect(entries[2]!.textContent).toContain('An agent at the MCP address (“codex”)')
   expect(entries.map(entry=>!!within(entry).queryByRole('button',{name:'Undo'}))).toEqual([true,false,false,true])
   fireEvent.click(within(entries[0]!).getByRole('button',{name:'Undo'}))
   await waitFor(()=>expect(close).toHaveBeenCalled())

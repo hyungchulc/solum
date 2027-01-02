@@ -60,6 +60,21 @@ describe("trusted worker CLI adapter with isolated fake executables",()=>{
   for(const said of [ca.system,co.input])expect(said).toMatch(/You can search the web and open public pages[^]*put a Markdown link[^]*never the name of a private person/);
   expect(new SentLog(db).list({usedFor:"agent_task"}).entries.map(({name,web,searched})=>[name,web,searched]).sort()).toEqual([["claude",true,["museum prices","https://museum.example/prices"]],["codex",true,["museum hours"]]]);
  });
+ it("takes the line that says a task of the user is done off the result, and keeps that it was there",async()=>{
+  const record=db.createRecord({type:"task",title:"Sum up",body:"The two reports",provenance:"user_direct"}),inputs=[{kind:"record" as const,id:record.id}];
+  const ask=async(result:string)=>{
+   install("claude",output({...claudeAnswer,result}));
+   const run=admissions.admitOwn(record.id,{main:{...route(claude),inputs},workers:[{...child("a",claude),inputs}],maxConcurrent:1,localOnly:false});
+   const final=await dispatch.drive(run.id,always,taskModelAdapter(db,run.id));
+   return [final.workers[0]!.result,db.sqlite.prepare("SELECT complete FROM task_dispatch_workers WHERE run_id=?").get(run.id)!.complete];
+  };
+  expect(await ask("두 보고서의 요약\n마지막 줄\n\n**TASK DONE**\n")).toEqual(["두 보고서의 요약\n마지막 줄",1]);
+  expect(read("claude").system).toContain("TASK DONE");
+  const left="Is this TASK DONE? No:\n\nCall them first.";
+  expect(await ask(left)).toEqual([left,0]);
+  const run=admissions.admit(request([child("a",claude)]));
+  expect(taskWorkerRequest(db,run,"a").system).not.toContain("TASK DONE");
+ });
  it("keeps nothing of a worker that did something else than look things up",async()=>{
   const run=admissions.admit(request([child("a",claude)]));
   install("claude",`${output({type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input:{command:"id"}}]}})};${output(claudeAnswer)}`);

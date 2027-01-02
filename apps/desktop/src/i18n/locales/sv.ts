@@ -836,6 +836,7 @@ export const sv: LoadedTexts = {
   "Undo: {what}": "Ångra: {what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "Den ändrades eller användes någon annanstans efteråt, så det går inte att ångra här.",
   "Your assistant, as you asked in the chat": "Din assistent, på din begäran i chatten",
+  "Solum, with the result of this task": "Solum, med resultatet av uppgiften",
   "This was undone.": "Detta har ångrats.",
   "What agents have added": "Det här har agenter lagt till",
   "Added in the last day, after your yes": "Tillagt det senaste dygnet, efter ditt ja",

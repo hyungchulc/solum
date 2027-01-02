@@ -832,6 +832,7 @@ export const es: LoadedTexts = {
   "Undo: {what}": "Deshacer: {what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "Después se cambió o se usó en otro lugar, así que no se puede deshacer aquí.",
   "Your assistant, as you asked in the chat": "Tu asistente, como pediste en el chat",
+  "Solum, with the result of this task": "Solum, con el resultado de esta tarea",
   "This was undone.": "Esto se deshizo.",
   "What agents have added": "Lo que han añadido los agentes",
   "Added in the last day, after your yes": "Añadido en el último día, después de tu aprobación",

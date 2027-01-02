@@ -832,6 +832,7 @@ export const de: LoadedTexts = {
   "Undo: {what}": "Widerrufen: {what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "Danach wurde das an anderer Stelle geändert oder verwendet, deshalb lässt es sich hier nicht widerrufen.",
   "Your assistant, as you asked in the chat": "Dein Assistent, wie im Chat gewünscht",
+  "Solum, with the result of this task": "Solum, mit dem Ergebnis dieser Aufgabe",
   "This was undone.": "Das wurde widerrufen.",
   "What agents have added": "Was Agenten hinzugefügt haben",
   "Added in the last day, after your yes": "Am letzten Tag nach deinem Ja hinzugefügt",

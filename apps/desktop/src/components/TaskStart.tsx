@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {type OneDbRecord,type RecordWork,type StartModel,type StartPlan} from '../api'
 import {useI18n} from '../i18n'
 import {useApi} from '../workspace'
@@ -8,9 +8,9 @@ import {reasons} from './TaskRoutingControl'
 import {errorMessage} from './ui'
 
 const open=['waiting','claimed','silent']
-interface Props {record:OneDbRecord; /** The choice as it is stored. Another one can mean somebody else. */ target:unknown; /** The form has changes that are not saved. */ blocked:boolean; busy:boolean; done:()=>void}
+interface Props {record:OneDbRecord; /** The choice as it is stored. Another one can mean somebody else. */ target:unknown; /** The form has changes that are not saved. */ blocked:boolean; busy:boolean; done:()=>void; /** What worked on it here has ended, so the record can have what came of it. */ ended:()=>Promise<unknown>}
 /** "Do this" is the order: the task starts at once, with whoever suits it best or whom the user has picked. What comes of it is shown here. */
-export function TaskStart({record,target,blocked,busy,done}:Props) {
+export function TaskStart({record,target,blocked,busy,done,ended}:Props) {
   const api=useApi(),{t}=useI18n(),chosen=JSON.stringify(target)
   const [work,setWork]=useState<RecordWork>(),[plan,setPlan]=useState<StartPlan>(),[picked,setPicked]=useState(''),[going,setGoing]=useState(false),[problem,setProblem]=useState(''),[readError,setReadError]=useState(''),[round,setRound]=useState(0)
   // Only the newest answer counts.
@@ -34,6 +34,12 @@ export function TaskStart({record,target,blocked,busy,done}:Props) {
     const timer=setInterval(()=>void latest.current(),2000)
     return()=>clearInterval(timer)
   },[running])
+  // The result is in the notes, so they are read anew before anything is said about it here.
+  const ran=useRef(false),over=useRef(ended),[reading,setReading]=useState(false);over.current=ended
+  useLayoutEffect(()=>{
+    if(ran.current&&!running){setReading(true);void over.current().finally(()=>{if(alive.current)setReading(false)})}
+    ran.current=!!running
+  },[running])
   const people:readonly {id:string;name:string;place?:StartModel['place']}[]|undefined=plan?.target==='cloud'?plan.agents:plan?.models,one=people?.find(({id})=>id===picked)??people?.[0]
   const start=async()=>{
     if(!one||lock.current)return
@@ -44,11 +50,11 @@ export function TaskStart({record,target,blocked,busy,done}:Props) {
   }
   const where=({name,place}:{name:string;place?:StartModel['place']})=>!place?name:place.at==='here'?`${name} · ${t('This computer')}`:'name' in place&&place.name!==name?`${name} · ${place.name}`:name
   const shown=chat?.pending?chat.runId:work?.last==='run'?work.run?.runId:work?.last?undefined:chat?.runId, given=!chat?.pending&&work?.last==='agent'?work.agent:undefined
-  const result=!running&&(work?.last==='run'?work.run?.state==='done':given?.task.state==='done')&&record.status!=='done'&&record.status!=='archived'
+  const result=!running&&!reading&&(work?.last==='run'?work.run?.state==='done':given?.task.state==='done')&&record.status!=='done'&&record.status!=='archived'
   return <section className="card !p-3 space-y-3" aria-label={t('Do this')}>
     {given&&<><LiveActivityDetail key={given.task.id} item={{id:'inbox-'+given.task.id,kind:'inbox',agent:given.name,task:record.title,inboxTaskId:given.task.id,status:'running',startedAt:given.task.createdAt,...(given.task.finishedAt&&{finishedAt:given.task.finishedAt})}} modelName={id=>id}/>
       {given.changed&&<p className="muted">{t('You have changed this task since then. The agent has the text from before.')}</p>}</>}
-    {shown&&<TaskReceipt key={shown} proposal={{runId:shown,recordId:record.id,title:record.title}} modelName={id=>plan?.models?.find(model=>model.id===id)?.name??id} blocked={blocked||busy||going}/>}
+    {shown&&<TaskReceipt key={shown} proposal={{runId:shown,recordId:record.id,title:record.title}} notes={running||reading?null:record.body} modelName={id=>plan?.models?.find(model=>model.id===id)?.name??id} blocked={blocked||busy||going}/>}
     {result&&<div className="space-y-2"><p>{t('The result is here. The task stays open until you say that it is done.')}</p><button type="button" className="btn" disabled={blocked||busy} onClick={done}>{t('Mark as done')}</button></div>}
     {plan&&!running&&<>
       {plan.target==='delegate'&&<p>{t('{name} does this. That is a note for you: Solum sends nobody a message and starts nothing.',{name:plan.assignee??''})}</p>}

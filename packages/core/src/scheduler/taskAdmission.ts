@@ -5,6 +5,7 @@ import { isPrivatePlace } from "../privacy/privatePlace.js";
 import type { Destination } from "../models/providers.js";
 import type { Effort } from "../types.js";
 import { EFFORTS, isChoosing } from "../settings/settings.js";
+import { ownNotes } from "./homeTaskClose.js";
 import { planQueue } from "./queuePlan.js";
 import { withoutAccount } from "../models/accountIds.js";
 
@@ -281,11 +282,11 @@ export class TaskAdmissions {
       return fromRow(this.row(run)!);
     });
   }
-  /** In the transaction that starts it. From here on its record is the user's alone to change, because the plan keeps what was ordered. */
+  /** In the transaction that starts it. From here on the user can change its record as they like, because the plan keeps what was ordered. */
   begin(id: string): void {
-    const { recordId, plan } = fromRow(this.row(id)!), record = this.db.getRecord(recordId)!;
+    const { recordId, plan } = fromRow(this.row(id)!), record = this.db.getRecord(recordId)!, order = { title: record.title, text: ownNotes(this.db, record) };
     // An older version held one that had not begun for every change of its record or of a setting.
-    this.db.sqlite.prepare("UPDATE task_admissions SET state='admitted',reason=NULL,begun=1,plan=? WHERE id=?").run(JSON.stringify({ ...plan, order: { title: record.title, text: record.body } }), id);
+    this.db.sqlite.prepare("UPDATE task_admissions SET state='admitted',reason=NULL,begun=1,plan=? WHERE id=?").run(JSON.stringify({ ...plan, order }), id);
   }
   /** In the transaction that runs it again. */
   again(id: string): void {

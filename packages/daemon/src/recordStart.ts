@@ -1,5 +1,5 @@
 import {
-  assertNotIncognito, homePolicy, INBOX_LIMITS, isSafeMode, mayWork,
+  assertNotIncognito, homePolicy, INBOX_LIMITS, isSafeMode, mayWork, ownNotes,
   resolveRecordTaskRouting, rulesForTask, taskDeadline, taskRoutingEnvironmentOf, told, withoutAccount, workspaceKey,
   type Destination, type TaskThinking, type ModelProviderInfo, type OneDbRecord, type RecordWork, type StartAgent, type StartModel, type StartPlan, type TaskPlan, type TaskRoutingReason,
 } from "@solum/core";
@@ -24,10 +24,11 @@ const AGENT_INTRO = "Do the task that is quoted below, and answer with the resul
 
 const quoted = ({ title, body }: OneDbRecord) => `${AGENT_INTRO}\n\n${[title, ...(body.trim() ? ["", ...body.trimEnd().split(/\r\n|[\r\n\u2028\u2029]/)] : [])].map((line) => `> ${line}`.trimEnd()).join("\n")}`;
 
+/** With what the user wrote in it. What came of an earlier run is no part of the order. */
 function taskOf({ db }: SolumContext, id: string): OneDbRecord {
   const record = db.getRecord(id);
   if (record?.type !== "task") throw new HttpError(404, "Task not found.");
-  return record;
+  return { ...record, body: ownNotes(db, record) };
 }
 
 export function recordWork(tasks: TaskLifecycle, { ctx, params }: Call): { work: RecordWork } {

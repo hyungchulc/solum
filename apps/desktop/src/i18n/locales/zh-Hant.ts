@@ -832,6 +832,7 @@ export const zhHant: LoadedTexts = {
   "Undo: {what}": "還原：{what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "之後它在別處被更改或使用，因此無法在這裡還原。",
   "Your assistant, as you asked in the chat": "你的助理，依你在對話中的要求",
+  "Solum, with the result of this task": "Solum，寫入了此任務的結果",
   "This was undone.": "這項變更已還原。",
   "What agents have added": "代理程式加入的內容",
   "Added in the last day, after your yes": "過去一天內經你同意後加入",

@@ -789,6 +789,7 @@ export const ko = {
   "Undo: {what}": "되돌리기: {what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "그 뒤에 다른 곳에서 바뀌었거나 쓰이고 있어서 여기서는 되돌릴 수 없습니다.",
   "Your assistant, as you asked in the chat": "채팅에서 부탁한 대로 어시스턴트가",
+  "Solum, with the result of this task": "Solum이 이 할 일의 결과를 적음",
   "This was undone.": "되돌린 변경입니다.",
   "What agents have added": "에이전트가 추가한 것",
   "Added in the last day, after your yes": "허락을 받고 지난 하루 동안 추가한 것",

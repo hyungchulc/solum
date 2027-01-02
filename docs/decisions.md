@@ -269,3 +269,6 @@ Decided by the owner after using the packaged app.
   each call costs money of its own, and so is Apple Intelligence, because its window is too small for a part of a Task.
 - **The results are always put together**, by another program when the one of the chat cannot, and after the next start when Solum ended
   before. Asking twice after a crash costs a little of the plan. A list of parts that nobody put together is not what was ordered.
+- **The result stays in the task, and the task is done then.** One DB is to hold the work that is really needed, and most of it nobody will touch
+  by hand, so what comes of an order is in its notes and can be found without the chat. A task that the user had written down before is different:
+  a result can be only the first half of it, such as the number for a call. So that one is done only when the worker says that nothing is left.

@@ -788,6 +788,7 @@ export const en = {
   "Undo: {what}": "Undo: {what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "It was changed or used elsewhere after that, so it cannot be undone here.",
   "Your assistant, as you asked in the chat": "Your assistant, as you asked in the chat",
+  "Solum, with the result of this task": "Solum, with the result of this task",
   "This was undone.": "This was undone.",
   "What agents have added": "What agents have added",
   "Added in the last day, after your yes": "Added in the last day, after your yes",

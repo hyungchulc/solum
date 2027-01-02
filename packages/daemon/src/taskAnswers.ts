@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import {
-  Conversations, HomeTaskClosures, TaskWorkerNotSent, appLanguage, languageOfMessage, askTaskAnswer, forTask, isPrivateTask, isIncognito, isSafeMode, taskJoiners, taskOutcome, whyFull, workerModel, workspaceKey,
-  type AssistantReply, type Destination, type Language, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskJoiner, type TaskOutcome, type TaskThinking, type OneDb,
+  Conversations, HomeTaskClosures, TaskWorkerNotSent, appLanguage, languageOfMessage, askTaskAnswer, forTask, isPrivateTask, isIncognito, isSafeMode, taskAnswerTurn, taskJoiners, taskOutcome, whyFull, workerName, workspaceKey,
+  type AssistantReply, type Destination, type Language, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskJoiner, type TaskOutcome, type TaskPlan, type TaskThinking, type OneDb,
 } from "@solum/core";
 import { countTurnOfSolum } from "./homeConversation.js";
 
 type Answered = AssistantReply & { routing?: Routing; thinking?: TaskThinking };
 export type TaskAnswerState = "due" | "sending" | "model" | "plain" | "none";
-interface StartRow { state: string; started_at: string; answer_state: TaskAnswerState }
+interface StartRow { state: string; started_at: string; finished_at: string | null; answer_state: TaskAnswerState }
 export interface TaskAnswerHost {
   /** Whether this model may have the results, by the settings and the projects of the moment. */
   allowed(run: TaskAdmission, to: Destination): boolean;
@@ -20,7 +20,7 @@ export interface TaskAnswerHost {
 const PLAIN_CHARS = 2_000;
 /** No run can take that long, so its owner is gone, whoever has its process number now. */
 const LONGEST_MS = 12 * 3_600_000;
-/** How often the Task records whose decision waited for a turn of Home are looked at again. */
+/** How often the records that wait for a turn of Home are looked at again. */
 const RETRY_MS = 250;
 /** When nobody could put the results together, they are all asked once more: right after the start of a computer there can be no network yet. */
 const AGAIN_MS = 15_000;
@@ -32,7 +32,8 @@ function alive(pid: number): boolean {
 /**
  * Tells in the chat that began a Task how it ended, once. The model that the user talks to puts the results together, or one that has
  * just given a result when that one cannot. Only when nobody can, Solum lists itself what the workers returned. One worker leaves
- * nothing to put together, so what it returned is the answer.
+ * nothing to put together, so what it returned is the answer. The same result then goes into the notes of the Task, also of one that no
+ * chat began.
  */
 export class TaskAnswers {
   private readonly owner = `${process.pid}:${randomUUID()}`;
@@ -61,16 +62,17 @@ export class TaskAnswers {
     owners.delete(this.owner);
   }
 
-  /** The Task record of a run whose answer is in the chat waits for a turn of Home that is being answered (see `HomeTaskClosures`). */
+  /** A record waits for a turn of Home that is being answered, see `HomeTaskClosures`. */
   private retryLater(): void {
     if (this.retry || this.host.closing()) return;
     this.retry = setTimeout(() => {
       this.retry = undefined;
-      try {
-        this.closures.settle();
-        if (this.closures.pending().length) this.retryLater();
-      } catch (error) { console.error(`The results of a Task: ${(error as Error).message}`); }
+      try { this.settleRecords(); } catch (error) { console.error(`The results of a Task: ${(error as Error).message}`); }
     }, RETRY_MS).unref();
+  }
+  private settleRecords(): void {
+    this.closures.settle((runId) => this.notesOf(runId));
+    if (this.closures.pending().length) this.retryLater();
   }
 
   /** The workers are done. The caller does not wait. */
@@ -92,10 +94,7 @@ export class TaskAnswers {
       // Of two that find it at the same time, one takes it over.
       if (this.db.sqlite.prepare(`UPDATE task_api_starts SET answer_state = 'due', answer_owner = ? WHERE run_id = ? AND answer_owner IS ? AND ${open}`).run(this.owner, runId, answer_owner!).changes === 1) this.tell(runId);
     }
-    // Those from before the record was closed: the answer of a Task that Home made is in the chat, so its Task is
-    // closed (or says what is missing) once. After this the decision is kept, also across a restart.
-    this.closures.settle();
-    if (this.closures.pending().length) this.retryLater();
+    this.settleRecords();
   }
   private gone(owner: string, startedAt: string): boolean {
     const pid = Number(owner.split(":")[0]);
@@ -103,7 +102,7 @@ export class TaskAnswers {
   }
 
   private row(runId: string): StartRow | undefined {
-    return this.db.sqlite.prepare("SELECT state, started_at, answer_state FROM task_api_starts WHERE run_id = ? AND workspace = ?").get(runId, workspaceKey(this.db)) as unknown as StartRow | undefined;
+    return this.db.sqlite.prepare("SELECT state, started_at, finished_at, answer_state FROM task_api_starts WHERE run_id = ? AND workspace = ?").get(runId, workspaceKey(this.db)) as unknown as StartRow | undefined;
   }
 
   private async run(runId: string, signal: AbortSignal): Promise<void> {
@@ -151,6 +150,25 @@ export class TaskAnswers {
     if (!run?.plan || run.plan.workers.length > 1 && !this.joiners(run).length) return "changed";
   }
 
+  private partsOf({ id }: TaskAdmission, { workers }: TaskPlan) {
+    const snapshot = new Map(this.dispatch.snapshot(id).workers.map((worker) => [worker.workerId, worker]));
+    return workers.map(({ id, role, destination, thinking }, index) => {
+      const receipt = snapshot.get(id), outcome: TaskOutcome = receipt ? taskOutcome(receipt) : "not_run";
+      return { number: index + 1, role, by: workerName(destination), thinking, outcome, destination, ...(outcome === "done" && { result: receipt!.result ?? "" }) };
+    });
+  }
+
+  /** What the notes of the Task get: the answer of the chat, or all that the workers returned when no model has put it together. Undefined when nothing came. */
+  private notesOf(runId: string): string | undefined {
+    const run = this.admissions.peek(runId), record = run && this.db.getRecord(run.recordId), start = this.row(runId);
+    if (!run?.plan || !record || !start) return;
+    const parts = this.partsOf(run, run.plan), locale = languageOfMessage(run.plan.order?.text ?? record.body, appLanguage(this.db));
+    if (!parts.some(({ result }) => result?.trim())) return;
+    const answer = start.answer_state === "model" ? taskAnswerTurn(this.db, run.conversationId, runId)?.reply : undefined;
+    const at = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(start.finished_at ?? start.started_at));
+    return `## ${WORDS[locale].result} · ${at}\n\n${(answer ?? (parts.length === 1 ? parts[0]!.result! : wholeAnswer(locale, parts))).trim()}`;
+  }
+
   /** The answer and the note that it was given, together or not at all. Whoever comes second finds nothing open. */
   private write(runId: string, said: Answered | { why?: TaskAnswerWhy }): void {
     this.db.transaction(() => {
@@ -159,13 +177,9 @@ export class TaskAnswers {
       if (open?.answer_state !== "due" && open?.answer_state !== "sending") return;
       const run = this.admissions.peek(runId), record = run && this.db.getRecord(run.recordId), conversations = new Conversations(this.db);
       const reply = "reply" in said ? said : undefined, why = "why" in said ? said.why : undefined;
-      let state: TaskAnswerState = "none", answerTurn: number | undefined;
+      let state: TaskAnswerState = "none";
       if (run?.plan && record?.type === "task" && run.conversationId && this.chatOf(run)) {
-        const snapshot = new Map(this.dispatch.snapshot(runId).workers.map((worker) => [worker.workerId, worker]));
-        const parts = run.plan.workers.map((worker, index) => {
-          const receipt = snapshot.get(worker.id), outcome: TaskOutcome = receipt ? taskOutcome(receipt) : "not_run";
-          return { number: index + 1, role: worker.role, by: workerModel(worker), thinking: worker.thinking, outcome, destination: worker.destination, ...(outcome === "done" && { result: receipt!.result ?? "" }) };
-        });
+        const parts = this.partsOf(run, run.plan);
         // A Task that the user stopped before anything came is not news to them.
         if (reply || why !== "cancelled" || parts.some(({ outcome }) => outcome === "done")) {
           const locale = languageOfMessage(run.plan.order?.text ?? record.body, appLanguage(this.db)), missing = reply ? missingLine(locale, parts) : undefined;
@@ -181,23 +195,19 @@ export class TaskAnswers {
           }, () => true);
           countTurnOfSolum(this.db, run.conversationId);
           state = reply ? "model" : "plain";
-          answerTurn = conversations.lastTurn(run.conversationId);
         }
       }
       this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = ?, answer_why = ? WHERE run_id = ?").run(state, why ?? null, runId);
-      // In this transaction the answer is in the chat, so the Task that Home made is closed now (or names what is
-      // missing). Accounted for in the history of the record with a change receipt that can be undone.
-      if (state === "model" || state === "plain") {
-        if (!this.closures.answered(runId, answerTurn)) this.retryLater();
-      }
+      if (!this.closures.answered(runId, this.notesOf(runId))) this.retryLater();
     });
   }
 }
 
 interface Part { number: number; role: string; by: string; outcome: TaskOutcome; result?: string }
-type Words = { head: (title: string, done: number, all: number) => string; none?: string; why: Record<TaskAnswerWhy, string>; outcome: Record<TaskOutcome, string>; missing: string; cut: string; rest: string };
+type Words = { /** The heading of it in the notes of the Task. */ result: string; head: (title: string, done: number, all: number) => string; none?: string; why: Record<TaskAnswerWhy, string>; outcome: Record<TaskOutcome, string>; missing: string; cut: string; rest: string };
 const WORDS: Record<Language, Words> = {
   en: {
+    result: "Result",
     head: (title, done, all) => `The Task “${title}” has ended. Workers that returned a result: ${done} of ${all}.`,
     none: "No model has put the results together or compared them.",
     why: {
@@ -208,6 +218,7 @@ const WORDS: Record<Language, Words> = {
     cut: "(shortened)", rest: "The full results are in the Task.",
   },
   ko: {
+    result: "결과",
     head: (title, done, all) => `작업 “${title}”이(가) 끝났습니다. 결과를 낸 작업자: ${all}명 중 ${done}명.`,
     none: "결과를 하나로 정리하거나 서로 비교한 모델은 없습니다.",
     why: {
@@ -218,6 +229,7 @@ const WORDS: Record<Language, Words> = {
     cut: "(줄임)", rest: "전체 결과는 작업에 있습니다.",
   },
   ja: {
+    result: "結果",
     head: (title, done, all) => `タスク「${title}」が終了しました。結果を返したワーカー: ${all}人中${done}人。`,
     none: "結果をまとめたり比較したりしたモデルはありません。",
     why: {
@@ -228,6 +240,7 @@ const WORDS: Record<Language, Words> = {
     cut: "(省略)", rest: "結果の全文はタスクにあります。",
   },
   "zh-Hans": {
+    result: "结果",
     head: (title, done, all) => `任务“${title}”已结束。共 ${all} 个执行者，${done} 个返回了结果。`,
     why: {
       changed: "没有模型汇总结果，因为目前的“设置”或项目不允许把结果发给模型。",
@@ -240,6 +253,7 @@ const WORDS: Record<Language, Words> = {
     cut: "（已缩短）", rest: "完整结果在任务中。",
   },
   "zh-Hant": {
+    result: "結果",
     head: (title, done, all) => `任務「${title}」已結束。共 ${all} 個執行者，${done} 個傳回了結果。`,
     why: {
       changed: "沒有模型彙整結果，因為目前的「設定」或專案不允許把結果傳給模型。",
@@ -252,6 +266,7 @@ const WORDS: Record<Language, Words> = {
     cut: "（已縮短）", rest: "完整結果在任務中。",
   },
   "es": {
+    result: "Resultado",
     head: (title, done, all) => `Ha terminado la tarea «${title}». Entregaron resultados ${done} de ${all} agentes auxiliares.`,
     why: {
       changed: "Ningún modelo reunió los resultados, porque los ajustes o un proyecto no permiten ahora enviárselos.",
@@ -264,6 +279,7 @@ const WORDS: Record<Language, Words> = {
     cut: "(abreviado)", rest: "La tarea contiene los resultados completos.",
   },
   "pt-BR": {
+    result: "Resultado",
     head: (title, done, all) => `A tarefa “${title}” terminou. Dos ${all} executores, ${done} entregaram resultados.`,
     why: {
       changed: "Nenhum modelo reuniu os resultados, porque os ajustes ou um projeto não permitem enviá-los agora.",
@@ -276,6 +292,7 @@ const WORDS: Record<Language, Words> = {
     cut: "(abreviado)", rest: "Os resultados completos estão na tarefa.",
   },
   "fr": {
+    result: "Résultat",
     head: (title, done, all) => `La tâche « ${title} » est terminée. Résultats reçus de ${done} exécutants sur ${all}.`,
     why: {
       changed: "Aucun modèle n’a rassemblé les résultats, car les réglages ou un projet ne permettent pas de les lui envoyer pour l’instant.",
@@ -288,6 +305,7 @@ const WORDS: Record<Language, Words> = {
     cut: "(abrégé)", rest: "Les résultats complets figurent dans la tâche.",
   },
   "de": {
+    result: "Ergebnis",
     head: (title, done, all) => `Die Aufgabe „${title}“ ist beendet. Ergebnisse von ${done} von ${all} Workern liegen vor.`,
     why: {
       changed: "Kein Modell hat die Ergebnisse zusammengeführt, weil die Einstellungen oder ein Projekt das gerade nicht erlauben.",
@@ -300,6 +318,7 @@ const WORDS: Record<Language, Words> = {
     cut: "(gekürzt)", rest: "Die vollständigen Ergebnisse stehen in der Aufgabe.",
   },
   "sv": {
+    result: "Resultat",
     head: (title, done, all) => `Uppgiften ”${title}” är avslutad. ${done} av ${all} utförare lämnade resultat.`,
     why: {
       changed: "Ingen modell sammanställde resultaten, eftersom inställningarna eller ett projekt inte tillåter det just nu.",
@@ -319,6 +338,10 @@ function missingLine(locale: Language, parts: readonly Part[]): string | undefin
   const { missing, outcome } = WORDS[locale], gone = parts.filter((part) => part.outcome !== "done");
   return gone.length ? `${missing}: ${gone.map((part) => `${line(part.role)} (${outcome[part.outcome].toLocaleLowerCase(locale)})`).join(", ")}` : undefined;
 }
+
+/** For the notes of the Task, where nothing is cut. */
+const wholeAnswer = (locale: Language, parts: readonly Part[]) =>
+  [...parts.flatMap(({ number, role, by, result }) => result === undefined ? [] : [`### ${number}. ${line(role)} · ${by}\n\n${result.trim()}`]), missingLine(locale, parts)].filter(Boolean).join("\n\n");
 
 /** One answer that no model wrote. What a worker returned stands as a quotation, so it never looks like words of Solum. */
 function plainAnswer(locale: Language, title: string, parts: readonly Part[], why: TaskAnswerWhy | undefined): string {

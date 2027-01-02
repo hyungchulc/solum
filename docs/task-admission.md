@@ -1,7 +1,7 @@
 # Tasks: work that Solum has done
 
 Ask for real work in Home, or press **Do this** in a task of One DB, and Solum has it done. One or several programs work on it in
-the background, and what comes of it is in the chat or in the task. This page says how that goes and what holds for it. Why it is
+the background, and what comes of it is in the chat and in the task. This page says how that goes and what holds for it. Why it is
 like this is in [decisions.md](decisions.md#work-that-is-given-in-the-chat-2027-01-02).
 
 | Part | Where |
@@ -12,7 +12,7 @@ like this is in [decisions.md](decisions.md#work-that-is-given-in-the-chat-2027-
 | The workers | `taskDispatch.ts`, and what each of them gets in `taskModelAdapter.ts` |
 | Start, stop, run again, state | `packages/daemon/src/taskLifecycle.ts` |
 | The answer in the chat | `packages/daemon/src/taskAnswers.ts`, `packages/core/src/scheduler/taskAnswer.ts` |
-| What becomes of the record | `packages/core/src/scheduler/homeTaskClose.ts` |
+| What the record keeps, and when it is done | `packages/core/src/scheduler/homeTaskClose.ts` |
 | **Do this** | `packages/daemon/src/recordStart.ts` |
 | The card | `apps/desktop/src/components/TaskReceipt.tsx`, `TaskStart.tsx` |
 
@@ -147,19 +147,34 @@ user ordered. `TaskAnswers` tells it in the chat that began the Task, in one tur
 When Home reads the record of a Task for a later message, it gets the results of the workers with it, so a follow-up finds what each of them
 returned.
 
-## What becomes of the record
+## The result stays in the task
 
-The Task of a message is a record of One DB with the message as its text. Once the answer with its results is in the chat, the record is decided
-once (`HomeTaskClosures`), in the same transaction that writes the answer:
+Every Task has a record in One DB. What comes of it is kept there, so it is found again without the chat: `HomeTaskClosures` adds it to the notes
+once, below what was there, with the heading "Result" and the date, in the language of the order.
 
-- **Every worker returned a result:** the record is done. Its history keeps the change, and **Undo** takes it back.
-- **A worker did not:** the record stays open, and `properties.taskMissing` names what is missing.
-- **Stopped by the user:** the record is archived.
-- **The record is done or archived already, or the answer is no longer in the chat:** nothing is changed.
+- **A Task of the chat** keeps the answer as it stands in the chat, with the line about what is missing. Its record has the message as its text.
+- **When no model put the results together**, or the chat has been cleared since, the notes have the whole result of each worker.
+- **"Do this" and a Task of a job** keep what their worker returned.
+
+Then the record is done, when nothing is left of it:
+
+| | The notes | The status |
+| --- | --- | --- |
+| A Task of the chat or of a job, and every worker returned a result | get the result | done |
+| A worker did not | get what came | stays open |
+| A task that the user had before ("Do this"), and its worker says that nothing is left for the user | get the result | done |
+| The same, and something is left, such as a call, or the worker does not say | get the result | stays open, with **Mark as done** |
+| Nothing came back | stay as they were | stays open |
+| Stopped by the user | stay as they were | archived, when the chat made it. A task that the user had stays open |
+
+The change is in the history of the record, and **Undo** takes back both together. A status that the user has changed since the answer came is theirs.
+
+A Task that has run again has the newest result only: an earlier one that nobody has touched makes room for it, and the history still has it. One in which
+somebody has written stays. An earlier result is not sent along when the task is done again (`ownNotes`).
 
 The decision is kept in `home_task_closures`, so a Task that the user opens again stays open. While a turn of Home is being answered, it waits for
-that turn, because the answer may have read the record (`TaskAnswers` looks again every 250 ms). Tasks from before this was there are decided the same
-way, once, at the start of solumd. A record whose status somebody has changed by hand is left as it is.
+that turn, because the answer may have read the record (`TaskAnswers` looks again every 250 ms). A Task from before this was there is decided the same
+way, once, at the start of solumd.
 
 ## "Do this": a task that the user has
 
@@ -174,6 +189,9 @@ The choice who does a task is made on the record: Auto, this computer, a cloud a
 
 The worker gets the title and the text of the task as data beside a fixed instruction. Files, links and other records do not go along. From then on the
 user can go on writing in the task: the run keeps what was ordered (`plan.order`).
+
+The worker is told to say in a last line of its own when its result is all that the task asks for. Solum takes that line off and sets the task to
+done. Asked to compare two bikes it is done, asked to remind somebody of a call it is not.
 
 A task can have several runs, one after the other (`own_task`). While one is at work, or an agent has the task, there is no second one. An agent's task finds
 its record by `inbox_tasks.post_key` (`record:<record>:<the one before>`), which also makes a double press one task. When the record goes to the trash, what
@@ -257,4 +275,5 @@ Every database of an older version opens. Columns and rows stay and are read lik
   have their columns.
 - A run that was `uncertain` is interrupted, or cancelled when the user had stopped it. Nothing has to be reviewed.
 - A Task that waited for a yes waits for **Start**, also one that had been held because a setting or its record had changed since.
+- `properties.taskMissing`, which once said what was missing, is not shown and goes with the next result. The notes say it now.
 - A reply in the chat that says that a Task waits for a review stays as it was said. It is only shown in the language of its message.

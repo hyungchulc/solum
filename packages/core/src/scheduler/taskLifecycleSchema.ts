@@ -5,7 +5,8 @@ CREATE TABLE IF NOT EXISTS task_api_starts (
   run_id TEXT PRIMARY KEY, workspace TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('running','finished','uncertain')),
   -- What older versions set aside for the run, as in task_api_tokens. Nothing reads it any more.
   reserved_cost INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
-  -- What became of the answer in the chat: 'due' and 'sending' while it is open, then 'model', 'plain' or 'none'. NULL when none was due.
+  -- What became of the answer in the chat: 'due' and 'sending' while it is open, then 'model', 'plain' or 'none', which is a run that had no
+  -- chat to tell. Older versions left that one NULL.
   -- Only older versions wrote a digest, tokens and a cost.
   answer_state TEXT, answer_digest TEXT, answer_owner TEXT, answer_why TEXT, answer_tokens INTEGER, answer_cost_micros INTEGER
 );
@@ -34,5 +35,7 @@ export function installTaskLifecycleSchema(db:OneDb):void {
       addColumn(db,"task_api_starts","cut_off","INTEGER NOT NULL DEFAULT 0");
       // How often the user has had it run again.
       addColumn(db,"task_api_starts","again","INTEGER NOT NULL DEFAULT 0");
+      // Where its result is in the notes of the Task, see `ownNotes`.
+      addColumn(db,"task_api_starts","answer_kept","TEXT");
     });
 }

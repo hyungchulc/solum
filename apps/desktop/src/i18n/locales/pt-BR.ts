@@ -832,6 +832,7 @@ export const ptBR: LoadedTexts = {
   "Undo: {what}": "Desfazer: {what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "Isto foi alterado ou usado em outro lugar depois, então não pode ser desfeito aqui.",
   "Your assistant, as you asked in the chat": "O seu assistente, como você pediu no chat",
+  "Solum, with the result of this task": "O Solum, com o resultado desta tarefa",
   "This was undone.": "Isto foi desfeito.",
   "What agents have added": "O que os agentes adicionaram",
   "Added in the last day, after your yes": "Adicionado no último dia, depois do seu sim",

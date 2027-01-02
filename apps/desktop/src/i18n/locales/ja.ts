@@ -754,6 +754,7 @@ export const ja = {
   "Undo: {what}": "元に戻す: {what}",
   "It was changed or used elsewhere after that, so it cannot be undone here.": "そのあとに別の場所で変更または使用されたため、ここでは元に戻せません。",
   "Your assistant, as you asked in the chat": "チャットでの依頼によりアシスタント",
+  "Solum, with the result of this task": "Solumがこのタスクの結果を記入",
   "This was undone.": "この変更は元に戻しました。",
   "What agents have added": "エージェントが追加したもの",
   "Added in the last day, after your yes": "許可を得てこの 1 日に追加したもの",

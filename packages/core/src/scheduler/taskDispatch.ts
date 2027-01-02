@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS task_dispatch_workers (
   result TEXT,
   late INTEGER NOT NULL DEFAULT 0,
   asleep_from INTEGER, asleep_to INTEGER, asked_again INTEGER NOT NULL DEFAULT 0,
+  -- 1: a task of the user of which the worker says that nothing is left for them.
+  complete INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(run_id,worker_id)
 );
 CREATE INDEX IF NOT EXISTS task_dispatch_run_state ON task_dispatch_workers(run_id,state);
@@ -72,7 +74,7 @@ export interface DispatchTimes {
   /** Stopping a program takes up to five seconds, and it can have answered by then. */
   graceMs?: number;
 }
-export interface WorkerResult { text: string; status: "succeeded" | "failed"; usage?: WorkerUsage }
+export interface WorkerResult { text: string; status: "succeeded" | "failed"; /** Of a task of the user: nothing is left for them. */ complete?: boolean; usage?: WorkerUsage }
 /** Trusted adapter must invoke check exactly once immediately before its actual call, with the positively verified
  * destination from the transport (e.g. the #353 local guard). It must honour cancellation/deadline. This is not a tool API. */
 export interface WorkerAdapter {
@@ -86,14 +88,14 @@ const live = (state: unknown) => state === "claimed" || state === "sending";
 const reasonOf = ({ state, reason, uncertain }: Record<string, unknown>) => (state === "held" && uncertain === 1 ? "interrupted" : reason) as string | null;
 /** A part that somebody begins anew. */
 const ANEW = `state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,finished_at=NULL,receipt_at=NULL,reserved_tokens=0,reserved_cost_micros=0,
-  usage_tokens=NULL,usage_cost_micros=NULL,over_budget=0,uncertain=0,result=NULL,late=0,asleep_from=NULL,asleep_to=NULL,asked_again=0`;
+  usage_tokens=NULL,usage_cost_micros=NULL,over_budget=0,uncertain=0,result=NULL,late=0,asleep_from=NULL,asleep_to=NULL,asked_again=0,complete=0`;
 /** What is beyond it of a result is not kept. */
 const RESULT_MAX = 100_000;
 const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 function resultOf(value: WorkerResult): WorkerResult {
   if (!value || (value.status !== "succeeded" && value.status !== "failed") || typeof value.text !== "string" || value.text.includes("\0")) throw new TypeError("Invalid worker receipt.");
   if (value.usage !== undefined && (!value.usage || (value.usage.tokens===undefined&&value.usage.costMicros===undefined) || (value.usage.tokens!==undefined&&!integer(value.usage.tokens)) || (value.usage.costMicros!==undefined&&!integer(value.usage.costMicros)))) throw new TypeError("Invalid worker usage.");
-  return { text: value.text.slice(0, RESULT_MAX), status: value.status, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
+  return { text: value.text.slice(0, RESULT_MAX), status: value.status, complete: value.complete === true, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
 }
 function receipt(row: Record<string, unknown>,destination?:Destination): WorkerReceipt {
   return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(reasonOf(row) !== null && { reason: reasonOf(row)! }),
@@ -119,7 +121,7 @@ export class TaskDispatch {
     this.admissions=new TaskAdmissions(db,()=>new Date(now())); db.sqlite.exec(SCHEMA);
     db.transaction(()=>{
       const there=new Set(db.sqlite.prepare("PRAGMA table_info(task_dispatch_workers)").all().map(({name})=>name));
-      for(const [name,type] of [["asleep_from","INTEGER"],["asleep_to","INTEGER"],["asked_again","INTEGER NOT NULL DEFAULT 0"]] as const)
+      for(const [name,type] of [["asleep_from","INTEGER"],["asleep_to","INTEGER"],["asked_again","INTEGER NOT NULL DEFAULT 0"],["complete","INTEGER NOT NULL DEFAULT 0"]] as const)
         if(!there.has(name))db.sqlite.exec(`ALTER TABLE task_dispatch_workers ADD COLUMN ${name} ${type}`);
     });
   }
@@ -244,8 +246,8 @@ export class TaskDispatch {
         return;
       }
       const reason=valid?(answer!.status==="failed"?"worker_failed":null):unsent?"unsent":refused?"pre_dispatch_refused":"no_answer";
-      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,result=?,usage_tokens=?,usage_cost_micros=?,late=?,lease_until=NULL,finished_at=?,receipt_at=?
-        WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
+      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,result=?,complete=?,usage_tokens=?,usage_cost_micros=?,late=?,lease_until=NULL,finished_at=?,receipt_at=?
+        WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,Number(valid&&answer!.complete===true),usage?.tokens??null,usage?.costMicros??null,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
     });
   }
   private async runClaim(claim:Claim, permitted:TaskPermission,adapter:WorkerAdapter) {

@@ -1,5 +1,5 @@
 import {
-  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskWorkerHere,taskWorkerProvider,taskWorkersFor,wasCutOff,workspaceKey,whyFull,
+  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskWorkerHere,taskWorkerProvider,taskWorkersFor,wasCutOff,workerName,workspaceKey,whyFull,
   assertNotIncognito, isSafeMode,
   type OneDb,type Destination,type TaskAdmission,type TaskPermission,type TaskPlan,type TaskPlannerScope,type CurrentPlannerScope,type TaskAnswerWhy,
   clipTask,finishedTasks,rulesForTask,mayWork,isPrivateTask,type LiveWork,type LiveProject,type OwnWork,type DispatchTimes,type SolumText,
@@ -14,7 +14,6 @@ const MAX_CONCURRENT = 4;
 const SAME_RUNS="SELECT 1 FROM task_api_starts s JOIN task_admissions a ON a.id=s.run_id WHERE s.state='running' AND a.record_id=?";
 const open=(state:string)=>state==="queued"||state==="claimed"||state==="sending";
 
-const nameOf=({model,place}:Destination)=>"name" in place?place.name:model.replace(/^ollama\//,"");
 /** `own`: for a task that the user had before. Only such a one can stay on this computer, with a model that runs here. */
 const allowed = (plan:TaskPlan,own=false) => {
   if(own&&plan.localOnly){
@@ -120,14 +119,15 @@ export class TaskLifecycle {
   private stands({id,state,start_state,cut_off}:Record<string,unknown>):"running"|"finished"|"interrupted"|"cancelled" {
     return state==="cancelled"?"cancelled":start_state==="running"?this.active.has(String(id))?"running":"interrupted":wasCutOff({state:start_state,cut_off})?"interrupted":"finished";
   }
-  /** What a chat does with this task, and the last run that the user has started from it. */
+  /** What a chat does with this task, and the last run that the user has started from it. Both go on until the record has what came of it. */
   ownWork(recordId:string):OwnWork {
-    const rows=this.db.sqlite.prepare(`SELECT a.id,a.own_task,a.state,s.state AS start_state,s.cut_off,s.answer_state,s.started_at,
-      (SELECT count(*) FROM task_dispatch_workers w WHERE w.run_id=a.id AND w.state='succeeded') AS done
+    const rows=this.db.sqlite.prepare(`SELECT a.id,a.own_task,a.state,s.state AS start_state,s.cut_off,s.started_at,
+      (SELECT count(*) FROM task_dispatch_workers w WHERE w.run_id=a.id AND w.state='succeeded') AS done,
+      s.answer_state IS NOT NULL AND NOT EXISTS (SELECT 1 FROM home_task_closures c WHERE c.run_id=a.id) AS open
       FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=? ORDER BY a.rowid DESC`).all(recordId,workspaceKey(this.db));
     const chat=rows.find(row=>row.own_task===0),last=rows.find(row=>row.own_task===1&&row.start_state!==null);
-    const pending=!!chat&&(chat.start_state===null?chat.state!=="cancelled":chat.start_state==="running"||chat.answer_state==="due"||chat.answer_state==="sending");
-    const stands=last&&this.stands(last),state=stands==="finished"?Number(last!.done)>0?"done":"failed":stands;
+    const pending=!!chat&&(chat.start_state===null?chat.state!=="cancelled":chat.start_state==="running"||chat.open===1);
+    const stands=last&&this.stands(last),state=stands!=="finished"?stands:last!.open===1?"running":Number(last!.done)>0?"done":"failed";
     return {...(chat&&{chat:{runId:String(chat.id),pending}}),...(last&&state&&{run:{runId:String(last.id),state,startedAt:String(last.started_at)}})};
   }
   /** Whether one of these still waits for the user to start it. */
@@ -158,11 +158,11 @@ export class TaskLifecycle {
     if(this.barred(plan))return {key:"Home chats stay on this computer, so this task cannot go out. You can change that in Privacy & Security."};
     if(this.db.sqlite.prepare(SAME_RUNS).get(recordId))return {key:"This task is being worked on already."};
     const rules=rulesForTask(this.db,recordId),parts=workers.map(worker=>taskWorkersFor(worker).filter(to=>mayWork(rules,to)));
-    const names=new Set(workers.filter((_,i)=>!parts[i]!.length).flatMap(taskWorkersFor).map(nameOf));
+    const names=new Set(workers.filter((_,i)=>!parts[i]!.length).flatMap(taskWorkersFor).map(workerName));
     if(names.size)return {key:"A project of this task does not let {names} work on it. Change what the project may use, or ask for the task again.",params:{names:[...names].join(", ")}};
     for(const all of parts){
       const reasons=all.map(({model,place})=>whyFull(this.db,model,place.at==="here"));
-      if(reasons.every(Boolean))return {key:"{name}: {reason}",params:{name:nameOf(all[0]!),reason:reasons[0]!}};
+      if(reasons.every(Boolean))return {key:"{name}: {reason}",params:{name:workerName(all[0]!),reason:reasons[0]!}};
     }
   }
   inspect(runId:string) {
@@ -182,7 +182,7 @@ export class TaskLifecycle {
     const {projects,programs}=rulesForTask(this.db,run.recordId),limits={privateMode:isPrivateTask(this.db,run),projects,...(programs&&{programs})};
     return {run,dispatch,start,...(start==="running"&&{startedAt:String(row!.started_at)}),...(stands==="interrupted"&&{interrupted:true as const}),...(again&&{again:true as const}),limits,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker})};
   }
-  /** What became of the last step, which puts the results together. A Task that no chat began has nobody to tell. */
+  /** What became of the last step, which puts the results together. */
   private answerView(runId:string) {
     const row=this.db.sqlite.prepare("SELECT answer_state,answer_why FROM task_api_starts WHERE run_id=?").get(runId);
     if(typeof row?.answer_state!=="string")return;
@@ -202,10 +202,10 @@ export class TaskLifecycle {
     return this.inspect(runId);
   }
   /** In the transaction that starts it. What it returns sets the workers going, once that is stored. */
-  private begin({id,conversationId}:TaskAdmission):()=>void {
+  private begin({id}:TaskAdmission):()=>void {
     this.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',0,?)").run(id,workspaceKey(this.db),new Date().toISOString());
     this.admissions.begin(id);
-    if(conversationId)this.answers.expect(id);
+    this.answers.expect(id);
     return ()=>this.drive(id);
   }
   private requireStart(recordId:string,plan:TaskPlan,workers=plan.workers) {
@@ -224,7 +224,7 @@ export class TaskLifecycle {
     this.db.transaction(()=>{
       assertNotIncognito(this.db);
       this.requireStart(run.recordId,plan,left);
-      if(run.conversationId)this.answers.expect(runId);
+      this.answers.expect(runId);
       if(!left.length)return;
       this.admissions.again(runId);
       this.dispatch.again(runId);
