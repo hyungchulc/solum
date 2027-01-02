@@ -221,6 +221,8 @@ describe("asking from a phone", () => {
     await is(phone, (await phone.ask("Hello")).data.id, "done");
     expect(desk.runs().at(-1)!.locked).toBe(true);
     const kept = homeConversation(desk.ctx!).store;
+    // Without room beside it, so it is written down how it waits.
+    kept.most = 1;
     desk.play([SLOW]);
     const { reply } = await desk.ask("What is a heron?", { web: "claude" });
     await until(async () => (await desk.state()).active?.partial);
