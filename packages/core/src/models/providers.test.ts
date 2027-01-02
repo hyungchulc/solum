@@ -353,6 +353,25 @@ describe("askModel", () => {
     expect(existsSync(lastCall().cwd)).toBe(false);
   }, 10_000);
 
+  // OpenCode has its own cases of this in openCode.test.ts.
+  it.each(["claude", "codex", "agy", "grok", "cursor-agent"])("stops %s with all that it has started as soon as its answer is not wanted any more", async (id) => {
+    const home = join(dir, "home"), pids = join(dir, "pids");
+    for (const [name, value] of [["HOME", home], ["GROK_HOME", join(home, ".grok")], ["GROK_AUTH_PATH", ""]] as const) vi.stubEnv(name, value);
+    const busy = `const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
+      fs.writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, helper.pid])); setInterval(() => {}, 1000);`;
+    if (id === "grok") installGrok(`if (process.argv[2] === "models") { console.log("You are logged in with user@example.com"); process.exit(0); } ${busy}`);
+    else if (id === "cursor-agent") installGrok(`if (process.argv[2] === "whoami") { console.log(JSON.stringify({ isAuthenticated: true })); process.exit(0); } ${busy}`, { help: grokHelpBuild, version: GROK_BUILD_VERSION, command: id });
+    else install(id, busy);
+    const controller = new AbortController(), asked = askModel(id, request, { signal: controller.signal }), stopped = expect(asked).rejects.toMatchObject({ kind: "stopped" });
+    const alive = () => (JSON.parse(readFileSync(pids, "utf8")) as number[]).filter((pid) => { try { return process.kill(pid, 0); } catch { return false; } });
+    await vi.waitFor(() => expect(alive()).toHaveLength(2), { timeout: 15_000, interval: 50 });
+    const began = Date.now();
+    controller.abort();
+    await stopped;
+    expect(Date.now() - began).toBeLessThan(3_000);
+    await vi.waitFor(() => expect(alive()).toEqual([]), { timeout: 3_000 });
+  }, 30_000);
+
   it("refuses models it cannot run", async () => {
     for (const id of ["constructor", "../claude", ""]) {
       await expect(askModel(id, request), id).rejects.toThrow("cannot run");

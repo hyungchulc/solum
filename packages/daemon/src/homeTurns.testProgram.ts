@@ -15,9 +15,23 @@ const linesOf = (file: string) => (existsSync(file) ? readFileSync(file, "utf8")
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
 export interface Part { when: string; /** Only when it is told this too, such as a line of the work list. */ sees?: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
 
+const GROK_SWITCHES = ["--no-memory", "--prompt-file <PATH>", "--output-format <FORMAT> [possible values: plain, json, streaming-json]", "--verbatim", "--tools <TOOLS>", "--disallowed-tools <TOOLS>", "--deny <RULE>", "--no-subagents", "--no-plan", "--disable-web-search", "--max-turns <N>", "--sandbox <PROFILE>", "--permission-mode <MODE>", "--effort <LEVEL>", "--model <MODEL>"];
+const grokHelp = (...more: string[]) => `Usage: grok [OPTIONS] [PROMPT] [COMMAND]\n\nCommands:\n${["login", "logout", "models", ...more].map((name) => `  ${name}  Does it\n`).join("")}\nOptions:\n${GROK_SWITCHES.map((name) => `      ${name}  Does it\n`).join("")}`;
+/** What each program says of itself when Solum looks at it. */
+const SELF: Record<string, { version: string; help?: string }> = {
+  claude: { version: "2.1.300 (Claude Code)", help: 'Options:\n  --permission-mode <mode>  Permission mode (choices: "auto", "bypassPermissions", "dontAsk")\n  --model <model>  Model\n' },
+  codex: { version: "codex-cli 0.190.0" },
+  agy: { version: "1.9.0" },
+  grok: { version: "grok 1.0.122 (abc1234) [stable]", help: grokHelp() },
+  "cursor-agent": { version: "grok 2.0.31 (def5678, public 1.0.122) [unified]", help: grokHelp("whoami") },
+  opencode: { version: "1.9.0" },
+};
+/** The programs that a desk can have, as the models that answer. */
+export const ENGINES = ["claude", "codex", "agy", "grok", "cursor-agent", "opencode/deepseek-v4.1-flash-free"];
+
 /**
- * A workspace with a real solumd and a slow program in the place of Claude. It writes piece by piece as Claude does, writes down what
- * it got, and stops where a test wants to look.
+ * A workspace with a real solumd and a slow program in the place of Claude, or of another one. It writes piece by piece as that does,
+ * writes down what it got, and stops where a test wants to look.
  */
 export class HomeDesk {
   readonly dir = mkdtempSync(path.join(tmpdir(), "solum-home-turns-"));
@@ -37,35 +51,69 @@ export class HomeDesk {
   program(name: string) {
     const file = path.join(this.dir, "bin", name);
     writeFileSync(file, `#!${process.execPath}
-const fs = require("node:fs"), args = process.argv.slice(2), dir = ${JSON.stringify(this.dir)};
-if (args[0] === "--version") { console.log("2.1.300 (Claude Code)"); process.exit(0); }
-if (args[0] === "--help") { console.log('Options:\\n  --permission-mode <mode>  Permission mode (choices: "auto", "bypassPermissions", "dontAsk")\\n  --model <model>  Model\\n'); process.exit(0); }
-if (args[0] === "auth") process.exit(0);
-const input = fs.readFileSync(0, "utf8"), system = fs.readFileSync("instructions.txt", "utf8"), plans = input.startsWith('{"question"');
+const fs = require("node:fs"), name = ${JSON.stringify(name)}, args = process.argv.slice(2), dir = ${JSON.stringify(this.dir)};
+if (args.includes("--version")) { console.log(${JSON.stringify(SELF[name]!.version)}); process.exit(0); }
+if (args[0] === "--help") { console.log(${JSON.stringify(SELF[name]!.help ?? "")}); process.exit(0); }
+if (["auth", "login", "models", "whoami"].includes(args[0])) { console.log(args[0] === "whoami" ? '{"isAuthenticated":true}' : "You are logged in with user@example.com"); process.exit(0); }
+// Claude gets the instructions in a file, and the others in front of the prompt.
+const all = fs.existsSync("prompt.txt") ? fs.readFileSync("prompt.txt", "utf8") : fs.readFileSync(0, "utf8"), whole = name === "agy" ? JSON.parse(all).message.content : all;
+const at = name === "claude" ? -2 : Math.max(...['{"question"', '{"earlier"'].map((start) => whole.lastIndexOf("\\n\\n" + start)));
+const input = whole.slice(at + 2), system = name === "claude" ? fs.readFileSync("instructions.txt", "utf8") : whole.slice(0, Math.max(0, at)), plans = input.startsWith('{"question"');
+const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms)), usage = { input_tokens: 10, output_tokens: 5 };
+const shown = args.includes("--include-partial-messages");
+const voice = {
+  claude: {
+    begin: () => { line({ type: "system", subtype: "init", tools: [] }); if (shown) line({ type: "stream_event", event: { type: "message_start" } }); },
+    piece: (text) => { if (shown) line({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } }); },
+    end: (text) => line({ type: "result", is_error: false, result: text, usage, total_cost_usd: 0.01 }),
+    fail: (error) => line({ type: "result", is_error: true, result: error, api_error_status: 500 }),
+  },
+  // It writes nothing of its answer before it has all of it.
+  codex: {
+    begin: () => { line({ type: "thread.started", thread_id: "t" }); line({ type: "turn.started" }); },
+    end: (text) => { line({ type: "item.completed", item: { id: "1", type: "agent_message", text } }); line({ type: "turn.completed", usage }); },
+    fail: (message) => line({ type: "turn.failed", error: { message } }),
+  },
+  agy: {
+    begin: () => line({ event: "init", init: { tools: [] } }),
+    piece: (text_delta) => line({ event: "step_update", step_update: { step_type: "agent_response", step_index: 0, text_delta } }),
+    end: (response) => line({ event: "result", result: { status: "SUCCESS", response, usage } }),
+    fail: (error) => line({ event: "result", result: { status: "ERROR", error } }),
+  },
+  grok: {
+    piece: (data) => line({ type: "text", data }),
+    end: () => line({ type: "end", stopReason: "end_turn", usage }),
+    fail: (message) => line({ type: "error", message }),
+  },
+  opencode: {
+    begin: () => line({ type: "step_start", part: {} }),
+    piece: (text) => line({ type: "text", part: { id: "p", type: "text", text } }),
+    end: () => line({ type: "step_finish", part: { reason: "stop", cost: 0, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } } } }),
+    fail: (message) => line({ type: "error", error: { type: "unknown", message } }),
+  },
+}[name === "cursor-agent" ? "grok" : name];
+const only = (value) => { voice.begin?.(); voice.piece?.(JSON.stringify(value)); voice.end(JSON.stringify(value)); process.exit(0); };
 const asked = plans ? JSON.parse(input).question : input.split("The message to answer:\\n").at(-1);
 const judged = input.startsWith('{"earlier"') && JSON.parse(input);
 if (judged) {
   const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => judged.last.includes(one.when));
   fs.appendFileSync(dir + "/judged.jsonl", input + "\\n");
-  console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ adds_to: part?.addsTo ?? 0 }), usage: { input_tokens: 5, output_tokens: 2 } }));
-  process.exit(0);
+  only({ adds_to: part?.addsTo ?? 0 });
 }
-fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: ${JSON.stringify(name)}, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown: args.includes("--include-partial-messages") }) + "\\n");
+fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: name, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when) && (!one.sees || system.includes(one.sees))) ?? { say: ["Fine."] };
-if (plans && JSON.parse(input).offer?.tool === "plan_task") { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(part.task ?? { done: true }), usage: { input_tokens: 5, output_tokens: 2 } })); process.exit(0); }
-const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
+if (plans && JSON.parse(input).offer?.tool === "plan_task") only(part.task ?? { done: true });
 (async () => {
   if (part.refused) { line({ type: "result", is_error: true, result: part.refused === true ? "API Error: Unable to connect to API (ENOTFOUND)" : part.refused }); process.exit(1); }
-  line({ type: "system", subtype: "init", tools: [] });
+  voice.begin?.();
   const say = part.say ?? ["Fine."], raw = plans && part.raw, coded = plans && !raw;
   const pieces = raw ? [raw] : coded ? say.map((text, index) => (index ? "" : '{"answer":"') + JSON.stringify(text).slice(1, -1) + (index === say.length - 1 ? '"}' : "")) : say;
-  if (args.includes("--include-partial-messages")) line({ type: "stream_event", event: { type: "message_start" } });
   for (const [index, text] of pieces.entries()) {
     if (part.holdAt === index) { fs.appendFileSync(dir + "/held", part.when + "\\n"); while (!fs.existsSync(dir + "/go") && !fs.existsSync(dir + "/go." + encodeURIComponent(part.when))) { if (!fs.existsSync(dir + "/play.json")) process.exit(0); await wait(10); } }
-    if (args.includes("--include-partial-messages")) line({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+    voice.piece?.(text);
   }
   if (part.dies) process.exit(3);
-  line(part.error ? { type: "result", is_error: true, result: part.error, api_error_status: 500 } : { type: "result", is_error: false, result: pieces.join(""), usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01 });
+  if (part.error) voice.fail(part.error); else voice.end(pieces.join(""));
 })();`);
     runnable(file);
   }
