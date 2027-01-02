@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb, type CreateRecordInput } from "./oneDb.js";
 import { RecordSearch } from "./recordSearch.js";
-import { CaptureStorage } from "./storage.js";
+import { CAPTURE_LIMIT, CaptureStorage, captureLimitBytes } from "./storage.js";
 
 const now = new Date("2030-06-15T12:00:00Z");
 const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
@@ -194,5 +194,144 @@ describe("CaptureStorage", () => {
     db.updateRecord("c1101", { title: "Mine now" });
     expect(await cleaning).toMatchObject({ captures: 1198 });
     expect(left()).toEqual(["c1100", "c1101", "late"]);
+  });
+});
+
+describe("CaptureStorage limit", () => {
+  // A capture's text is its title and body (6 + 5 bytes here); its picture is the file kept with it.
+  const TEXT = 11;
+  const picture = (momentId: string, bytes = 1000) =>
+    join(dir, db.addAttachment({ name: `${momentId}.heic`, bytes: new Uint8Array(bytes), mimeType: "image/heic", recordId: momentId }).relativePath);
+  // A pass for these tests, with the recent window and the newest floor out of the way unless a test asks for them.
+  const pass = (maxBytes: number, options: Parameters<CaptureStorage["cleanOverLimit"]>[1] = {}) =>
+    storage.cleanOverLimit(maxBytes, { now, keepRecentMinutes: 0, keepNewest: 0, ...options });
+
+  it("removes the oldest captures, pictures included, until what is left fits the cap", async () => {
+    add("c1", 10, { properties: { memoryIndexed: true } });
+    add("c2", 9);
+    add("c3", 8);
+    const [p1, p2, p3] = [picture("c1"), picture("c2"), picture("c3")];
+    const each = TEXT + 1000;
+
+    // Room for two captures and one byte: the oldest goes, with its picture and its memory page left behind.
+    const first = await pass(each * 2 + 1);
+    expect(first).toMatchObject({ limitBytes: each * 2 + 1, beforeBytes: each * 3, afterBytes: each * 2, captures: 1, textBytes: TEXT, memoryPages: 1, kept: 0, filesLeft: 0, stopped: false });
+    expect(left()).toEqual(["c2", "c3"]);
+    expect([existsSync(p1), existsSync(p2), existsSync(p3)]).toEqual([false, true, true]);
+    expect(db.listAttachments("c1")).toEqual([]);
+
+    // Once they fit, a pass changes nothing.
+    expect(await pass(each * 2 + 1)).toMatchObject({ limitBytes: each * 2 + 1, beforeBytes: each * 2, afterBytes: each * 2, captures: 0, textBytes: 0, filesLeft: 0, freedBytes: 0, stopped: false });
+    expect(left()).toEqual(["c2", "c3"]);
+  });
+
+  it("takes the oldest first, breaks a tie by id, and stops as soon as it fits", async () => {
+    add("b", 5);
+    add("a", 5);
+    add("older", 6);
+    add("newest", 1);
+    for (const id of ["b", "a", "older", "newest"]) picture(id);
+    // Room for two: the two oldest in time and id go ("older", then "a"), and "b" with them is one too many.
+    const result = await pass((TEXT + 1000) * 2 + 5);
+    expect(result).toMatchObject({ captures: 2, textBytes: TEXT * 2, afterBytes: (TEXT + 1000) * 2 });
+    expect(left()).toEqual(["b", "newest"]);
+  });
+
+  it("never removes a starred capture or one that a note or task leads to, even while the library stays above the cap", async () => {
+    add("starred", 10);
+    add("linked", 9);
+    add("old", 8);
+    add("newer", 1);
+    for (const id of ["starred", "linked", "old", "newer"]) picture(id);
+    db.setBookmark("starred", true);
+    db.updateRecord("linked", { status: "todo" });
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM moment_links WHERE whole_id = ?").get("linked")!.n).toBe(1);
+
+    // Room for one capture: everything that may go does, and the protected two keep the library over the cap.
+    const cap = TEXT + 1000;
+    const result = await pass(cap);
+    expect(result).toMatchObject({ limitBytes: cap, beforeBytes: (TEXT + 1000) * 4, afterBytes: (TEXT + 1000) * 2, captures: 2, textBytes: TEXT * 2, kept: 2, stopped: false });
+    expect(result.afterBytes).toBeGreaterThan(result.limitBytes);
+    expect(left()).toEqual(["linked", "starred"]);
+    // A second pass leaves them where they are.
+    expect(await pass(cap)).toMatchObject({ captures: 0, kept: 2, beforeBytes: (TEXT + 1000) * 2, afterBytes: (TEXT + 1000) * 2 });
+    expect(left()).toEqual(["linked", "starred"]);
+  });
+
+  it("keeps what was captured in the last few minutes and the newest captures, whatever the cap says", async () => {
+    add("oldest", 10);
+    add("older", 9);
+    add("keptByFloor", 8);
+    add("recent", 0, { startAt: new Date(now.getTime() - 60_000).toISOString() });
+    for (const id of ["oldest", "older", "keptByFloor", "recent"]) picture(id);
+    const each = TEXT + 1000;
+
+    // The newest two (recent and keptByFloor) stay; among the rest, two go and the cap of two fits them.
+    const result = await storage.cleanOverLimit(each * 2, { now, keepRecentMinutes: 5, keepNewest: 2 });
+    expect(result).toMatchObject({ captures: 2, textBytes: TEXT * 2, beforeBytes: each * 4, afterBytes: each * 2, kept: 0, stopped: false });
+    expect(left()).toEqual(["keptByFloor", "recent"]);
+
+    // The recent window alone spares a capture too, even when the cap asks for everything else to go.
+    db.transaction(() => { db.sqlite.exec("DELETE FROM attachments; DELETE FROM moment_links; DELETE FROM moments;"); });
+    add("old", 10);
+    add("justNow", 0, { startAt: new Date(now.getTime() - 60_000).toISOString() });
+    for (const id of ["old", "justNow"]) picture(id);
+    expect(await storage.cleanOverLimit(1, { now, keepRecentMinutes: 5, keepNewest: 0 })).toMatchObject({ captures: 1, afterBytes: each, stopped: false });
+    expect(left()).toEqual(["justNow"]);
+  });
+
+  it("touches nothing when the cap is 0, missing or not a number, or when the captures already fit", async () => {
+    add("a", 10);
+    const file = picture("a");
+    const unchanged = { beforeBytes: 1011, afterBytes: 1011, captures: 0, textBytes: 0, memoryPages: 0, kept: 0, filesLeft: 0, freedBytes: 0, stopped: false };
+    for (const off of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined as unknown as number]) {
+      expect(await storage.cleanOverLimit(off, { now })).toEqual({ limitBytes: 0, ...unchanged });
+    }
+    expect(await pass(1011)).toEqual({ limitBytes: 1011, ...unchanged });
+    expect(left()).toEqual(["a"]);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it("reads a limit in GB as Reprise's capture engine did: off at 0 or none, kept between 0.1 and 10,000 GB", async () => {
+    expect([0, -5, null, undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY].map(captureLimitBytes)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(captureLimitBytes(10)).toBe(10_000_000_000);
+    expect(captureLimitBytes(0.5)).toBe(500_000_000);
+    expect(captureLimitBytes(0.01)).toBe(100_000_000);
+    expect(captureLimitBytes(99_999)).toBe(10_000_000_000_000);
+    expect(CAPTURE_LIMIT.keepRecentMinutes).toBe(5);
+    expect(CAPTURE_LIMIT.keepNewest).toBe(20);
+    await expect(storage.cleanOverLimit(1, { keepNewest: 1.5 })).rejects.toThrow("whole number");
+    await expect(storage.cleanOverLimit(1, { keepRecentMinutes: -1 })).rejects.toThrow("at least 0");
+  });
+
+  it("works in batches of 128, and spares a capture that another process stars while it works", async () => {
+    db.transaction(() => { for (let i = 0; i < 300; i++) add(`c${String(i).padStart(3, "0")}`, 400 - i); });
+    for (const { id } of db.moments.list()) picture(id);
+    const each = TEXT + 1000;
+    const other = new OneDb({ workspaceDir: dir });
+    const cleaning = pass(each * 100);
+    // The first batch of 128 is gone; the next one waits for its turn.
+    other.setBookmark("c128", true);
+    const result = await cleaning;
+    expect(result).toMatchObject({ captures: 200, textBytes: TEXT * 200, afterBytes: each * 100, kept: 0, stopped: false });
+    expect(left()).toEqual(["c128", ...Array.from({ length: 99 }, (_, i) => `c${String(201 + i)}`)].sort());
+    other.close();
+  });
+
+  it("follows a limit that changes while it works: it stops when it is turned off, and goes by a larger one", async () => {
+    const make = () => db.transaction(() => { db.sqlite.exec("DELETE FROM attachments; DELETE FROM moment_links; DELETE FROM moments;"); for (let i = 0; i < 300; i++) add(`c${String(i).padStart(3, "0")}`, 400 - i); });
+    const each = TEXT;
+    make();
+    let calls = 0;
+    const stopping = pass(each * 100, { currentMaxBytes: () => (++calls === 1 ? each * 100 : 0) });
+    expect(await stopping).toMatchObject({ captures: 128, stopped: true });
+    expect(left()).toHaveLength(172);
+
+    // Turned up to fit everything while it works: the second look stops it with the rest still there.
+    make();
+    calls = 0;
+    const looser = pass(each * 100, { currentMaxBytes: () => (++calls === 1 ? each * 100 : each * 1000) });
+    expect(await looser).toMatchObject({ captures: 128, limitBytes: each * 1000, stopped: false });
+    expect(left()).toHaveLength(172);
   });
 });
