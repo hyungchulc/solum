@@ -1,0 +1,364 @@
+/*
+ * Reprise's memory search results (MemorySearchResultsView.swift, MemorySearchField.swift and the search
+ * overlay of MemoryExplorerView.swift): the scrollable history and latest answer, the recent-search
+ * capsule, the app filter and recordings toggle, and the citation result grid. Semantic tokens only, so
+ * both themes and every accent color work; no fixed color is written here.
+ */
+
+.reprise-search-results {
+  position: relative;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  min-inline-size: 0;
+}
+
+/* Bounce only while the content is taller than the viewport, as scrollBounceBehavior(.basedOnSize). */
+.reprise-search-results[data-scroll-bounce="always"] {
+  overscroll-behavior: auto;
+}
+
+.reprise-search-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px;
+  box-sizing: border-box;
+  min-inline-size: 100%;
+}
+
+.reprise-search-history,
+.reprise-search-latest {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  min-inline-size: 0;
+  box-sizing: border-box;
+}
+
+.reprise-search-latest {
+  inline-size: 100%;
+}
+
+/* Borderless search field: Reprise removes the bezel and the focus ring, and the caller frames it. */
+.reprise-search-field {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--label-primary);
+  font: var(--type-body);
+  outline: none;
+}
+
+.reprise-search-field::placeholder {
+  color: var(--label-tertiary);
+}
+
+.reprise-recent-searches {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 100%;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--separator);
+  border-radius: 999px;
+  background: var(--fill-subtle);
+  color: var(--label-secondary);
+  font: var(--type-caption);
+}
+
+.reprise-recent-searches > svg {
+  flex-shrink: 0;
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.reprise-recent-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.reprise-recent-search-open {
+  max-inline-size: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.reprise-recent-search-open:hover {
+  color: var(--label-primary);
+}
+
+.reprise-recent-search-open:focus-visible,
+.reprise-recent-search-forget:focus-visible,
+.reprise-search-audio-toggle:focus-visible,
+.reprise-search-app-filter select:focus-visible,
+.reprise-search-recording:focus-visible,
+.reprise-search-card:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.reprise-recent-search-forget {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--label-tertiary);
+  cursor: pointer;
+}
+
+.reprise-recent-search-forget:hover {
+  color: var(--label-primary);
+  background: var(--fill-active);
+}
+
+.reprise-recent-search-forget svg {
+  inline-size: 11px;
+  block-size: 11px;
+}
+
+.reprise-search-filters {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  flex-wrap: wrap;
+  color: var(--label-secondary);
+  font: var(--type-caption);
+}
+
+.reprise-search-app-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--fill-subtle);
+  color: var(--label-primary);
+  cursor: pointer;
+}
+
+.reprise-search-app-filter svg {
+  flex-shrink: 0;
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+.reprise-search-app-filter select {
+  appearance: none;
+  max-inline-size: 180px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.reprise-search-audio-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.reprise-search-audio-toggle svg {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+.reprise-search-audio-toggle:hover {
+  background: var(--fill-subtle);
+}
+
+.reprise-search-audio-toggle[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.reprise-search-matches {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.reprise-search-count {
+  margin: 0;
+  color: var(--label-secondary);
+  font: var(--type-caption);
+}
+
+.reprise-search-recording {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  inline-size: 100%;
+  padding: 8px 0;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-primary);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+
+.reprise-search-recording[data-open="true"] {
+  padding-inline: 8px;
+  background: var(--accent-soft);
+}
+
+.reprise-search-recording-icon {
+  flex-shrink: 0;
+  inline-size: 24px;
+  block-size: 24px;
+  margin-inline: 6px;
+  color: var(--accent);
+}
+
+.reprise-search-recording-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.reprise-search-recording-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--label-secondary);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.reprise-search-recording-tail svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.reprise-search-recording[data-open="true"] .reprise-search-recording-tail svg {
+  color: var(--accent);
+}
+
+.reprise-search-divider {
+  inline-size: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--separator);
+}
+
+.reprise-search-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px 12px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.reprise-search-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+
+.reprise-search-thumb {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1.6 / 1;
+  overflow: hidden;
+  box-sizing: border-box;
+  border-radius: 4px;
+  background: var(--fill-subtle);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--label-primary) 8%, transparent);
+}
+
+.reprise-search-card[data-selected="true"] .reprise-search-thumb {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.reprise-search-thumb img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.reprise-search-match-title {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-primary);
+  font: var(--type-headline);
+}
+
+.reprise-search-match-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  color: var(--label-secondary);
+  font: var(--type-caption);
+}
+
+.reprise-search-card-meta {
+  inline-size: 100%;
+  justify-content: space-between;
+}
+
+.reprise-search-app {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reprise-search-citation {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-inline-size: 100%;
+  color: var(--accent);
+  font: var(--type-caption);
+}
