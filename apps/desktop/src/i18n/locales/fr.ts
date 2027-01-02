@@ -5419,7 +5419,6 @@ export const fr: LoadedTexts = {
   "Find an app": "Trouver une app",
   "Type an app name to find it on this computer.": "Tapez le nom d’une app pour la trouver sur cet ordinateur.",
   "Finding apps…": "Recherche des apps…",
-  "No matching apps": "Aucune app correspondante",
   "Sync the draft before closing Quick Ask.": "Synchronisez le brouillon avant de fermer Question rapide.",
   "Quick Ask could not be opened.": "Impossible d’ouvrir Question rapide.",
   "Loading Quick Ask…": "Chargement de Question rapide…",

@@ -5420,7 +5420,6 @@ export const zhHant: LoadedTexts = {
   "Find an app": "尋找 App",
   "Type an app name to find it on this computer.": "輸入 App 名稱，在這部電腦上尋找。",
   "Finding apps…": "正在尋找 App…",
-  "No matching apps": "沒有相符的 App",
   "Sync the draft before closing Quick Ask.": "關閉快速提問前請先同步草稿。",
   "Quick Ask could not be opened.": "無法打開快速提問。",
   "Loading Quick Ask…": "正在載入快速提問…",
