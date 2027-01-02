@@ -7,7 +7,7 @@ import { refuse } from "./refuse.js";
 import { InputError, MEMORY_LAYERS, optEnum, optString, reqString, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
-const MOST = { chars: 1_000_000, backlinks: 200, graphEdges: 65_536, skippedLinks: 20_000 };
+const MOST = { chars: 1_000_000, backlinks: 200, graphEdges: 65_536, skippedLinks: 20_000, names: 20 };
 
 export function requireInstance(hub: MemoryHub, instance: string | undefined) {
   if (instance && hub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
@@ -150,14 +150,14 @@ export async function addPage(hub: MemoryHub, body: Input, allow: Allow) {
   const { readOnly, currentRevision: baseRevision } = await memory.status();
   if (readOnly) throw refuse(403, "This memory is read-only in Solum.");
   const taken = (await memory.outlines?.() ?? []).map(({ path }) => path);
-  for (;;) {
+  for (let tries = 1; ; tries++) {
     const path = newPagePath(memory.kind, layer, content, taken);
     try {
       await write(memory, { path, layer: layerOfPath(memory.kind, path) ?? layer, content, baseRevision }, null, allow);
       return { unchanged: false, path, seen: pageHash(content) };
     } catch (error) {
       // Written by another program meanwhile.
-      if (!(error instanceof StalePageError)) throw error;
+      if (!(error instanceof StalePageError) || tries === MOST.names) throw error;
       taken.push(path);
     }
   }

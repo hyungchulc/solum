@@ -3,6 +3,7 @@ import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { StalePageError } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -193,6 +194,12 @@ describe("memory pages", () => {
     expect(await pending()).toEqual([]);
     await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
     expect(await add("# Boats\n")).toBe("topics/Boats.md");
+  });
+
+  it("does not look for a free place without end in a memory that has a page at every one", async () => {
+    const propose = vi.spyOn(ctx.memoryHub.active, "proposeWrite").mockRejectedValue(new StalePageError("Page changed since it was read", ""));
+    expect((await call("POST", "/api/memory/page", { instance: ctx.memoryHub.instance(), content: "# Boats\n" })).status).toBe(409);
+    expect(propose).toHaveBeenCalledTimes(20);
   });
 
   it("leaves nothing of the user's own waiting when it cannot be saved", async () => {
