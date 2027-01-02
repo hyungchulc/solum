@@ -48,6 +48,8 @@ export interface OwnJob extends OwnJobSettings {
   /** How many answers count against `stop.runs`. */
   answers?: number;
   ended?: OwnJobEnd;
+  /** A watch that has stayed silent: how many runs it had since yesterday, when every one of them found nothing new. Shown by the list of jobs, never saved. */
+  silentRuns?: number;
 }
 
 /** A job as the conversation proposes it. With `pickChat`, the user wants the answer in a messenger, and still has to say in which chat. */
@@ -147,7 +149,7 @@ export function readOwnJob(value: unknown, readZone: (timeZone: string) => strin
     name, prompt, modelId, onDevice, schedule, timeZone: readZone(timeZone), reads: { records: records!, memory: memory! },
     result: { note: note!, notice: notice!, ...(chat !== undefined && { chat: chat as string }), ...(task === true && { task }) },
     ...(isOwnEvent(schedule) && { event: { about: words(about, MOST_ABOUT, "The word in the title"), everyMinutes: whole(everyMinutes, GAP_MINUTES, DAY_MINUTES, "The pause") } }),
-    ...(watch === true && { watch: true }),
+    ...(watch === true && !task && { watch: true }),
     ...(stop && { stop }),
   };
 }

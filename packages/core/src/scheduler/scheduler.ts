@@ -624,7 +624,28 @@ export class SchedulerEngine {
 
   private zoneOf(job: Pick<SchedulerJob, "timeZone">): JobTimeZone { return jobTimeZone(job, getSettings(this.db).scheduler.timeZone); }
 
-  ownJobs(): OwnJob[] { return this.own.list(); }
+  ownJobs(now = new Date()): OwnJob[] {
+    return this.own.list().map((job) => {
+      const silentRuns = this.silentRunsOf(job, now);
+      return silentRuns === undefined ? job : { ...job, silentRuns };
+    });
+  }
+
+  /**
+   * A watch that has found nothing new since yesterday: how many runs it had since the start of yesterday in its zone, when every one of them
+   * ended well with nothing new. A run that told something, failed or was stopped leaves it out, and so does a job that is not a watch.
+   */
+  private silentRunsOf(job: OwnJob, now: Date): number | undefined {
+    if (!job.watch) return undefined;
+    const { timeZone } = this.zoneOf(job), today = previousSlot("0 0 * * *", now, timeZone);
+    const since = today && previousSlot("0 0 * * *", new Date(today.getTime() - 1), timeZone);
+    if (!since) return undefined;
+    const row = this.db.sqlite.prepare(
+      `SELECT COUNT(*) AS runs, COALESCE(SUM(CASE WHEN status = 'ok' AND COALESCE(json_extract(metrics, '$.nothingNew'), 0) = 1 THEN 1 ELSE 0 END), 0) AS silent
+         FROM scheduler_runs WHERE job_id = ? AND started_at >= ?`,
+    ).get(job.id, since.toISOString()) as { runs: number; silent: number };
+    return row.runs > 0 && row.silent === row.runs ? row.runs : undefined;
+  }
 
   /** Where the answer of such a job can go, and what can start one, here and now. */
   ownJobPlaces(hub: MemoryHub): { chats: OwnJobChat[]; pages: boolean } { return { chats: this.reach?.chats() ?? [], pages: seesPages(hub) }; }

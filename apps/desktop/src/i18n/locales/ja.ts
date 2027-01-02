@@ -1,6 +1,14 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Nothing new": "新しい内容はありません",
+  "When it tells you": "知らせるとき",
+  "Only when there is something new. A run that finds nothing new stays silent.": "新しいことがあるときだけ知らせます。新しいものがなければ静かに終わります。",
+  "Every time it runs, whether or not anything has changed.": "変わったことがあってもなくても、実行のたびに知らせます。",
+  "Only tell me when something changes": "変わったことがあるときだけ知らせる",
+  "Without this, the job tells you every time it runs, also when little has changed.": "オフにすると、実行のたびに知らせます。ほとんど変わっていなくても知らせます。",
+  "Looked once since yesterday, nothing new.": "昨日から1回確認しましたが、新しい内容はありません。",
+  "Looked {count} times since yesterday, nothing new.": "昨日から{count}回確認しましたが、新しい内容はありません。",
   "Memory graph": "メモリグラフ",
   "Showing {count} of {total} pages": "全{total}ページ中{count}ページを表示",
   "Reset zoom": "ズームをリセット",

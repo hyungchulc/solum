@@ -15,6 +15,12 @@ it('says why a job failed in the language of the app, where Solum wrote it', () 
   expect(failureText({ summary: cut, problems: [] }, 'ko')).not.toBe(cut)
 })
 
+it('says a silent run found nothing new in the language of the app', () => {
+  expect(summaryText({ status: 'ok', jobType: 'own', summary: 'Nothing new' }, 'en')).toBe('Nothing new')
+  expect(summaryText({ status: 'ok', jobType: 'own', summary: 'Nothing new' }, 'ko')).toBe('새 내용이 없습니다.')
+  expect(summaryText({ status: 'ok', jobType: 'own', summary: 'Nothing new' }, 'ja')).toBe('新しい内容はありません')
+})
+
 it('leaves what it cannot be sure of as it is', () => {
   // From before Solum kept the keys, and words that do not fit them.
   expect(summaryText({ status: 'error', jobType: 'backup', summary }, 'ko')).toBe(summary)
