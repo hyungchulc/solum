@@ -82,7 +82,8 @@ export type Notice = {
   | { kind: "limit"; model: string } & LimitReading
   /** There is little room where the workspace is. `paused`: so little that Solum has stopped what can wait. It is over when there is room again. */
   | { kind: "disk_space"; paused: boolean; freeBytes?: number }
-  | { kind: "capture_delayed"; permission: boolean }
+  /** Nothing is recorded although it is on. `failed`: nobody can do anything about it but Solum, which tries again. */
+  | { kind: "capture_delayed"; permission: boolean; failed?: true }
   /** Tasks that are due and events that begin. What came together is one message. */
   | ({ kind: "due" } & Pick<DueNotice, "when" | "records">)
   /** All that one check has found. Nothing was switched. */

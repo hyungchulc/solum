@@ -13,7 +13,7 @@ import { TaskLifecycle } from "./taskLifecycle.js";
 import { chatsNow } from "./activity.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
-import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { DaemonSpeechOwner,installedCaptureHelper,installedMeetingHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
 import { NativeMeetingOwner, startMeetingHelper } from "./nativeMeetingOwner.js";
 import { movieFrameReader } from "./movieFrames.js";
@@ -139,7 +139,7 @@ try {
   delete process.env.SOLUM_APPLE_CALENDAR;
   const captureHint=managed?process.env.SOLUM_CAPTURE_HELPER:undefined;
   delete process.env.SOLUM_CAPTURE_HELPER;
-  const captureHelper=installedCaptureHelper(captureHint);
+  const captureHelper=installedCaptureHelper(captureHint),meetingHelper=installedMeetingHelper(captureHint);
   // Expand known version-manager folders only for authenticated managed launch.
   // The app gives a short PATH, without what a version manager such as nvm adds in a terminal. Models, tools and `forest` are searched there.
   if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());
@@ -173,8 +173,10 @@ try {
     }
     if(managed&&!ctx.recoveryOnly&&captureHelper){
       const owner=ctx,start=startCaptureHelper(captureHelper);
-      owner.nativeCaptureRuntime?.attach(authorized=>new NativeCaptureOwner(owner.db,start,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)&&authorized()));
-      const listen=startMeetingHelper(captureHelper);
+      owner.nativeCaptureRuntime?.attach(authorized=>new NativeCaptureOwner(owner.db,start,question=>!stopping&&ctx===owner&&managedSetupReady(owner.db)&&authorized(question)));
+    }
+    if(managed&&!ctx.recoveryOnly&&meetingHelper){
+      const owner=ctx,listen=startMeetingHelper(meetingHelper);
       owner.nativeMeetingRuntime?.attach(()=>new NativeMeetingOwner(()=>{if(stopping||ctx!==owner||!managedSetupReady(owner.db))throw new Error("Not now");return listen();}));
     }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.

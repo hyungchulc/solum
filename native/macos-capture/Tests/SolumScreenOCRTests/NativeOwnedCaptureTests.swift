@@ -14,6 +14,9 @@ import XCTest
     var contextReads=0
     var afterGrant:(()->Void)?
     var afterPixels:(()->Void)?
+    /// What macOS answers in place of a picture.
+    var refusal:Error?
+    var afterRefusal:(()->Void)?
     init(image:CGImage){self.image=image}
     func hasPermission()->Bool{permitted&&awake}
     /// Nil as soon as the overlay has the focus, as for a picture of the Timeline with Solum in front.
@@ -26,6 +29,7 @@ import XCTest
     func screenAllowed()->Bool{permitted}
     func acquireOwned(expected:ScreenCaptureContext,privacy:ScreenCapturePrivacy,for purpose:CapturePurpose,
                       authorize:@MainActor () async -> Bool,secureAllowed:@MainActor () -> Bool) async throws->CapturedScreen?{
+        if let refusal {afterRefusal?();throw refusal}
         guard secureAllowed(),await authorize()else{return nil}
         afterGrant?()
         guard hasPermission(),secureAllowed()else{return nil}
@@ -260,12 +264,30 @@ private extension NativeOwnedCapture {
         let other=await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{_ in XCTFail("no picture of another window");return true})
         XCTAssertNil(taken(other))
     }
-    func testAQuestionWhoseTextTheRulesRefuseGivesNoText() async throws {
+    func testAWordOfANoticeKeepsAScreenOutOfTheTimelineAndRefusesNoQuestion() async throws {
         let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
         let words=NativeWirePolicy(enabled:true,excludedApps:[],excludedTitles:[],excludedNotificationApps:[],excludedNotificationKeywords:["nightjar"],skipSecureFields:true)
-        _=await owner.prepare(policy:words,for:.question())
-        let outcome=await owner.capture(policy:words,fresh:false,authorize:{_ in true},frame:{_ in true})
-        XCTAssertNil(taken(outcome))
+        func once(_ purpose:CapturePurpose) async->NativeCaptureOutcome {
+            _=await owner.prepare(policy:words,for:purpose)
+            return await owner.capture(policy:words,fresh:false,authorize:{_ in true})
+        }
+        let question=taken(await once(.question())),recorded=taken(await once(.timeline))
+        XCTAssertEqual(question?.text.contains("Synthetic nightjar fixture"),true)
+        XCTAssertNil(recorded)
+    }
+    /// As when macOS has thrown this process out of its screen service: nothing forbids the picture, and there is none.
+    func testARefusalOfMacOSIsNotTheSameAsAScreenThatWasLeftOut() async throws {
+        struct Refused:Error {}
+        let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})
+        func once(_ error:Error?) async->NativeCaptureOutcome {
+            source.refusal=error
+            _=await owner.prepare(policy:policy())
+            return await owner.capture(policy:policy(),fresh:false,authorize:{_ in true},frame:{_ in XCTFail("no picture");return true})
+        }
+        guard case .failed=await once(Refused()) else{return XCTFail("a refusal has to be told")}
+        guard case .skipped=await once(CancellationError()) else{return XCTFail("nobody waits for it any more")}
+        source.afterRefusal={source.permitted=false}
+        guard case .skipped=await once(Refused()) else{return XCTFail("the permission is gone, which the answer says itself")}
     }
     func testAQuestionLeavesWhatTheTimelineRemembersAlone() async throws {
         let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{.clear})

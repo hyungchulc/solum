@@ -576,6 +576,19 @@ it('says how full the disk is and what has stopped, with what Solum uses only on
   expect(go).toHaveBeenCalledExactlyOnceWith('Storage'); expect(see).toHaveBeenCalledExactlyOnceWith(['disk:true'])
 })
 
+it('tells a recording for which macOS gives no picture any more from one that has not begun',async()=>{
+  const delayed=(failed?:true):Notice=>({id:'capture:'+(failed?2:1),at,seen:false,kind:'capture_delayed',permission:false,...(failed&&{failed})})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>);await settle()
+  get.mockResolvedValue({notices:[delayed(true)],unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>);await settle()
+  const failed=screen.getByRole('status').textContent
+  expect(failed).toContain('The part of the app that looks at the screen does not answer. Solum tries it again by itself.')
+  get.mockResolvedValue({notices:[delayed()],unchecked:[]})
+  rerender(<NoticeCenter fresh={3} popups memory="llm-wiki" go={go}/>);await settle()
+  expect(screen.getByRole('status').textContent).not.toContain('does not answer')
+})
+
 it('announces one permission interruption only once and opens its settings',async()=>{
   const notice:Notice={id:'capture:1',at,seen:false,kind:'capture_delayed',permission:true}
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})

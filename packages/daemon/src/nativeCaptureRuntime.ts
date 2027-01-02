@@ -13,23 +13,34 @@ export function trayCapture({ state, why }: CaptureStatus) {
   return { capture: state, ...(state === "waiting" && why && { captureWait: why }) };
 }
 const FAILED_MS = 15_000, FAILED_MOST_MS = 5 * 60_000;
+/** One picture can fail while a display is plugged in or the Mac wakes up. After so many in a row another helper has to try. */
+const REFUSED_MOST = 3;
+type Launch = (authorized: (question?: boolean) => boolean) => NativeCapturePort;
 
 /**
  * Records while the user's choice says so, one picture at a time. The choice is read before every step, so nothing here has to be told
  * to stop, and after a restart it goes on where the choice still holds. The writer reads it once more in the step that stores.
  */
 export class NativeCaptureRuntime {
-  private launch?: (authorized: () => boolean) => NativeCapturePort;
+  private launch?: Launch;
   private active = false;
   private closed = false;
   private epoch = 0;
   private timer?: Timer;
   /** The pause that the timer waits for, when it is the one between two pictures. */
   private between?: number;
+  /** The one helper that looks at the screen, for the recording and for questions. */
   private port?: NativeCapturePort;
+  /** Whether the recording goes on with the helper that runs, or has begun to. */
+  private using = false;
+  /** How many questions have a picture or a text still to come. */
+  private questions = 0;
   private why?: CaptureWait = "starting";
   private permission: CaptureStatus["permission"] = "unknown";
   private failures = 0;
+  /** Pictures in a row that macOS did not give, although everything allows them. */
+  private refusals = 0;
+  private failingSince?: number;
   private denials = 0;
   private waitingSince = 0;
   private deniedSince?: number;
@@ -46,7 +57,11 @@ export class NativeCaptureRuntime {
   constructor(private readonly db: OneDb, private readonly clock: Clock = realClock) {}
 
   /** Only the start of solumd by the app does this, with the helper from the same bundle. */
-  attach(launch: (authorized: () => boolean) => NativeCapturePort): void { this.launch = launch; }
+  attach(launch: Launch): void { this.launch = launch; }
+  /** A question needs no recording. What it asks for is never stored. */
+  private helper(): NativeCapturePort {
+    return this.port ??= this.launch!((question = false) => !this.closed && !this.blocked() && (question || this.active && mayCapture(this.db)));
+  }
 
   status(): CaptureStatus {
     const { permission, last } = this;
@@ -77,7 +92,8 @@ export class NativeCaptureRuntime {
     const blocked = this.blocked();
     if (this.active && this.blockedBy !== blocked) this.stop();
     if (!this.active) {
-      this.active = true; this.why = "starting"; this.failures = this.denials = 0;
+      this.active = true; this.why = "starting"; this.failures = this.refusals = this.denials = 0;
+      this.failingSince = undefined;
       this.waitingSince = Date.now();
       this.blockedBy = blocked;
       if (blocked) this.interruption(blocked === "incognito" ? "incognito" : null);
@@ -101,8 +117,7 @@ export class NativeCaptureRuntime {
     this.active = false;
     this.cancel();
     // Whatever is under way cannot be stored any more after this line.
-    this.port?.close();
-    this.port = undefined;
+    this.endPort();
   }
   private cancel(): void {
     if (this.timer !== undefined) this.clock.cancel(this.timer);
@@ -119,16 +134,28 @@ export class NativeCaptureRuntime {
     });
   }
   private waitBetween(): void { const ms = this.interval(); this.wait(ms); this.between = ms; }
-  private endPort(): void { this.port?.close(); this.port = undefined; }
+  private endPort(): void { this.port?.close(); this.using = false; }
+  /** It can look at the screen. Before the first capture somebody may still wonder why there is none. */
+  private works(): void {
+    this.failures = this.refusals = 0;
+    this.failingSince = undefined;
+    captureDelay(this.db, this.last ? undefined : { since: this.waitingSince, permission: false, revoked: false });
+  }
+  private fails(): void {
+    this.failingSince ??= Date.now();
+    captureDelay(this.db, { since: this.failingSince, permission: false, revoked: false, failed: true });
+  }
   private failed(): void {
     this.endPort();
+    this.fails();
     this.why = "helper";
     this.wait(Math.min(FAILED_MOST_MS, FAILED_MS * 2 ** Math.min(this.failures++, 10)));
   }
   private missing(): void {
     this.endPort();
     this.revoked ||= this.permission === "allowed";
-    this.permission = "missing"; this.why = "permission"; this.failures = 0;
+    this.permission = "missing"; this.why = "permission"; this.failures = this.refusals = 0;
+    this.failingSince = undefined;
     this.interruption("permission");
     captureDelay(this.db, { since: this.deniedSince ?? this.waitingSince, permission: true, revoked: this.revoked });
     this.wait(Math.min(FAILED_MOST_MS, PERMISSION_MS * 2 ** Math.min(this.denials++, 10)));
@@ -145,8 +172,10 @@ export class NativeCaptureRuntime {
       this.interruption(blocked === "incognito" ? "incognito" : null);
       this.waitBetween(); return;
     }
-    if (!this.port?.alive) {
-      const port = this.port = this.launch!(() => epoch === this.epoch && mayCapture(this.db) && !this.blocked());
+    const port = this.helper();
+    if (!this.using || !port.alive) {
+      // It can be there already, for a question.
+      this.using = true;
       const allowed = await port.open();
       if (epoch !== this.epoch) return;
       if (allowed === false) { this.missing(); return; }
@@ -155,28 +184,33 @@ export class NativeCaptureRuntime {
       this.denials = 0; this.revoked = false;
       this.waitingSince = this.deniedSince ?? this.waitingSince;
       this.interruption(null);
-      this.why = "preparing";
-      if (!this.last) captureDelay(this.db, { since: this.waitingSince, permission: false, revoked: false });
-      else captureDelay(this.db);
+      // After a failure only a picture shows that it works again.
+      if (this.failingSince === undefined) { this.why = "preparing"; this.works(); }
       const ready = await port.warm();
       if (epoch !== this.epoch) return;
       if (ready === false) { this.missing(); return; }
       if (!ready) { this.failed(); return; }
       if (!mayCapture(this.db) || this.blocked()) { this.follow(); return; }
     }
-    const { port } = this;
-    this.why = undefined;
-    const outcome = await port!.capture();
+    if (this.failingSince === undefined) this.why = undefined;
+    const outcome = await port.capture();
     if (epoch !== this.epoch) return;
-    if (outcome === "stored") { this.last = new Date().toISOString(); captureDelay(this.db); }
-    if (!port!.alive) { if (port!.permitted === false) this.missing(); else this.failed(); return; }
-    this.failures = 0;
+    if (outcome === "stored") this.last = new Date().toISOString();
+    if (!port.alive) { if (port.permitted === false) this.missing(); else this.failed(); return; }
+    if (outcome === "failed") {
+      this.fails();
+      if (++this.refusals >= REFUSED_MOST) { this.failed(); return; }
+    } else {
+      this.why = undefined;
+      this.works();
+    }
     this.waitBetween();
   }
 
   /**
    * What macOS allows now, and with `ask` after its question to the user. A helper of its own answers, because one that runs already can
-   * have an old answer. It takes no picture and needs no yes.
+   * have an old answer. It takes no picture and needs no yes, and it never gets as far as the screen service of macOS, which would mix it
+   * up with the one that looks at the screen.
    */
   async look(ask = false): Promise<CaptureStatus> {
     if (!this.launch || this.closed || this.blocked()) return this.status();
@@ -218,23 +252,23 @@ export class NativeCaptureRuntime {
   /**
    * One picture of the screen now, for somebody who draws on it and asks (#954). It does not need recording to be on: the
    * user's own ask for this one picture is the consent. What stands in the way of recording in Solum (incognito, a
-   * full disk) refuses it, and the helper keeps every other rule. Nothing is stored. The helper of the recording takes it
-   * when it is there and not reading a screen of its own; otherwise one is started for it, which ends when the text is read.
+   * full disk) refuses it, and the helper keeps every other rule. Nothing is stored. The helper of the recording takes it,
+   * also while it still reads a screen of its own. Where none runs, one is started, which ends when the text is read.
    */
   async freeze(ask = false, at?: ScreenPoint): Promise<FreezeOutcome> {
     if (!this.launch || this.closed) return { state: "refused", reason: "unsupported" };
     const blocked = this.blocked();
     if (blocked) return { state: "refused", reason: blocked === "incognito" ? "incognito" : "disk" };
-    const running = this.port?.alive ? await this.port.freeze?.(ask, at) : undefined;
-    if (running) return running;
-    let port: NativeCapturePort | undefined, taken: FreezeOutcome | undefined;
-    const done = () => { this.looks.delete(port!); port!.close(); };
+    this.questions++;
+    const done = () => { if (!--this.questions && !this.using) this.port?.close(); };
+    let taken: FreezeOutcome | undefined;
     try {
-      this.looks.add(port = this.launch(() => true));
-      taken = await port.freeze?.(ask, at);
+      const port = this.helper();
+      // Once more when it has ended in between, such as when recording was switched off at this moment.
+      taken = await port.freeze(ask, at) ?? await port.freeze(ask, at);
     } catch { /* Such as a helper that is not the one of this app. */ }
     if (taken?.state === "frozen") void taken.text.finally(done);
-    else if (port) done();
+    else done();
     return taken ?? { state: "refused", reason: "helper" };
   }
 

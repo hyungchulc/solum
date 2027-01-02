@@ -66,7 +66,9 @@ export interface SpeechProgram extends TrustedHelper{
 /** Only the managed launcher may name its exact sibling packaged resource. No PATH/config/HTTP fallback, no credentials. */
 export const installedSpeechHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint,["speech","bin","solum-local-speech-file"],entry);
 /** The same for the part that looks at the screen. */
-export const installedCaptureHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint,["capture","bin","solum-native-capture"],entry);
+export const installedCaptureHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint,["capture","bin","solum-native-screen"],entry);
+/** The same program once more beside it, for the sound of a call. macOS tells them apart only by their file, see NativeCaptureOwner. */
+export const installedMeetingHelper=(hint:string|undefined,entry=process.argv[1])=>installedHelper(hint&&join(dirname(hint),"solum-native-meeting"),["capture","bin","solum-native-meeting"],entry);
 function installedHelper(hint:string|undefined,parts:string[],entry:string|undefined):TrustedHelper|undefined{
   if(process.platform!=="darwin"||!hint||!entry||!isAbsolute(hint))return;
   try{

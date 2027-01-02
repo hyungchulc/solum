@@ -544,9 +544,10 @@ pub(super) fn bundled_speech_path(root: &Path) -> Option<PathBuf> {
     bundled_helper(root, &["speech", "bin", "solum-local-speech-file"])
 }
 /// The part that looks at the screen, the same way. solumd starts it, and it looks itself who has started it.
+/// The one that hears a call lies beside it, and solumd finds it there.
 #[cfg(target_os = "macos")]
 fn bundled_capture_path(root: &Path) -> Option<PathBuf> {
-    bundled_helper(root, &["capture", "bin", "solum-native-capture"])
+    bundled_helper(root, &["capture", "bin", "solum-native-screen"])
 }
 #[cfg(unix)]
 fn bundled_helper(root: &Path, parts: &[&str]) -> Option<PathBuf> {
@@ -2227,7 +2228,7 @@ mod tests {
         fs::write(&speech, header).unwrap();
         #[cfg(target_os = "macos")]
         {
-            let capture = root.join("capture/bin/solum-native-capture");
+            let capture = root.join("capture/bin/solum-native-screen");
             command.env("SOLUM_CAPTURE_HELPER", "/untrusted-fixture");
             configure_bundled_capture(&mut command, &root);
             assert!(command.get_envs().any(|(key, value)| key == "SOLUM_CAPTURE_HELPER" && value.is_none()));

@@ -16,8 +16,14 @@ beforeEach(() => {
   chooseCapture(db, true);
   helper = captureHelper(fixture);
 });
-afterEach(() => { owner?.close(); owner = undefined; other.close(); db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
-const start = async () => { owner?.close(); owner = new NativeCaptureOwner(db, helper.launch, () => mayCapture(db)); return owner.open(); };
+afterEach(() => {
+  owner?.close(); owner = undefined; other.close(); db.close();
+  const second = helper.count("second");
+  rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+  expect(second, "two helpers that look at the screen").toBe(0);
+});
+const another = async (authorized: () => boolean) => { owner?.close(); await helper.gone(); return owner = new NativeCaptureOwner(db, helper.launch, authorized); };
+const start = async () => (await another(() => mayCapture(db))).open();
 const uploads = () => { const dir = join(root, "workspace", "uploads"); return existsSync(dir) ? readdirSync(dir) : []; };
 async function nothingStored() {
   // A picture stored at once and removed again when its text was refused may leave the empty uploads folder.
@@ -55,8 +61,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
     /** One that somebody asked for while recording is off, and the helper that took it. */
     const ask = async (at?: { x: number; y: number }) => {
       chooseCapture(db, false);
-      owner = new NativeCaptureOwner(db, helper.launch, () => true);
-      const taken = await owner.freeze(false, at);
+      const taken = await (await another(() => true)).freeze(false, at);
       if (taken?.state !== "frozen") throw new Error(JSON.stringify(taken));
       return taken;
     };
@@ -67,28 +72,31 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
       expect(taken).toMatchObject({ app: "Fixture editor", title: "Invented window", at: expect.stringMatching(/Z$/) });
       expect(taken.picture).toEqual(PICTURE);
       expect(busy).toBe("still reading");
-      // It reads one screen at a time, and says so instead of making somebody wait.
-      expect([await owner!.freeze(false), await owner!.capture()]).toEqual([undefined, "skipped"]);
+      // The next one does not wait for that text either.
+      const next = await owner!.freeze(false);
+      expect([next?.state, await Promise.race([taken.text, "still reading"])]).toEqual(["frozen", "still reading"]);
       expect(await taken.text).toBe("synthetic nightjar 예산안");
       expect([db.countRecords({ type: "capture" }), db.listAttachments(), uploads()]).toEqual([0, [], []]);
-      expect(helper.log()).toEqual(["start", 'question {"x":720,"y":450}', "pixels"]);
+      expect(helper.log()).toEqual(["start", 'question {"x":720,"y":450}', "pixels", "question {}", "pixels"]);
     });
 
     it("looks again when another window came to the front in between, and gives up after three times", async () => {
       helper.put({ switches: 2 });
       expect((await ask()).app).toBe("Fixture editor");
       expect([helper.count("question {}"), helper.count("pixels")]).toEqual([3, 1]);
-      helper.put({ switches: 3 });
-      owner!.close(); owner = new NativeCaptureOwner(db, helper.launch, () => true);
-      expect(await owner.freeze(false)).toEqual({ state: "refused", reason: "helper" });
-      expect(helper.count("question {}")).toBe(6);
+      for (const screen of [{ switches: 3 }, { switches: 0, fault: "failed" }] as const) {
+        helper.put(screen);
+        const before = helper.count("question {}");
+        expect(await (await another(() => true)).freeze(false)).toEqual({ state: "refused", reason: "helper" });
+        expect(helper.count("question {}") - before).toBe(3);
+      }
     });
 
     it("keeps the picture without a text when the helper ends, and says when the rules refuse what was read", async () => {
       helper.put({ fault: "dead", ms: 50 });
       expect(await (await ask()).text).toBe("");
       for (const fault of ["refused-text", "secure-later"] as const) {
-        helper.put({ fault }); owner!.close();
+        helper.put({ fault });
         expect(await (await ask()).text, fault).toBeUndefined();
       }
     });
@@ -97,8 +105,7 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
       chooseCapture(db, false);
       for (const fault of ["ungranted", "other-window", "silent"] as const) {
         helper.put({ fault });
-        owner?.close(); owner = new NativeCaptureOwner(db, helper.launch, () => true);
-        const work = owner.freeze(false);
+        const work = (await another(() => true)).freeze(false);
         if (fault === "silent") { await vi.waitFor(() => expect(helper.log().at(-1)).toBe("start")); setTimeout(() => owner!.close(), 100); }
         expect((await work)?.state ?? "gone", fault).not.toBe("frozen");
       }
@@ -113,6 +120,50 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
       expect(taken?.state === "frozen" && await taken.text).toBe("synthetic nightjar 예산안");
       expect([await owner!.capture(), helper.count("start")]).toEqual(["unchanged", 1]);
     });
+
+    it("has its picture while the recording still reads a screen, and the recording while a question is read, from one helper", async () => {
+      helper.put({ ms: 800 });
+      await start();
+      const stored = owner!.capture();
+      await vi.waitFor(() => expect(db.listRecords({ captures: true })).toMatchObject([{ body: "" }]));
+      const taken = await owner!.freeze(false), body = db.listRecords({ captures: true })[0]!.body;
+      expect([taken?.state, body, await stored]).toEqual(["frozen", "", "stored"]);
+      const again = owner!.capture();
+      await vi.waitFor(() => expect(db.countRecords({ type: "capture" })).toBe(2));
+      expect([taken?.state === "frozen" && await taken.text, await again, helper.count("start")]).toEqual(["synthetic nightjar 예산안", "stored", 1]);
+    });
+
+    it("asks for one screen after the other when all come at once", async () => {
+      helper.put({ ms: 50 });
+      await start();
+      const [stored, ...questions] = await Promise.all([owner!.capture(), owner!.freeze(false), owner!.freeze(false, { x: 1, y: 2 }), owner!.open()]);
+      expect([stored, questions]).toMatchObject(["stored", [{ state: "frozen" }, { state: "frozen" }, true]]);
+      expect(helper.log()).toEqual(["start", "prepare", "pixels", "question {}", "pixels", 'question {"x":1,"y":2}', "pixels"]);
+    });
+  });
+
+  it("starts one helper for all who ask, and the next one only when that is gone", async () => {
+    await another(() => mayCapture(db));
+    expect([await Promise.all([owner!.open(), owner!.open(), owner!.freeze(false)]), helper.count("start")]).toMatchObject([[true, true, { state: "frozen" }], 1]);
+    for (let round = 2; round < 6; round++) {
+      owner!.close();
+      expect([await owner!.open(), await owner!.capture(), helper.count("start")]).toEqual([true, "stored", round]);
+    }
+    // Ended again before the last one was gone: nobody starts.
+    owner!.close();
+    const late = owner!.open();
+    owner!.close();
+    expect([await late, owner!.alive]).toEqual([undefined, false]);
+    expect([await owner!.open(), helper.count("start")]).toEqual([true, 6]);
+  });
+
+  it("says when macOS gives no picture although everything allows it, which is no screen that was left out", async () => {
+    helper.put({ fault: "failed" });
+    await start();
+    expect([await owner!.capture(), owner!.alive, helper.count("pixels")]).toEqual(["failed", true, 0]);
+    await nothingStored();
+    helper.put({ fault: "" });
+    expect(await owner!.capture()).toBe("stored");
   });
 
   it("asks nothing about the screen without the permission of macOS, and ends when it is taken away", async () => {
@@ -195,9 +246,13 @@ describe.skipIf(process.platform === "win32")("the pipe to the helper", () => {
   it.skipIf(!process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE)("takes what the real Swift encoder sends over the same pipes", async () => {
     const binary = process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE!;
     owner = new NativeCaptureOwner(db, () => spawn(binary, ["--synthetic-owned-capture-test"], { stdio: ["pipe", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" } }), () => mayCapture(db));
-    expect([await owner.open(), await owner.warm(), await owner.capture()]).toEqual([true, true, "stored"]);
-    expect(await new RecordSearch(db).search("nightjar")).toMatchObject([{ recordId: db.listRecords({ captures: true })[0]!.id }]);
+    expect([await owner.open(), await owner.warm()]).toEqual([true, true]);
+    const stored = owner.capture();
+    await vi.waitFor(() => expect(db.listRecords({ captures: true })).toMatchObject([{ body: "" }]));
+    // The text of that capture is still read.
     const taken = await owner.freeze(false, { x: 720, y: 450 });
+    expect([db.listRecords({ captures: true })[0]!.body, await stored]).toEqual(["", "stored"]);
+    expect(await new RecordSearch(db).search("nightjar")).toMatchObject([{ recordId: db.listRecords({ captures: true })[0]!.id }]);
     expect(taken).toMatchObject({ state: "frozen", app: "Fixture Editor", title: "Synthetic native fixture" });
     expect(taken?.state === "frozen" && [taken.picture.subarray(0, 3).toString("hex"), await taken.text]).toEqual(["ffd8ff", "Synthetic nightjar fixture 예산안"]);
   }, 30_000);

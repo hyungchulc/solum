@@ -6,7 +6,7 @@ import CaptureBuildPin
 /// The team that this build was signed for, if any. Fixed at build time, never read from the environment or a message.
 public struct CaptureBuildIdentity:Equatable,Sendable {
     public enum Profile:String,Sendable {case developerID="developer-id",appleDevelopment="apple-development"}
-    public enum Role:String,Sendable {case host="dev.solum.app",runtime="dev.solum.app.capture-runtime",helper="dev.solum.app.capture-helper"}
+    public enum Role:String,Sendable {case host="dev.solum.app",runtime="dev.solum.app.capture-runtime",screen="dev.solum.app.capture-helper",meeting="dev.solum.app.meeting-helper"}
     public let team:String
     public let profile:Profile
     init?(team:String,profile:Profile) {
@@ -26,15 +26,30 @@ public struct CaptureBuildIdentity:Equatable,Sendable {
     }
 }
 
-/// Where the three programs of one app are. The helper works only as the child of solumd, which has to be the child of the app itself.
+/// The same program lies in the app once for each of its two jobs, which can run at the same time. The screen service of macOS
+/// (replayd) knows who asks it by the path of the file. Of two processes of one file it throws out the first, and it goes on
+/// judging that file by the first one after it has ended, so that no later process of it gets a picture or a sound any more.
+public enum CaptureHelper:String,CaseIterable,Sendable {
+    case screen="solum-native-screen",meeting="solum-native-meeting"
+    public init?(arguments:[String]) {
+        switch arguments {
+        case ["--owned-capture-v3"]:self = .screen
+        case ["--meeting-v1"]:self = .meeting
+        default:return nil
+        }
+    }
+    var path:String {"/Contents/Resources/capture/bin/"+rawValue}
+    var role:CaptureBuildIdentity.Role {self == .screen ? .screen : .meeting}
+}
+
+/// Where the programs of one app are. The helper works only as the child of solumd, which has to be the child of the app itself.
 struct CaptureBundle:Equatable,Sendable {
-    static let helper="/Contents/Resources/capture/bin/solum-native-capture"
     static let runtime="/Contents/Resources/runtime/bin/node"
     let app:String
     /// From the path of this very file, as the kernel gives it.
-    init?(helperPath:String) {
-        guard helperPath.hasPrefix("/"),helperPath.hasSuffix(".app"+Self.helper) else{return nil}
-        app=String(helperPath.dropLast(Self.helper.count))
+    init?(path:String,of helper:CaptureHelper) {
+        guard path.hasPrefix("/"),path.hasSuffix(".app"+helper.path) else{return nil}
+        app=String(path.dropLast(helper.path.count))
     }
     /// No other program of the bundle, and nothing outside of it.
     func holds(parent:String,grandparent:String)->Bool {
@@ -71,14 +86,14 @@ public final class NativeCaptureParentIdentity {
     }
 
     /// Nothing about the screen is looked at before this has said yes.
-    public static func verify()->NativeCaptureParentIdentity? {
+    public static func verify(_ helper:CaptureHelper)->NativeCaptureParentIdentity? {
         let own=getpid(),parent=getppid()
-        guard let ownPath=path(of:own),let bundle=CaptureBundle(helperPath:ownPath),
+        guard let ownPath=path(of:own),let bundle=CaptureBundle(path:ownPath,of:helper),
               let parentPath=path(of:parent),let app=Self.parent(of:parent),let appPath=path(of:app),
               bundle.holds(parent:parentPath,grandparent:appPath) else{return nil}
         // Only where the build has a team. It comes on top and replaces nothing.
         if let pin=CaptureBuildIdentity.compiled {
-            guard signed(own,.helper,pin),signed(parent,.runtime,pin),signed(app,.host,pin) else{return nil}
+            guard signed(own,helper.role,pin),signed(parent,.runtime,pin),signed(app,.host,pin) else{return nil}
         }
         guard getppid()==parent else{return nil}
         return NativeCaptureParentIdentity(parent:parent)

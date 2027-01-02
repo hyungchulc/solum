@@ -54,6 +54,12 @@ public struct NativeWirePolicy: Codable, Equatable, Sendable {
         ScreenCapturePrivacy(enabled: enabled, excludedApps: excludedApps, excludedTitles: excludedTitles,
                              excludedNotificationApps: excludedNotificationApps, excludedNotificationKeywords: excludedNotificationKeywords)
     }
+    /// For the text of a question (#954). The words keep what came in a notice, such as a code, out of the recording that nobody
+    /// looks at. Who asks has the screen in front of them, and one such word anywhere on it would leave every question unanswered.
+    var questionPrivacy: ScreenCapturePrivacy {
+        ScreenCapturePrivacy(enabled: enabled, excludedApps: excludedApps, excludedTitles: excludedTitles,
+                             excludedNotificationApps: excludedNotificationApps, excludedNotificationKeywords: [])
+    }
 }
 /// The picture of one capture, sent as soon as the pixels are there and before the text is read, so that it is stored at once.
 public struct NativeWireFrame: Codable, Equatable, Sendable {
@@ -80,6 +86,8 @@ public enum NativeCaptureOutcome: Sendable {
     /// The same window without a changed pixel, so there is nothing new to keep.
     case unchanged
     case skipped
+    /// Everything allowed it, and macOS gave no picture or no text.
+    case failed
 }
 
 /// No pixels, permission requests, external calls or writes are made without an explicit prepare + daemon grant.
@@ -163,10 +171,9 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
             if question {
                 guard picture != nil else{return .skipped}
                 // It was allowed when it was taken. By now the overlay that shows it is in front, so the screen is not asked again.
-                // A text that could not be read leaves the picture without one; a text that the rules refuse gives nothing.
-                let read=try? await reader.process(image,context:expected,privacy:policy.privacy,ignoringTopRows:screen.menuBarRows)
+                // A text that could not be read leaves the picture without one.
+                let read=try? await reader.process(image,context:expected,privacy:policy.questionPrivacy,ignoringTopRows:screen.menuBarRows)
                 guard currentAuthority() else{return .skipped}
-                if case .skipped=read { return .skipped }
                 var text=""
                 if case .accepted(let result)=read { text=result.text }
                 return .taken(NativeWireSample(context:context,text:text,capturedAt:at))
@@ -176,6 +183,6 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
             kept=true
             if let areas=result.changedAreas, areas.isEmpty { return .unchanged }
             return .taken(NativeWireSample(context:NativeWireContext(expected,secure:secureEver),text:result.text,capturedAt:at))
-        } catch { return .skipped }
+        } catch is CancellationError { return .skipped } catch { return ready() ? .failed : .skipped }
     }
 }
