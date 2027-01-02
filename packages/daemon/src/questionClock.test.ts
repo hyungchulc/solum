@@ -76,7 +76,6 @@ describe("a place named for a time (#902)", () => {
 
   it("tells the model that a named place is read on its own clock, and an unknown one on the phone's", () => {
     const facts = phoneQuestionFacts("15:00 Berlin time", Date.parse("2027-01-05T20:00:00.000Z"), "America/New_York", "Europe/Berlin");
-    expect(facts).toContain('A time that the question gives for a named place ("15:00 Berlin time") is read on the clock of that place.');
-    expect(facts).toContain("If that place is unknown or could mean more than one time zone, do not guess one: read the time on the phone's clock and say in the answer that it went by that clock.");
+    expect(facts).toContain("A time named for a place is read on its clock; an unknown or ambiguous zone is not guessed: use the phone's clock and say so.");
   });
 });
