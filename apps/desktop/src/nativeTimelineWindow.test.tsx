@@ -4,13 +4,13 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {api} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
 import {NativeTimelineWindow} from './components/NativeTimelineWindow'
-import {nativeTimelineWindow,timelineTop} from './nativeTimelineWindow'
+import {nativeTimelineWindow,overlayEdge} from './nativeTimelineWindow'
 
 const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
 type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
 let home:HomeSnapshot
-const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',pictureOutside:'' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'' as const,elsewhere:false,privateMode:false,speaksHere:false,incognito:false}})
+const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',pictureOutside:'' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance,voice:{language:'' as const,elsewhere:false,privateMode:false,speaksHere:false,incognito:false,sendOnRelease:false}})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
@@ -42,7 +42,7 @@ beforeEach(()=>{
   vi.spyOn(nativeTimelineWindow,'finishClose').mockResolvedValue()
   vi.spyOn(nativeTimelineWindow,'ready').mockResolvedValue()
 })
-afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers();window.history.replaceState({},'','/')})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();window.history.replaceState({},'','/')})
 
 /** The conversation lies over the picture only when it is wanted (#956). */
 const openChat=async()=>{const button=await screen.findByRole('button',{name:'Find a moment'});if(button.getAttribute('aria-pressed')!=='true')fireEvent.click(button)}
@@ -110,7 +110,8 @@ describe('protected native timeline window',()=>{
       vi.spyOn(HTMLImageElement.prototype,'naturalWidth','get').mockReturnValue(1000)
       vi.spyOn(HTMLImageElement.prototype,'naturalHeight','get').mockReturnValue(500)
       vi.spyOn(Element.prototype,'getBoundingClientRect').mockReturnValue({left:0,top:0,width:1000,height:500} as DOMRect)
-      vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn()} as never)
+      vi.stubGlobal('Path2D',class{})
+      vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn(),stroke:vi.fn()} as never)
       vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,/9j/')
     })
     it('takes the marked part along with a question that can be changed, and sends nothing by itself',async()=>{
@@ -332,59 +333,34 @@ describe('protected native timeline window',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'invented local question',onDevice:true})))
   })
-  it('opens the frozen screen from the overlay and takes one picture of the screen then (#954)',async()=>{
-    const freeze=vi.spyOn(api,'freezeScreen').mockResolvedValue({freeze:{state:'frozen',id:'12345678-1234-4234-8234-123456789abc',at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}})
-    vi.spyOn(api,'releaseFreeze').mockResolvedValue({released:true})
-    render(<NativeTimelineWindow/>)
-    await screen.findByRole('heading',{name:'No captures yet'})
-    fireEvent.click(screen.getByRole('button',{name:'Freeze screen'}))
-    expect(await screen.findByRole('application',{name:'Frozen screen to draw on'})).toBeTruthy()
-    expect(freeze).toHaveBeenCalledExactlyOnceWith(false)
-    expect(screen.queryByRole('heading',{name:'No captures yet'})).toBeNull()
-  })
-  it('opens straight into the frozen screen from the freeze shortcut, without the timeline first (#954)',async()=>{
-    window.history.replaceState({},'','/?timeline=window&quickAsk=0&freeze=1&generation=3')
-    const freeze=vi.spyOn(api,'freezeScreen').mockResolvedValue({freeze:{state:'frozen',id:'12345678-1234-4234-8234-123456789abc',at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}})
-    vi.spyOn(api,'releaseFreeze').mockResolvedValue({released:true})
-    const timeline=vi.spyOn(api,'timeline')
-    render(<NativeTimelineWindow/>)
-    expect(await screen.findByRole('application',{name:'Frozen screen to draw on'})).toBeTruthy()
-    expect(freeze).toHaveBeenCalledExactlyOnceWith(false)
-    expect(timeline).not.toHaveBeenCalled()
-    expect(screen.queryByRole('heading',{name:'No captures yet'})).toBeNull()
-    // It paints at once and does not wait for a timeline picture.
-    await waitFor(()=>expect(nativeTimelineWindow.ready).toHaveBeenCalledOnce())
-  })
-  it('marks a part of the frozen screen with the free pen alone, and lifting it opens the question with the focus (#954)',async()=>{
-    Object.assign(document.defaultView!,{PointerEvent:class extends MouseEvent{pointerId=1}})
+  it('opens straight to draw on the screen, without the timeline, and only once its picture can be seen (#954)',async()=>{
+    window.history.replaceState({},'','/?timeline=window&quickAsk=0&freeze=1&top=37&at=640,400&generation=3')
     vi.spyOn(HTMLImageElement.prototype,'naturalWidth','get').mockReturnValue(1000)
     vi.spyOn(HTMLImageElement.prototype,'naturalHeight','get').mockReturnValue(500)
-    vi.spyOn(Element.prototype,'getBoundingClientRect').mockReturnValue({left:0,top:0,width:1000,height:500,right:1000,bottom:500,x:0,y:0,toJSON:()=>({})} as DOMRect)
-    vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn()} as never)
-    vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,/9j/')
-    vi.spyOn(api,'freezeScreen').mockResolvedValue({freeze:{state:'frozen',id:'12345678-1234-4234-8234-123456789abc',at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',text:'Words',picture:'/9j/AAAA'}})
+    let give!:(answer:Awaited<ReturnType<typeof api.freezeScreen>>)=>void,seen!:()=>void
+    const freeze=vi.spyOn(api,'freezeScreen').mockReturnValue(new Promise(resolve=>{give=resolve}))
     vi.spyOn(api,'releaseFreeze').mockResolvedValue({released:true})
-    const take=vi.spyOn(api,'homeMoment').mockResolvedValue({attachment:{id:'text-1',name:'A page.txt',kind:'file'},picture:{id:'part-1',name:'A page.jpg',kind:'image'}} as never)
+    vi.mocked(nativeTimelineWindow.ready).mockReturnValue(new Promise(resolve=>{seen=resolve}))
+    render(<NativeTimelineWindow/>)
+    await waitFor(()=>expect(freeze).toHaveBeenCalledExactlyOnceWith(false,{x:640,y:400}))
+    await act(()=>new Promise(resolve=>setTimeout(resolve,200)))
+    expect(nativeTimelineWindow.ready).not.toHaveBeenCalled()
+    await act(async()=>give({freeze:{state:'frozen',id:'12345678-1234-4234-8234-123456789abc',at:'2027-01-02T01:30:00.000Z',app:'Browser',title:'A page',picture:'/9j/AAAA'}}))
+    await waitFor(()=>expect(nativeTimelineWindow.ready).toHaveBeenCalledOnce())
+    // The line around the display comes in when the window is there, and the pen with it.
+    const overlay=screen.getByRole('dialog',{name:'Draw and ask'})
+    expect([overlay.hasAttribute('data-shown'),overlay.style.getPropertyValue('--edge-top')]).toEqual([false,'37px'])
+    await act(async()=>seen())
+    expect(overlay.hasAttribute('data-shown')).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('application',{name:'Picture of the screen to draw on'}))
+    expect(api.timeline).not.toHaveBeenCalled()
+  })
+  it('draws in the Timeline on the capture that is shown, and has no button for a new picture there',async()=>{
     render(<NativeTimelineWindow/>)
     await screen.findByRole('heading',{name:'No captures yet'})
-    fireEvent.click(screen.getByRole('button',{name:'Freeze screen'}))
-    const svg=await screen.findByRole('application',{name:'Frozen screen to draw on'})
-    fireEvent.load(svg.parentElement!.querySelector('img')!)
-    // The question panel loads the shared draft on its own; the pen can hand over a mark only once the field is ready.
-    await waitFor(()=>expect((screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Message Solum',hidden:true})).disabled).toBe(false))
-    // The pen is the one tool: no circle, arrow or highlighter to pick.
-    expect(screen.queryByRole('button',{name:'Circle'})).toBeNull()
-    expect(screen.queryByRole('button',{name:'Arrow'})).toBeNull()
-    expect(screen.queryByRole('button',{name:'Highlighter'})).toBeNull()
-    const pointer=(type:'pointerDown'|'pointerMove'|'pointerUp',x:number,y:number)=>fireEvent[type](svg,{clientX:x,clientY:y,button:0,pointerId:1})
-    pointer('pointerDown',200,100);pointer('pointerMove',600,300);pointer('pointerUp',600,300)
-    await waitFor(()=>expect(take).toHaveBeenCalledExactlyOnceWith('12345678-1234-4234-8234-123456789abc',expect.objectContaining({region:{x:0.2,y:0.2,width:0.4,height:0.4}})))
-    const field=await screen.findByRole<HTMLTextAreaElement>('textbox',{name:'Message Solum'})
-    await waitFor(()=>expect(document.activeElement).toBe(field))
-    expect(document.querySelector('.screen-freeze')!.getAttribute('data-stage')).toBe('ask')
-    expect(screen.getByText('Marked: 20% to 60% from the left, 20% to 60% from the top.')).toBeTruthy()
+    expect(screen.queryByRole('button',{name:/freeze/i})).toBeNull()
   })
   it('takes only a height of the menu bar that can be one',()=>{
-    expect(['?top=24','?top=-5','?top=99999','?top=NaN',''].map(search=>timelineTop(search))).toEqual([24,0,300,0,0])
+    expect(['?top=24','?top=-5','?top=99999','?top=NaN',''].map(search=>overlayEdge('top',search))).toEqual([24,0,300,0,0])
   })
 })

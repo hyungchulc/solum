@@ -227,7 +227,7 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
 
 export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, freeze, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, tryModel, help = () => {} }: {
   currentChatModel?: string
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; /** The freeze shortcut of this device (issue 954), only in the Mac app. */ freeze?:DeviceShortcut; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; /** What the system says to the key of Draw and ask (issue 954). */ freeze?:NativeCaptureStatus; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
@@ -480,14 +480,12 @@ export function SettingsModal({ data, currentChatModel, nativeTimelineStatus='in
             {nativeTimelineStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
             {nativeTimelineStatus==='fallback'&&nativeTimelineEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
           </Row>}
-          {isNativeQuickCapture()&&can.system==='mac'&&freeze&&<>
-            <Row label={t('Freeze shortcut')} id="settings-general-freezeShortcut" hint={t(freeze.status==='active'?'Freezes the screen to draw on it and ask about a part of it, from any app.':freeze.status==='checking'?'Checking whether the global shortcut is available…':'Freezes the screen to draw on it and ask about a part of it, while Solum is in front.')}>
-              <ShortcutRecorder id="settings-general-freezeShortcut" label={t('Freeze shortcut')} value={settings.general.freezeShortcut} disabled={busy}
-                onSave={shortcut => change('general', 'freezeShortcut', shortcut)}/>
-            </Row>
-            <DeviceSwitch id="native-freeze" label={t('Global freeze on this device')} shortcut={freeze}
-              hint={t('Off by default. This can override shortcuts in other apps and freeze the screen from any app.')}/>
-          </>}
+          {isNativeQuickCapture()&&can.system==='mac'&&freeze&&<Row label={t('Draw and ask')} id="settings-general-freezeShortcut" hint={t('Draw around something on the screen and ask about it. It works in every app.')}>
+            <ShortcutRecorder id="settings-general-freezeShortcut" label={t('Draw and ask')} value={settings.general.freezeShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'freezeShortcut', shortcut)} onClear={() => change('general', 'freezeShortcut', '')}/>
+            {freeze==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+            {freeze==='fallback'&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
+          </Row>}
           <Row label={t('Quick note shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens Quick note from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick note shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>

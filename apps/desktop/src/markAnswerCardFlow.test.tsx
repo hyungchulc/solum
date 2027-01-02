@@ -10,7 +10,7 @@ import { homeConversationFixture, homeTurnFixture, mockHome } from './homeTestFi
 const callbacks = vi.hoisted(() => new Map<string, (event: { payload: number }) => void>())
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (name: string, handler: (event: { payload: number }) => void) => { callbacks.set(name, handler); return () => callbacks.delete(name) }) }))
 
-const context = (workspaceKey: string) => ({ workspaceKey, shortcut: 'CommandOrControl+Shift+Space', language: 'en' as const, homeLocalOnly: false, defaultModel: 'auto', pictureOutside: '' as const, identity: { assistantName: '', assistantIcon: 'solum' as const }, appearance: DEFAULT_SOLUM_SETTINGS.appearance, voice: { language: '' as const, elsewhere: false, privateMode: false, speaksHere: false, incognito: false } })
+const context = (workspaceKey: string) => ({ workspaceKey, shortcut: 'CommandOrControl+Shift+Space', language: 'en' as const, homeLocalOnly: false, defaultModel: 'auto', pictureOutside: '' as const, identity: { assistantName: '', assistantIcon: 'solum' as const }, appearance: DEFAULT_SOLUM_SETTINGS.appearance, voice: { language: '' as const, elsewhere: false, privateMode: false, speaksHere: false, incognito: false, sendOnRelease: false } })
 const frame = (id: string, title: string, text: string, picture: string) => ({ id, at: Date.parse('2026-12-30T05:00:00Z'), app: 'Browser', title, text, bookmarked: false, picture })
 
 const shapes = [{ kind: 'line', from: { x: 0.1, y: 0.2 }, to: { x: 0.5, y: 0.2 } }, { kind: 'label', x: 0.2, y: 0.3, text: 'lens' }]

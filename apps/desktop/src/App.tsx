@@ -48,12 +48,12 @@ import { ariaKeys, isApplePlatform, pressed, shownKeys, type ShortcutId } from '
 import { anyComputer, ComputerHere } from './computer'
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
-import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, freezeDevice, type NativeCaptureStatus } from './nativeQuickCapture'
-import { answerDevice, captionsDevice, useDeviceShortcut } from './captionsOverlay'
+import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, registerDrawShortcut, type NativeCaptureStatus } from './nativeQuickCapture'
+import { answerDevice, captionsDevice, useDeviceShortcut, useGlobalShortcut } from './captionsOverlay'
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import { onAppMenu } from './nativeMenu'
 import { momentOf, Timeline, type Moment } from './components/Timeline'
-import { nativeTimelineWindow } from './nativeTimelineWindow'
+import { canDrawAndAsk, nativeTimelineWindow } from './nativeTimelineWindow'
 import { useQuickWriteShortcuts } from './nativeQuickWrite'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingNotice } from './components/MeetingNotice'
@@ -228,9 +228,9 @@ export default function App() {
   const overApps=can.globalKeys&&can.smallWindows&&!!data&&!waiting&&!firstRun&&!data.incognito?.session
   const nativeCaptions=useDeviceShortcut(captionsDevice,data?.settings.general.captionsShortcut,overApps)
   const nativeAnswer=useDeviceShortcut(answerDevice,data?.settings.general.answerShortcut,overApps&&nativeCaptions.enabled)
-  // The frozen screen is only in the Mac app (#954); unlike the captions it works while Solum is incognito and says why nothing was frozen.
-  const nativeFreeze=useDeviceShortcut(freezeDevice,data?.settings.general.freezeShortcut,can.globalKeys&&can.system==='mac'&&!!data&&!waiting&&!firstRun)
-  const tNow=useRef(t);tNow.current=t
+  // Also while Solum is incognito, where it says why there is no picture (#954).
+  const nativeDraw=useGlobalShortcut(registerDrawShortcut,can.system==='mac'&&data&&!waiting&&!firstRun?data.settings.general.freezeShortcut:undefined)
+  const openDraw=()=>{ void nativeTimelineWindow.openFreeze().catch(failure=>setCommandError(errorMessage(failure))) }
   const [meeting,setMeeting] = useState<string>()
   /** How often the user wanted to see again what the last crash has cut off. */
   const [stopAsked,setStopAsked] = useState(0)
@@ -392,9 +392,9 @@ export default function App() {
         if (!nativeTimelineActive.current && !event.repeat) toggleTimelineFromShortcut()
         return
       }
-      if (hit('freeze')) {
+      if (canDrawAndAsk() && hit('freeze')) {
         event.preventDefault()
-        if (!nativeFreeze.active.current && !event.repeat) openFreeze()
+        if (!nativeDraw.active.current && !event.repeat) openDraw()
         return
       }
       if (hit('meeting')) {
@@ -441,11 +441,6 @@ export default function App() {
     }
     const toggleTimelineFromShortcut=()=>{
       showTimeline(!timelineNow.current)
-    }
-    /** Straight into the frozen screen, over everything (#954). */
-    const openFreeze=()=>{
-      if(isNativeQuickCapture()&&isApplePlatform()){setSettingsTab(undefined);void nativeTimelineWindow.openFreeze().catch(failure=>setCommandError(errorMessage(failure)));return}
-      setCommandError(tNow.current('Solum can freeze the screen only in the Mac app.'))
     }
     const nativeTimelineToggle=()=>{
       if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
@@ -803,6 +798,8 @@ export default function App() {
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
     quickCapture: openCapture,
     timeline: () => showTimeline(true),
+    // A moment later, so that the palette is not in the picture any more.
+    ...(canDrawAndAsk() && { draw: () => { setTimeout(openDraw, 100) } }),
     meeting: () => toggleMeeting.current(),
     captions: () => setCaptions(open=>!open),
     openMemoryPage: hit => {
@@ -1002,7 +999,7 @@ export default function App() {
     </div>
 
     <Dialogs>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} currentChatModel={picked} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} freeze={nativeFreeze} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} tryModel={data.incognito?.session?undefined:id=>{ setSettingsTab(undefined);focusComposer();void Promise.resolve(refresh()).finally(()=>triedModel.set(id)) }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} currentChatModel={picked} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} freeze={nativeDraw.status} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} tryModel={data.incognito?.session?undefined:id=>{ setSettingsTab(undefined);focusComposer();void Promise.resolve(refresh()).finally(()=>triedModel.set(id)) }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}

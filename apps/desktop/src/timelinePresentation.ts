@@ -2,6 +2,10 @@
 // Only a fresh native opening can mount another workspace reader.
 import type { SharedHomeDraft } from './useCanonicalHome'
 
+declare global {
+  interface Window { /** An opening that native has told this page, until somebody here has taken it. */ solumOpening?: string }
+}
+
 let current: string | undefined
 let closing = false
 export const timelineClosing = () => closing
@@ -23,8 +27,10 @@ export function timelineQuery() {
 export function timelineGeneration() {
   const query = timelineQuery()
   const opening = Number(query.get('generation'))
-  return query.get('timeline') === 'window' && Number.isSafeInteger(opening) && opening > 0 ? opening : undefined
+  return query.get('timeline') === 'window' && !query.has('ahead') && Number.isSafeInteger(opening) && opening > 0 ? opening : undefined
 }
+/** What the page shows when it is loaded. One that was made ahead has nothing to show and nothing to ask for before the first press. */
+export const firstOpening = () => timelineQuery().has('ahead') ? undefined : timelineGeneration() ?? 0
 
 let recovery: {workspace: string; draft: SharedHomeDraft} | undefined
 export function holdTimelineDraft(workspace: string, draft: SharedHomeDraft) {
@@ -38,8 +44,8 @@ export function takeTimelineDraft(workspace: string) {
 
 export function watchTimelineOpenings(change: (opening?: number) => void) {
   let last = timelineGeneration() ?? 0
-  const open = (event: Event) => {
-    const query = (event as CustomEvent<string>).detail
+  const accept = (query: unknown) => {
+    window.solumOpening = undefined
     if (typeof query !== 'string') return
     const fields = new URLSearchParams(query)
     if (fields.get('timeline') !== 'window') return
@@ -51,16 +57,20 @@ export function watchTimelineOpenings(change: (opening?: number) => void) {
     current = query
     change(next)
   }
+  const open = (event: Event) => accept((event as CustomEvent).detail)
   const park = (event: Event) => {
     const {opening, keepDraft} = (event as CustomEvent).detail ?? {}
     if (opening !== last) return
     if (!keepDraft) recovery = undefined
     closing = false
+    window.solumOpening = undefined
     current = ''
     change()
   }
   window.addEventListener('solum:timeline-open', open)
   window.addEventListener('solum:timeline-park', park)
+  // The first press can be quicker than a page that was made a moment ago.
+  queueMicrotask(() => accept(window.solumOpening))
   return () => {
     window.removeEventListener('solum:timeline-open', open)
     window.removeEventListener('solum:timeline-park', park)
