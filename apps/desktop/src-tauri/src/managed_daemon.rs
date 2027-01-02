@@ -3271,7 +3271,7 @@ mod timeline_scope_tests {
         for path in [
             "/api/bootstrap",
             "/api/settings",
-            "/api/attachments/12345678-1234-4234-8234-123456789abc/image",
+            "/api/attachments/12345678-1234-4234-8234-123456789abc/audio",
             "/api/timeline/context?ignored=1",
             "/api/timeline/picture/../settings",
             "/api/mcp/servers?all=1",
