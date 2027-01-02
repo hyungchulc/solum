@@ -2,6 +2,22 @@
 import type { LoadedTexts } from '../index'
 
 export const de: LoadedTexts = {
+  "Memory graph": "Speichergraph",
+  "Showing {count} of {total} pages": "{count} von {total} Seiten",
+  "Reset zoom": "Zoom zurücksetzen",
+  "Open page {title}": "Seite „{title}“ öffnen",
+  "Open the link from {from} to {to}": "Link von „{from}“ zu „{to}“ öffnen",
+  "Page links ({count})": "Seitenlinks ({count})",
+  "Only some links fit in the graph. Open a page to see its connections.": "Der Graph zeigt nur einen Teil der Links. Öffne eine Seite, um ihre Verbindungen zu sehen.",
+  "No links between these pages.": "Keine Links zwischen diesen Seiten.",
+  "Open a page to see its connections.": "Öffne eine Seite, um ihre Verbindungen zu sehen.",
+  "Start with Today to add your first page.": "Wähle „Heute“, um deine erste Seite anzulegen.",
+  "Search the graph": "Graph durchsuchen",
+  "Expand graph": "Graph vergrößern",
+  "Center on this page": "Diese Seite zentrieren",
+  "Layer and folder paths": "Ebenen und Ordnerpfade",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "Ziehe den Graphen zum Verschieben. Wähle mit den Pfeiltasten eine Seite und öffne sie mit der Eingabetaste.",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "Jeder Punkt ist eine Seite im aktiven Speicher. Gepunktete Linien zeigen die Forest-Hierarchie, durchgezogene Linien zeigen Links. Wähle einen Punkt für die verbundenen Seiten oder einen Titel zum Lesen. Filtere nach Ebene, Ordner, Titel oder Pfad. Das System wechselst du in den Speichereinstellungen.",
   "Welcome to Solum": "Willkommen bei Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "Dies ist das Tastenkürzel fürs Einfrieren des Bildschirms. Wähle ein anderes.",
   "Freeze shortcut": "Tastenkürzel fürs Einfrieren des Bildschirms",

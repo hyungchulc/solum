@@ -31,10 +31,10 @@ export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryVie
   const [message,setMessage]=useState<{token:symbol;notice:Notice}>()
   const [actionToken,setActionToken]=useState<symbol>()
   /** Only for the connection that it was asked for, because another one has other pages. */
-  const [requested,setRequested] = useState<{instance?:string; page:{path:string;line?:number}}>()
+  const [requested,setRequested] = useState<{token:symbol; page:{path:string;line?:number}}>()
   const request = (page:{path:string;instance?:string;line?:number}) => {
     if (page.instance && page.instance!==current?.instance) return
-    setRequested({instance:current?.instance,page})
+    setRequested({token:scopeToken,page})
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{ if (page) request(page) },[page])
@@ -65,7 +65,7 @@ export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryVie
         {current&&!reachable&&<p role="alert">{t('{name} is out of reach.',{name})} {current.problem??t('Its folder {folder} cannot be opened.',{folder:current.unavailableDir!})}</p>}
       {error && actionToken===scopeToken && <p role="alert">{error}</p>}
       {message?.token===scopeToken && <p className="text-accent" role="status">{t(message.notice.key,message.notice.params)}</p>}
-      {reachable && current.instance && <MemoryPages key={JSON.stringify([data.workspaceDir,current.instance])} workspace={data.workspaceDir} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
+      {reachable && current.instance && <MemoryPages key={scope} workspace={data.workspaceDir} memory={current} requested={requested?.token===scopeToken?requested.page:undefined} refresh={refresh}/>}
       {reachable && current.instance && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays} openPage={path=>request({path,instance:current.instance})}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>

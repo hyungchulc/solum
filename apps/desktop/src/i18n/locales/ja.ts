@@ -1,6 +1,22 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Memory graph": "メモリグラフ",
+  "Showing {count} of {total} pages": "全{total}ページ中{count}ページを表示",
+  "Reset zoom": "ズームをリセット",
+  "Open page {title}": "ページ「{title}」を開く",
+  "Open the link from {from} to {to}": "「{from}」から「{to}」へのリンクを開く",
+  "Page links ({count})": "ページ間のリンク（{count}件）",
+  "Only some links fit in the graph. Open a page to see its connections.": "グラフには一部のリンクのみを表示しています。ページを開くとリンク先とリンク元を確認できます。",
+  "No links between these pages.": "表示中のページ間にリンクはありません。",
+  "Open a page to see its connections.": "ページを開くとリンク先とリンク元を確認できます。",
+  "Start with Today to add your first page.": "「今日」を選ぶと最初のページを作成できます。",
+  "Search the graph": "グラフを検索",
+  "Expand graph": "グラフを拡大表示",
+  "Center on this page": "このページを中央に表示",
+  "Layer and folder paths": "階層とフォルダのパス",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "ドラッグで移動します。矢印キーでページを選び、Enter キーで開きます。",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "点は使用中のメモリの各ページを表します。点線は Forest の階層、実線はページ間のリンクです。点を選ぶと接続先を確認でき、タイトルを選ぶとページが開きます。階層、フォルダ、タイトル、パスで絞り込めます。システムはメモリ設定で切り替えます。",
   "Workspace summary": "ワークスペースの概要",
   "Dashboard summary": "ダッシュボード概要",
   "Memory Forest proposals": "Memory Forest の提案",

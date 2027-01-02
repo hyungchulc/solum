@@ -2,6 +2,22 @@
 import type { LoadedTexts } from '../index'
 
 export const fr: LoadedTexts = {
+  "Memory graph": "Graphe de mémoire",
+  "Showing {count} of {total} pages": "{count} pages sur {total}",
+  "Reset zoom": "Réinitialiser le zoom",
+  "Open page {title}": "Ouvrir la page « {title} »",
+  "Open the link from {from} to {to}": "Ouvrir le lien de « {from} » vers « {to} »",
+  "Page links ({count})": "Liens entre pages ({count})",
+  "Only some links fit in the graph. Open a page to see its connections.": "Le graphe ne montre qu’une partie des liens. Ouvrez une page pour voir ses connexions.",
+  "No links between these pages.": "Aucun lien entre ces pages.",
+  "Open a page to see its connections.": "Ouvrez une page pour voir ses connexions.",
+  "Start with Today to add your first page.": "Sélectionnez Aujourd’hui pour ajouter votre première page.",
+  "Search the graph": "Rechercher dans le graphe",
+  "Expand graph": "Agrandir le graphe",
+  "Center on this page": "Centrer sur cette page",
+  "Layer and folder paths": "Couches et chemins de dossiers",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "Faites glisser pour vous déplacer. Sélectionnez une page avec les flèches et ouvrez-la avec Entrée.",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "Chaque point représente une page de la mémoire active. Les pointillés indiquent la hiérarchie de Forest et les traits pleins, les liens. Sélectionnez un point pour explorer les pages liées ou un titre pour lire la page. Filtrez par couche, dossier, titre ou chemin. Changez de système dans les réglages de mémoire.",
   "Welcome to Solum": "Bienvenue dans Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "C’est le raccourci pour figer l’écran. Choisissez-en un autre.",
   "Freeze shortcut": "Raccourci pour figer l’écran",

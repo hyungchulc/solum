@@ -1,7 +1,6 @@
-import {FileText,FolderOpen,GitBranch,Layers,Link2} from 'lucide-react'
+import {FileText,FolderOpen,GitBranch,Link2} from 'lucide-react'
 import type {MemoryPage,MemoryPageList} from '../api'
 import {useI18n} from '../i18n'
-import {layers} from './memoryLayers'
 import {ContextMenuArea,type ContextMenuItems} from '../contextMenu'
 
 type PageInfo=MemoryPageList['pages'][number]
@@ -41,21 +40,6 @@ export function memoryFolderTree(pages:readonly PageInfo[],visible:ReadonlySet<s
   return root
 }
 
-export function ForestLayerMap({pages,selected,choose}:{pages:readonly PageInfo[];selected?:ForestLayer;choose:(layer?:ForestLayer)=>void}) {
-  const {t}=useI18n()
-  const counts=new Map<Layer,number>()
-  for(const page of pages)counts.set(page.layer,(counts.get(page.layer)??0)+1)
-  return <section className="memory-layer-map" aria-label={t('Forest layer hierarchy')}>
-    <header className="flex items-center gap-2 flex-wrap justify-between"><h3 className="flex items-center gap-2"><Layers aria-hidden="true"/>{t('Forest layer hierarchy')}</h3><button type="button" className="btn" aria-pressed={selected===undefined} onClick={()=>choose(undefined)}>{t('All layers')}</button></header>
-    <p className="muted">{t('Layer order and folder branches show how pages are stored, not inferred links between them.')}</p>
-    <ol className="memory-layer-nodes">{forestLayers.map(layer=><li key={layer}>
-      <button type="button" className="memory-layer-node" aria-pressed={selected===layer} aria-label={t('{layer}: {count} pages',{layer:layer==='daily'?t('Daily'):forestCodes[layer],count:counts.get(layer)??0})} onClick={()=>choose(selected===layer?undefined:layer)}>
-        <span className="memory-layer-code">{layer==='daily'?t('Daily'):forestCodes[layer]}</span><span className="memory-layer-caption">{t(layer==='daily'?'Daily notes':layers[layer])}</span><strong className="memory-layer-count">{counts.get(layer)??0}</strong><span className="muted text-xs">{t('Pages')}</span>
-      </button>
-    </li>)}</ol>
-  </section>
-}
-
 export function FolderBranches({tree,open,current,menu}:{tree:Branch;open:(path:string)=>void;current:(path:string)=>'page'|undefined;menu:(path:string)=>()=>ContextMenuItems}) {
   return <ul className="memory-folder-branches">
     {[...tree.children.values()].map(child=><li key={child.path}><details open className="memory-folder-branch"><summary><FolderOpen aria-hidden="true"/><span className="memory-folder-label" title={child.name}>{child.name}</span><span className="chip">{child.count}</span></summary><FolderBranches tree={child} open={open} current={current} menu={menu}/></details></li>)}
@@ -63,8 +47,7 @@ export function FolderBranches({tree,open,current,menu}:{tree:Branch;open:(path:
   </ul>
 }
 
-/** Only the selected page's resolved links are visualized. Backlinks are shown
- * from the authoritative backlink receipt; no global graph guessed. */
+/** The reader keeps the open page’s link list even when a graph is filtered or unavailable. */
 export function PageLinkMap({page,open}:{page:MemoryPage;open:(path:string)=>void}) {
   const {t}=useI18n()
   const outgoing=[...new Map(page.links.flatMap(link=>link.path?[[link.path,link.label||link.target] as const]:[])).entries()]

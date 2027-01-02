@@ -19,7 +19,7 @@ describe('the list of shortcuts and the handlers', () => {
   it('misses none, because no other code looks at Command or Control itself', () => {
     const own = sources.filter(({ text }) => /\b(metaKey|ctrlKey|matchesShortcut|matchesKeys)\b/.test(text)).map(({ name }) => name.replaceAll('\\', '/')).sort()
     // The dashboard leaves modified pointer drags to the system. The recorder records arbitrary chords. Editor/Timeline/Quick Ask only ignore modified keys when handling plain local navigation or Enter. desktopFiles rejects modified clicks for trusted native link actions; it is not a shortcut. The microphone button leaves a click with Control to the menu that macOS opens for it.
-    expect(own).toEqual(['components/FirstScreen.tsx', 'components/NotesEditor.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'components/TimelineConversation.tsx', 'components/TimelineSearch.tsx', 'components/VoiceInput.tsx', 'desktopFiles.ts', 'shortcuts.ts'])
+    expect(own).toEqual(['components/FirstScreen.tsx', 'components/NotesEditor.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'components/TimelineConversation.tsx', 'components/TimelineSearch.tsx', 'components/VoiceInput.tsx', 'components/useMemoryGraph.ts', 'desktopFiles.ts', 'shortcuts.ts'])
   })
   it('asks in one way whether a key belongs to the input method', () => {
     // In the web view of the Mac app, `isComposing` is false already for the Enter that ends a Korean syllable. `isImeEvent` knows that one, too.

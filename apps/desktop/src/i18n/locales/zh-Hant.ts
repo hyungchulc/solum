@@ -2,6 +2,22 @@
 import type { LoadedTexts } from '../index'
 
 export const zhHant: LoadedTexts = {
+  "Memory graph": "記憶圖譜",
+  "Showing {count} of {total} pages": "顯示 {count} 頁，共 {total} 頁",
+  "Reset zoom": "重設縮放",
+  "Open page {title}": "開啟頁面「{title}」",
+  "Open the link from {from} to {to}": "開啟從「{from}」到「{to}」的連結",
+  "Page links ({count})": "頁面連結（{count}）",
+  "Only some links fit in the graph. Open a page to see its connections.": "圖譜只顯示部分連結。開啟頁面可查看關聯。",
+  "No links between these pages.": "這些頁面之間沒有連結。",
+  "Open a page to see its connections.": "開啟頁面可查看關聯。",
+  "Start with Today to add your first page.": "選取「今天」即可新增第一個頁面。",
+  "Search the graph": "搜尋圖譜",
+  "Expand graph": "展開圖譜",
+  "Center on this page": "將此頁面置中",
+  "Layer and folder paths": "層級與資料夾路徑",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "拖曳即可平移。使用方向鍵選取頁面，按 Enter 鍵開啟。",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "每個點代表目前記憶中的一個頁面。虛線表示 Forest 的層級結構，實線表示頁面連結。選取一個點可查看相連的頁面，選取標題可閱讀頁面。可依層級、資料夾、標題或路徑篩選。在記憶設定中切換系統。",
   "Welcome to Solum": "歡迎使用 Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "這是凍結畫面的快速鍵。請選擇其他快速鍵。",
   "Freeze shortcut": "凍結畫面快速鍵",

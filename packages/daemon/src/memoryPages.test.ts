@@ -88,6 +88,42 @@ describe("memory pages", () => {
     expect((await page("03-mtm/여행 계획.md")).backlinkCount).toBe(0);
   });
 
+  it("lists only resolved inter-page links for this connection, without exposing link text", async () => {
+    await save("04-stm/A.md", "# Alpha\n[[A]] [[B|a private label]] [[B]] [[unlisted]] `[[C]]`");
+    await save("04-stm/B.md", "# Beta\n[return](A.md)\n");
+    await save("04-stm/C.md", "# Gamma\n[[Alpha]]");
+    const { data } = await get("pages");
+    const paths = data.pages.map(({ path }: { path: string }) => path);
+    const pairs = data.graph.edges.map(([i, j]: [number, number]) => [paths[i], paths[j]]);
+    expect(pairs.sort()).toEqual([["04-stm/A.md", "04-stm/B.md"], ["04-stm/B.md", "04-stm/A.md"], ["04-stm/C.md", "04-stm/A.md"]]);
+    expect(data.graph.truncated).toBe(false);
+    expect(JSON.stringify(data)).not.toMatch(/a private label|unlisted/);
+    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    expect((await get("pages", { instance: data.instance })).status).toBe(409);
+    const wiki = (await get("pages")).data;
+    expect(wiki.graph.edges).toEqual([]);
+    expect(JSON.stringify(wiki)).not.toContain("Alpha");
+  });
+
+  it("does not send a graph if the user switches systems while outlines are loading", async () => {
+    vi.spyOn(ctx.memoryHub.active as { outlinesSoon(): Promise<object> }, "outlinesSoon").mockImplementationOnce(async () => {
+      await ok("POST", "/api/memory/switch", { kind: "llm-wiki", replace: ctx.memoryHub.instance() });
+      return { pages: [{ path: "04-stm/private.md", title: "Private", layer: "stm" }] };
+    });
+    const { status, data } = await get("pages", { soon: "true" });
+    expect(status).toBe(409);
+    expect(JSON.stringify(data)).not.toContain("Private");
+  });
+
+  it("holds edges until titles are ready and bounds even unresolved lookups", async () => {
+    const outlines = vi.spyOn(ctx.memoryHub.active as { outlinesSoon(): Promise<object> }, "outlinesSoon");
+    const info = { path: "04-stm/a.md", title: "A", layer: "stm" as const };
+    outlines.mockResolvedValueOnce({ pages: [info], reading: 1 });
+    expect((await get("pages", { soon: "true" })).data).not.toHaveProperty("graph");
+    outlines.mockResolvedValueOnce({ pages: [{ ...info, links: Array(21_000).fill({ kind: "wiki", target: "missing" }) }] });
+    expect((await get("pages", { soon: "true" })).data.graph).toEqual({ edges: [], truncated: true });
+  });
+
   it("saves short-term pages directly and can take that back", async () => {
     await save("04-stm/draft.md", "# Draft\n\nOne\n");
     const { seen } = await page("04-stm/draft.md");

@@ -2,6 +2,22 @@
 import type { LoadedTexts } from '../index'
 
 export const sv: LoadedTexts = {
+  "Memory graph": "Minnesgraf",
+  "Showing {count} of {total} pages": "{count} av {total} sidor",
+  "Reset zoom": "Återställ zoom",
+  "Open page {title}": "Öppna sidan ”{title}”",
+  "Open the link from {from} to {to}": "Öppna länken från ”{from}” till ”{to}”",
+  "Page links ({count})": "Länkar mellan sidor ({count})",
+  "Only some links fit in the graph. Open a page to see its connections.": "Grafen visar bara vissa länkar. Öppna en sida för att se dess kopplingar.",
+  "No links between these pages.": "Inga länkar mellan de här sidorna.",
+  "Open a page to see its connections.": "Öppna en sida för att se dess kopplingar.",
+  "Start with Today to add your first page.": "Välj I dag för att lägga till din första sida.",
+  "Search the graph": "Sök i grafen",
+  "Expand graph": "Förstora grafen",
+  "Center on this page": "Centrera på den här sidan",
+  "Layer and folder paths": "Lager och mappsökvägar",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "Dra för att flytta grafen. Välj en sida med piltangenterna och öppna den med Retur.",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "Varje punkt är en sida i det aktiva minnet. Prickade linjer visar hierarkin i Forest och heldragna linjer visar länkar. Välj en punkt för att se anslutna sidor eller en titel för att läsa sidan. Filtrera efter lager, mapp, titel eller sökväg. Byt system i minnesinställningarna.",
   "Welcome to Solum": "Välkommen till Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "Det här är kortkommandot för att frysa skärmen. Välj ett annat.",
   "Freeze shortcut": "Kortkommando för att frysa skärmen",

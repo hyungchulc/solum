@@ -2,6 +2,22 @@
 import type { LoadedTexts } from '../index'
 
 export const es: LoadedTexts = {
+  "Memory graph": "Grafo de memoria",
+  "Showing {count} of {total} pages": "{count} de {total} páginas",
+  "Reset zoom": "Restablecer zoom",
+  "Open page {title}": "Abrir la página «{title}»",
+  "Open the link from {from} to {to}": "Abrir el enlace de «{from}» a «{to}»",
+  "Page links ({count})": "Enlaces entre páginas ({count})",
+  "Only some links fit in the graph. Open a page to see its connections.": "El grafo solo muestra algunos enlaces. Abre una página para ver sus conexiones.",
+  "No links between these pages.": "No hay enlaces entre estas páginas.",
+  "Open a page to see its connections.": "Abre una página para ver sus conexiones.",
+  "Start with Today to add your first page.": "Selecciona Hoy para añadir tu primera página.",
+  "Search the graph": "Buscar en el grafo",
+  "Expand graph": "Ampliar el grafo",
+  "Center on this page": "Centrar en esta página",
+  "Layer and folder paths": "Capas y rutas de carpetas",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "Arrastra para desplazarte. Selecciona una página con las flechas y pulsa Intro para abrirla.",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "Cada punto representa una página de la memoria activa. Las líneas punteadas muestran la jerarquía de Forest y las continuas, los enlaces. Selecciona un punto para explorar las páginas conectadas o un título para leer la página. Filtra por capa, carpeta, título o ruta. Cambia de sistema en los ajustes de memoria.",
   "Welcome to Solum": "Te damos la bienvenida a Solum",
   "This is the shortcut of freezing the screen. Choose another one.": "Este es el atajo para congelar la pantalla. Elige otro.",
   "Freeze shortcut": "Atajo para congelar la pantalla",

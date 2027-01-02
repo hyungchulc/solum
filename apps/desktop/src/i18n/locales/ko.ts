@@ -1,6 +1,22 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Memory graph": "메모리 그래프",
+  "Showing {count} of {total} pages": "전체 {total}개 중 {count}개 표시",
+  "Reset zoom": "원래 크기로",
+  "Open page {title}": "{title} 페이지 열기",
+  "Open the link from {from} to {to}": "{from}에서 {to}로 연결되는 링크 열기",
+  "Page links ({count})": "페이지 링크 {count}개",
+  "Only some links fit in the graph. Open a page to see its connections.": "그래프에는 일부 링크만 표시합니다. 페이지를 열면 연결된 페이지를 확인할 수 있습니다.",
+  "No links between these pages.": "표시된 페이지 사이에 링크가 없습니다.",
+  "Open a page to see its connections.": "페이지를 열면 연결된 페이지를 확인할 수 있습니다.",
+  "Start with Today to add your first page.": "오늘을 선택하면 첫 페이지를 만들 수 있습니다.",
+  "Search the graph": "그래프 검색",
+  "Expand graph": "그래프 크게 보기",
+  "Center on this page": "이 페이지를 가운데로",
+  "Layer and folder paths": "계층 및 폴더 경로",
+  "Drag to pan. Use arrow keys to select a page and Enter to open it.": "드래그해서 이동하세요. 화살표 키로 페이지를 선택하고 Enter 키로 여세요.",
+  "Each dot is a page in the active memory. Dotted lines show the Forest hierarchy. Solid lines show links. Select a dot to explore its neighbors or a title to read the page. Filter by layer, folder, title or path. Switch systems in Memory settings.": "점 하나가 현재 메모리의 페이지 하나입니다. 점선은 Forest의 계층 구조를, 실선은 페이지 간 링크를 나타냅니다. 점을 선택하면 연결된 페이지를 살펴볼 수 있고, 제목을 선택하면 페이지가 열립니다. 계층, 폴더, 제목 또는 경로로 필터링할 수 있습니다. 메모리 설정에서 시스템을 전환하세요.",
   "Workspace summary": "작업 공간 요약",
   "Dashboard summary": "대시보드 요약",
   "Memory Forest proposals": "메모리 포레스트 제안",
