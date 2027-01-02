@@ -15,6 +15,7 @@ import { formatBytes, SpaceUsed } from './StoragePanel'
 import { FIRST_CAPTURE, NEEDS_PERMISSION, SCREEN_HOW } from './ScreenRecording'
 import { useOnline } from './OfflineNotice'
 import { workName } from './AfterStop'
+import { askedBy, wishes } from './memoryLayers'
 import { openedAsk } from '../openedAsk'
 import { openedConnection } from '../openedConnection'
 
@@ -65,7 +66,8 @@ export async function showWindow() {
 /** A minute, or less when something is due before that. */
 const untilNext = ({nextAt}:NoticeList) => nextAt?Math.max(1000,Math.min(EVERY,Date.parse(nextAt)-Date.now())):EVERY
 
-function useWords(memory:MemorySystemKind) {
+/** `assistant` is what the assistant is called. */
+function useWords(memory:MemorySystemKind,assistant='') {
   const {t,locale} = useI18n()
   return (notice:Notice):{title:string;detail:string} => {
     switch (notice.kind) {
@@ -104,7 +106,7 @@ function useWords(memory:MemorySystemKind) {
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'case_failed': return {title:t('Saved cases that failed: {failed} of {count}',{failed:formatNumber(locale,notice.failed),count:formatNumber(locale,notice.cases)}),detail:t('{job} has asked the questions again that you saved from rated answers.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
-      case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
+      case 'proposal': return {title:t(wishes[notice.change],{name:askedBy(notice,assistant||'Solum')||t('An agent'),page:notice.title}),detail:t('Nothing is changed before your yes.')
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
       case 'agent_change': if(notice.expired) return {title:t(notice.expired>1?'Questions of agents were not answered in time: {count}':'A question of an agent was not answered in time',{count:notice.expired}),
         // Of several without one name, nothing is said about who they are by.
@@ -153,10 +155,10 @@ export function pointAt(notice:Notice) {
 }
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again, and `ended` when work in the background has ended. */
-export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(...place:ReturnType<typeof placeOf>)=>void}) {
+export function NoticeCenter({fresh,ended,popups,memory,assistant,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; assistant?:string; go:(...place:ReturnType<typeof placeOf>)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
-  const words = useWords(memory)
+  const words = useWords(memory,assistant)
   const [notices,setNotices] = useState<Notice[]>([])
   const [unchecked,setUnchecked] = useState<NoticeList['unchecked']>([])
   const [open,setOpen] = useState(false)

@@ -21,14 +21,21 @@ export interface MemoryPageOutline {
   path: string;
   title: string;
   layer: MemoryLayer;
-  updatedAt: string;
+  /** What it says first, in a sentence without marks. */
+  first: string;
+  /** Missing where the memory does not tell. */
+  updatedAt?: string;
+  /** Solum writes it again with every change of another page, so its time says nothing. */
+  upkept?: true;
+  /** Still as Solum wrote it into the new memory, so nobody has said anything there. */
+  starter?: true;
   /** With the line each one is on, cut to a length to show. */
   links: (Pick<RawMemoryLink, "kind" | "target" | "line"> & { excerpt: string })[];
 }
 
 /** The pages as far as they are known by now. `reading` of them were not read yet, so their titles are only the names of the files. */
 export interface MemoryPageListing {
-  pages: (Omit<MemoryPageOutline, "updatedAt" | "links"> & Partial<MemoryPageOutline>)[];
+  pages: (Omit<MemoryPageOutline, "first" | "links"> & Partial<MemoryPageOutline>)[];
   reading?: number;
 }
 

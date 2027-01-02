@@ -3,6 +3,8 @@ import { Check, ChevronRight, Copy, ExternalLink, Inbox, X } from 'lucide-react'
 import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
 import { formatMoment, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText } from '../i18n/said'
+import { plainText } from '../../../../packages/core/src/markdown'
+import { wordDiff } from '../../../../packages/core/src/memory/lineDiff'
 import type { SolumText } from '../../../../packages/core/src/texts'
 
 export interface ViewProps {
@@ -23,6 +25,17 @@ export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(va
 /** With the year, and the time to the second when there is one. */
 export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})
 export const stamp = (value:string,locale:SupportedLocale='en') => formatMoment(locale,value)
+const ELEVEN_MONTHS = 330*86_400_000
+/** With the year only where the day alone could be another one. */
+const nearDay = (date:Date):Intl.DateTimeFormatOptions => ({month:'short',day:'numeric',...(Math.abs(Date.now()-date.getTime())>ELEVEN_MONTHS&&{year:'numeric'})})
+/** For a list of what has happened: of today only the time. */
+export const shortMoment = (value:string,locale:SupportedLocale='en') => {
+  const date = new Date(value)
+  return date.toLocaleString(intlLocale(locale),dayKey(date)===dayKey(new Date())?{hour:'numeric',minute:'2-digit'}:nearDay(date))
+}
+/** For days under each other. */
+export const weekdayDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intlLocale(locale),{weekday:'short',...nearDay(dateOf(value))})
+
 /** The time of day, here or in another zone. Its seconds stand apart, so that a small card can leave them out. */
 export function ClockTime({now,zone,className}:{now:Date;zone?:string;className?:string}) {
   const {locale}=useI18n(),parts=new Intl.DateTimeFormat(intlLocale(locale),{hour:'numeric',minute:'numeric',second:'numeric',timeZone:zone}).formatToParts(now)
@@ -150,10 +163,40 @@ export function GuideLink({file}:{file:string}) {
   return <a className="inline-flex items-center gap-1 text-accent hover:underline" href={`https://github.com/hyungchulc/solum/blob/main/docs/${file}`} target="_blank" rel="noreferrer">{t('Open the guide on GitHub')}<ExternalLink/></a>
 }
 
-/** What `lineDiff` has found in a page. The mark of a line stands before its words and is none of them. */
-export function ChangedLines({diff,label}:{diff:string;label?:string}) {
-  const {t} = useI18n()
-  return <pre className="pipeline-text" tabIndex={0} aria-label={label}>{diff.split('\n').map((line,index)=><span key={index} className="diff-line" data-mark={line[0]}>{(line[0]==='@'?t('Line {line}',{line:line.slice(2)}):line.slice(1))+'\n'}</span>)}</pre>
+const NEAR = 90
+/** What stays the same next to a change. Of a long text, only that much of it. */
+function beside(text:string,after:boolean,before:boolean) {
+  const letters = [...text]
+  if (letters.length<=2*NEAR) return text
+  const start = after?letters.slice(0,NEAR).join('').replace(/\s+\S{0,20}$/,''):'', end = before?letters.slice(-NEAR).join('').replace(/^\S{0,20}\s+/,''):''
+  return start+(start&&end?' … ':'…')+end
+}
+
+/** What has changed in a page, as it reads: what goes away is crossed out, and what is new is marked. `diff` is that of `lineDiff`. */
+export function ChangedText({diff}:{diff:string}) {
+  const parts:{kind:string;was:string;now:string}[] = []
+  for (const line of diff.split('\n')) {
+    const mark = line[0]!, kind = mark==='-'||mark==='+'?'change':mark
+    let part = parts.at(-1)
+    if (part?.kind!==kind) parts.push(part = {kind,was:'',now:''})
+    if (mark!=='+') part.was += line.slice(1)+'\n'
+    if (mark!=='-') part.now += line.slice(1)+'\n'
+  }
+  const changes = (index:number) => parts[index]?.kind==='change'
+  return <div className="changed-text">{parts.map(({kind,was,now},index)=>{
+    if (kind==='@') return !!index&&<p key={index} className="muted">…</p>
+    if (kind!=='change') {
+      const same = plainText(now.replace(/^# .*\n/gm,'')).trim()
+      return same&&<p key={index} className="muted">{beside(same,changes(index-1),changes(index+1))}</p>
+    }
+    if (!(was+now).trim()) return null
+    const before = plainText(was).trim(), after = plainText(now).trim()
+    // Of a new page, all is new.
+    if (!was&&parts.length===2) return <p key={index}>{after}</p>
+    // The same words can have other marks around them, such as a heading of another size.
+    const words = before===after?wordDiff(was.trim(),now.trim()):wordDiff(before,after)
+    return <p key={index}>{words.map(([mark,text],at)=>mark==='-'?<del key={at}>{text}</del>:mark==='+'?<ins key={at}>{text}</ins>:beside(text,at>0,at<words.length-1))}</p>
+  })}</div>
 }
 
 /** A command, a key or an address, which stands in the letters of code unless it is `words`. */

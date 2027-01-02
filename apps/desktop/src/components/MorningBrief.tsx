@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Sunrise, X } from 'lucide-react'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import type { Bootstrap, Brief, BriefItem } from '../api'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
@@ -12,7 +13,7 @@ const parts = { today: 'Today', due: 'Due and overdue', waits: 'Waits for you', 
 
 /** What the job of the morning has put together, at the top of the first screen for the day that it is for. Every line leads to what it is about. */
 export function MorningBrief({ data, open, go }: { data: Bootstrap; open: (recordId: string) => void; go: (...place: ReturnType<typeof placeOf>) => void }) {
-  const { t, locale } = useI18n(), api = useApi(), words = useWords(data.activeMemorySystem)
+  const { t, locale } = useI18n(), api = useApi(), words = useWords(data.activeMemorySystem, assistantIdentity(data.settings.general).assistantName)
   const [brief, setBrief] = useState<Brief | null>(null), [error, setError] = useState(''), asked = useRef(0)
   const load = async () => {
     const mine = ++asked.current

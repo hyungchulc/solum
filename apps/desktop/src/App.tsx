@@ -910,10 +910,11 @@ export default function App() {
     else if(target.kind==='command') commands[target.commandId as SidebarCommand]?.()
   }
   const props = {data,refresh,inspector,openInspector,openModels:()=>setSettingsTab('models')}
+  const chooseMemory = () => { openedConnection.set({source:'memory',account:''});openPlace('Connections') }
   /** A page that can lie over another one too, where it has the same parts. */
   const pageView = (view: Page, {job,memory}: PartOfPage) => {
     switch (view) {
-      case 'Memory': return <MemoryView {...props} page={memory} openSearch={showChat} openSettings={()=>setSettingsTab('memory')}/>
+      case 'Memory': return <MemoryView {...props} page={memory} openSearch={showChat} openSettings={()=>setSettingsTab('memory')} chooseMemory={chooseMemory}/>
       case 'Scheduler': return <SchedulerView {...props} only={job}/>
       case 'Connections': return <ConnectionsView {...props}/>
       case 'Security': return <SecurityView {...props}/>
@@ -976,7 +977,7 @@ export default function App() {
           <button className="icon" aria-label={t('Quick note')} aria-haspopup="dialog" title={t('Quick note')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
-          <NoticeCenter key={data.workspaceKey} fresh={data} ended={activity.recent.map(({id,finishedAt})=>id+finishedAt).join()} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={openPlace}/>
+          <NoticeCenter key={data.workspaceKey} fresh={data} ended={activity.recent.map(({id,finishedAt})=>id+finishedAt).join()} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} assistant={identity.assistantName} go={openPlace}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           {page==='Home'&&<><span className="toolbar-divider"/>
@@ -1027,7 +1028,7 @@ export default function App() {
           <Pages page={page}><HomeView {...props} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
           </div>
           </div>
-          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} chatModel={modelId} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={openRecord} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>{openedConnection.set({source:'memory',account:''});openPlace('Connections')}} go={openPlace}
+          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} chatModel={modelId} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={openRecord} openModelSettings={()=>setSettingsTab('models')} chooseMemory={chooseMemory} go={openPlace}
             writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             />}</Pages>
           </div>

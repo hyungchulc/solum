@@ -437,7 +437,7 @@ describe('command palette in the app', () => {
     const hit = await within(await screen.findByRole('group', { name: 'Memory pages' })).findByRole('option', { name: /Memory notes/ })
     fireEvent.click(hit)
     // That page, and not another one of the same title.
-    expect(await within(await screen.findByRole('dialog', { name: 'Memory' })).findByRole('heading', { name: 'About memory', level: 3 })).toBeTruthy()
+    expect(await within(await screen.findByRole('dialog', { name: 'Memory' })).findByRole('heading', { name: 'Memory notes', level: 2 })).toBeTruthy()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
     expect(api.memoryPage).toHaveBeenCalledExactlyOnceWith('f', 'wiki/memory.md')
   })
@@ -758,9 +758,9 @@ describe('command palette in the app', () => {
     await openPalette()
     fireEvent.change(input(), { target: { value: 'memo' } })
     fireEvent.click(await screen.findByRole('option', { name: /Memory notes/ }))
-    expect(await screen.findByRole('heading', { name: 'About memory', level: 3 })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Memory notes', level: 2 })).toBeTruthy()
     for (const name of [/^Security/, /^Memory/]) fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name }))
-    expect(await screen.findByText('Choose a page, or open a search result, to read it here.')).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Nothing is remembered yet' })).toBeTruthy()
     expect(api.memoryPage).toHaveBeenCalledOnce()
   })
 

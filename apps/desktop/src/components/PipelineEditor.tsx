@@ -17,7 +17,7 @@ import { formatBytes } from './StoragePanel'
 import { dialogPart } from './Part'
 import { Markdown } from './Markdown'
 import { OpenPage } from './PageWindow'
-import { ChangedLines, Disclosure, errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
+import { ChangedText, Disclosure, errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
 
 const POLL = 2000
 const LOCAL = 'solum-local'
@@ -65,7 +65,7 @@ const changes: Record<PageChange['change'], MessageKey> = { added: 'New', change
 function Pages({ pages }: { pages: PageChange[] }) {
   const { t } = useI18n()
   return <ul className="space-y-1" aria-label={t('Pages')}>{pages.map(({ path, change, diff }) => <li key={path}><details><summary><span className="chip">{t(changes[change])}</span> <span className="break-all">{path}</span></summary>
-    <ChangedLines diff={diff}/></details></li>)}</ul>
+    <div className="pipeline-text" tabIndex={0}><ChangedText diff={diff}/></div></details></li>)}</ul>
 }
 
 function StepItem({ step, index, info, models, open, told }: { step: RunDetail['steps'][number]; index: number; info?: StepInfo; models: Bootstrap['models']; open: boolean; /** Its answer stands above already. */ told: boolean }) {
