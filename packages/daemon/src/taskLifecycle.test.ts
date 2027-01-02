@@ -4,7 +4,7 @@ import { existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { ChannelRuntime,MemoryHub,Notices,OneDb,SchedulerEngine,UsageLog,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { ChannelRuntime,LimitLog,MemoryHub,Notices,OneDb,SchedulerEngine,UsageLog,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
 import { ownJobReach } from "./ownJobReach.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
@@ -13,7 +13,7 @@ import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir:string,db:OneDb,api:TaskLifecycle,bin:string;
-const claude:Destination={model:"claude",place:{at:"provider",name:"Claude"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}};
+const claude:Destination={model:"claude",place:{at:"provider",name:"Claude Code"}},codex:Destination={model:"codex",place:{at:"provider",name:"Codex"}};
 const fixture=(submissionId:string):TaskAdmissionRequest=>{
   const request="Synthetic direct task",ref={kind:"direct_request" as const,id:submissionId};
   const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref]});
@@ -179,16 +179,17 @@ it("projects actual heterogeneous workers and linked parallel projects; tray is 
     await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
     const active=liveActivity(context);expect(active.awake).toBeUndefined();
     expect(liveActivity({...context,keepAwake:{on:true}} as unknown as typeof context).awake).toBe(true);
-    expect(active.running).toBe(2);expect(active.waiting).toBe(0);
-    expect(active.items.filter(item=>item.status==="running").map(item=>[item.kind,item.model,item.projectId,item.taskPhase])).toEqual([
-      ["task_worker","claude",p2.id,"sending"],["task_worker","codex",p2.id,"sending"]
-    ]);
+    // One row for the whole Task, however many work on it.
+    expect(active.running).toBe(1);expect(active.waiting).toBe(0);
+    expect(active.items).toMatchObject([{kind:"task",status:"running",task:"Project A work",workers:2,projectId:p2.id,taskRunId:one.id}]);
     expect(JSON.stringify(active)).not.toContain("Synthetic direct task");expect(JSON.stringify(active)).not.toContain("Synthetic instruction");
     expect((await readTray()).agents).toBe(true);
     writeFileSync(join(dir,"release"),"release");await over(api,one.id);
     expect((await readTray()).agents).toBe(false);
     const done=liveActivity(context);expect(done.running).toBe(0);expect(done.waiting).toBe(0);
-    expect(done.recent.map(item=>[item.model,item.status,item.taskPhase])).toEqual(expect.arrayContaining([["claude","done","succeeded"],["codex","done","succeeded"]]));
+    expect(done.recent).toMatchObject([{kind:"task",status:"done",task:"Project A work",workers:2}]);
+    // Nothing is at work any more, so nothing is said of a Mac that is kept awake a moment longer.
+    expect(liveActivity({...context,keepAwake:{on:true}} as unknown as typeof context).awake).toBeUndefined();
     expect(JSON.stringify(done)).not.toContain("PRIVATE RESULT");
     expect(api.activity(projects,Date.now()+660000).recent).toEqual([]);
     db.deleteRecord(one.recordId);expect(api.activity(projects).recent).toEqual([]);
@@ -212,20 +213,18 @@ it("what nobody drives any more is interrupted, never a phantom worker, and only
   expect(reopened.settleCutOff()).toBe(1);expect(reopened.settleCutOff()).toBe(0);
   expect(db.sqlite.prepare("SELECT state,cut_off FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:1});
   expect(rows()).toEqual([{state:"held",reason:"interrupted"},{state:"held",reason:"interrupted"}]);
-  expect(reopened.activity([]).recent.filter(item=>item.taskRunId===run.id).map(item=>[item.status,item.taskPhase])).toEqual([["interrupted","interrupted"],["interrupted","interrupted"]]);
+  expect(reopened.activity([]).recent.filter(item=>item.taskRunId===run.id).map(item=>item.status)).toEqual(["interrupted"]);
   expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
   // There is nothing to stop any more, so a late press on Cancel does not rename it.
   reopened.cancel(run.id);expect(reopened.inspect(run.id)).toMatchObject({interrupted:true,again:true});
   expect(existsSync(join(dir,"claude.started"))).toBe(false);
   await reopened.close();
 });
-it("reserved but unsent is waiting, not running; what the user cancels is cancelled and nothing else",async()=>{
+it("what the user cancels is cancelled and nothing else",async()=>{
   const run=api.admit(fixture("cancel-live"));
   install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"A"}))',true);
   install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}))',true);
   api.start(run.id);
-  // Claims are committed before process execution; inspect synchronously before the fake adapter's first final check.
-  expect(api.activity([]).live.filter(item=>item.taskRunId===run.id).every(item=>item.status==="waiting")).toBe(true);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
   expect(api.hasRunningWorkers()).toBe(true);expect(api.works()).toBe(true);
   api.cancel(run.id);await vi.waitFor(()=>expect(api.hasRunningWorkers()||api.works()).toBe(false));const ended=await over(api,run.id);
@@ -233,7 +232,7 @@ it("reserved but unsent is waiting, not running; what the user cancels is cancel
   expect(ended.run.state).toBe("cancelled");expect(ended.dispatch.workers.map(({state})=>state)).toEqual(["cancelled","cancelled"]);
   expect(ended).not.toHaveProperty("again");expect(ended).not.toHaveProperty("interrupted");
   const activity=api.activity([]);expect(activity.live.some(item=>item.taskRunId===run.id)).toBe(false);
-  expect(activity.recent.filter(item=>item.taskRunId===run.id).map(item=>item.status)).toEqual(["cancelled","cancelled"]);
+  expect(activity.recent.filter(item=>item.taskRunId===run.id).map(item=>item.status)).toEqual(["cancelled"]);
   expect(api.stateOf(run.recordId)).toMatchObject({state:"cancelled"});
   // Who stopped it knows that, so the bell says nothing.
   expect((await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices).toEqual([]);
@@ -260,6 +259,30 @@ it("runs again what has not come back, as it was ordered, and who has returned a
   expect(db.sqlite.prepare("SELECT state,cut_off,again FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:0,again:1});
   // Each end of it is news of its own.
   const bell=(await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices;expect(bell.map(({id})=>id)).toEqual([`task:${run.id}:1`]);
+});
+it("shows what was there before a restore as it ended, and goes on with nothing of it",async()=>{
+  await api.close();let asked=0;
+  api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);asked++;return {text:"Answer "+worker.id,status:"succeeded"};}}));
+  const [done,cut,waits]=["done","cut","waits"].map(id=>api.admit(fixture(id)));
+  await startAndWait(api,done!.id);
+  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at,answer_state) VALUES(?,?,'running',0,?,'due')").run(cut!.id,cut!.workspace,new Date().toISOString());
+  // Each restore sets another one.
+  db.setSetting("workspace.generation","another");
+  expect(api.inspect(done!.id)).toMatchObject({start:"finished",workerSummary:{succeeded:2},dispatch:{workers:[{result:"Answer 0"},{result:"Answer 1"}]}});
+  expect(api.inspect(cut!.id)).toMatchObject({start:"finished",interrupted:true});expect(api.inspect(waits!.id)).toMatchObject({start:"finished",workerSummary:{succeeded:0}});
+  for(const {id} of [done!,cut!,waits!]){
+    const seen=api.inspect(id);expect(seen).not.toHaveProperty("again");expect(seen).not.toHaveProperty("startBlocker");expect(seen.answer?.state??"none").toBe("none");
+    expect(()=>api.start(id)).toThrow("cannot start any more");expect(()=>api.again(id)).toThrow("nothing in this task to run again");expect(api.cancel(id)).toEqual(seen);
+  }
+  expect(asked).toBe(2);expect(()=>api.inspect("nobody")).toThrow("Task not found.");
+});
+it("starts a part again with somebody who has something left, and not at all when nobody who can do it has",async()=>{
+  const asked:string[]=[],full=(model:string)=>new LimitLog(db).save(model,[{window:"seven_day",usedPct:100,reached:true,resetsAt:new Date(Date.now()+86_400_000).toISOString()}],{now:new Date(),answered:false});
+  await api.close();api=new TaskLifecycle(db,()=>({run:async({destination},{check})=>{check(destination);asked.push(destination.model);return {text:"",status:"failed"};}}));
+  const order=fixture("again");order.plan.workers=[{...order.plan.workers[0]!,fallback:[codex]}];full("claude");
+  const {id}=api.admit(order);expect(api.inspect(id).startBlocker).toBeUndefined();
+  await startAndWait(api,id);expect(asked).toEqual(["codex"]);
+  full("codex");expect(()=>api.again(id)).toThrow("Codex: Its weekly limit is used up.");expect(asked).toEqual(["codex"]);
 });
 it("runs again after a stop of Solum, over the same route as every other press, and only then",async()=>{
   const old=api.admit(fixture("route"));let sent=0;
@@ -300,7 +323,7 @@ it("a run that this process drives is never settled from elsewhere, and a late r
   try{
     const rows=()=>[db.sqlite.prepare("SELECT * FROM task_api_starts WHERE run_id=?").get(run.id),db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=?").all(run.id)],before=rows();
     other.inspect(run.id);other.activity([]);other.stateOf(run.recordId);
-    expect(rows()).toEqual(before);expect(api.hasRunningWorkers()).toBe(true);expect(api.activity([]).live.filter(item=>item.status==="running")).toHaveLength(2);
+    expect(rows()).toEqual(before);expect(api.hasRunningWorkers()).toBe(true);expect(api.activity([]).live).toMatchObject([{status:"running",workers:2}]);
     // Then a new owner has the workspace, and the old one, which could only have lost the lock by ending, reports after all.
     other.settleCutOff();answers.forEach(answer=>answer());await api.close();
     expect(db.sqlite.prepare("SELECT state,cut_off FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"finished",cut_off:1});
@@ -394,7 +417,7 @@ it("stops at the per-worker dispatch boundary when Solum goes incognito in the m
   expect(sent).toHaveLength(1);
   expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_api_starts WHERE state='running'").get()!.n).toBe(0);
 });
-it("says what each queued worker waits for",async()=>{
+it("says what each queued worker waits for, and shows the Task as one that is at work",async()=>{
   let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
   await api.close();
   api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);if(worker.id==="0")await held;return {text:"done",status:"succeeded"};}}));
@@ -403,8 +426,8 @@ it("says what each queued worker waits for",async()=>{
   const worker=(id:string,role:string,destination:Destination,dependsOn:string[]=[])=>({id,role,instruction:"Synthetic instruction",dependsOn,deadlineMs:15_000,...route(destination)});
   const run=api.admit({submissionId:"chain",title:"Chain",request,plan:{main:route(claude),workers:[worker("0","Research",claude),worker("1","Write",codex,["0"]),worker("2","Check",codex)],maxConcurrent:1,localOnly:false}});
   api.start(run.id);
-  await vi.waitFor(()=>expect(api.activity([]).live.map(({task,status,waits})=>[task,status,waits])).toEqual([
-    ["Chain · Research","running",undefined],["Chain · Write","waiting",{why:"after",names:["Research"]}],["Chain · Check","waiting",{why:"room",most:1}]]));
+  await vi.waitFor(()=>expect(api.inspect(run.id).dispatch).toMatchObject({workers:[{state:"sending"},{state:"queued"},{state:"queued"}],waiting:[{id:"1",waitingFor:["0"]},{id:"2",reason:"global_capacity"}]}));
+  expect(api.activity([]).live.map(({task,status,waits})=>[task,status,waits])).toEqual([["Chain","running",undefined]]);
   release();await over(api,run.id);
 });
 
@@ -460,7 +483,7 @@ it("runs Tasks beside each other: a slow one holds up no other, a worker without
   // The same one never begins again, and the third waits for a place of each program.
   expect(()=>api.start(a)).toThrow("cannot start any more");
   api.start(c);const of=(id:string)=>api.activity([]).live.filter(item=>item.taskRunId===id).map(({status,waits})=>[status,waits]);
-  await vi.waitFor(()=>expect(of(c)).toEqual([["waiting",{why:"room",most:2}],["waiting",{why:"room",most:2}]]));
+  await vi.waitFor(()=>expect(of(c)).toEqual([["waiting",{why:"room",most:2}]]));
   go(`${b}:0`);await vi.waitFor(()=>expect(open.has(`${c}:0`)).toBe(true));
   go(`${b}:1`);await over(api,b);
   await vi.waitFor(()=>expect(open.has(`${c}:1`)).toBe(true));
@@ -476,7 +499,7 @@ it("stops a Task that waits for a place, asks nobody for it then, and closes wit
   const [a,b,c]=["a","b","c"].map(id=>api.admit(fixture(id)).id) as [string,string,string];
   api.start(a);await vi.waitFor(()=>expect(open.size).toBe(2));
   api.start(b);
-  await vi.waitFor(()=>expect(api.activity([]).live.filter(item=>item.taskRunId===b).map(({waits})=>waits)).toEqual([{why:"room",most:2},{why:"room",most:2}]));
+  await vi.waitFor(()=>expect(api.activity([]).live.filter(item=>item.taskRunId===b).map(({waits})=>waits)).toEqual([{why:"room",most:2}]));
   api.cancel(b);expect((await over(api,b)).run.state).toBe("cancelled");
   api.start(c);
   await api.close();

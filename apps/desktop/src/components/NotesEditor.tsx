@@ -45,7 +45,8 @@ export function NotesEditor({value:given,change,records,own}:{value:string;chang
   useLayoutEffect(()=>{
     const element=field.current!
     element.style.height='auto'
-    element.style.height=Math.max(96,element.scrollHeight+2)+'px'
+    // In a window that is not open yet, nothing has a height. Its rows give it one then.
+    if(element.scrollHeight) element.style.height=element.scrollHeight+2+'px'
   },[value])
 
   const query=menu?.query.trim().normalize('NFC').toLowerCase()??''
@@ -106,7 +107,7 @@ export function NotesEditor({value:given,change,records,own}:{value:string;chang
     }
   }
   return <div className="relative">
-    <textarea ref={field} className="field !leading-6 resize-none overflow-hidden" rows={4} aria-label={t('Notes')} aria-describedby="notes-hint" value={value}
+    <textarea ref={field} className="field !leading-6 resize-none overflow-hidden" rows={2} aria-label={t('Notes')} placeholder={t('Add notes')} aria-describedby="notes-hint" value={value}
       aria-autocomplete="list" aria-controls={open?'notes-menu':undefined} aria-activedescendant={open&&items.length?'notes-menu-'+Math.min(active,items.length-1):undefined}
       onChange={e=>change(e.target.value)} onSelect={follow} onKeyDown={onKeyDown} onInput={follow}
       onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false;follow()}} onBlur={()=>setMenu(undefined)}/>

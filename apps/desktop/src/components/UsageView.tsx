@@ -125,14 +125,14 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
           <p>{total.costUsd === undefined ? t('No cost reported') : t('{cost} reported', { cost: money(total.costUsd) })}</p>
         </article>)}</div>
       </section>
-      <section className="usage-panel" aria-label={t('Recent requests')}><h3>{t('Recent requests')}</h3>
-        {!report.calls.length ? <p className="usage-note">{t('Routing decisions appear after your next message.')}</p> : <ol className="routing-feed">{report.calls.map(call => <li key={call.id}>
+      {!!report.calls.length && <section className="usage-panel" aria-label={t('Recent requests')}><h3>{t('Recent requests')}</h3>
+        <ol className="routing-feed">{report.calls.map(call => <li key={call.id}>
           <div className="routing-feed-header"><span className="usage-provenance">{taskNames[call.task] ? t(taskNames[call.task]) : call.task}</span><strong>{modelName(call.model)}</strong>
             <StatusPill tone={outcomes[call.status].tone}>{t(outcomes[call.status].label)}</StatusPill>
             <time dateTime={call.at}>{dateOf(call.at).toLocaleString(intlLocale(locale))}</time></div>
           <p>{call.mode && <strong>{t(MODE_NAMES[call.mode])}: </strong>}{whyText(call,locale)}</p>{call.limit?.resetsAt ? <p>{hitText(locale, call.limit)}</p> : call.error && <p>{call.error}</p>}
-        </li>)}</ol>}
-      </section>
+        </li>)}</ol>
+      </section>}
     </>}
     </div></details>
   </div>

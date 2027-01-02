@@ -1,20 +1,18 @@
 import { randomUUID } from "node:crypto";
 
-/** One frozen screen held in memory for the question that follows (#954). Nothing of it is written to disk. */
+/** What is known of a screen that somebody draws on, for the question that follows (#954). Nothing of it is written to disk. */
 export interface PendingFreeze {
   id: string;
   /** When the picture was taken, ISO 8601 in UTC. */
   at: string;
   app: string;
   title: string;
-  /** The text read on the whole screen on this computer. Data from the screen. */
-  text: string;
-  /** The whole screen as a JPEG. */
-  picture: Buffer;
+  /** The text of the whole screen, as soon as it was read on this computer. Undefined when the user's rules refuse what is there. Data from the screen. */
+  text: Promise<string | undefined>;
 }
 
-/** How long a frozen screen stays for a question or a next question on the same mark. */
-export const FREEZE_TTL_MS = 5 * 60_000;
+/** How long one stays when nobody lets go of it, such as after a crash of the overlay. */
+export const FREEZE_TTL_MS = 30 * 60_000;
 /** At most this many frozen screens are held; a newer one puts out the oldest. */
 export const MAX_FREEZES = 4;
 /** Most text kept from the screen for one frozen screen. A question only needs what can be read in it. */
@@ -37,7 +35,7 @@ export class PendingFreezes {
       if (oldest === undefined) break;
       this.items.delete(oldest);
     }
-    const frozen: PendingFreeze = { ...frame, id: randomUUID(), text: frame.text.slice(0, MAX_TEXT) };
+    const frozen: PendingFreeze = { ...frame, id: randomUUID(), text: frame.text.then((text) => text?.slice(0, MAX_TEXT), () => "") };
     this.items.set(frozen.id, { frame: frozen, until: this.now() + FREEZE_TTL_MS });
     return frozen;
   }

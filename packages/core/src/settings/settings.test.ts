@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import { isTakenShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
 import type { SettingsPatch } from "../types.js";
 import {
   DEFAULT_SOLUM_SETTINGS as defaults, defaultModelOf, getSettings, isAgentWritable, mergeSettings, moveOldSettings, resetSettings, settingPaths,
@@ -213,15 +214,21 @@ describe("settings", () => {
     expect(updateSettings(db, { general: { voiceAnswerVoice: "" } }).general.voiceAnswerVoice).toBe("");
   });
 
-  it("gives the frozen screen its own shortcut, changeable and never one that is already taken (#954)", () => {
-    expect(defaults.general.freezeShortcut).toBe("CommandOrControl+Shift+F");
+  it("gives Draw and ask its own shortcut, changeable, never one that is already taken, and off without keys (#954)", () => {
+    expect(defaults.general.freezeShortcut).toBe("Control+Shift+X");
+    expect(isTakenShortcut(defaults.general.freezeShortcut)).toBe(false);
+    for (const [name, other] of Object.entries(defaults.general)) if (name.endsWith("Shortcut") && name !== "freezeShortcut") expect(shortcutsClash(String(other), defaults.general.freezeShortcut), name).toBe(false);
     expect(isAgentWritable("general.freezeShortcut")).toBe(false);
     for (const wrong of ["Shift+F", "F", "Ctrl+Nope"]) expect(() => updateSettings(db, { general: { freezeShortcut: wrong } })).toThrow("must be a shortcut with Command, Control or Alt");
     expect(() => updateSettings(db, { general: { freezeShortcut: "CommandOrControl+C" } })).toThrow("already use this shortcut");
     expect(() => updateSettings(db, { general: { freezeShortcut: defaults.general.quickCaptureShortcut } })).toThrow("shortcut of Quick note");
-    expect(() => updateSettings(db, { general: { globalShortcut: defaults.general.freezeShortcut } })).toThrow("shortcut of freezing the screen");
+    expect(() => updateSettings(db, { general: { globalShortcut: defaults.general.freezeShortcut } })).toThrow("shortcut of Draw and ask");
     expect(updateSettings(db, { general: { freezeShortcut: "Control+Alt+F" } }).general.freezeShortcut).toBe("Control+Alt+F");
     expect(getSettings(db).general.freezeShortcut).toBe("Control+Alt+F");
+    expect(updateSettings(db, { general: { freezeShortcut: "" } }).general.freezeShortcut).toBe("");
+    // Two that are off are not the same keys, and the others are never without theirs.
+    expect(updateSettings(db, { general: { globalShortcut: defaults.general.freezeShortcut } }).general.globalShortcut).toBe("Control+Shift+X");
+    expect(() => updateSettings(db, { general: { globalShortcut: "" } })).toThrow("must not be empty");
   });
 
   it("keeps Quick write off and every text of a model in sight until the user says otherwise, with keys of its own", () => {

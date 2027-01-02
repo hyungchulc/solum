@@ -114,7 +114,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
   const asText = said && [...said.map(({text,names:all,stays,commands},index)=>[`${index+1}. ${text}`,...(all??[]).map(name=>`   - ${name}`),...(stays?[`   ${stays}`]:[]),...(commands?[`   ${t('Or with this command, which moves it to the trash too:')}`,...commands.map(command=>`   ${command}`)]:[])].join('\n')),
     '',t(byHand(list!.platform))].join('\n')
 
-  return <div className="space-y-3 p-3">
+  return <div className="space-y-3 p-4">
     <p>{t('Shows every place on this computer where this Solum has stored something, and how to remove it. Solum deletes none of that. You move things to the trash yourself, after you have quit Solum. Only what it has added to other programs, it takes out itself when you say so.')}</p>
     <div className="flex flex-wrap items-center gap-3"><span>{t('Take your data with you first.')}</span><button type="button" className="btn" onClick={toExport}>{t('Go to the export')}</button></div>
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void look()}>{t(busy==='look'?'Looking…':list?'Look again':'Look for everything')}</button></div>
@@ -141,7 +141,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
         <p>{t('Yours, or not for this list to remove. All of this stays.')}</p>
         <ul className="space-y-2">{list.places.filter(place=>!can(place)).map(place=><li key={place.id} className="space-y-1"><p>{heading(place)}</p>{about(place)}</li>)}</ul></section>}
       <p>{t('Solum is a login item only if you turned on Launch at login in Settings, General; turn it off there first. It has changed no configuration of other programs except when you added or removed an extension; the files it has written are listed here. A shortcut that works in every app is there only if you turned it on, and only while Solum runs.')}</p>
-      <p className="muted">{t('What Solum cannot know: exports and copies that you have saved elsewhere, backups in a folder that you have used before, other programs in which you have entered Solum yourself, such as with its address {address}, what programs that Solum has started keep for themselves, such as Claude, Codex or tool servers, and what you have allowed Solum in the settings of the system, such as the microphone.',{address:list.mcp})}</p>
+      <p className="muted">{t('What Solum cannot know: exports and copies that you have saved elsewhere, backups in a folder that you have used before, other programs in which you have entered Solum yourself, such as with its address {address}, what programs that Solum has started keep for themselves, such as Claude Code, Codex or tool servers, and what you have allowed Solum in the settings of the system, such as the microphone.',{address:list.mcp})}</p>
       <div className="actions"><button type="button" className="btn primary" disabled={!!busy||!chosen.length} onClick={()=>void plan()}>{t('Show the plan')}</button></div>
     </>}
     {said && <section className="card space-y-3" aria-label={t('Prepare to remove Solum')}>

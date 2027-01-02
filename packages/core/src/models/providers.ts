@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { FORGETTING_CLIS } from "../incognito/clis.js";
 import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
 import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
-import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
+import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, saysLimit, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
 import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
@@ -27,7 +27,7 @@ import {grokCompatibilityText} from "./grokCompatibilityText.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
 import {askedProgram,goneProgram,isOther,programProblem,programSaid,type ProgramSaid} from "./programs.js";
-import {programName} from "./programNames.js";
+import {PROGRAM_NAMES,programName} from "./programNames.js";
 import { APPLE_NAME, appleModels, runApple } from "./appleModel.js";
 import { APPLE_MODEL } from "./modelsHere.js";
 
@@ -112,9 +112,6 @@ export class ModelError extends Error {
   }
 }
 
-/** Commands report a used-up limit only in words. */
-const LIMIT_REPORT = /\b(rate|usage|session|weekly|daily|monthly|5-hour|spend(ing)?) limit|limit reached|hit your [\w -]*limit|quota|too many requests|\b429\b/i;
-
 /**
  * What commands write when nobody took their connection. One that broke off later is not among it, because the service may have the
  * request by then, and neither is a vague "network error".
@@ -134,7 +131,7 @@ const HERE_REFUSED = /(127(\.\d+){3}|localhost|\[?::1\]?)[^\n]{0,80}refused|ECON
 export function saysNotReached(words: string): boolean {
   // An address can have any word in it.
   const said = words.replace(/https?:\/\/(?!127\.|localhost|\[::1\])[^\s"')]+/g, "");
-  return NOT_REACHED.test(said) && !REACHED.test(said) && !LIMIT_REPORT.test(said) && !HERE_REFUSED.test(said);
+  return NOT_REACHED.test(said) && !REACHED.test(said) && !saysLimit(said) && !HERE_REFUSED.test(said);
 }
 
 /** Whether a message may go out again by itself: the service was out of reach, and it is proven that nobody has got it. */
@@ -423,7 +420,7 @@ function grokProvider(name: string): CliProvider {
 
 const CLI_PROVIDERS: Record<string, CliProvider> = {
   claude: {
-    name: "Claude",
+    name: PROGRAM_NAMES.claude,
     systemFile: true,
     args: [
       // Only this output has the events about limits. It needs --verbose.
@@ -530,7 +527,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
   },
   // It has no `once`: it always tries again by itself, begins its turn before it connects, and says the same of a connection that broke off.
   codex: {
-    name: "Codex",
+    name: PROGRAM_NAMES.codex,
     args: [
       "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
       "--sandbox", "read-only", "--web-search", "disabled",
@@ -606,9 +603,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       },
     },
   },
-  grok: grokProvider("Grok CLI"),
+  grok: grokProvider(PROGRAM_NAMES.grok),
   agy: {
-    name: "Antigravity CLI",
+    name: PROGRAM_NAMES.agy,
     model: (name) => ["--model", name],
     args: [
       "--disable-slash-commands", "--no-server", "--sandbox",
@@ -647,9 +644,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
   },
   // Grok Build 2.x is its own program with its own sign-in, models and limit (#941).
-  "cursor-agent": grokProvider("Grok Build"),
+  "cursor-agent": grokProvider(programName("grok", "2")),
   opencode: {
-    name: "OpenCode",
+    name: PROGRAM_NAMES.opencode,
     // A private server, and not the one in the background with the user's own setup. A title that is given is not asked from a model.
     args: ["run", "--standalone", "--format", "json", "--title", "Solum", "--agent", "solum"],
     files: { "config/opencode.json": OPENCODE_CONFIG },
@@ -1063,8 +1060,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       answer = provider.parse(stdout);
     } catch (error) {
       // Pieces of an answer were taken out of the output, and they are no refusal.
-      // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
-      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) && wrote === stdout.length ? Object.assign(error as Error, { unsent: true }) : error;
+      // What it reported about its limit counts, whatever its error says. An error that is about a limit too stays, because it can be one of a request that nobody got.
+      if (!hit || saysLimit((error as Error).message)) throw once?.refused(stdout) && wrote === stdout.length ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if ((code === 0 || provider.isFinal(events)) && answer?.text.trim()) {
       const lists = tools && provider.tools?.lists;
@@ -1384,13 +1381,13 @@ export async function askModel(
     if (signal?.aborted) return told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (start?.signal.aborted) return told(ModelError, "{name} was stopped, because you took back what it may do. What it had done until then stays.", { name }, "stopped");
     if (error instanceof ModelError) {
-      const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
+      const isLimit = error.kind === "limit" || saysLimit(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
       if (modelId === "codex" && !isLimit && !error.answered && codexSignedOut(error.message)) return account
         ? told(ModelError, "Nobody is signed in to the account “{name}”. Sign in to it in the settings, under Models.", { name: accountById(account.id)?.name ?? name })
         : told(ModelError, "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.", { name, command: "codex login" });
-      // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
+      // A limit is told in the words of Solum. Those of the program can hold offers to buy more, and the chat shows no words of a program.
       return !isLimit && !error.answered && saysNotReached(error.message) ? notReached(name, reasonOf(error))
-        : told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
+        : told(ModelError, "{name}: {reason}", { name, reason: isLimit ? limitText(hit ?? {}) : reasonOf(error) }, isLimit ? "limit" : "failed");
     }
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
     if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);
@@ -1408,7 +1405,7 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
     let name = cli.name;
     if (modelId === "grok" || modelId === "cursor-agent") {
       const path = await findExecutable(modelId), evidence = path ? await cachedGrok(path) : undefined;
-      if (evidence?.family === "grok") name = evidence.flavor === "build" ? "Grok Build" : "Grok CLI";
+      if (evidence?.family === "grok") name = programName("grok", evidence.flavor === "build" ? "2" : undefined);
     }
     return { at: "provider", name: accountPlace(account, name) };
   }
@@ -1605,9 +1602,9 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
 async function openCodeModels(look: boolean): Promise<ModelProviderInfo[]> {
   const entry = { kind: "cli", command: OPENCODE } as const;
   const path = await findExecutable(OPENCODE);
-  if (!path) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: await goneProgram(OPENCODE) ? GONE : "Command unavailable on PATH." }];
+  if (!path) return [{ ...entry, id: OPENCODE, name: PROGRAM_NAMES.opencode, available: false, note: await goneProgram(OPENCODE) ? GONE : "Command unavailable on PATH." }];
   const said = await (look ? askedProgram(OPENCODE, path) : programSaid(path)), why = isOther(OPENCODE, said) ? OTHER : isOldOpenCode(said) ? OLD_OPENCODE : undefined;
-  if (why) return [{ ...entry, id: OPENCODE, name: "OpenCode", installed: true, available: false, note: why }];
+  if (why) return [{ ...entry, id: OPENCODE, name: PROGRAM_NAMES.opencode, installed: true, available: false, note: why }];
   return Object.entries(OPENCODE_MODELS).map(([model, { name, terms }]) => ({
     ...entry, id: `${OPENCODE}/${model}`, name: `${name} (OpenCode)`, model, available: true, note: OPENCODE_NOTES[terms], ...(terms === "learns" && { learns: true }),
   }));
@@ -1645,7 +1642,7 @@ export async function detectAvailableModels({ includeOllama = true, look = false
       if (isOther(id, { is: family ?? "unknown", version: version ?? null })) return { id, name: id, kind: "cli", command: id, installed: true, available: false, note: OTHER };
       if (id === "cursor-agent" && family !== "grok") {
         const oldCursor = family === "cursor";
-        return { id, name: oldCursor ? "Cursor CLI" : id, kind: "cli", command: id, installed: true, available: false,
+        return { id, name: oldCursor ? PROGRAM_NAMES.cursor : id, kind: "cli", command: id, installed: true, available: false,
           note: oldCursor ? CURSOR_UNSUPPORTED_WHY : family ? UNASKED.unknown : UNASKED.unseen };
       }
       const product = family === "unknown" ? id : programName("grok", version), compatibility = evidence?.status ?? "unchecked";
@@ -1656,7 +1653,7 @@ export async function detectAvailableModels({ includeOllama = true, look = false
         ...(available && { efforts: evidence.effort ? effortsOf(id) : [], takesModel: false }) };
     }
     if(isOther(id,said))return {id,name,kind:"cli",command:id,installed:true,available:false,note:OTHER};
-    if (id === "grok" || id === "cursor-agent") return { id, name: id === "cursor-agent" ? "Cursor CLI" : name, kind: "cli", command: id, installed: false, available: false, note: absent };
+    if (id === "grok" || id === "cursor-agent") return { id, name: id === "cursor-agent" ? PROGRAM_NAMES.cursor : name, kind: "cli", command: id, installed: false, available: false, note: absent };
     return {
       id, name, kind: "cli", command: id, available: found && !why,
       note: !found ? absent

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, ExternalLink, Inbox, X } from 'lucide-react'
 import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
 import { formatMoment, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
@@ -105,7 +105,17 @@ export function Mark({width=24}:{width?:number}) {
   </svg>
 }
 
-export function Modal({title,children,close,busy=false}:{title:string; children:ReactNode; close:()=>void; busy?:boolean}) {
+interface ModalProps {
+  title:string; children:ReactNode; close:()=>void; busy?:boolean
+  /** What was pressed on a page opens over that page in one of these: a list, a record with its two columns, or a whole other page. A press beside it closes it too. */
+  size?:'list'|'record'|'page'
+  /** What its header shows in place of the title, and the buttons there. */
+  heading?:ReactNode; actions?:ReactNode
+  /** It is opened to read what is there, so no text field takes the focus. */
+  reading?:boolean
+  onKeyDown?:(event:KeyboardEvent<HTMLDialogElement>)=>void
+}
+export function Modal({title,children,close,busy=false,size,heading=title,actions,reading=false,onKeyDown}:ModalProps) {
   const {t}=useI18n()
   const ref=useRef<HTMLDialogElement>(null)
   // A layout effect, so that it closes while it is still in the page. A modal dialog that is only taken out gives the focus back to nothing.
@@ -113,13 +123,16 @@ export function Modal({title,children,close,busy=false}:{title:string; children:
     const dialog=ref.current!
     dialog.showModal()
     // React has given `autoFocus` its focus before the dialog was open, where nothing can have it.
-    const first=dialog.querySelector<HTMLElement>('form .field')
+    const first=reading?dialog:dialog.querySelector<HTMLElement>('form .field')
     if(first&&!first.matches('select')) first.focus()
     return ()=>dialog.close()
   },[])
-  return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault(); if(!busy) close()}}>
-    <div className="flex items-center justify-between mb-5"><h2 className="sheet-title">{title}</h2>
-    <button className="icon" disabled={busy} aria-label={t('Close')} onClick={close}><X/></button></div>
+  // The rest of such a press would take the focus again that closing has just given back.
+  const beside=(e:MouseEvent)=>{if(e.target===e.currentTarget&&!e.button&&!busy) {e.preventDefault();close()}}
+  return <dialog ref={ref} aria-label={title} className={size&&'window'} data-size={size} tabIndex={reading?-1:undefined} onKeyDown={onKeyDown} onCancel={e=>{e.preventDefault(); if(!busy) close()}}
+    onMouseDown={size&&beside}>
+    <div className={size?'window-header':'flex items-center justify-between mb-5'}><h2 className={size?undefined:'sheet-title'}>{heading}</h2>{actions}
+    <button type="button" className="icon" disabled={busy} aria-label={t('Close')} onClick={close}><X/></button></div>
     {children}
   </dialog>
 }

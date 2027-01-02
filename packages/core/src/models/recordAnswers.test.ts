@@ -109,14 +109,15 @@ describe("answerFromRecords", () => {
     }
   });
 
-  it("only finds when Auto is left with Solum Local", async () => {
+  it("asks nobody when no program is left, and only finds where the user has put down no model", async () => {
     updateSettings(db, { models: { providerPriority: ["claude", "solum-local"], monthlyBudgetUsd: 1 } });
     claude("never asked");
-    for (const onDevice of [true, false]) {
-      if (!onDevice) new UsageLog(db).record({ at: new Date(2030, 0, 9).toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1,
-        cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", costUsd: 2, durationMs: 1 });
-      expect(await ask({ modelId: "auto", onDevice })).toMatchObject({ answer: null, modelUsed: "solum-local", sources: [{ recordId: "heron" }, {}], plan: { by: "question" } });
-    }
+    await expect(ask({ modelId: "quota", onDevice: true })).rejects.toThrow("No program could answer. Claude Code: It does not run on this computer.");
+    new UsageLog(db).record({ at: new Date(2030, 0, 9).toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1,
+      cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", costUsd: 2, durationMs: 1 });
+    await expect(ask({ modelId: "quota" })).rejects.toThrow(/^No program could answer\. Claude Code: /);
+    updateSettings(db, { models: { taskOverrides: { chat: "solum-local", quick_lookup: "solum-local" } } });
+    expect(await ask({ modelId: "auto" })).toMatchObject({ answer: null, modelUsed: "solum-local", sources: [{ recordId: "heron" }, {}], plan: { by: "question" } });
     expect(asked).toThrow("ENOENT");
   });
 

@@ -43,9 +43,11 @@ export async function samplesOf(stream: MediaStream, samples: (samples: Float32A
 export const openMicrophone: OpenMicrophone = async (samples, ended, signal, use = 'recording', moved) => {
   if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') throw new RecorderProblem('This app cannot use a microphone here.')
   signal.throwIfAborted()
-  let sound: Awaited<ReturnType<typeof samplesOf>> | undefined, stream: MediaStream | undefined, over = false
-  const follow: MicrophoneMoved | undefined = moved && ((next, name) => { stream = next; sound?.follow(next); moved(name) })
+  let sound: Awaited<ReturnType<typeof samplesOf>> | undefined, stream: MediaStream | undefined, over = false, heard = false
+  const follow: MicrophoneMoved | undefined = moved && ((next, name) => { stream = next; heard = false; sound?.follow(next); moved(name) })
   const hold = owner.hold(use, false, ended, follow)
+  // Zeros are no sign of a microphone: an engine gives them before the first sound, and for one that has ended.
+  const hear = (piece: Float32Array) => { if (!heard && piece.some(value => value !== 0)) { heard = true; hold.heard() } samples(piece) }
   const close = () => { over = true; hold.release(); sound?.close() }
   // At once, also while the user is still asked for the microphone.
   signal.addEventListener('abort', close, { once: true })
@@ -56,7 +58,7 @@ export const openMicrophone: OpenMicrophone = async (samples, ended, signal, use
       : error.name === 'NotFoundError' || error.name === 'OverconstrainedError' ? 'No microphone was found.' : 'The microphone could not be opened.')
   })
   try {
-    sound = await samplesOf(first, samples)
+    sound = await samplesOf(first, hear)
     // Both can have happened while it was set up.
     if (over) sound.close(); else if (stream !== first) sound.follow(stream)
     return { rate: sound.rate, close, again: hold.again }
@@ -68,8 +70,10 @@ export const openMicrophone: OpenMicrophone = async (samples, ended, signal, use
 
 /** macOS, or the computer, does not allow Solum to use the microphone. */
 export const MICROPHONE_DENIED = 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.'
+/** It was opened, and ended each time before anything came from it. */
+export const MICROPHONE_SILENT = 'No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.'
 const PROBLEMS = [
-  'This app cannot use a microphone here.', MICROPHONE_DENIED, 'No microphone was found.',
+  'This app cannot use a microphone here.', MICROPHONE_DENIED, MICROPHONE_SILENT, 'No microphone was found.',
   'The microphone could not be opened.', 'The microphone is gone. What was recorded until then is kept.', 'solumd could not be reached for too long. What was recorded until then is kept.',
   'Another workspace was opened. What was recorded until then is kept in the one from before.', 'A recording can be 4 hours long. What was recorded until then is kept.',
   'solumd did not answer, so nothing was recorded.',
@@ -175,7 +179,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
   /** Whatever comes late, from a microphone or from solumd, belongs to a run that is not this one any more. */
   let state = OFF, run: Run | undefined
   let microphone: Awaited<ReturnType<OpenMicrophone>> | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined, sending = false, heardAt = 0, cameAt = 0, toldAt = 0, tries = 0, empty = 0
+  let timer: ReturnType<typeof setTimeout> | undefined, sending = false, loud = false, heardAt = 0, cameAt = 0, toldAt = 0, tries = 0, empty = 0
   const listeners = new Set<() => void>()
   const set = (next: Partial<RecorderState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
   const msOf = (bytes: number) => Math.floor(bytes / BYTES_PER_SECOND * 1000)
@@ -320,7 +324,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
           open(samples => {
             const now = cameAt = Date.now()
             if (run !== mine || !convert || state.step !== 'recording') return
-            if (samples.some(value => Math.abs(value) > 0.002)) heardAt = now
+            if (samples.some(value => Math.abs(value) > 0.002)) { heardAt = now; loud = true }
             // Here, and not where it is sent, so that it holds also while a request hangs.
             const room = Math.min(MOST_BYTES - mine.made, waitingBytes - (mine.made - mine.sent))
             const bytes = afterMove(mine, new Uint8Array(convert(samples).slice().buffer), now).subarray(0, room)
@@ -333,8 +337,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
             if (run !== mine) return
             // solumd has ended it already, and says so.
             if (why === 'incognito') stopNow()
-            else if (state.step === 'starting') giveUpStarting(new RecorderProblem(why === 'denied' ? 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.' : 'The microphone could not be opened.'))
-            else end(new RecorderProblem(why === 'denied' ? 'Solum may not use the microphone any more. What was recorded until then is kept.' : 'The microphone is gone. What was recorded until then is kept.'))
+            else if (state.step === 'starting') giveUpStarting(new RecorderProblem(why === 'denied' ? MICROPHONE_DENIED : why === 'silent' ? MICROPHONE_SILENT : 'The microphone could not be opened.'))
+            else end(new RecorderProblem(why === 'denied' ? 'Solum may not use the microphone any more. What was recorded until then is kept.' : why === 'silent' && !loud ? MICROPHONE_SILENT : 'The microphone is gone. What was recorded until then is kept.'))
           }, stop.signal, 'recording', name => { if (run === mine) { mine.moved = true; set({ moved: name ?? state.moved }) } }).then(found => { if (run !== mine) found.close(); resolve(found) }, reject)
         })
         if (run !== mine) return
@@ -343,7 +347,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
         if (run !== mine) return
         convert = createConverter(opened.rate)
         mine.record = record; mine.others = others
-        heardAt = cameAt = toldAt = mine.since = Date.now(); tries = empty = 0
+        heardAt = cameAt = toldAt = mine.since = Date.now(); tries = empty = 0; loud = false
         set({ step: 'recording', record, ...(others && { others: { state: 'waiting' } }) })
         plan(SEND_EVERY_MS)
       } catch (error) {

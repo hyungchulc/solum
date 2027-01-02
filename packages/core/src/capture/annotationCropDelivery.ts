@@ -3,11 +3,11 @@
  *
  * When the user draws around a part of a Timeline frame and asks about it, `homeMoment` writes two files into the
  * shared draft: the text of the whole screen with the place that was marked, and the JPEG of the marked part beside
- * it. When the app could also cut out the whole screen, a third file beside them holds that whole picture (#954), and
- * it goes only together with the picture of the marked part, under the same decision. This module is the pure,
- * fail-closed decision whether those JPEGs are handed to the chosen model as pictures, or whether the model gets only
- * the text as before. It also says, in one sentence, what the model is told about the pictures, and finds the files of
- * a mark among the attachments of a message.
+ * it. When the app could also cut out the whole screen, a third file beside them holds that whole picture with the
+ * lines that were drawn on it (#954), and it goes only together with the picture of the marked part, under the same
+ * decision. This module is the pure, fail-closed decision whether those JPEGs are handed to the chosen model as
+ * pictures, or whether the model gets only the text as before. It also says, in one sentence, what the model is told
+ * about the pictures, and finds the files of a mark among the attachments of a message.
  *
  * What the owner decided about a picture going to a model that is not on this computer (#520):
  *
@@ -160,7 +160,7 @@ export function annotationCropDeliveryNote(reason: AnnotationCropDeliveryReason,
   switch (reason) {
     case "picture_sent":
       return wholeScreen
-        ? "The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second. Look at them together with the text of the whole screen in it."
+        ? "The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second, with the lines that the user drew on it. Look at them together with the text of the whole screen in it."
         : "The picture of the marked part is attached to this message: look at it together with the text of the whole screen in it.";
     case "incognito":
       return `${notIncluded} Solum is incognito, so nothing of it is sent or kept. ${whole}`;

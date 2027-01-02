@@ -122,12 +122,23 @@ export function hitLimit(readings: LimitReading[] = []): HitLimit | undefined {
   return last && { ...(last.window && { window: last.window }), ...(last.resetsAt && { resetsAt: last.resetsAt }) };
 }
 
+/** Commands report a used-up limit only in words. A full disk has a quota, too. */
+const LIMIT_REPORT = /\b(rate|usage|session|weekly|daily|monthly|5-hour|spend(ing)?) limit|limit reached|hit your [\w -]*limit|(?<!\bdis[ck] )quota|too many requests|\b429\b/i;
+export const saysLimit = (words: string): boolean => LIMIT_REPORT.test(words);
+
 export const LIMIT_NAMES = { five_hour: "5-hour", seven_day: "weekly", seven_day_opus: "weekly Opus", seven_day_sonnet: "weekly Sonnet", billing_period: "billing period" } as const;
 
 export function limitText({ window, resetsAt }: HitLimit): SolumText {
   const name = window && { window: { key: LIMIT_NAMES[window] } };
   if (name) return resetsAt ? { key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { ...name, resetsAt } } : { key: "Its {window} limit is used up.", params: name };
   return resetsAt ? { key: "Its limit is used up. It resets on {resetsAt}.", params: { resetsAt } } : { key: "Its limit is used up." };
+}
+
+/** Whether this is why a program that was asked did not answer. Another one can answer instead then. */
+export function isUsedUp({ key, params }: SolumText): boolean {
+  const reason = params?.reason;
+  return key === "{name} says that the credit or the spending limit of your account there is used up."
+    || typeof reason === "object" && !Array.isArray(reason) && /^Its (\{window\} )?limit is used up\./.test(reason.key);
 }
 
 const SCHEMA = `
@@ -189,7 +200,11 @@ export class LimitLog {
       for (const { window = "", usedPct, reached, resetsAt, over } of readings) {
         if (over) continue;
         const row = sqlite.prepare("SELECT reached, used_pct, resets_at, known_as, at, source FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { reached: number; used_pct: number | null; resets_at: string | null; known_as: string | null; at: string; source: string | null } | undefined;
-        if (asked && row && (row.reached === 1 && (row.resets_at ?? "~") > now.toISOString() || row.at >= asked.toISOString() && row.at <= now.toISOString())) continue;
+        if (asked && row && (row.reached === 1 && (row.resets_at ?? "~") > now.toISOString() || row.at >= asked.toISOString() && row.at <= now.toISOString())) {
+          // The refusal stays as it is, and only this may tell when it ends.
+          if (row.reached === 1 && row.resets_at === null && usedPct === 100 && resetsAt) sqlite.prepare("UPDATE model_limits SET resets_at = ?, known_as = ? WHERE model = ? AND window = ?").run(resetsAt, resetsAt, model, window);
+          continue;
+        }
         // A report without a time does not take back the one that it gave before for the same window.
         const reset = resetsAt ?? (row?.resets_at && row.resets_at > now.toISOString() ? row.resets_at : null);
         const same = row?.known_as && reset && Math.abs(Date.parse(row.known_as) - Date.parse(reset)) < SAME_WINDOW_MS;
@@ -202,6 +217,14 @@ export class LimitLog {
             keeps ? row.at : (asked ?? now).toISOString(), asked || keeps ? "asked" : null);
       }
     });
+  }
+
+  /** A limit that was hit just now, with its end from what the program has said before where it has not named one. `name` as in `save`. */
+  withEnd(model: string, hit: HitLimit, name: string | null | undefined, now: Date): HitLimit {
+    if (hit.resetsAt) return hit;
+    const usedUp = this.list(now).filter((one) => one.model === model && (one.reached || one.usedPct === 100)
+      && (hit.window ? one.window === hit.window : countsFor(one.window, name ?? undefined)));
+    return hitLimit(usedUp.map(({ window, resetsAt }) => ({ window, resetsAt, reached: true }))) ?? hit;
   }
 
   list(now = new Date()): (ModelLimit & { knownAs?: string })[] {

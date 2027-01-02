@@ -139,16 +139,22 @@ export const listened = { before: false }
 export const captionsDevice = { preference: createNativeCapturePreference(storage, isNativeQuickCapture, 'solum.native-captions.enabled'), register: createNativeCaptureController(call, 'set_captions_shortcut').register }
 export const answerDevice = { preference: createNativeCapturePreference(storage, isNativeQuickCapture, 'solum.native-answer.enabled'), register: createNativeCaptureController(call, 'set_answer_shortcut').register }
 
-/** A shortcut that works in every app after a yes on this device. Off until then. */
-export interface DeviceShortcut { enabled: boolean; status: NativeCaptureStatus; failed: boolean; toggle: (on: boolean) => void }
-export function useDeviceShortcut({ preference, register }: typeof captionsDevice, shortcut: string | undefined, allowed: boolean): DeviceShortcut & { active: { readonly current: boolean } } {
-  const [enabled, setEnabled] = useState(() => preference.enabled()), [status, setStatus] = useState<NativeCaptureStatus>('inactive'), [failed, setFailed] = useState(false)
-  const active = useRef(false), keys = allowed && enabled ? shortcut : undefined
+/** A shortcut that works in every app for as long as there are keys for it. */
+export function useGlobalShortcut(register: typeof captionsDevice.register, keys: string | undefined) {
+  const [status, setStatus] = useState<NativeCaptureStatus>('inactive'), active = useRef(false)
   useEffect(() => {
     if (!isNativeQuickCapture()) return
     active.current = false
-    void register(keys ?? null, next => { active.current = next === 'active' && keys !== undefined; setStatus(next) })
+    void register(keys || null, next => { active.current = next === 'active' && !!keys; setStatus(next) })
   }, [keys])
+  return { status, active }
+}
+
+/** One that needs a yes on this device before. Off until then. */
+export interface DeviceShortcut { enabled: boolean; status: NativeCaptureStatus; failed: boolean; toggle: (on: boolean) => void }
+export function useDeviceShortcut({ preference, register }: typeof captionsDevice, shortcut: string | undefined, allowed: boolean): DeviceShortcut & { active: { readonly current: boolean } } {
+  const [enabled, setEnabled] = useState(() => preference.enabled()), [failed, setFailed] = useState(false)
+  const { status, active } = useGlobalShortcut(register, allowed && enabled ? shortcut : undefined)
   return useMemo(() => ({ enabled, status, failed, active, toggle(on: boolean) {
     const saved = preference.setEnabled(on)
     // What is on its way already does nothing any more.

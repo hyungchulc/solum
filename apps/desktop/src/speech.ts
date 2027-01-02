@@ -1,6 +1,6 @@
 import { watchWorkspace } from './api'
 import { microphone, type MicrophoneEnd, type MicrophoneUse } from './microphone'
-import { MICROPHONE_DENIED } from './recorder'
+import { MICROPHONE_DENIED, MICROPHONE_SILENT } from './recorder'
 
 /** From when until when something was said. */
 export interface Said { from: number; to: number }
@@ -32,7 +32,7 @@ const engineOf = (): RecognitionEngine | undefined => {
 const takesTrack = () => Number(/\bChrome\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 135
 
 const PROBLEMS = [
-  'This app cannot recognize speech here.', MICROPHONE_DENIED, 'No microphone was found.',
+  'This app cannot recognize speech here.', MICROPHONE_DENIED, MICROPHONE_SILENT, 'No microphone was found.',
   'This language cannot be recognized here.', 'The speech recognition stopped working. Try again later.', 'Another workspace was opened, so nobody listens any more.', 'The speech recognition cannot keep the sound on this computer.',
   'The microphone is gone, so nobody listens any more.',
   'Solum went incognito or left it, so nobody listens any more.',
@@ -41,7 +41,7 @@ const PROBLEMS = [
 export type SpeechProblem = typeof PROBLEMS[number]
 const ENDED: Record<MicrophoneEnd, SpeechProblem> = {
   gone: 'The microphone is gone, so nobody listens any more.', incognito: 'Solum went incognito or left it, so nobody listens any more.',
-  denied: MICROPHONE_DENIED,
+  denied: MICROPHONE_DENIED, silent: MICROPHONE_SILENT,
 }
 
 /** `from` and `to` are at least the time in which it was said, which can be long before it came. */
@@ -158,7 +158,7 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
         recognition.onstart = () => { if (late()) return; if (!heard) since = Date.now(); set({ step: 'listening' }) }
         recognition.onresult = ({ resultIndex, results }) => {
           if (late()) return
-          heard = true; failures = 0
+          heard = true; failures = 0; hold.heard()
           const done: HeardLine[] = [], now = Date.now()
           let interim = ''
           for (let i = resultIndex; i < results.length; i++) {

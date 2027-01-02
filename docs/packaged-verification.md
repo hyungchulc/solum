@@ -110,6 +110,9 @@ whether it passed and on which build; anything not checked is left unchecked.
   **Quit Solum** exits; the tray menu shows the live state.
 - [ ] A real chat turn succeeds with each installed CLI (Claude, Codex, Grok, Antigravity when present) using
   the Finder-launched `PATH`; Quota, memory and the default web search behave as Settings says.
+- [ ] In Home and in Quick Ask the menus for the provider, its model and the thinking open beside their button and inside the
+  window. Letters, arrows, **Return** and **Esc** work in them, the button has the focus again afterwards, VoiceOver reads the
+  name and the value of each button, and beside each signed-in program stands what is left of its plan.
 - [ ] One DB Board drag-and-drop moves a card and persists across a reload.
 - [ ] A file and a folder dropped from Finder on the message in Home and on the bar in One DB are added. One that is dropped
   anywhere else does nothing, and Solum stays where it is.
@@ -126,6 +129,12 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] After the shortcut of the Timeline the first picture comes without a black moment and fills the display below the menu bar,
   the picture goes through the layer at the bottom and is blurred towards the edge, the rail shows the icons of macOS, and
   VoiceOver reads it as a slider; see [native-timeline.md](native-timeline.md).
+- [ ] The first press for Timeline, Quick Ask or Draw and ask after the start is as quick as the next ones: the native log says
+  `warm=true` for it.
+- [ ] `Control+Shift+X` over another app, over a full-screen app, on a second display and with Solum itself in front: nothing on
+  the screen moves or flickers, one can draw at once, and `first_paint_ms` in the native log is under 300. The question takes
+  the keys and the microphone, an excluded app and a password field say why there is no picture, and after `Esc` the app from
+  before has the focus again.
 - [ ] Timeline opens (full-screen where implemented); meeting recording, live captions and playback work
   where the platform supports them, and unsupported platforms say so instead of crashing.
 - [ ] A workspace backup is written and restore lists it; the logged-in keychain items work after a restart.

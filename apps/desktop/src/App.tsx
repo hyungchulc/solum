@@ -2,7 +2,7 @@ import { onWindowFocus } from './windowFocus'
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
 import type { AnswerPlace } from './answerSources'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Captions as CaptionsIcon, BarChart3, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
+import { Captions as CaptionsIcon, BarChart3, CalendarClock, ChevronDown, ChevronRight, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type IncognitoEnded, type IncognitoState, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { usesManagedDaemon } from './daemonConnection'
 import { openedConnection } from './openedConnection'
@@ -28,14 +28,17 @@ import { voiceSpeech } from './speech'
 import { CompactUsage } from './components/CompactUsage'
 import { SentView } from './components/SentView'
 import { SearchView, type SearchWords } from './components/SearchView'
+import { PageWindow, type WindowPage } from './components/PageWindow'
+import { RunView } from './components/PipelineEditor'
+import { RecordForm } from './components/RecordForm'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
 import { RulesView } from './components/RulesView'
 import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
-import { NoticeCenter, showWindow } from './components/NoticeCenter'
-import { AfterStop } from './components/AfterStop'
+import { NoticeCenter, showWindow, type NoticePage } from './components/NoticeCenter'
+import { AfterStop, type WayOn } from './components/AfterStop'
 import { recoveryPlace } from './components/RecoveryPanel'
 import { OnboardingModal } from './components/OnboardingModal'
 import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
@@ -50,12 +53,12 @@ import { ariaKeys, isApplePlatform, pressed, shownKeys, speakKeys, type Shortcut
 import { anyComputer, ComputerHere } from './computer'
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
-import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, freezeDevice, type NativeCaptureStatus } from './nativeQuickCapture'
-import { answerDevice, captionsDevice, useDeviceShortcut } from './captionsOverlay'
+import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, registerDrawShortcut, type NativeCaptureStatus } from './nativeQuickCapture'
+import { answerDevice, captionsDevice, useDeviceShortcut, useGlobalShortcut } from './captionsOverlay'
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import { onAppMenu } from './nativeMenu'
 import { momentOf, Timeline, type Moment } from './components/Timeline'
-import { nativeTimelineWindow } from './nativeTimelineWindow'
+import { canDrawAndAsk, nativeTimelineWindow } from './nativeTimelineWindow'
 import { useQuickWriteShortcuts } from './nativeQuickWrite'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingNotice } from './components/MeetingNotice'
@@ -86,10 +89,9 @@ export const navigation = [
   { label: 'Scheduler', icon: CalendarClock, group: 'Automation', subtitle: 'Your routines, on time' },
   { label: 'Rules', icon: ScrollText, group: 'Automation', subtitle: 'How models work for you' },
   { label: 'Connections', icon: Plug, group: 'Automation', subtitle: 'Models, channels, and services' },
-  { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'Usage and routing, at a glance' },
+  { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'What is left, and what you have used' },
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
-const views = { Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
 /** Above the sections of the sidebar, which are the user's own. */
 const firstScreen = { label: 'Dashboard', icon: LayoutDashboard, subtitle: 'What goes on, right now' } as const
 /** Opened from the command palette, and in no list of views: nobody needs it to ask something (#506). */
@@ -100,6 +102,8 @@ const INCOGNITO_MS = 5000
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
 const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
 const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]).matches
+/** What is meant of a page that something leads to: one job of the Scheduler, or a page of the memory. */
+interface PartOfPage { job?: string; memory?: { path: string; instance?: string; line?: number } }
 
 export default function App() {
   const {t,locale} = useI18n()
@@ -153,8 +157,10 @@ export default function App() {
   /** The heading of the view on the screen. Choosing a view moves focus here, so the next Tab starts in the new view. */
   const heading = useRef<HTMLHeadingElement>(null)
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
-  /** `found` when the results of the search led there, so that there is a way back to them. */
-  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string;line?:number;found?:true}>()
+  /** What was pressed somewhere lies over the page that is shown: another page, or one job of it, and a record. `back` is for what the palette has opened: it is gone when its window closes, so the focus cannot go back to it. */
+  const [pageWindow,setPageWindow] = useState<PartOfPage & {page:WindowPage;back:HTMLElement|null}>()
+  const [recordWindow,setRecordWindow] = useState<{intent:OneDbIntent;back:HTMLElement|null}>()
+  const [memoryPage,setMemoryPage] = useState<PartOfPage['memory']>()
   const [searchWords,setSearchWords] = useState<SearchWords>(), [beforeSearch,setBeforeSearch] = useState<Page>('Home')
   /** Where a source of an answer leads, a new object each time. */
   const [meetingPlace,setMeetingPlace] = useState<{id:string;ms:number}>(), [timelineStart,setTimelineStart] = useState<Moment>()
@@ -230,9 +236,9 @@ export default function App() {
   const overApps=can.globalKeys&&can.smallWindows&&!!data&&!waiting&&!firstRun&&!data.incognito?.session
   const nativeCaptions=useDeviceShortcut(captionsDevice,data?.settings.general.captionsShortcut,overApps)
   const nativeAnswer=useDeviceShortcut(answerDevice,data?.settings.general.answerShortcut,overApps&&nativeCaptions.enabled)
-  // The frozen screen is only in the Mac app (#954); unlike the captions it works while Solum is incognito and says why nothing was frozen.
-  const nativeFreeze=useDeviceShortcut(freezeDevice,data?.settings.general.freezeShortcut,can.globalKeys&&can.system==='mac'&&!!data&&!waiting&&!firstRun)
-  const tNow=useRef(t);tNow.current=t
+  // Also while Solum is incognito, where it says why there is no picture (#954).
+  const nativeDraw=useGlobalShortcut(registerDrawShortcut,can.system==='mac'&&data&&!waiting&&!firstRun?data.settings.general.freezeShortcut:undefined)
+  const openDraw=()=>{ void nativeTimelineWindow.openFreeze().catch(failure=>setCommandError(errorMessage(failure))) }
   const [meeting,setMeeting] = useState<string>()
   /** How often the user wanted to see again what the last crash has cut off. */
   const [stopAsked,setStopAsked] = useState(0)
@@ -281,7 +287,7 @@ export default function App() {
         setData(state)
         setWaiting(undefined)
         if(!quiet||state.activity!==previous?.activity)setActivity(state.activity ?? emptyLiveActivity())
-        if (workspace.current !== state.workspaceKey) { setChatBeside(false); setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setSearchWords(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setChatBeside(false); setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setSearchWords(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPageWindow(undefined); setRecordWindow(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -319,7 +325,7 @@ export default function App() {
         setData(undefined);setWaiting(e.waiting);setActivity(emptyLiveActivity())
         setFirstRun(false);setSetup(false);setSettingsTab(undefined);setPalette(undefined);setHelp(undefined)
         setTimeline(false);setCapture(0);setCaptions(false);setMeeting(undefined);setMemoryPage(undefined);setSearchWords(undefined)
-        setPicked('');setKept('');setTimelineDraftNotice(undefined);setOneDbIntent(undefined)
+        setPicked('');setKept('');setTimelineDraftNotice(undefined);setOneDbIntent(undefined);setPageWindow(undefined);setRecordWindow(undefined);setShownRun(undefined)
         setCommandError('')
       }else if(!quiet||!previous)setError(errorMessage(e))
       else checkedAt.current=Date.now()
@@ -403,9 +409,9 @@ export default function App() {
         if (!taken && !event.repeat && !document.querySelector('dialog[open]')) speakInChat.current()
         return
       }
-      if (hit('freeze')) {
+      if (canDrawAndAsk() && hit('freeze')) {
         event.preventDefault()
-        if (!nativeFreeze.active.current && !event.repeat) openFreeze()
+        if (!nativeDraw.active.current && !event.repeat) openDraw()
         return
       }
       if (hit('meeting')) {
@@ -452,11 +458,6 @@ export default function App() {
     }
     const toggleTimelineFromShortcut=()=>{
       showTimeline(!timelineNow.current)
-    }
-    /** Straight into the frozen screen, over everything (#954). */
-    const openFreeze=()=>{
-      if(isNativeQuickCapture()&&isApplePlatform()){setSettingsTab(undefined);void nativeTimelineWindow.openFreeze().catch(failure=>setCommandError(errorMessage(failure)));return}
-      setCommandError(tNow.current('Solum can freeze the screen only in the Mac app.'))
     }
     const nativeTimelineToggle=()=>{
       if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
@@ -570,17 +571,18 @@ export default function App() {
     paletteNow.current = mode
     setPalette(mode)
   }
+  /** What was opened meanwhile keeps the focus (a record dialog, the search field, or the heading of the view that was chosen). */
+  const giveBack = (target?: HTMLElement|null) => requestAnimationFrame(()=>{
+    const active = document.activeElement
+    const fellBack = !active || active === document.body || active === document.documentElement
+    if (target?.isConnected && !document.querySelector('dialog[open]') && fellBack) target.focus()
+  })
   function closePalette() {
     const target = paletteReturn.current
     paletteReturn.current = null
     paletteNow.current = undefined
     setPalette(undefined)
-    // What a command has opened keeps the focus (a record dialog, the search field, or the heading of the view it chose).
-    requestAnimationFrame(()=>{
-      const active = document.activeElement
-      const fellBack = !active || active === document.body || active === document.documentElement
-      if (target?.isConnected && !document.querySelector('dialog[open]') && fellBack) target.focus()
-    })
+    giveBack(target)
   }
   function openHelp(place: HelpPlace) {
     // The palette closes when it has opened this, so what had the focus before it gets it back.
@@ -612,7 +614,7 @@ export default function App() {
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }
-  const showView = (view: Page, moveFocus = false) => { setPage(view); if(view!=='Dashboard')setChatBeside(false); setMemoryPage(undefined); setShownRun(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
+  const showView = (view: Page, moveFocus = false) => { setPage(view); if(view!=='Dashboard')setChatBeside(false); setPageWindow(undefined); setMemoryPage(undefined); setShownRun(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
 
   function showIncognito(incognito: IncognitoState) {
     setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
@@ -744,7 +746,6 @@ export default function App() {
     <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>
   </main>
   const modelId = picked || defaultModel
-  const View = page==='Dashboard' || page==='Search' || page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const openLog = () => { recoveryPlace.wanted = true;setSettingsTab('advanced') }
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
@@ -761,15 +762,46 @@ export default function App() {
       if (workspace.current===workspaceKey) setKept(record.title)
     },data.settings.appearance.captionSpoken||SPOKEN[locale],own)
   }
+  const windowBack = () => paletteNow.current ? paletteReturn.current : null
+  /** A page over the one that is shown, which stays as it is behind it. On that page itself there is nothing to open. */
+  const openPage = (view: WindowPage, part: PartOfPage = {}) => {
+    if (view===page) { showView(view,!part.memory);setMemoryPage(part.memory) }
+    else setPageWindow({...part,page:view,back:windowBack()})
+  }
+  const closePage = () => { setPageWindow(undefined);setMeetingPlace(undefined);giveBack(pageWindow?.back) }
+  const closeRecord = () => { setRecordWindow(undefined);giveBack(recordWindow?.back) }
+  /** One DB has a window of its own, which knows the list behind it. */
+  const openForm = (intent: OneDbIntent) => { if (page==='One DB'&&!pageWindow) setOneDbIntent(intent); else setRecordWindow({intent,back:windowBack()}) }
+  const openRecord = (id: string) => {
+    setCommandError('')
+    // That it is gone is said on the page, so nothing stays over it then.
+    void paletteActions.openRecord(id).catch(failure=>{ setPageWindow(undefined);setCommandError(errorMessage(failure)) })
+  }
+  /** Where a notice, a card of the dashboard or what a crash has cut off leads. `id` is a record, or the run of a job. */
+  const openPlace = (next: NoticePage|WayOn, id?: string, jobId?: string) => {
+    if (next==='Stop') setStopAsked(count=>count+1)
+    else if (next==='Log') openLog()
+    else if (next==='Models') setSettingsTab('models')
+    else if (next==='Capture') openCaptureSettings()
+    else if (next==='Storage'||next==='Import') setSettingsTab('advanced')
+    else if (next==='One DB'&&id) openRecord(id)
+    else {
+      if (next==='Home') showChat()
+      else if (next==='Dashboard'||next==='One DB') showView(next,true)
+      else if (next==='Scheduler'&&id&&jobId) setShownRun({jobId,runId:id})
+      else { if (next==='Meetings'&&id) setMeeting(id); openPage(next,{job:jobId}) }
+      void refresh()
+    }
+  }
   /** What it opens takes the focus to the exact place itself. Always in this window: the timeline over the other apps cannot be told where to begin. */
   const openSource = async (place: AnswerPlace) => {
     setCommandError('');timelineNow.current = place.kind==='capture';setTimeline(place.kind==='capture')
     try {
       if (place.kind==='capture') setTimelineStart({id:place.id,at:place.at})
-      else if (place.kind==='meeting' && data.records.some(({id})=>id===place.id)) { setMeeting(place.id);setMeetingPlace({id:place.id,ms:place.ms});showView('Meetings') }
+      else if (place.kind==='meeting' && data.records.some(({id})=>id===place.id)) { setMeeting(place.id);setMeetingPlace({id:place.id,ms:place.ms});openPage('Meetings') }
       else if (place.kind==='memory') {
         if (data.memoryStatuses.find(({kind})=>kind===data.activeMemorySystem)?.instance!==place.instance) throw new Error(t('This page is in another memory. Switch to that memory to open it.'))
-        showView('Memory');setMemoryPage({path:place.path,instance:place.instance,line:place.line})
+        openPage('Memory',{memory:{path:place.path,instance:place.instance,line:place.line}})
       } else await paletteActions.openRecord(place.id)
     } catch (failure) { setCommandError(errorMessage(failure)) }
   }
@@ -786,7 +818,7 @@ export default function App() {
   incognitoFromTray.current = async on => {
     setCommandError('')
     // Nothing may lie over the question, which is in the page.
-    if (!on) { setSettingsTab(undefined); if (paletteNow.current) closePalette(); if (helpNow.current) closeHelp(); if (timelineNow.current) showTimeline(false) }
+    if (!on) { setSettingsTab(undefined); setPageWindow(undefined); setShownRun(undefined); if (paletteNow.current) closePalette(); if (helpNow.current) closeHelp(); if (timelineNow.current) showTimeline(false) }
     try {
       const note = await incognitoInTurn(on)
       // The window can be hidden. What had to end, and what went wrong, has to be seen.
@@ -797,6 +829,8 @@ export default function App() {
   const shown = (id: ShortcutId) => ' ('+shownKeys(id,general)[0]+')'
   const toComposer = () => { requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus()) }
   const focusComposer = () => { showView('Home'); toComposer() }
+  /** The same chat, without leaving the dashboard for it. */
+  const showChat = () => { if (page!=='Dashboard') { focusComposer(); return } setPageWindow(undefined);setChatBeside(true);toComposer() }
   const beside = page==='Dashboard'&&chatBeside
   speakInChat.current = () => {
     if (!data.speaksHere && !voiceSpeech.supported()) return
@@ -804,6 +838,10 @@ export default function App() {
     if (page === 'Dashboard') setChatBeside(true); else showView('Home')
   }
   const closeBeside = () => { setChatBeside(false); requestAnimationFrame(()=>chatButton.current?.focus()) }
+  const memoryAt = (path: string) => {
+    const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
+    return memory?.instance && !memory.unavailableDir && !memory.problem ? {path,instance:memory.instance} : undefined
+  }
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); showView(view as Page,true) },
     openSettings: tab => setSettingsTab(tab),
@@ -813,19 +851,17 @@ export default function App() {
       if (!record) throw new Error(t('This record is no longer there.'))
       // A capture of the screen is a moment (issue 957): a link to it opens the Timeline at its place, not a form of One DB.
       if (record.type === 'capture') { openMomentRecord(record); return }
-      setOneDbIntent({kind:'record',record}); showView('One DB')
+      openForm({kind:'record',record})
     },
     openMoment: hit => showMoment(momentOf(hit)),
-    newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
+    newRecord: () => openForm({kind:'new'}),
     quickCapture: openCapture,
     timeline: () => showTimeline(true),
+    // A moment later, so that the palette is not in the picture any more.
+    ...(canDrawAndAsk() && { draw: () => { setTimeout(openDraw, 100) } }),
     meeting: () => toggleMeeting.current(),
     captions: () => setCaptions(open=>!open),
-    openMemoryPage: hit => {
-      const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
-      if (!memory?.instance || memory.unavailableDir || memory.problem) return
-      showView('Memory', true); setMemoryPage({path:hit.path,instance:memory.instance})
-    },
+    openMemoryPage: ({path}) => { const memory=memoryAt(path); if (memory) openPage('Memory',{memory}) },
     /** Begins it for all of Solum, or asks before it ends. */
     incognito: () => incognitoInTurn(!data.incognito?.session),
     openSearch: focusComposer,
@@ -867,13 +903,29 @@ export default function App() {
     if(over('sidebar')) setSidebarOpen(false)
     if(target.kind==='settings') setSettingsTab(target.tab)
     else if(target.kind==='view') {showView('One DB',true);openView(target.viewId);void refresh()}
-    else if(target.kind==='record') void paletteActions.openRecord(target.recordId).catch(failure=>setCommandError(errorMessage(failure)))
-    else if(target.kind==='memory') paletteActions.openMemoryPage({path:target.path,title:''})
+    else if(target.kind==='record') openRecord(target.recordId)
+    else if(target.kind==='memory') {const memory=memoryAt(target.path);if(memory){showView('Memory',true);setMemoryPage(memory)}}
     // The page, because a press in the sidebar should not start a job.
     else if(target.kind==='job') {showView('Scheduler',true);void refresh()}
     else if(target.kind==='command') commands[target.commandId as SidebarCommand]?.()
   }
   const props = {data,refresh,inspector,openInspector,openModels:()=>setSettingsTab('models')}
+  /** A page that can lie over another one too, where it has the same parts. */
+  const pageView = (view: Page, {job,memory}: PartOfPage) => {
+    switch (view) {
+      case 'Memory': return <MemoryView {...props} page={memory} openSearch={showChat} openSettings={()=>setSettingsTab('memory')}/>
+      case 'Scheduler': return <SchedulerView {...props} only={job}/>
+      case 'Connections': return <ConnectionsView {...props}/>
+      case 'Security': return <SecurityView {...props}/>
+      case 'Usage': return <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
+        <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
+          {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
+            : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} live={quotaStatus.results} quotaCheck={quotaStatus} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
+        </div></>
+      default: return null
+    }
+  }
+  const windowJob = pageWindow?.job && data.jobs.find(({id})=>id===pageWindow.job)
   const current = page==='Dashboard' ? firstScreen : page==='Search' ? searchPage : navigation.find(item=>item.label===page)!
   const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
   const displayPage=page==='Home'?homeName:t(page)
@@ -924,15 +976,7 @@ export default function App() {
           <button className="icon" aria-label={t('Quick note')} aria-haspopup="dialog" title={t('Quick note')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
-          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId,jobId)=>{
-            if(next==='Stop'){setStopAsked(count=>count+1);return}
-            if(next==='Log'){openLog();return}
-            if(next==='Models'){setSettingsTab('models');return}
-            if(next==='Capture'){openCaptureSettings();return}if(next==='Storage'){setSettingsTab('advanced');return}
-            if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
-            if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true)
-            if(next==='Scheduler'&&recordId&&jobId)setShownRun({jobId,runId:recordId})
-            void refresh()}}/>
+          <NoticeCenter key={data.workspaceKey} fresh={data} ended={activity.recent.map(({id,finishedAt})=>id+finishedAt).join()} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={openPlace}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           {page==='Home'&&<><span className="toolbar-divider"/>
@@ -946,10 +990,7 @@ export default function App() {
           <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('about')}}/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
           <DefaultsNotice data={data} refresh={refresh} openSettings={(tab, place)=>{ setSettingsPlace(place); setSettingsTab(tab) }}/>
-          <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
-            if(to==='Import'){setSettingsTab('advanced');return}
-            if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
-            if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>
+          <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={openPlace}/>
           {!firstRun && !settingsTab && failedShortcut && dismissedShortcut !== failedShortcut.key && <div className="refresh-notice" role="alert">
             <span>{t('Solum couldn’t register the {name} shortcut. Another app may already use it.', {name: failedShortcut.name})}</span>
             <button className="btn" onClick={failedShortcut.retry}>{t('Retry')}</button>
@@ -967,10 +1008,9 @@ export default function App() {
           }}/>
           {!data.incognito?.session && <ExampleNotice data={data} refresh={refresh}/>}
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
-            <button className="btn" onClick={()=>{ setKept('');showView('Meetings',true) }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
+            <button className="btn" onClick={()=>{ setKept('');openPage('Meetings') }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
-          {page==='Memory' && memoryPage?.found && <div className="refresh-notice"><button className="btn" onClick={()=>showView('Search',true)}><ChevronLeft/>{t('Back to the results')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
           {/* Home stays mounted across the popup and full page, including its composer and conversation. */}
@@ -987,23 +1027,16 @@ export default function App() {
           <Pages page={page}><HomeView {...props} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
           </div>
           </div>
-          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} chatModel={modelId} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>{openedConnection.set({source:'memory',account:''});showView('Connections')}}
-            go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Capture'){openCaptureSettings();return}if(next==='Storage'){setSettingsTab('advanced');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
+          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} chatModel={modelId} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={openRecord} openModelSettings={()=>setSettingsTab('models')} chooseMemory={()=>{openedConnection.set({source:'memory',account:''});openPlace('Connections')}} go={openPlace}
             writeNote={openCapture} newRecord={paletteActions.newRecord} askInChat={what=>{widgetsForChat.set({of:here,...what});setChatBeside(true);toComposer()}}
             />}</Pages>
           </div>
           <Pages page={page}>
-          <SearchView {...props} visible={page==='Search'} words={searchWords} back={()=>showView(beforeSearch,true)} openCapture={hit=>showMoment(momentOf(hit))} openMemory={(hit,instance)=>{ showView('Memory',true);setMemoryPage({path:hit.path,instance,line:hit.line,found:true}) }}/>
+          <SearchView {...props} visible={page==='Search'} words={searchWords} back={()=>showView(beforeSearch,true)} openCapture={hit=>showMoment(momentOf(hit))} openRecord={openRecord} openMemory={(hit,instance)=>openPage('Memory',{memory:{path:hit.path,instance,line:hit.line}})}/>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer} openMoment={openMomentRecord}/>}
-          {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
-          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={name=>recordMeeting(name)} place={meetingPlace} openMoment={openMomentRecord}/>
-          {page==='Scheduler' ? <SchedulerView {...props} opened={shownRun} closeOpened={()=>setShownRun(undefined)}/> : View && <View {...props}/>}
-          {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
-            <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
-              {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
-                : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} live={quotaStatus.results} quotaCheck={quotaStatus} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
-            </div></>}
+          {pageView(page,{memory:memoryPage})}
+          <MeetingsView {...props} visible={page==='Meetings'||pageWindow?.page==='Meetings'} over={pageWindow?.page==='Meetings'?{go:()=>showView('Meetings',true),close:closePage}:undefined} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={name=>recordMeeting(name)} place={meetingPlace} openRecord={openRecord}/>
           </Pages>
           </Fragment>
         </main>
@@ -1018,8 +1051,13 @@ export default function App() {
     </div>
 
     <Dialogs>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} freeze={nativeFreeze} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} tryModel={data.incognito?.session?undefined:id=>{ setSettingsTab(undefined);focusComposer();void Promise.resolve(refresh()).finally(()=>triedModel.set(id)) }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} freeze={nativeDraw.status} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} tryModel={data.incognito?.session?undefined:id=>{ setSettingsTab(undefined);focusComposer();void Promise.resolve(refresh()).finally(()=>triedModel.set(id)) }} help={openHelp}/>}
 
+    {pageWindow && pageWindow.page!=='Meetings' && (!pageWindow.job||windowJob) && <PageWindow key={'page '+data.workspaceKey} page={pageWindow.page} part={windowJob?t('Job'):undefined} go={()=>{ showView(pageWindow.page,true);setMemoryPage(pageWindow.memory) }} close={closePage}>{pageView(pageWindow.page,pageWindow)}</PageWindow>}
+    {shownRun && <RunView key={'run '+shownRun.runId} {...shownRun} catalog={data.jobs.some(({id,type})=>id===shownRun.jobId&&type==='own')?[]:undefined} models={data.models} toScheduler={page==='Scheduler'?undefined:()=>showView('Scheduler',true)} close={()=>setShownRun(undefined)}/>}
+    {recordWindow && <RecordForm key={'record '+(recordWindow.intent.kind==='new'?'':recordWindow.intent.record.id)} record={recordWindow.intent.kind==='new'?undefined:recordWindow.intent.record} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} refresh={refresh} openHome={showChat} close={closeRecord}
+      open={record=>{ if(record.type==='capture'){closeRecord();openMomentRecord(record)}else setRecordWindow({...recordWindow,intent:{kind:'record',record}}) }}
+      showInOneDb={page==='One DB'?undefined:()=>{ setRecordWindow(undefined);setOneDbIntent(recordWindow.intent);showView('One DB') }}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
@@ -1030,11 +1068,8 @@ export default function App() {
       }}/>}
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={can.smallWindows&&can.globalKeys&&nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
-      openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} pictureChoice={data.settings.privacy.pictureOutside} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={timelineOverDialog.current ? undefined : openSource} openRecord={timelineOverDialog.current ? undefined : id=>{
-      showTimeline(false);setCommandError('')
-      void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
-    }}/>}
+      openRecord={openRecord}/>}
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} pictureChoice={data.settings.privacy.pictureOutside} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={timelineOverDialog.current ? undefined : openSource} openRecord={timelineOverDialog.current ? undefined : id=>{ showTimeline(false);openRecord(id) }}/>}
     {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
     {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} close={()=>setSetup(false)}/>}
     </Dialogs>

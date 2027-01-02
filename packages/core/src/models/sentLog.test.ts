@@ -37,7 +37,7 @@ const ask = (extra: Partial<ChatRequest> = {}) => answerChat(db, { message: "SEC
 it("writes down each request with what was in it, where it went and what came of it, but not the words", async () => {
   await ask({ history: [{ from: "user", text: "SECRET BEFORE" }], contextSnippets: ["SECRET NOTE", "SECRET FILE"], about: [{ kind: "files", names: ["plan.pdf"] }, { kind: "memory", names: ["Heron"] }] });
   const [entry] = entries();
-  expect(entry).toMatchObject({ name: "claude", place: { at: "provider", name: "Claude" }, task: "quick_lookup", reason: "Chosen by you.", web: false, status: "ok", tokens: { input: 7, output: 3, source: "measured" }, hasText: false });
+  expect(entry).toMatchObject({ name: "claude", place: { at: "provider", name: "Claude Code" }, task: "quick_lookup", reason: "Chosen by you.", web: false, status: "ok", tokens: { input: 7, output: 3, source: "measured" }, hasText: false });
   expect(of(entry!)).toEqual(["chat", [["message", null, null], ["earlier", 1, null], ["files", null, ["plan.pdf"]], ["memory", null, ["Heron"]]]]);
   expect(entry!.characters).toBeGreaterThan(40);
   expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM sent_requests").all())).not.toContain("SECRET");
@@ -115,7 +115,7 @@ it("has every try of a choice of Solum", async () => {
   writeFileSync(join(dir, "codex"), `#!${process.execPath}\nif (process.argv[2] === "login") process.exit(0);\nconsole.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Yes" } })); console.log(JSON.stringify({ type: "turn.completed" }));`); runnable(join(dir, "codex"));
   updateSettings(db, { models: { providerPriority: ["claude", "codex"] } });
   await ask({ modelId: "auto" });
-  expect(entries().map(({ name, status, place }) => [name, status, place])).toEqual([["claude", "error", { at: "provider", name: "Claude" }], ["codex", "ok", { at: "provider", name: "Codex" }]]);
+  expect(entries().map(({ name, status, place }) => [name, status, place])).toEqual([["claude", "error", { at: "provider", name: "Claude Code" }], ["codex", "ok", { at: "provider", name: "Codex" }]]);
 });
 
 it("says whether a model of Ollama runs on this computer", async () => {

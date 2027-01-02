@@ -14,6 +14,8 @@ let plugged: unknown, tracks: Track[], permission: { state: string; onchange: ((
 const newTrack = () => { const track: Track = { onended: null, stop: vi.fn() }; tracks.push(track); return track }
 const getUserMedia = vi.fn(async (_: MediaStreamConstraints) => streamOf(newTrack()))
 const open = () => tracks.filter(({ stop }) => !stop.mock.calls.length).length
+/** What the engine is asked for: with the sound of the speakers in it, or without that. */
+const wanted = (echoless: boolean) => ({ audio: { channelCount: 1, echoCancellation: echoless, noiseSuppression: echoless, autoGainControl: true } })
 
 class Engine {
   static made: Engine[] = []
@@ -176,12 +178,12 @@ it('leaves the one that waits its microphone when the other gives up, and asks a
 
 it('takes the stream of a conversation away with it, and gives whoever comes a new one', async () => {
   const owner = createMicrophone(), ended = vi.fn(), lost = vi.fn(), talk = owner.hold('talk', false, ended), stream = await talk.stream()
-  expect(getUserMedia.mock.calls.at(-1)).toEqual([{ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }])
+  expect(getUserMedia.mock.calls.at(-1)).toEqual([wanted(true)])
   // One recognition of the conversation itself has the same one, and may leave first.
   const words = owner.hold('voice', false, lost); expect(await words.stream()).toBe(stream); words.release(); expect(open()).toBe(1)
   const recording = owner.hold('recording', false, lost); expect([owner.has('recording'), owner.others('talk'), owner.others('recording')]).toEqual([true, true, true])
   talk.release(); expect([open(), lost.mock.calls.length]).toEqual([0, 0])
-  expect(await recording.stream()).not.toBe(stream); expect(getUserMedia.mock.calls.at(-1)).toEqual([{ audio: { channelCount: 1 } }])
+  expect(await recording.stream()).not.toBe(stream); expect(getUserMedia.mock.calls.at(-1)).toEqual([wanted(false)])
   // Whoever still listens to the one that goes is told.
   recording.release(); const again = owner.hold('talk', false, ended), late = owner.hold('voice', false, lost); await again.stream(); await late.stream(); again.release()
   expect([open(), lost.mock.calls, ended.mock.calls.length, owner.used()]).toEqual([0, [['gone']], 0, false])
@@ -245,7 +247,36 @@ it('leaves a device that is not there any more although nobody said so, and one 
 
 it('ends a conversation with the microphone that it had, and does not take that from a recording that comes after it', async () => {
   const owner = createMicrophone(), ended = vi.fn(), moved = vi.fn(), talk = owner.hold('talk', false, ended), other = owner.hold('recording', false, vi.fn(), moved)
-  await talk.stream(); await other.stream(); tracks[0]!.onended!(); await pass(0)
-  expect([ended.mock.calls, moved.mock.calls.length, open(), getUserMedia.mock.calls.at(-1)]).toEqual([[['gone']], 1, 1, [{ audio: { channelCount: 1 } }]])
+  await talk.stream(); await other.stream(); other.heard(); tracks[0]!.onended!(); await pass(0)
+  expect([ended.mock.calls, moved.mock.calls.length, open(), getUserMedia.mock.calls.at(-1)]).toEqual([[['gone']], 1, 1, [wanted(false)]])
   talk.release(); expect(open()).toBe(1); other.release()
+})
+
+it('opens a microphone that ends at once with the speakers taken out of it once more with them, keeps that in mind, and asks again for another one', async () => {
+  const owner = createMicrophone(), ended = vi.fn(), moved = vi.fn(), asked = () => getUserMedia.mock.calls.slice(-2).map(([wants]) => wants)
+  const talk = () => owner.hold('talk', false, ended, moved)
+  next('Two in one'); next('Two in one')
+  const first = talk(); await first.stream(); expect([asked(), owner.echoes()]).toEqual([[wanted(true)], false])
+  tracks[0]!.onended!(); await pass(0)
+  expect([asked(), owner.echoes(), open(), ended.mock.calls.length]).toEqual([[wanted(true), wanted(false)], true, 1, 0])
+  expect(moved.mock.calls.map(([stream, name]) => [stream.getTracks()[0] === tracks[1], name])).toEqual([[true, undefined]]); first.release()
+  next('Two in one'); const second = talk(); await second.stream(); expect([getUserMedia.mock.calls.length, asked()[1], owner.echoes()]).toEqual([3, wanted(false), true]); second.release()
+  next('Headset'); next('Headset'); const third = talk(); await third.stream()
+  expect([getUserMedia.mock.calls.length, asked(), owner.echoes(), open()]).toEqual([5, [wanted(false), wanted(true)], false, 1])
+  // It has worked that way, so only the headset is gone.
+  third.heard(); next('Built-in'); tracks.at(-1)!.onended!(); await pass(0)
+  expect([asked()[1], owner.echoes(), ended.mock.calls.length]).toEqual([wanted(true), false, 0]); third.release()
+})
+
+it('says that no sound came when every microphone ends before it gives any, and that it is gone when one did', async () => {
+  const ends = async () => { const track = newTrack(); setTimeout(() => { speak(new Float32Array(RATE)); track.onended?.() }, 100); return streamOf(track) }
+  for (const [before, text] of [[0, 'No sound came from the microphone of your computer. Choose another one in its sound settings, and try again.'], [1, 'The microphone is gone. What was recorded until then is kept.']] as const) {
+    getUserMedia.mockClear(); const recorder = createRecorder(), ended = vi.fn()
+    if (!before) getUserMedia.mockImplementation(ends)
+    await recorder.start(api, 'key', 'Weekly', ended); seconds(before)
+    if (before) { getUserMedia.mockImplementation(ends); tracks.at(-1)!.onended!() }
+    await pass(20_000)
+    expect([recorder.get().step, (recorder.get().problem as Error | undefined)?.message, ended.mock.calls.length, open()]).toEqual(['off', text, 1, 0])
+    expect(getUserMedia.mock.calls.length).toBeLessThan(15); getUserMedia.mockImplementation(async () => streamOf(newTrack())); recorder.seen()
+  }
 })

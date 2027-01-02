@@ -70,7 +70,7 @@ describe("detectOnboardingConnections", () => {
     install("opencode", "process.exit(0);");
     const found = await detectOnboardingConnections({ inboxOpen: false, checkSignIn: true });
     expect(found.clis.find((cli) => cli.id === "claude")).toMatchObject({
-      installed: true, runnable: true, signedIn: true, note: "Claude is signed in.",
+      installed: true, runnable: true, signedIn: true, note: "Claude Code is signed in.",
     });
     expect(found.clis.find((cli) => cli.id === "codex")).toMatchObject({
       installed: true, runnable: true, signedIn: false,

@@ -3,6 +3,7 @@ import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { DEVICE_HOME_KEY, type DeviceHome } from "./adapters/devices.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
+import { PROGRAM_NAMES } from "./models/programNames.js";
 import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
 import { delayedCapture } from "./capture/interruptions.js";
 import { diskState } from "./db/diskSpace.js";
@@ -48,7 +49,7 @@ export type Notice = {
   /** `todos` and `questions` are how many of them nobody has dealt with yet, when there are any. */
   | ({ kind: "meeting_summary" } & Pick<MeetingNotice, "recordId" | "title" | "todos" | "questions">)
   /** `interrupted`: Solum ended while it ran. It is not started again by itself. */
-  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "interrupted" }
+  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "partly" | "failed" | "interrupted" }
   /**
    * From the first run that failed for one cause until it is over, for all jobs that fail for it. `run`, `job` and `summary` are of
    * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
@@ -267,13 +268,14 @@ export class Notices {
     if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_starts'").get()) return [];
     return sqlite.prepare(
       `SELECT s.*, r.id, r.title,
-         EXISTS (SELECT 1 FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed
+         EXISTS (SELECT 1 FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed,
+         EXISTS (SELECT 1 FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state = 'succeeded') AS came
        FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
        WHERE s.finished_at >= ? AND a.state <> 'cancelled' AND s.state <> 'running'`,
     ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).map((row): Fresh => ({
       // One that was run again has ended again, which is news.
       id: `task:${row.run_id}${row.again ? `:${row.again}` : ""}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string,
-      outcome: wasCutOff(row) ? "interrupted" : row.failed ? "failed" : "done",
+      outcome: wasCutOff(row) ? "interrupted" : !row.failed ? "done" : row.came ? "partly" : "failed",
     }));
   }
 
@@ -384,7 +386,7 @@ export class Notices {
     if (!limitWarnings) return [];
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
-        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, accountIn(model)!.program === "claude" ? "Claude" : "Codex") : model, window, usedPct, reached, resetsAt }]);
+        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, PROGRAM_NAMES[accountIn(model)!.program]) : model, window, usedPct, reached, resetsAt }]);
   }
 
   /** One at a time. That something has stopped is news also to who knows that there is little room. */

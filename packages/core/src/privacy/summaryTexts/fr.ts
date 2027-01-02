@@ -6,8 +6,8 @@ const PLAIN_HERE = "Les nouvelles sauvegardes ne sont pas chiffrées et seuls le
 const PLAIN_ELSEWHERE = "Les nouvelles sauvegardes ne sont pas chiffrées : toute personne qui peut ouvrir ce dossier peut les lire ; celles faites quand le chiffrement était activé restent chiffrées avec la phrase secrète d’alors.";
 const ENCRYPTED = "Les nouvelles sauvegardes sont chiffrées avec votre phrase secrète ; chaque sauvegarde chiffrée demande la phrase secrète avec laquelle elle a été faite, et celles faites avant l’activation du chiffrement ne sont pas chiffrées.";
 const backups = (where: string, encryption: string) => `${where} Le réglage demande de garder {kept} sauvegardes planifiées de cet espace de travail ; les plus anciennes au-delà de ce nombre ne sont supprimées que lorsque la routine de sauvegarde s’exécute et réussit. Les sauvegardes endommagées, la plus récente complète et celles que vous faites vous-même restent : il peut donc y en avoir moins ou plus que {kept}. ${encryption} Chaque sauvegarde est une copie de la base de données (avec la liste de ce qui a été envoyé et le texte exact des demandes s’il était conservé), des fichiers de uploads et recordings qu’elle répertorie et des dossiers de mémoire de l’espace de travail, tels qu’ils étaient alors ; les fichiers absents du disque ou qui sont des liens, et les dossiers de mémoire hors de l’espace de travail, n’y sont pas, et une sauvegarde indique si elle n’est pas complète. Ce que vous supprimez ensuite reste dans les anciennes sauvegardes, et la durée de conservation ne les supprime pas.`;
-const provider = (runs: string, search = "") => `${runs} avec le compte connecté sur cet ordinateur. Quand vous le choisissez, son fournisseur reçoit votre message, les messages et réponses précédents de cette conversation, des notes de l’espace de travail (extraits de mémoire et de fichiers joints), des extraits de fiches quand vous posez une question sur vos fiches, les outils proposés et leurs réponses quand vous l’autorisez à utiliser des outils, et vos règles permanentes${search}. Utilisations au cours des 30 derniers jours : {used}.`;
-const SEARCH = " ; les résultats de recherche aussi en cas de recherche web";
+const provider = (name: string) => `${name} répond avec le compte auquel il est connecté. Demandes au cours des 30 derniers jours : {used}.`;
+const withKey = (company: string) => `Les modèles de ${company} répondent avec votre propre clé API, et l’entreprise vous facture. La clé reste dans le stockage sécurisé de cet ordinateur. Demandes au cours des 30 derniers jours : {used}.`;
 const messenger = (connected: string) => `${connected} Solum lit la conversation que vous avez choisie et y envoie vos réponses.`;
 const NIGHTLY = "par la routine Nightly Memory Maintenance quand elle s’exécute et réussit (le planificateur et cette routine doivent être activés)";
 
@@ -40,12 +40,21 @@ export const fr: SummaryTexts = {
   "backups.elsewhere.not-encrypted": backups(ELSEWHERE, PLAIN_ELSEWHERE),
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "Écarté avant tout enregistrement – apps exclues : {apps}, apps de notification exclues : {notificationApps}, mots-clés de notification exclus : {notificationKeywords}.",
-  "leaves.routing.manual": "Les modèles ne s’exécutent que lorsque vous en choisissez un dans une conversation ou une routine.",
-  "leaves.routing.quota": "Avec Quota, Solum choisit à votre place l’un de vos programmes connectés. Les tâches qui doivent rester sur cet ordinateur utilisent toujours Solum Local.",
-  "leaves.provider.claude": provider("Claude s’exécute comme une commande", SEARCH),
-  "leaves.provider.codex": provider("Codex s’exécute comme une commande", SEARCH),
-  "leaves.provider.grok": provider("Grok s’exécute comme une commande"),
-  "leaves.provider.agy": provider("Gemini s’exécute comme la commande agy"),
+  "leaves.routing.local-only": "Les conversations d’Accueil restent sur cet ordinateur. Aucun modèle extérieur n’est interrogé.",
+  "leaves.routing.here": "Un message dans Accueil reçoit sa réponse sur cet ordinateur tant que vous ne choisissez pas un modèle extérieur dans la conversation.",
+  "leaves.routing.manual": "Un message dans Accueil va à votre modèle par défaut tant que vous n’en choisissez pas un autre dans la conversation.",
+  "leaves.routing.quota": "Solum choisit l’un de vos programmes connectés pour un message quand vous n’en avez choisi aucun dans la conversation.",
+  "leaves.model-gets": "Un modèle qui répond ailleurs reçoit votre message, ce qui a été dit avant dans cette conversation, ce qui s’y rapporte dans votre mémoire, vos fichiers et vos fiches, vos règles et ce que répondent vos outils.",
+  "leaves.provider.claude": provider("Claude Code"),
+  "leaves.provider.codex": provider("Codex"),
+  "leaves.provider.grok": provider("Grok CLI"),
+  "leaves.provider.agy": provider("Antigravity CLI"),
+  "leaves.provider.cursor-agent": provider("Grok Build"),
+  "leaves.provider.opencode": "OpenCode répond sans compte. Demandes au cours des 30 derniers jours : {used}.",
+  "leaves.provider.openai-api": withKey("OpenAI"),
+  "leaves.provider.anthropic-api": withKey("Anthropic"),
+  "leaves.provider.xai-api": withKey("xAI"),
+  "leaves.provider.gemini-api": withKey("Google (Gemini)"),
   "leaves.ollama.local": "Ollama exécute des modèles sur cet ordinateur. Les demandes qui leur sont adressées restent ici.",
   "leaves.apple": "Apple Intelligence répond sur ce Mac. Les demandes qui lui sont adressées restent ici.",
   "leaves.ollama.other": "Ollama est réglé pour s’exécuter sur un autre ordinateur : ce que vous lui envoyez quitte donc cet ordinateur.",
@@ -63,9 +72,10 @@ export const fr: SummaryTexts = {
   "leaves.messenger.telegram": messenger("Telegram est connecté."),
   "leaves.messenger.slack": messenger("Slack est connecté."),
   "leaves.messenger.whatsapp": messenger("WhatsApp est connecté."),
-  "leaves.web-search": "Une recherche web quitte cet ordinateur. Solum ne cherche sur le web que lorsque vous le demandez dans une conversation avec Claude ou Codex.",
-  "leaves.gate.strict": "Contrôle d’exécution : strict. Un agent peut seulement lire la mémoire et faire des propositions ; tout le reste demande votre intervention.",
-  "leaves.gate.standard": "Contrôle d’exécution : standard. Un agent peut lire la mémoire et les fiches, ajouter des fiches et faire des propositions pour la mémoire ; les autres changements demandent votre intervention.",
+  "leaves.web-search.on": "Claude Code et Codex cherchent d’eux-mêmes sur le web quand un message dans Accueil le demande. Les mots de la recherche quittent cet ordinateur. Dans une réunion, seulement tant que vous l’y avez activé.",
+  "leaves.web-search.off": "Accueil ne cherche pas sur le web. Dans une réunion, la recherche n’a lieu que tant que vous l’y avez activée.",
+  "leaves.gate.strict": "Contrôle d’exécution : strict. Un agent peut seulement lire les fiches et faire des propositions pour la mémoire. Il ne peut pas demander de changements, et les pages de mémoire demandent votre accord.",
+  "leaves.gate.standard": "Contrôle d’exécution : standard. Un agent peut lire les fiches, faire des propositions pour la mémoire et demander des changements. Les pages de mémoire et chaque changement demandent votre accord.",
   "kept.captures.forever": "Captures : conservées jusqu’à ce que vous les supprimiez.",
   "kept.captures.days": `Les captures de plus de {days} jours sont supprimées ${NIGHTLY}, ou quand vous les supprimez vous-même dans les réglages. Les captures avec signet ou en cours d’utilisation sont conservées, et les fichiers impossibles à supprimer restent.`,
   "kept.sound.forever": "Enregistrements de réunions : conservés jusqu’à ce que vous les supprimiez.",

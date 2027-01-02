@@ -34,7 +34,7 @@ const fixture=():Bootstrap=>({
 const activeMemory=(instance='forest-one',kind:Bootstrap['activeMemorySystem']='memory-forest'):MemoryAdapterStatus=>({kind,instance,rootDir:'/fixture/'+instance,fileCount:1,pendingProposals:0,currentRevision:'r1'})
 const memoryHit=(more:Partial<MemorySearchHit>={}):MemorySearchHit=>({path:'02-ltm/a.md',title:'Memory A',layer:'ltm',line:4,excerpt:'About memory A',system:'memory-forest',score:.72,scores:{keyword:1,hierarchy:.25,rerank:.5},...more})
 const withMemory=(memory=activeMemory()):Bootstrap=>({...fixture(),activeMemorySystem:memory.kind,memoryStatuses:[memory]})
-const refresh=vi.fn(async()=>{})
+const refresh=vi.fn(async()=>{}), openRecord=vi.fn()
 const saved={id:'s1',query:'old words',filters:{app:'Notes'},searchedAt:'2026-12-22T10:00:00Z',hitCount:1}
 beforeEach(()=>{
   vi.clearAllMocks()
@@ -56,12 +56,12 @@ beforeEach(()=>{
   })
   vi.spyOn(api,'rememberLocalSearch').mockResolvedValue({search:saved})
 })
-afterEach(()=>{cleanup();vi.restoreAllMocks()})
+afterEach(()=>{cleanup();vi.restoreAllMocks();openRecord.mockClear()})
 
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
 const type=(text:string)=>fireEvent.change(screen.getByRole('searchbox',{name:'Search records and memory'}),{target:{value:text}})
 const open=async(props:Partial<Parameters<typeof SearchView>[0]>={})=>{
-  const view=render(<SearchView data={fixture()} refresh={refresh} visible {...props}/>)
+  const view=render(<SearchView data={fixture()} refresh={refresh} visible openRecord={openRecord} {...props}/>)
   await screen.findByText('old words')
   return view
 }
@@ -85,7 +85,7 @@ describe('Search',()=>{
     expect(await screen.findByText('…about Budget')).toBeTruthy()
     expect(api.searchRecords).toHaveBeenCalledWith('budget',{type:'note',since:'2026-12-01'},expect.any(AbortSignal))
     expect(ask).not.toHaveBeenCalled()
-    fireEvent.click(button('Budget'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
+    fireEvent.click(button('Budget'));expect(openRecord).toHaveBeenCalledExactlyOnceWith('a')
   })
   it('one explicit Search finds records and pinned active memory, keeps the scores and opens the exact source',async()=>{
     const openMemory=vi.fn(),ask=vi.spyOn(api,'ask')
@@ -112,16 +112,16 @@ describe('Search',()=>{
     const data=withMemory(),view=await open({data})
     type('budget');fireEvent.click(button('Search'))
     const signal=vi.mocked(api.search).mock.lastCall![1]
-    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible openRecord={openRecord}/>)
     expect(signal.aborted).toBe(true)
     await act(async()=>finish([memoryHit()]))
     expect(screen.queryByText('About memory A')).toBeNull()
-    view.rerender(<SearchView data={data} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={data} refresh={refresh} visible openRecord={openRecord}/>)
     expect(api.search).toHaveBeenCalledTimes(1)
     fireEvent.click(button('Search'));await screen.findByText('About memory A')
-    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible openRecord={openRecord}/>)
     expect(screen.queryByText('About memory A')).toBeNull()
-    view.rerender(<SearchView data={data} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={data} refresh={refresh} visible openRecord={openRecord}/>)
     expect(screen.queryByText('About memory A')).toBeNull()
     expect(screen.getByText('The active memory changed. Search again for current pages.')).toBeTruthy()
   })
@@ -146,11 +146,11 @@ describe('Search',()=>{
     await screen.findByText('About memory A')
     expect(api.search).toHaveBeenCalledExactlyOnceWith('budget',expect.any(AbortSignal),'plugin-one')
     expect(screen.getByText('Score details').closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
-    view.rerender(<SearchView data={withMemory(activeMemory('plugin-two','custom:notes'))} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={withMemory(activeMemory('plugin-two','custom:notes'))} refresh={refresh} visible openRecord={openRecord}/>)
     expect((screen.getByRole('checkbox',{name:/Also search/}) as HTMLInputElement).checked).toBe(false)
     fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
     expect(api.search).toHaveBeenCalledTimes(1)
-    view.rerender(<SearchView data={withMemory({...activeMemory(),unavailableDir:'/away'})} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={withMemory({...activeMemory(),unavailableDir:'/away'})} refresh={refresh} visible openRecord={openRecord}/>)
     fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
     expect(api.search).toHaveBeenCalledTimes(1)
   })
@@ -174,9 +174,9 @@ describe('Search',()=>{
     // The moment is its own group, and opens in the timeline, not in a form of One DB (#957).
     expect(within(screen.getByRole('region',{name:'Moments'})).getByRole('button',{name:'A page'})).toBeTruthy()
     fireEvent.click(button('A page'));expect(openCapture).toHaveBeenLastCalledWith(capture)
-    expect(screen.queryByRole('dialog',{name:'Edit record'})).toBeNull()
+    expect(openRecord).not.toHaveBeenCalled()
     // With the star, it is among the bookmarks, and opens at its moment too.
-    view.rerender(<SearchView data={{...data,records:[...data.records,old({bookmarkedAt:'2026-12-22T10:00:00Z'})]}} refresh={refresh} visible openCapture={openCapture}/>)
+    view.rerender(<SearchView data={{...data,records:[...data.records,old({bookmarkedAt:'2026-12-22T10:00:00Z'})]}} refresh={refresh} visible openRecord={openRecord} openCapture={openCapture}/>)
     await waitFor(()=>expect(recordsOf).toHaveBeenLastCalledWith(['gone']))
     fireEvent.click(button('Close results'))
     const bookmarks=screen.getByRole('heading',{name:'Bookmarks'}).closest('section')!
@@ -207,7 +207,7 @@ describe('Search',()=>{
   it('says so when the memory changes during a search, instead of showing nothing',async()=>{
     vi.mocked(api.search).mockImplementation(()=>new Promise(()=>{}))
     const view=await open({data:withMemory()});type('budget');fireEvent.click(button('Search'));await screen.findByText('Searching…')
-    view.rerender(<SearchView data={withMemory({...activeMemory(),currentRevision:'r2'})} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={withMemory({...activeMemory(),currentRevision:'r2'})} refresh={refresh} visible openRecord={openRecord}/>)
     expect((await screen.findByRole('alert')).textContent).toBe('The active memory changed. Search again for current pages.')
     expect(screen.queryByText('Searching…')).toBeNull()
   })
@@ -215,7 +215,7 @@ describe('Search',()=>{
     const secret:Bootstrap={...fixture(),incognito:{...fixture().incognito,session:{id:'s',reads:true,since:'2026-12-22T10:00:00Z'}} as Bootstrap['incognito']}
     const view=await open({data:secret});type('budget');fireEvent.click(button('Search'));await screen.findByText('…about Budget')
     expect(screen.getByText(/so this search is not kept/)).toBeTruthy()
-    view.rerender(<SearchView data={fixture()} refresh={refresh} visible/>)
+    view.rerender(<SearchView data={fixture()} refresh={refresh} visible openRecord={openRecord}/>)
     expect(screen.queryByText('…about Budget')).toBeNull()
     expect((screen.getByRole('searchbox',{name:'Search records and memory'}) as HTMLInputElement).value).toBe('')
   })
@@ -250,7 +250,7 @@ describe('Search',()=>{
     await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
     expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'quarterly budget'})
   })
-  it('opens with all results from the command palette, goes to a page and back to them, and back to where it began',async()=>{
+  it('opens with all results from the command palette, shows what is pressed over them, and goes back to where it began',async()=>{
     HTMLElement.prototype.scrollIntoView=vi.fn()
     vi.spyOn(api,'bootstrap').mockImplementation(async()=>withMemory())
     vi.spyOn(api,'memoryPages').mockImplementation(async instance=>({instance,readOnly:false,listed:true,pages:[],dailyNotes:[],dailyFolder:'05-daily'}))
@@ -274,12 +274,14 @@ describe('Search',()=>{
     await screen.findByText('…about Budget')
     expect(api.createLocalSearch).toHaveBeenCalledExactlyOnceWith('key','budget',{},expect.any(AbortSignal),'forest-one',true)
     expect(api.rememberLocalSearch).toHaveBeenCalledTimes(1)
+    // A page of the memory and a record lie over the results, which are as they were after that.
     fireEvent.click(button('Memory A'))
-    await screen.findByRole('heading',{name:'Memory',level:1});await waitFor(()=>expect(page).toHaveBeenCalledWith('forest-one','02-ltm/a.md'))
-    fireEvent.click(button('Back to the results'));await screen.findByRole('heading',{name:'Search',level:1})
+    const memory=within(await screen.findByRole('dialog',{name:'Memory'}));await waitFor(()=>expect(page).toHaveBeenCalledWith('forest-one','02-ltm/a.md'))
+    fireEvent.click(memory.getByRole('button',{name:'Close'}))
+    fireEvent.click(button('Budget'));fireEvent.click(within(await screen.findByRole('dialog',{name:'Edit record'})).getByRole('button',{name:'Close'}))
+    await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());expect(screen.getByRole('heading',{level:1}).textContent).toBe('Search')
     expect(screen.getByText('…about Budget').closest('[hidden]')).toBeNull();expect(api.createLocalSearch).toHaveBeenCalledTimes(1)
     fireEvent.click(button('Back'));await screen.findByRole('heading',{name:'Rules',level:1})
-    expect(screen.queryByRole('button',{name:'Back to the results'})).toBeNull()
     // Without words: as it was left, with the field ready.
     inside=await palette();fireEvent.change(inside.getByRole('combobox'),{target:{value:'recent searches'}})
     fireEvent.click(await inside.findByRole('option',{name:'Search records and memory'}))

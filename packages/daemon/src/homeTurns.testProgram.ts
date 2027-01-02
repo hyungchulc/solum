@@ -105,13 +105,18 @@ if (judged) {
 fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: name, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when) && (!one.sees || system.includes(one.sees))) ?? { say: ["Fine."] };
 if (plans && JSON.parse(input).offer?.tool === "plan_task") only(part.task ?? { done: true });
+const held = async (index) => {
+  if (part.holdAt !== index) return;
+  fs.appendFileSync(dir + "/held", part.when + "\\n");
+  while (!fs.existsSync(dir + "/go") && !fs.existsSync(dir + "/go." + encodeURIComponent(part.when))) { if (!fs.existsSync(dir + "/play.json")) process.exit(0); await wait(10); }
+};
 (async () => {
-  if (part.refused) { line({ type: "result", is_error: true, result: part.refused === true ? "API Error: Unable to connect to API (ENOTFOUND)" : part.refused }); process.exit(1); }
+  if (part.refused) { await held(0); line({ type: "result", is_error: true, result: part.refused === true ? "API Error: Unable to connect to API (ENOTFOUND)" : part.refused }); process.exit(1); }
   voice.begin?.();
   const say = part.say ?? ["Fine."], raw = plans && part.raw, coded = plans && !raw;
   const pieces = raw ? [raw] : coded ? say.map((text, index) => (index ? "" : '{"answer":"') + JSON.stringify(text).slice(1, -1) + (index === say.length - 1 ? '"}' : "")) : say;
   for (const [index, text] of pieces.entries()) {
-    if (part.holdAt === index) { fs.appendFileSync(dir + "/held", part.when + "\\n"); while (!fs.existsSync(dir + "/go") && !fs.existsSync(dir + "/go." + encodeURIComponent(part.when))) { if (!fs.existsSync(dir + "/play.json")) process.exit(0); await wait(10); } }
+    await held(index);
     voice.piece?.(text);
   }
   if (part.dies) process.exit(3);

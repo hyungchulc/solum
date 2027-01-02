@@ -3,7 +3,7 @@ import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chooseCapture, getSettings, McpServers, PermissionStore, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
+import { chooseCapture, getSettings, McpServers, PermissionStore, SentLog, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { forestGrantsOf } from "./forestGrants.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -79,17 +79,17 @@ function installClaudeOne(input: object) {
 
 it("shows what each feature itself allows, without a switch of its own, and only to the workspace that is shown", async () => {
   const first = await list();
-  expect(kinds(first)).toEqual(["agents on", "agents-write ask", "agents-http on"]);
+  expect(kinds(first)).toEqual(["agents on", "agents-write ask", "agents-http on", "web on"]);
   // From before the record began, so nobody claims to know since when.
   expect(first.permissions[0]).toMatchObject({ before: true, since: first.recordedSince, tracked: true }); expect(first.permissions[0]).not.toHaveProperty("lastUsed");
   chooseCapture(ctx.db, true);
   await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" }, models: { routingMode: "quota", providerPriority: ["codex", "claude"], providersOff: ["agy", "grok", "cursor-agent", "opencode", "ollama"], taskOverrides: { coding: "claude" } } });
   const then = await list();
-  expect(kinds(then)).toEqual(["agents on", "agents-http on", "models on", "capture on"]);
+  expect(kinds(then)).toEqual(["agents on", "agents-http on", "models on", "web on", "capture on"]);
   expect(then.permissions.find(({ kind }) => kind === "models")).toMatchObject({ auto: true, models: ["claude", "codex"], tracked: false });
   expect(then.permissions.find(({ kind }) => kind === "capture")).not.toHaveProperty("before");
   await call("PATCH", "/api/settings", { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false } });
-  expect(kinds(await list())).toEqual([]);
+  expect(kinds(await list())).toEqual(["web on"]);
   expect(await lines()).toEqual(expect.arrayContaining(["revoked · off · user", "granted · on · user"]));
   expect((await log()).map(({ event, subject }) => `${event} ${subject}`).sort()).toEqual(["granted capture", "granted models", "revoked agents", "revoked agents-http", "revoked agents-write", "revoked capture", "revoked models"]);
   for (const [method, route, body] of [["GET", "/api/permissions"], ["POST", "/api/permissions/revoke", { items: [{ id: "agents", revision: "x" }] }]] as const) expect((await call(method, route, body, { "X-Solum-Workspace": "another" })).status).toBe(409);
@@ -167,7 +167,7 @@ it("lets a yes from before count for nothing once the tool is taken back, also o
   const mail = await add(); await allow(mail, "send", "ask");
   const [one, two] = [(await ask()).waiting, (await ask()).waiting];
   const { permissions, failed } = await revoke(`mcp:${mail.id}`);
-  expect([kinds({ permissions } as PermissionList), failed]).toEqual([["agents on", "agents-write ask", "agents-http on"], []]);
+  expect([kinds({ permissions } as PermissionList), failed]).toEqual([["agents on", "agents-write ask", "agents-http on", "web on"], []]);
   expect(new McpServers(ctx.db).get(mail.id)).toMatchObject({ enabled: false, tools: [{ mode: "off" }, { mode: "off" }] });
   expect((await call("POST", `/api/chat/calls/${one.id}`, { approved: true })).data.tools).toMatchObject([{ outcome: "unused" }]);
   expect((await call("POST", `/api/chat/calls/${two.id}`, { approved: true, always: true, warned: true })).data.tools).toMatchObject([{ outcome: "unused" }]);
@@ -186,6 +186,27 @@ it("does not need a server to answer to take it back, and leaves alone what is n
   const shown = (await list()).permissions;
   await record(true);
   expect(kinds(await revoke(...shown, { id: "folder:gone:1", revision: "0" }))).toEqual(["capture on"]);
+});
+
+it("lists the search of the web in Home while it is on, and takes it back by its own switch", async () => {
+  const sent = new SentLog(ctx.db), web = () => list().then(({ permissions }) => permissions.find(({ kind }) => kind === "web"));
+  expect(await web()).toMatchObject({ level: "on", before: true }); expect(await web()).not.toHaveProperty("lastUsed");
+  sent.end(sent.begin({ usedFor: "web_search", name: "claude", place: { at: "provider", name: "claude" }, parts: [{ kind: "message" }] }), "ok");
+  const { at } = sent.list({ usedFor: "web_search" }, { limit: 1 }).entries[0]!;
+  expect((await web())!.lastUsed).toBe(at);
+  // Nothing in Home leaves this computer then, so no search does.
+  for (const privacy of [{ homeLocalOnly: true }, { privateMode: true, privateLocalOnly: true }]) {
+    await call("PATCH", "/api/settings", { privacy }); expect(await web()).toBeUndefined();
+    await call("PATCH", "/api/settings", { privacy: Object.fromEntries(Object.keys(privacy).map((key) => [key, false])) });
+  }
+  expect((await revoke("web")).failed).toEqual([]);
+  expect([await web(), getSettings(ctx.db).privacy.homeWebSearch, (await list()).webSearchedAt]).toEqual([undefined, false, at]);
+  await call("PATCH", "/api/settings", { privacy: { homeWebSearch: true } });
+  expect((await lines()).at(-1)).toBe("granted · on · user"); expect(await web()).not.toHaveProperty("before");
+  // A log from before this was listed finds it on. Nobody has allowed it on that day, and since when it is so is not known.
+  ctx.db.sqlite.exec("DELETE FROM permission_audit WHERE subject_kind = 'web'"); const before = await lines();
+  ctx.db.sqlite.exec("UPDATE permission_audit SET at = '2026-01-01T00:00:00.000Z' WHERE event = 'began'");
+  expect(await web()).toMatchObject({ level: "on" }); expect(await web()).not.toHaveProperty("since"); expect(await lines()).toEqual(before);
 });
 
 const plugin = () => { mkdirSync(join(dir, "plugin")); writeFileSync(join(dir, "plugin", "solum-memory.json"), JSON.stringify({ id: "notes", name: "Notes", main: "main.mjs" }));
@@ -211,7 +232,7 @@ it("takes back folders, a plugin in use, a chat, a forest, the models and the ba
   const all = await list();
   expect(all.permissions.slice(3).map(({ kind, name, place, inUse }) => [kind, name, place, inUse].filter((value) => value !== undefined))).toEqual([
     ["channel", "Telegram", "Family"], ["folder", "LLM Wiki", join(dir, "wiki"), false], ["folder", "Memory Forest", join(dir, "forest"), false], ["plugin", "notes", join(dir, "plugin"), true],
-    ["forest", "Solum", join(dir, "forest")], ["models", ""], ["backup", "", join(dir, "backups")],
+    ["forest", "Solum", join(dir, "forest")], ["models", ""], ["web", ""], ["backup", "", join(dir, "backups")],
   ]);
   expect(all.permissions.find(({ kind }) => kind === "channel")).toMatchObject({ people: ["kim"], tracked: true });
   expect(await revoke(...all.permissions.map(({ id }) => id))).toMatchObject({ permissions: [], failed: [] });
@@ -254,7 +275,7 @@ it("writes down what agents use and are refused, by name only, and lets no agent
   const tool = (name: string, args: object = {}) => call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   await tool("db_query", { search: "heron secret" }); await tool("db_create_record", { type: "note", title: "heron secret", agent: "a" });
   const [{ id, digest }] = (await call("GET", "/api/agent-asks")).data.asks; await call("POST", `/api/agent-asks/${id}`, { answer: "once", digest }); await tool("memory_rollback", { revisionId: "heron secret" });
-  expect((await list()).permissions.map(({ kind, lastUsed }) => [kind, !!lastUsed])).toEqual([["agents", true], ["agents-write", true], ["agents-http", true]]);
+  expect((await list()).permissions.map(({ kind, lastUsed }) => [kind, !!lastUsed])).toEqual([["agents", true], ["agents-write", true], ["agents-http", true], ["web", false]]);
   await revoke("agents-write"); await tool("db_create_record", { type: "note", title: "heron secret" });
   await revoke("agents"); await tool("heron secret");
   expect(await lines()).toEqual(["used · db_query · mcp_http", "granted · a · once · user", "used · db_create_record · mcp_http", "denied · memory_rollback · mcp_http", "revoked · off · user", "denied · db_create_record · mcp_http", "revoked · off · user", "revoked · off · user", "denied · tools/call · mcp_http"]);

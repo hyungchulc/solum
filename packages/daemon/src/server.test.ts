@@ -810,8 +810,8 @@ describe("records, uploads and dashboards", () => {
   it("limits native timeline context and images to capture-frame history",async()=>{
     const context=await ok("GET","/api/timeline/context");
     expect(Object.keys(context).sort()).toEqual(["appearance","defaultModel","homeLocalOnly","identity","language","pictureOutside","shortcut","voice","workspaceKey"]);
-    // The narrow voice fields of the frozen screen (#954): nothing else of the settings.
-    expect(context.voice).toEqual({language:"",elsewhere:false,privateMode:false,speaksHere:false,incognito:false});
+    // What Draw and ask needs to listen (#954): nothing else of the settings.
+    expect(context.voice).toEqual({language:"",elsewhere:false,sendOnRelease:false,privateMode:false,speaksHere:false,incognito:false});
     expect(context.workspaceKey).toBe(ctx.workspaceKey);
     expect(context.identity).toEqual({assistantName:"",assistantIcon:"solum"});
     expect(context.homeLocalOnly).toBe(false);
@@ -828,9 +828,9 @@ describe("records, uploads and dashboards", () => {
     expect((await call("GET",route(first),undefined,{"X-Solum-Workspace":"another"})).status).toBe(409);
   });
 
-  it("gives the frozen screen only the narrow voice fields of the settings (#954)", async()=>{
-    await ok("PATCH","/api/settings",{general:{voiceLanguage:"ko-KR",voiceElsewhere:true},privacy:{privateMode:true}});
-    expect((await ok("GET","/api/timeline/context")).voice).toEqual({language:"ko-KR",elsewhere:true,privateMode:true,speaksHere:false,incognito:false});
+  it("gives Draw and ask only what it needs of the settings to listen (#954)", async()=>{
+    await ok("PATCH","/api/settings",{general:{voiceLanguage:"ko-KR",voiceElsewhere:true,voiceSendOnRelease:true},privacy:{privateMode:true}});
+    expect((await ok("GET","/api/timeline/context")).voice).toEqual({language:"ko-KR",elsewhere:true,sendOnRelease:true,privateMode:true,speaksHere:false,incognito:false});
     await ok("PUT","/api/incognito",{});
     expect((await ok("GET","/api/timeline/context")).voice.incognito).toBe(true);
     const {mark}=(await ok("GET","/api/incognito")).incognito;
@@ -2309,7 +2309,7 @@ describe("limits", () => {
       const answer = await ok("POST", "/api/chat", { message: "Hi" });
       expect(answer).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } });
       const manual = await call("POST", "/api/chat", { message: "Hi", modelId: "claude" });
-      expect([manual.status, manual.data.text]).toEqual([502, { key: "{name}: {reason}", params: { name: "Claude",
+      expect([manual.status, manual.data.text]).toEqual([502, { key: "{name}: {reason}", params: { name: "Claude Code",
         reason: { key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { window: { key: "5-hour" }, resetsAt } } } }]);
       const warnings = async () => (await ok("GET", "/api/notices")).notices.filter(({ kind }: { kind: string }) => kind === "limit");
       const [notice, ...others] = await warnings();

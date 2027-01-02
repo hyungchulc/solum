@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { VenetianMask } from 'lucide-react'
 import type { Discarded, IncognitoState } from '../api'
-import { formatNumber, useI18n, type SupportedLocale } from '../i18n'
+import { formatNumber, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { useApi } from '../workspace'
 import { useComputer } from '../computer'
-import { errorMessage, stamp } from './ui'
+import { Group, Row } from './settingsParts'
+import { Disclosure, errorMessage, stamp } from './ui'
 
 /** What is in there, in numbers. Nobody can tell from them what it was. */
 export function useHeldWords() {
@@ -76,24 +77,27 @@ export function IncognitoSettings({ state, enter, leave }: { state: IncognitoSta
     setBusy(true); setError('')
     try { await work() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
   }
-  return <section className="settings-group"><h3>{t('Incognito')}</h3><div className="settings-group-body">
-    <div className="settings-row"><div className="settings-label"><label htmlFor="incognito-session">{t('Incognito for all of Solum')}</label>
-      <p>{t('It stays on, also after a restart, until you leave it. Leaving shows how much is discarded.')}</p></div>
-      <div className="settings-control"><button id="incognito-session" type="button" role="switch" className="mac-switch" aria-label={t('Incognito for all of Solum')} aria-checked={!!session} disabled={busy}
-        onClick={() => session ? leave() : void change(() => enter(reads))}><span/></button></div></div>
-    <div className="settings-row"><div className="settings-label"><label htmlFor="incognito-reads">{t('Answers may use my memory and records')}</label>
-      <p>{t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}</p></div>
-      <div className="settings-control"><button id="incognito-reads" type="button" role="switch" className="mac-switch" aria-label={t('Answers may use my memory and records')} aria-checked={reading} disabled={busy}
-        onClick={() => session ? void change(() => enter(!reading)) : setReads(!reads)}><span/></button></div></div>
-  </div>
+  const groups: readonly (readonly [MessageKey, ...MessageKey[]])[] = [
+    ['Not kept', 'Chats, their files, searches, and what models are asked. They are gone when you leave.'],
+    ['Waits until you leave', capture ? 'The recording of the screen and of meetings, jobs, Tasks, messengers, calendars, the inbox for agents, changes by agents, imports, and your tools.'
+      : 'The recording of meetings, jobs, Tasks, messengers, calendars, the inbox for agents, changes by agents, imports, and your tools.', 'You can still read a calendar by hand. Plugins run, but they save nothing.'],
+    ['Kept', 'What you save yourself, such as records, notes, memory pages, settings and backups.',
+      'Of each request to a model when it was, how long it took, the model and where that runs, how much it used and how it ended, never its words. Your usage and the list of what left this computer need that.',
+      'When an agent reads something, the time and the name of its tool, never what it asked.'],
+  ]
+  const toggle = (id: string, label: string, on: boolean, turn: () => void) => <button id={id} type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={on} disabled={busy} onClick={turn}><span/></button>
+  return <Group title={t('Incognito')} hint={t('Nothing of what you ask is kept, and everything that runs by itself waits until you leave.')}>
+    <Row label={t('Incognito for all of Solum')} id="incognito-session" hint={t('It stays on, also after a restart, until you leave it. Leaving shows how much is discarded.')}>
+      {toggle('incognito-session', t('Incognito for all of Solum'), !!session, () => session ? leave() : void change(() => enter(reads)))}</Row>
+    <Row label={t('Answers may use my memory and records')} id="incognito-reads" hint={t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}>
+      {toggle('incognito-reads', t('Answers may use my memory and records'), reading, () => session ? void change(() => enter(!reading)) : setReads(!reads))}</Row>
     {error && <p role="alert">{error}</p>}
-    <p className="settings-hint">{t('Not kept: chats, their files, searches, and what models are asked. They are only in the memory of solumd until you leave.')}</p>
-    <p className="settings-hint">{t(capture ? 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.'
-      : 'Waiting until you leave: the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.')}</p>
-    <p className="settings-hint">{t('Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.')}</p>
-    <p className="settings-hint">{t('Kept: what you save yourself, such as records, notes, memory pages, settings and backups. And for each request to a model the time, how long it took, the model, where that runs, the tokens, the cost and how it ended, because the budget and the list of what left your computer need that.')}</p>
-    <p className="settings-hint">{t('When an agent reads something, the log of permissions still has the time and the name of its tool, never what it asked.')}</p>
-    <p className="settings-hint">{t('Of the AI programs, only Claude Code and Codex answer in incognito. The others can keep a history of their own that Solum cannot switch off.')}</p>
-    <p className="settings-hint">{t('Incognito hides nothing from the provider of a model. What it keeps is its own matter.')}</p>
-  </section>
+    <div className="settings-disclosures"><Disclosure title={t('What is kept and what waits')}>
+      <div className="space-y-3">
+        {groups.map(([name, ...lines]) => <div key={name} className="space-y-1"><h4>{t(name)}</h4>{lines.map(line => <p key={line} className="muted">{t(line)}</p>)}</div>)}
+        <p className="muted">{t('Of the AI programs, only Claude Code and Codex answer in incognito. The others can keep a history of their own that Solum cannot switch off.')}</p>
+        <p className="muted">{t('Incognito hides nothing from the provider of a model. What it keeps is its own matter.')}</p>
+      </div>
+    </Disclosure></div>
+  </Group>
 }

@@ -173,7 +173,7 @@ it('sends nothing to a program that keeps a history of its own, and says so befo
   expect(sending()).toBe(true)
   // Another model that forgets its runs can be chosen.
   expect(choicesIn('Provider')).not.toContain('Codex')
-  chooseIn('Provider', 'Claude')
+  chooseIn('Provider', 'Claude Code')
   await waitFor(() => expect(screen.queryByText(/^Grok CLI can keep a history of its own/)).toBeNull())
   expect(sending()).toBe(false)
 }, 20_000)
@@ -243,7 +243,11 @@ it('is switched in Settings, which say what is kept, and asks before it ends', a
   if (!screen.queryByRole('tab', { name: 'Privacy & Security' })) fireEvent.keyDown(document.body, { key: ',', ctrlKey: true })
   await click(await screen.findByRole('tab', { name: 'Privacy & Security' }))
   const all = () => screen.getByRole('switch', { name: 'Incognito for all of Solum' }), reads = () => screen.getByRole('switch', { name: 'Answers may use my memory and records' })
-  expect(screen.getByText(/^Kept: what you save yourself, such as records/)).toBeTruthy()
+  // One sentence under the card, and the rest behind a line of its own.
+  const group = screen.getByRole('heading', { name: 'Incognito' }).closest('section')!, kept = within(group).getByText('What is kept and what waits').closest('details')!
+  expect([...group.querySelectorAll('.settings-hint')].map(hint => hint.textContent)).toEqual(['Nothing of what you ask is kept, and everything that runs by itself waits until you leave.'])
+  expect(kept.open).toBe(false)
+  expect(within(kept).getAllByRole('heading', { hidden: true }).map(heading => heading.textContent)).toEqual(['Not kept', 'Waits until you leave', 'Kept'])
   fireEvent.click(reads())
   await act(async () => { fireEvent.click(all()) })
   await waitFor(() => expect([all().getAttribute('aria-checked'), (reads() as HTMLButtonElement).disabled]).toEqual(['true', false]))

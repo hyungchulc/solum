@@ -5,6 +5,7 @@ import { isPrivatePlace } from "../privacy/privatePlace.js";
 import type { Destination } from "../models/providers.js";
 import type { Effort } from "../types.js";
 import { EFFORTS, isChoosing } from "../settings/settings.js";
+import { ownNotes } from "./homeTaskClose.js";
 import { planQueue } from "./queuePlan.js";
 import { withoutAccount } from "../models/accountIds.js";
 
@@ -73,13 +74,15 @@ export interface TaskModelPlan {
   /** The setting shown for this destination. Older plans did not record it. */
   thinking?: TaskThinking;
   destination: Destination;
-  /** Who takes over, in this order. */
+  /** Who does it instead when that one cannot or returns nothing, in this order. */
   fallback: Destination[];
   inputs: TaskInputRef[];
   budget?: PlannedUse;
 }
 export interface TaskWorkerPlan extends TaskModelPlan {
   id: string; role: string; instruction: string; dependsOn: string[]; deadlineMs: number;
+  /** Who had it before and returned nothing. */
+  tried?: Destination[];
 }
 /** The last step: `main` puts what all workers returned together, in one request. */
 export interface TaskAnswerStep { deadlineMs: number }
@@ -185,10 +188,11 @@ const modelFields = ["destination", "fallback", "inputs"] as const;
 function planOf(value: unknown): TaskPlan {
   const row = object(value, ["main", "workers", "maxConcurrent", "localOnly"], ["budget", "answer", "order"]);
   const main = modelOf(object(row.main, modelFields, ["budget", "thinking"])), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
-    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["budget", "thinking"]);
+    const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"], ["budget", "thinking", "tried"]);
     const dependsOn = array(worker.dependsOn, TASK_ADMISSION_LIMITS.workers).map(id);
     if (new Set(dependsOn).size !== dependsOn.length) throw new TypeError("Duplicate worker dependency.");
-    return { id: id(worker.id), role: string(worker.role, TASK_ADMISSION_LIMITS.title), instruction: string(worker.instruction, TASK_ADMISSION_LIMITS.text), dependsOn, deadlineMs: bounded(worker.deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1), ...modelOf(worker) };
+    return { id: id(worker.id), role: string(worker.role, TASK_ADMISSION_LIMITS.title), instruction: string(worker.instruction, TASK_ADMISSION_LIMITS.text), dependsOn, deadlineMs: bounded(worker.deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1), ...modelOf(worker),
+      ...(worker.tried !== undefined && { tried: array(worker.tried, TASK_ADMISSION_LIMITS.recipients).map(destinationOf) }) };
   });
   if (!workers.length) throw new TypeError("A task plan needs at least one worker.");
   const maxConcurrent = bounded(row.maxConcurrent, TASK_ADMISSION_LIMITS.workers, 1);
@@ -278,11 +282,11 @@ export class TaskAdmissions {
       return fromRow(this.row(run)!);
     });
   }
-  /** In the transaction that starts it. From here on its record is the user's alone to change, because the plan keeps what was ordered. */
+  /** In the transaction that starts it. From here on the user can change its record as they like, because the plan keeps what was ordered. */
   begin(id: string): void {
-    const { recordId, plan } = fromRow(this.row(id)!), record = this.db.getRecord(recordId)!;
+    const { recordId, plan } = fromRow(this.row(id)!), record = this.db.getRecord(recordId)!, order = { title: record.title, text: ownNotes(this.db, record) };
     // An older version held one that had not begun for every change of its record or of a setting.
-    this.db.sqlite.prepare("UPDATE task_admissions SET state='admitted',reason=NULL,begun=1,plan=? WHERE id=?").run(JSON.stringify({ ...plan, order: { title: record.title, text: record.body } }), id);
+    this.db.sqlite.prepare("UPDATE task_admissions SET state='admitted',reason=NULL,begun=1,plan=? WHERE id=?").run(JSON.stringify({ ...plan, order }), id);
   }
   /** In the transaction that runs it again. */
   again(id: string): void {

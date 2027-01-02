@@ -37,7 +37,7 @@ export interface NativeCaptureSample {
   text: string;
   /** Acquisition time as UTC ISO 8601 with milliseconds, not the time OCR completed. */
   capturedAt: string;
-  /** The same window as HEIC (at 0.85; JPEG when HEIC cannot be encoded, or for the frozen screen of #954). */
+  /** The same window as HEIC (at 0.85; JPEG when HEIC cannot be encoded, or for the picture of a question, #954). */
   picture?: Buffer;
 }
 
@@ -46,7 +46,7 @@ export interface NativeCaptureFrame {
   context: NativeCaptureContext;
   /** Acquisition time as UTC ISO 8601 with milliseconds, not the time OCR completed. */
   capturedAt: string;
-  /** The screen of the display in use as HEIC (JPEG when HEIC cannot be encoded, or for the frozen screen of #954). */
+  /** The screen of the display in use as HEIC (JPEG when HEIC cannot be encoded, or for the picture of a question, #954). */
   picture: Buffer;
 }
 

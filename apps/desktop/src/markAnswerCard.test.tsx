@@ -194,6 +194,10 @@ describe('the answer card beside the mark', () => {
     view.rerender(<MarkAnswerCard mark={mark} question="Q" text="Half of it." running={false} incomplete onClose={vi.fn()} onNextQuestion={vi.fn()} />)
     expect(within(card).getByText('This answer is not complete.')).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'Enlarge' })).toBeTruthy()
+    // One that the user stopped is as long as they wanted it.
+    view.rerender(<MarkAnswerCard mark={mark} question="Q" text="Half of it." status="Stopped" onClose={vi.fn()} onNextQuestion={vi.fn()} />)
+    expect(within(card).getByRole('status').textContent).toBe('Stopped')
+    expect(within(card).queryByText('This answer is not complete.')).toBeNull()
   })
 
   it('lays a picture-placed drawing over the picture itself, not in the card body, and still reads its parts aloud', () => {

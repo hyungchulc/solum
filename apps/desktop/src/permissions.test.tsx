@@ -14,11 +14,11 @@ const at = '2026-12-02T10:00:00Z', data = { models: [{ id: 'claude', name: 'Clau
 const server: Permission = { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 3, secrets: ['KEY'], since: at, tracked: true }
 const tool = (name: string, more: Partial<Permission> = {}): Permission => ({ id: `mcp:m:${name}`, revision: `r-mcp:m:${name}`, kind: 'mcp-tool', name: `Mail: ${name}`, tool: name, server: 'm', digest: 'd-' + name, level: 'ask', readOnly: true, since: at, tracked: true, ...more })
 const agents: Permission = { id: 'agents', revision: 'r-agents', kind: 'agents', name: '', level: 'on', since: at, before: true, tracked: true }
-let permissions: Permission[], failed: { id: string; error: string }[], entries: PermissionLogEntry[]
+let permissions: Permission[], failed: { id: string; error: string }[], entries: PermissionLogEntry[], webSearchedAt: string | undefined
 /** What solumd answers. The real api.ts asks it. */
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', ''), body = init.body ? JSON.parse(init.body as string) : undefined
-  const list = () => ({ recordedSince: '2026-12-01T00:00:00Z', permissions })
+  const list = () => ({ recordedSince: '2026-12-01T00:00:00Z', permissions, webSearchedAt })
   if (path === 'permissions') return Response.json(list())
   if (path === 'permissions/revoke') {
     const ids = (body.items as { id: string }[]).map(({ id }) => id)
@@ -31,14 +31,14 @@ const send = vi.fn(async (url: string, init: RequestInit = {}) => {
 })
 const sent = (path: string) => send.mock.calls.filter(([url]) => url === '/api/' + path).map(([, init]) => init!.body ? JSON.parse(init!.body as string) : undefined)
 const refresh = vi.fn(async () => {})
-const open = async () => { render(<WorkspaceApi value={apiOf('key')}><PermissionCenter data={data} refresh={refresh}/></WorkspaceApi>); await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull()) }
+const open = async (shown = data) => { render(<WorkspaceApi value={apiOf('key')}><PermissionCenter data={shown} refresh={refresh}/></WorkspaceApi>); await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull()) }
 const click = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 const frame = () => act(async () => { await new Promise(done => requestAnimationFrame(() => done(undefined))) })
 const text = () => document.body.textContent!
 
 beforeEach(() => {
   permissions = [server, tool('send', { level: 'free', readOnly: false, description: 'Sends a mail', exact: 1, lastUsed: '2026-12-03T10:00:00Z' }), tool('find'), agents, { id: 'capture', revision: 'r-capture', kind: 'capture', name: '', level: 'on', tracked: false }]
-  failed = []; entries = [{ number: 2, at, event: 'denied', subject: 'mcp:m:send', name: 'Mail: send', by: 'user' }, { number: 3, at, event: 'used', subject: 'agents', name: 'db_query', by: 'mcp_http' }]
+  failed = []; webSearchedAt = undefined; entries = [{ number: 2, at, event: 'denied', subject: 'mcp:m:send', name: 'Mail: send', by: 'user' }, { number: 3, at, event: 'used', subject: 'agents', name: 'db_query', by: 'mcp_http' }]
   vi.stubGlobal('fetch', send); showWorkspace('key'); act(() => initializeI18n().setPreference('en'))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -49,6 +49,21 @@ it('lists the whisper.cpp that may turn recordings into text, with its path and 
   permissions = [{ id: 'speech-program', revision: 'r', kind: 'speech-program', name: 'whisper.cpp', level: 'on', place: '/opt/tools/whisper-cli', tracked: false }]
   await open(); expect(text()).toContain('as long as it is the same file'); expect(text()).toContain('/opt/tools/whisper-cli'); expect(text()).toContain('until you say yes to a program again')
   fireEvent.click(screen.getByRole('button', { name: 'Take back: whisper.cpp' })); await waitFor(() => expect(sent('permissions/revoke')).toHaveLength(1)); expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'speech-program', revision: 'r' }] }])
+})
+it('lists the search of the web in Home while it is allowed, and says of a meeting, tools, speech and jobs what is so', async () => {
+  permissions = [{ id: 'web', revision: 'r', kind: 'web', name: '', level: 'on', tracked: true }]
+  await open()
+  const items = () => [...screen.getByRole('heading', { name: 'What has no standing permission' }).parentElement!.querySelectorAll('li')].map(({ textContent }) => textContent!.trim())
+  expect(text()).toContain('When your message needs it, Claude Code and Codex search the web in Home. The words of the search leave this computer.')
+  expect(text()).toContain('Since when is not known · No search is in the list of what was sent.')
+  expect(items()).toEqual(['Search of the web in a meeting: only where you switch it on, and only until that ends.', 'Your tools: each call asks first, unless you have let the tool run by itself.', 'Speech recognition: only while you let it listen. It asks first when the sound could leave this computer.',
+    'Jobs of the scheduler: a job sends something only through a model, a messenger or a plugin that you have chosen for it.'])
+  // Switched off, it is not in the list any more, and the last search is said where that of a meeting is.
+  webSearchedAt = '2026-12-03T10:00:00Z'; await click('Take back: Search of the web')
+  await waitFor(() => expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'web', revision: 'r' }] }]))
+  expect(text()).not.toContain('When your message needs it'); expect(items()[0]).toMatch(/only until that ends\. Last recorded use: Dec 3, 2026/)
+  cleanup(); await open({ ...data, settings: { ...DEFAULT_SOLUM_SETTINGS, general: { ...DEFAULT_SOLUM_SETTINGS.general, voiceElsewhere: true } } })
+  expect(items()[2]).toBe('Speech recognition: only while you let it listen. You have allowed one that may send the sound to its maker.')
 })
 it('says in plain words what may do what, since when, and when it was used only where that is known', async () => {
   await open()

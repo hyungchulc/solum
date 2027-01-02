@@ -7,6 +7,8 @@ import { told, type SolumText } from "../texts.js";
 import { replaceFileSync } from "../replaceFile.js";
 import { accountIn, accountOfFolder, bindAccountChanges, isAccountProgram, OWN_LOGIN, withoutAccount, type AccountProgram } from "./accountIds.js";
 import { ACCOUNT_KINDS } from "./accountPrograms.js";
+import { API_VENDORS, vendorOf } from "./apiVendors.js";
+import { nameOfProgram } from "./programNames.js";
 
 /**
  * More than one account of an AI program. Each has a folder of its own, which only the program itself fills: Solum tells it
@@ -139,15 +141,20 @@ export function atAccount(id: string): string {
   return chosen === OWN_LOGIN ? id : `${program}@${chosen ?? "00000000"}${plain.slice(program.length)}`;
 }
 
-/** For whoever reads what was done, such as "claude (Work)". */
-export function accountLabel(id: string): string {
+/** " (Work)", and nothing for the login of this computer. */
+function nameOfAccount(id: string): string {
   const found = accountIn(id);
-  if (!found || found.account === OWN_LOGIN) return withoutAccount(id);
-  return `${withoutAccount(id)} (${accountById(`${found.program}@${found.account}`)?.name ?? found.account})`;
+  return !found || found.account === OWN_LOGIN ? "" : ` (${accountById(`${found.program}@${found.account}`)?.name ?? found.account})`;
 }
 
-/** Where a request goes, by the company and the account: "Claude (Work)". Only "Claude" for the login of this computer. */
-export const accountPlace = (id: string, company: string): string => accountHome(id) ? `${company}${accountLabel(id).slice(withoutAccount(id).length)}` : company;
+/** For whoever reads what was done: "Claude Code (Work)", "Codex · gpt-9", "OpenAI API · gpt-9", "qwen3 (Ollama)". */
+export function modelLabel(id: string): string {
+  const plain = withoutAccount(id), [program, ...model] = plain.split("/"), vendor = vendorOf(program!), name = vendor ? API_VENDORS[vendor].name : nameOfProgram(program!);
+  return (name ? [name, ...model].join(" · ") : program === "ollama" && model.length ? `${model.join("/")} (Ollama)` : plain) + nameOfAccount(id);
+}
+
+/** Where a request goes, by the program and the account: "Claude Code (Work)". Only "Claude Code" for the login of this computer. */
+export const accountPlace = (id: string, program: string): string => accountHome(id) ? program + nameOfAccount(id) : program;
 
 /** The accounts as rows of their own, for the order of the programs and for the names of what they did. None while there is only the login of this computer. */
 export function withAccounts(models: readonly ModelProviderInfo[]): ModelProviderInfo[] {

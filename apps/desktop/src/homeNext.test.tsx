@@ -37,6 +37,16 @@ it('says of an answer that was stopped, and has its place in the conversation, j
   expect(log().textContent).toContain('Herons are gr');expect(log().textContent).not.toContain('**')
 })
 
+it.each(['Home','Timeline'] as const)('says the same in %s right after the stop, and that an answer is not complete only when nobody stopped it',async place=>{
+  const active=(end?:'stopped')=>activeFixture('Tell me about herons',{phase:'interrupted',partial:'Herons are gr',...(end&&{end})})
+  mockHomeNext({active:active('stopped')});const {unmount}=render(view(place))
+  expect(await screen.findByText('Stopped',undefined,soon)).toBeTruthy()
+  expect(screen.queryByText(/not complete|Interrupted/)).toBeNull()
+  unmount();vi.restoreAllMocks()
+  mockHomeNext({active:active()});render(view(place))
+  expect(await screen.findByText(/^Interrupted/,undefined,soon)).toBeTruthy()
+})
+
 it('allows a local card request in Home when no model is available and leaves ordinary chat blocked',async()=>{
   const daemon=mockHomeNext();render(view('Home',true,[]));await ready()
   fireEvent.change(field(),{target:{value:'Explain what a usage card does'}})

@@ -7,8 +7,18 @@ private struct Request: Decodable {
     let privacy:NativeWirePolicy?
     let allowed:Bool?
     let fresh:Bool?
-    /// The picture format of a `capture`: `heic` (default, a stored capture) or `jpeg` (the frozen screen of #954).
-    let picture:String?
+    /// Only in a `prepare`, for one picture that somebody asked for with a key. Empty for the display under the pointer.
+    let question:Question?
+    var purpose:CapturePurpose { question.map { .question(at:$0.point) } ?? .timeline }
+}
+/// A point on the display that is meant, in the coordinates of the window server.
+private struct Question: Decodable {
+    let x:Double?
+    let y:Double?
+    var point:CGPoint? {
+        guard let x,let y,x.isFinite,y.isFinite else{return nil}
+        return CGPoint(x:x,y:y)
+    }
 }
 private struct Reply: Encodable {
     let type:String
@@ -66,8 +76,8 @@ public protocol NativeCaptureProtocolOwner:AnyObject {
     /// Lets macOS ask the person.
     func ask()
     func warm() async throws
-    func prepare(policy:NativeWirePolicy) async -> NativeWireContext?
-    func capture(policy:NativeWirePolicy,fresh:Bool,picture:CapturePictureFormat,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome
+    func prepare(policy:NativeWirePolicy,for purpose:CapturePurpose) async -> NativeWireContext?
+    func capture(policy:NativeWirePolicy,fresh:Bool,authorize:@MainActor (NativeWireContext) async -> Bool,frame:@MainActor (NativeWireFrame) -> Bool) async -> NativeCaptureOutcome
 }
 
 /// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands or paths. It ends with the pipe.
@@ -90,12 +100,11 @@ public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) asyn
             guard channel.send(Reply(type:"ready",id:request.id,permitted:owner.permitted())) else{return}
         case "prepare":
             guard let policy=request.privacy else{return}
-            let context=await owner.prepare(policy:policy)
+            let context=await owner.prepare(policy:policy,for:request.purpose)
             guard channel.send(Reply(type:"prepared",id:request.id,permitted:owner.permitted(),context:context)) else{return}
         case "capture":
             guard let policy=request.privacy else{return}
-            let format:CapturePictureFormat = request.picture=="jpeg" ? .jpeg : .heic
-            let outcome=await owner.capture(policy:policy,fresh:request.fresh==true,picture:format,authorize:{ context in
+            let outcome=await owner.capture(policy:policy,fresh:request.fresh==true,authorize:{ context in
                 guard channel.send(Reply(type:"revalidate",id:request.id,permitted:owner.permitted(),context:context)),
                       let grant=await channel.next(),grant.type=="grant",grant.id==request.id else{return false}
                 return grant.allowed==true

@@ -5,7 +5,7 @@
 }
 .menu-button:enabled:hover, .menu-button[aria-expanded="true"] { background: var(--fill-subtle); }
 .menu-button svg { inline-size: 16px; block-size: 16px; flex: none; }
-.menu-button .menu-button-arrow { inline-size: 12px; block-size: 12px; color: var(--label-tertiary); }
+.menu-button .menu-button-arrow { inline-size: 12px; block-size: 12px; margin-inline-start: -3px; color: var(--label-tertiary); }
 .menu-button-value { min-inline-size: 0; overflow-wrap: anywhere; }
 
 .menu-list {

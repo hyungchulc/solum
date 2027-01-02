@@ -6,8 +6,8 @@ const PLAIN_HERE = "Las copias nuevas no están cifradas y solo las protegen los
 const PLAIN_ELSEWHERE = "Las copias nuevas no están cifradas: cualquiera que pueda abrir esa carpeta puede leerlas; las que se hicieron con el cifrado activado siguen cifradas con la frase de contraseña de entonces.";
 const ENCRYPTED = "Las copias nuevas se cifran con tu frase de contraseña; cada copia cifrada necesita la frase con la que se hizo, y las que se hicieron antes de activar el cifrado no están cifradas.";
 const backups = (where: string, encryption: string) => `${where} El ajuste pide conservar {kept} copias programadas de este espacio de trabajo; las programadas más antiguas que superan ese número solo se eliminan cuando el trabajo de copia programado se ejecuta y termina bien. Las copias dañadas, la completa más reciente y las que haces tú se quedan, así que puede haber menos o más de {kept}. ${encryption} Cada copia contiene la base de datos (con la lista de lo que se envió y las palabras exactas de las solicitudes, si entonces se guardaban), los archivos de uploads y recordings que enumera y las carpetas de memoria del espacio de trabajo, tal como estaban; no incluye los archivos que faltan en el disco o que son enlaces, ni las carpetas de memoria de fuera del espacio de trabajo, y cada copia indica si no está completa. Lo que elimines después sigue en las copias anteriores, y el plazo de conservación no las elimina.`;
-const provider = (runs: string, search = "") => `${runs} con la cuenta que tiene la sesión iniciada en este equipo. Cuando lo eliges, su proveedor recibe tu mensaje, los mensajes y respuestas anteriores de ese chat, notas del espacio de trabajo (fragmentos de la memoria y de archivos adjuntos), fragmentos de registros cuando preguntas por tus registros, las herramientas ofrecidas y lo que responden cuando le permites usarlas, y tus reglas permanentes${search}. Usos en los últimos 30 días: {used}.`;
-const SEARCH = "; también los resultados cuando se usa una búsqueda web";
+const provider = (name: string) => `${name} responde con la cuenta con la que ha iniciado sesión. Solicitudes en los últimos 30 días: {used}.`;
+const withKey = (company: string) => `Los modelos de ${company} responden con tu propia clave de API, y la empresa te cobra. La clave se queda en el almacenamiento seguro de este equipo. Solicitudes en los últimos 30 días: {used}.`;
 const messenger = (connected: string) => `${connected} Solum lee el chat que elegiste y envía allí tus respuestas.`;
 const NIGHTLY = "el trabajo Nightly Memory Maintenance cuando se ejecuta y termina bien (el planificador y ese trabajo deben estar activados)";
 
@@ -40,12 +40,21 @@ export const es: SummaryTexts = {
   "backups.elsewhere.not-encrypted": backups(ELSEWHERE, PLAIN_ELSEWHERE),
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "Se deja fuera antes de guardar nada. Apps excluidas: {apps}; apps de notificaciones excluidas: {notificationApps}; palabras clave de notificaciones excluidas: {notificationKeywords}.",
-  "leaves.routing.manual": "Los modelos solo se ejecutan cuando eliges uno en un chat o en un trabajo.",
-  "leaves.routing.quota": "Con Quota, Solum elige por ti uno de tus programas conectados. Las tareas marcadas para quedarse en este equipo siguen usando Solum Local.",
-  "leaves.provider.claude": provider("Claude se ejecuta como un comando", SEARCH),
-  "leaves.provider.codex": provider("Codex se ejecuta como un comando", SEARCH),
-  "leaves.provider.grok": provider("Grok se ejecuta como un comando"),
-  "leaves.provider.agy": provider("Gemini se ejecuta como el comando agy"),
+  "leaves.routing.local-only": "Los chats de Inicio se quedan en este equipo. No se pregunta a ningún modelo de fuera.",
+  "leaves.routing.here": "Un mensaje en Inicio se responde en este equipo hasta que elijas en el chat un modelo de fuera.",
+  "leaves.routing.manual": "Un mensaje en Inicio va a tu modelo predeterminado hasta que elijas otro en el chat.",
+  "leaves.routing.quota": "Solum elige uno de tus programas conectados para un mensaje si no has elegido ninguno en el chat.",
+  "leaves.model-gets": "Un modelo que responde fuera de este equipo recibe tu mensaje, lo dicho antes en ese chat, lo que encaja de tu memoria, tus archivos y tus registros, tus reglas y lo que responden tus herramientas.",
+  "leaves.provider.claude": provider("Claude Code"),
+  "leaves.provider.codex": provider("Codex"),
+  "leaves.provider.grok": provider("Grok CLI"),
+  "leaves.provider.agy": provider("Antigravity CLI"),
+  "leaves.provider.cursor-agent": provider("Grok Build"),
+  "leaves.provider.opencode": "OpenCode responde sin cuenta. Solicitudes en los últimos 30 días: {used}.",
+  "leaves.provider.openai-api": withKey("OpenAI"),
+  "leaves.provider.anthropic-api": withKey("Anthropic"),
+  "leaves.provider.xai-api": withKey("xAI"),
+  "leaves.provider.gemini-api": withKey("Google (Gemini)"),
   "leaves.ollama.local": "Ollama ejecuta modelos en este equipo. Lo que les pides se queda aquí.",
   "leaves.apple": "Apple Intelligence responde en este Mac. Lo que le pides se queda aquí.",
   "leaves.ollama.other": "Ollama está configurado para ejecutarse en otro equipo, así que lo que le envías sale de este equipo.",
@@ -63,9 +72,10 @@ export const es: SummaryTexts = {
   "leaves.messenger.telegram": messenger("Telegram está conectado."),
   "leaves.messenger.slack": messenger("Slack está conectado."),
   "leaves.messenger.whatsapp": messenger("WhatsApp está conectado."),
-  "leaves.web-search": "Una búsqueda web sale de este equipo. Solum solo busca en la web cuando lo pides en un chat con Claude o Codex.",
-  "leaves.gate.strict": "Control de ejecución: estricto. Un agente solo puede leer la memoria y hacer propuestas; todo lo demás depende de ti.",
-  "leaves.gate.standard": "Control de ejecución: estándar. Un agente puede leer la memoria y los registros, añadir registros y hacer propuestas de memoria; los demás cambios dependen de ti.",
+  "leaves.web-search.on": "Claude Code y Codex buscan en la web por sí mismos cuando un mensaje en Inicio lo necesita. Las palabras de la búsqueda salen de este equipo. En una reunión, solo mientras lo tengas activado allí.",
+  "leaves.web-search.off": "Inicio no busca en la web. En una reunión solo se busca mientras lo tengas activado allí.",
+  "leaves.gate.strict": "Control de ejecución: estricto. Un agente solo puede leer los registros y hacer propuestas de memoria. No puede pedir cambios, y las páginas de memoria necesitan tu permiso.",
+  "leaves.gate.standard": "Control de ejecución: estándar. Un agente puede leer los registros, hacer propuestas de memoria y pedir cambios. Las páginas de memoria y cada cambio necesitan tu permiso.",
   "kept.captures.forever": "Capturas: se conservan hasta que las elimines.",
   "kept.captures.days": `Las capturas de más de {days} días las elimina ${NIGHTLY}, o las quitas tú en Ajustes. Las capturas con marcador o en uso se conservan, y los archivos que no se pueden eliminar se quedan.`,
   "kept.sound.forever": "Grabaciones de reuniones: se conservan hasta que las elimines.",

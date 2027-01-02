@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpFromLine, Monitor, Search } from 'lucide-react'
+import { ArrowUpFromLine, Search } from 'lucide-react'
 import type { RepriseFramesSize, RepriseImportState, RepriseMigrationReport, RepriseSize } from '../../../../packages/core/src/types'
 import { useI18n } from '../i18n'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { formatBytes } from './StoragePanel'
+import { PathField } from './PathField'
 import { errorMessage, useAction, type ViewProps } from './ui'
 
 const EVERY = 1000
@@ -155,14 +156,10 @@ export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
     })))
   })
 
-  return <section className="card space-y-4">
-    <div className="flex gap-2 items-center flex-wrap">
-      <Monitor className="text-accent"/><h2>{t('Reprise Import')}</h2>
-    </div>
+  return <div className="space-y-4 p-4">
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); measure() }}>
-      <div className="flex gap-2"><input className="field" required aria-label={t('Reprise export path')} value={path} disabled={!!busy || running} onChange={event => { setPath(event.target.value); setSize(undefined) }}
-        placeholder={t('Path of the Reprise folder, a SQLite database or a JSONL export')}/>
-      <button className="btn" disabled={!!busy || running || !path.trim()}><Search/>{t(busy === 'size' ? 'Looking…' : 'See how much it is')}</button></div>
+      <PathField files required aria-label={t('Reprise export path')} placeholder={t('Folder, SQLite or JSONL file')} value={path} change={next => { setPath(next); setSize(undefined) }} disabled={!!busy || running}>
+        <button className="btn" disabled={!!busy || running || !path.trim()}><Search/>{t(busy === 'size' ? 'Looking…' : 'See how much it is')}</button></PathField>
       <label className="block space-y-1"><span>{t('Recovery key, if the library is encrypted')}</span>
         <input className="field" type="password" autoComplete="off" spellCheck={false} value={recoveryKey} disabled={!!busy || running} onChange={event => setRecoveryKey(event.target.value)} placeholder="R1-…"/></label>
       <p className="muted">{t('Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.')}</p>
@@ -190,5 +187,5 @@ export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
     </div>
     {(error || lost) && <p role="alert">{error || lost}</p>}
     {sample && <div role="status" className="rounded-lg p-3 bg-canvas"><Counts report={sample} problems={sample.errors.length}/></div>}
-  </section>
+  </div>
 }

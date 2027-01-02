@@ -35,22 +35,20 @@ describe("live activity", () => {
     expect(activity.recent).toEqual([]);
   });
 
-  it("only claims a project is running for a linked actual background worker and only shows actual recent work",()=>{
+  it("only claims a project is running for linked background work, and keeps chats out of what has just ended",()=>{
     const startedAt="2026-12-29T00:00:00Z",finishedAt="2026-12-29T00:00:02Z";
     const item={agent:"Fixture",task:"Website refresh",startedAt,status:"running" as const};
     const activity=assembleLiveActivity([
-      {...item,id:"linked",kind:"task_worker",projectId:"p1",projectMatch:"link",actuallyStarted:true},
+      {...item,id:"linked",kind:"task",projectId:"p1",projectMatch:"link"},
       {...item,id:"guess",kind:"inbox",task:"Quarterly planning"},
-      {...item,id:"wait",kind:"task_worker",projectId:"p2",projectMatch:"link",status:"waiting"},
+      {...item,id:"wait",kind:"task",projectId:"p2",projectMatch:"link",status:"waiting"},
     ],[
       {...item,id:"chat",kind:"chat",status:"done",finishedAt},
-      {...item,id:"unstarted",kind:"task_worker",status:"cancelled",finishedAt},
-      {...item,id:"executed",kind:"task_worker",status:"done",actuallyStarted:true,finishedAt},
+      {...item,id:"task",kind:"task",status:"done",finishedAt},
       {...item,id:"job",kind:"job",status:"failed",finishedAt},
-      {...item,id:"proposal",kind:"task",status:"cancelled",finishedAt},
     ],projects);
     expect(activity.projects).toEqual([projects[0]]);
-    expect(activity.recent.map(x=>x.id)).toEqual(["executed","job"]);
+    expect(activity.recent.map(x=>x.id)).toEqual(["task","job"]);
   });
 
   it("keeps a finish on the board and drops a wait", () => {

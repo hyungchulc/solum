@@ -42,7 +42,20 @@ it("sizes each part by its work and keeps its role and instruction", () => {
     { destination: { model: "claude/haiku" }, thinking: "low", role: simple.role, instruction: simple.instruction },
     { destination: { model: "codex/gpt-6-sol" }, thinking: "medium" }, { destination: { model: "claude/opus" }, thinking: "high" },
   ]);
-  expect(parts.every(({ inputs, fallback }) => inputs.length === 1 && inputs[0]?.kind === "direct_request" && !fallback.length)).toBe(true);
+  expect(parts.every(({ inputs }) => inputs.length === 1 && inputs[0]?.kind === "direct_request")).toBe(true);
+});
+
+it("has the next best ones of other programs take over, and nobody for one that the user has named or where no other model may take over", () => {
+  used("claude", 20); used("codex", 70);
+  const all = [...claude, ...codex, ...routes("grok", "cursor-agent")], others = (...args: Parameters<typeof plan>) => plan(...args).map(({ fallback }) => fallback.map(({ model }) => model));
+  expect(models(all, [{ work: "analysis" }])).toEqual(["claude/sonnet"]);
+  expect(others(all, [{ work: "analysis" }, { work: "analysis", recipient: "claude" }])).toEqual([["grok", "cursor-agent"], []]);
+  // For what has to be looked up first the others with a search, and then better one without than none.
+  expect(others(all, [{ work: "analysis", web: true }])).toEqual([["codex/gpt-6-sol", "grok"]]);
+  expect(others(all, [{ work: "analysis" }], ["claude", "codex"])).toEqual([["codex/gpt-6-sol"]]);
+  expect(bestWorkers(db, all, { title: "비교", text: "" }).others.map(({ model }) => model)).toEqual(["codex/gpt-6-sol", "grok"]);
+  updateSettings(db, { models: { autoFallbackOnRateLimit: false } });
+  expect(others(all, [{ work: "analysis" }])).toEqual([[]]);
 });
 
 it("gives the work to the one with the most left of its plan, and to another only when a part would have to wait for a place", () => {

@@ -5,6 +5,7 @@
 // live panel is drawn from these items; the Markdown is the same text as a dated file for an IT reviewer.
 
 import type { Language } from "../languages.js";
+import { needsNoAccount } from "../models/modelsHere.js";
 import type { SolumSettings } from "../types.js";
 import { MORE_SUMMARY_TEXTS } from "./summaryTexts/index.js";
 
@@ -16,11 +17,17 @@ export type PrivacyTag = "local" | "leaves" | "optional";
 /** The screen that shows the details and lets the user change the line. */
 export type PrivacyScreen = "privacy" | "models" | "connections" | "memory" | "storage" | "whatLeaves";
 
-/** The same sentence for each company whose official API is asked with a key of the user's own. */
-const withKey = (company: string, api = "") => ({
-  en: `Solum asks ${company}${api} directly with your own API key when you choose one of its models. The company then gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, and your standing rules, and bills you for it. The key itself stays in the secure storage of this computer. Used {used} times in the last 30 days.`,
-  ko: `${company}${api} 모델을 고르면 Solum이 직접 입력하신 API 키로 바로 요청합니다. 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 사용자의 상시 지침이 그 회사로 가고 비용이 청구됩니다. 키 자체는 이 컴퓨터의 보안 저장소에 있습니다. 최근 30일 동안 {used}회 사용했습니다.`,
-  ja: `${company}${api} のモデルを選ぶと、Solum は入力された API キーで直接リクエストします。メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、常設の指示がその会社に送られ、料金が請求されます。キー自体はこのコンピューターの安全な保管場所にあります。過去 30 日間に {used} 回使いました。`,
+/** One short line for each program. What a model elsewhere gets is the same for all of them, and stands once before them. */
+const withAccount = (name: string) => ({
+  en: `${name} answers with the account that it is signed in with. Requests in the last 30 days: {used}.`,
+  ko: `${name}는 로그인해 둔 계정으로 답합니다. 최근 30일 요청: {used}회.`,
+  ja: `${name} はサインイン済みのアカウントで答えます。過去 30 日間のリクエスト: {used} 件。`,
+});
+/** The same for each company whose official API is asked with a key of the user's own. */
+const withKey = (company: string) => ({
+  en: `Models of ${company} answer with your own API key, and the company bills you. The key stays in the secure storage of this computer. Requests in the last 30 days: {used}.`,
+  ko: `${company} 모델은 직접 입력한 API 키로 답하고, 요금은 그 회사가 청구합니다. 키는 이 컴퓨터의 보안 저장소에 남습니다. 최근 30일 요청: {used}회.`,
+  ja: `${company} のモデルは入力した API キーで答え、料金はその会社が請求します。キーはこのコンピューターの安全な保管場所に残ります。過去 30 日間のリクエスト: {used} 件。`,
 });
 
 /**
@@ -102,40 +109,46 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ja: "保存する前に除外: 除外アプリ {apps} 件、除外通知アプリ {notificationApps} 件、除外通知キーワード {notificationKeywords} 件。",
   },
 
+  // Who gets a message in Home, as the settings are now.
+  "leaves.routing.local-only": {
+    en: "Home chats stay on this computer. No model elsewhere is asked.",
+    ko: "홈 채팅은 이 컴퓨터에서만 처리하고, 외부 모델에는 묻지 않습니다.",
+    ja: "ホームのチャットはこのコンピューターの中だけで処理し、外部のモデルには尋ねません。",
+  },
+  "leaves.routing.here": {
+    en: "A message in Home is answered on this computer until you choose a model elsewhere in the chat.",
+    ko: "홈에서 보낸 메시지는 채팅에서 외부 모델을 고르기 전까지 이 컴퓨터에서 답합니다.",
+    ja: "ホームのメッセージには、チャットで外部のモデルを選ぶまでこのコンピューターで答えます。",
+  },
   "leaves.routing.manual": {
-    en: "Models run only when you choose one in a chat or a job.",
-    ko: "채팅이나 작업에서 모델을 직접 고를 때만 모델이 실행됩니다.",
-    ja: "チャットやジョブでモデルを選んだときだけモデルが動きます。",
+    en: "A message in Home goes to your default model until you choose another one in the chat.",
+    ko: "홈에서 보낸 메시지는 채팅에서 다른 모델을 고르기 전까지 기본 모델로 갑니다.",
+    ja: "ホームのメッセージは、チャットで別のモデルを選ぶまで既定のモデルに送られます。",
   },
   "leaves.routing.quota": {
-    en: "With Quota, Solum picks one of your connected programs for you. Tasks marked to stay on this computer still use Solum Local.",
-    ko: "쿼터를 쓰면 Solum이 연결된 프로그램 중 하나를 대신 고릅니다. 이 컴퓨터에 머무르도록 표시한 작업은 계속 Solum Local을 씁니다.",
-    ja: "クォータでは、Solumが接続済みのプログラムから1つを代わりに選びます。このコンピューターに留まると指定した作業は Solum Local のままです。",
+    en: "Solum picks one of your connected programs for a message when you have chosen none in the chat.",
+    ko: "채팅에서 모델을 고르지 않으면 Solum이 연결된 프로그램 중 하나를 고릅니다.",
+    ja: "チャットでモデルを選ばなければ、Solum が接続済みのプログラムから 1 つを選びます。",
   },
-  "leaves.provider.claude": {
-    en: "Claude runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
-    ko: "Claude는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Claude はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
+  "leaves.model-gets": {
+    en: "A model that answers elsewhere gets your message, what was said before in that chat, what fits from your memory, files and records, your rules, and what your tools answer.",
+    ko: "외부 모델은 메시지, 그 채팅의 이전 대화, 메모리·파일·기록 중 관련된 내용, 내 규칙, 도구의 응답을 받습니다.",
+    ja: "外部のモデルには、メッセージ、そのチャットのこれまでのやり取り、メモリ・ファイル・レコードのうち関係する部分、自分のルール、ツールの応答が送られます。",
   },
-  "leaves.provider.codex": {
-    en: "Codex runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
-    ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Codex はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
-  },
-  "leaves.provider.grok": {
-    en: "Grok runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules. Used {used} times in the last 30 days.",
-    ko: "Grok은 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Grok はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。過去 30 日間に {used} 回使いました。",
-  },
-  "leaves.provider.agy": {
-    en: "Gemini runs as the agy command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules. Used {used} times in the last 30 days.",
-    ko: "Gemini는 이 컴퓨터에 로그인된 계정으로 agy 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Gemini はこのコンピューターでログイン済みのアカウントの agy コマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。過去 30 日間に {used} 回使いました。",
+  "leaves.provider.claude": withAccount("Claude Code"),
+  "leaves.provider.codex": withAccount("Codex"),
+  "leaves.provider.grok": withAccount("Grok CLI"),
+  "leaves.provider.agy": withAccount("Antigravity CLI"),
+  "leaves.provider.cursor-agent": withAccount("Grok Build"),
+  "leaves.provider.opencode": {
+    en: "OpenCode answers without an account. Requests in the last 30 days: {used}.",
+    ko: "OpenCode는 계정 없이 답합니다. 최근 30일 요청: {used}회.",
+    ja: "OpenCode はアカウントなしで答えます。過去 30 日間のリクエスト: {used} 件。",
   },
   "leaves.provider.openai-api": withKey("OpenAI"),
   "leaves.provider.anthropic-api": withKey("Anthropic"),
   "leaves.provider.xai-api": withKey("xAI"),
-  "leaves.provider.gemini-api": withKey("Google", " (Gemini)"),
+  "leaves.provider.gemini-api": withKey("Google (Gemini)"),
   "leaves.ollama.local": {
     en: "Ollama runs models on this computer. Requests to them stay here.",
     ko: "Ollama는 이 컴퓨터에서 모델을 실행합니다. 그 모델로 보내는 요청은 이 컴퓨터에 머뭅니다.",
@@ -231,20 +244,25 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "빠른 작성이 켜져 있습니다. 글을 부탁하면 사용하는 모델이 부탁한 말과 선택한 글을 받고, “열린 창과 내 메모리 쓰기”를 켜 두면 그것도 받습니다. 받아쓰기만 할 때는 어떤 모델에도 보내지 않습니다.",
     ja: "クイック作成がオンです。文章を頼むと、使用中のモデルに頼んだ内容と選択したテキストが渡り、「開いているウインドウとメモリを使う」がオンならそれも渡ります。音声入力だけならどのモデルにも送りません。",
   },
-  "leaves.web-search": {
-    en: "A web search leaves this computer. Solum searches the web only when you ask for it in a chat with Claude or Codex.",
-    ko: "웹 검색은 이 컴퓨터를 나갑니다. Solum은 Claude 또는 Codex와의 채팅에서 요청할 때만 웹을 검색합니다.",
-    ja: "ウェブ検索はこのコンピューターの外に出ます。Solum は Claude または Codex とのチャットで頼んだときだけウェブを検索します。",
+  "leaves.web-search.on": {
+    en: "Claude Code and Codex search the web by themselves when a message in Home needs it. The words of the search leave this computer. In a meeting, only while you have switched that on there.",
+    ko: "홈의 메시지에 필요하면 Claude Code와 Codex가 스스로 웹을 검색합니다. 검색어는 이 컴퓨터를 나갑니다. 회의에서는 그곳에서 켜 둔 동안만 검색합니다.",
+    ja: "ホームのメッセージに必要なら、Claude Code と Codex が自分でウェブを検索します。検索する言葉はこのコンピューターの外に出ます。会議では、そこでオンにしている間だけ検索します。",
+  },
+  "leaves.web-search.off": {
+    en: "Home does not search the web. In a meeting it is searched only while you have switched that on there.",
+    ko: "홈은 웹을 검색하지 않습니다. 회의에서는 그곳에서 켜 둔 동안만 검색합니다.",
+    ja: "ホームはウェブを検索しません。会議では、そこでオンにしている間だけ検索します。",
   },
   "leaves.gate.strict": {
-    en: "Execution gate: strict. An agent may only read and propose memory; everything else needs you.",
-    ko: "실행 게이트: 엄격. 에이전트는 메모리를 읽고 제안만 할 수 있으며, 나머지는 직접 해야 합니다.",
-    ja: "実行ゲート: 厳格。エージェントはメモリの読み取りと提案だけができ、それ以外は自分で行います。",
+    en: "Execution gate: strict. An agent may only read records and propose memory. It cannot ask for changes, and memory pages need your yes.",
+    ko: "실행 게이트: 엄격. 에이전트는 기록을 읽고 메모리를 제안할 수만 있습니다. 변경은 요청할 수 없고, 메모리 페이지를 읽으려면 승인이 필요합니다.",
+    ja: "実行ゲート: 厳格。エージェントはレコードの読み取りとメモリの提案だけができます。変更は頼めず、メモリのページを読むには許可が必要です。",
   },
   "leaves.gate.standard": {
-    en: "Execution gate: standard. An agent may read memory and records, add records and propose memory; other changes need you.",
-    ko: "실행 게이트: 표준. 에이전트는 메모리와 기록을 읽고, 기록을 추가하고, 메모리를 제안할 수 있으며, 다른 변경은 직접 해야 합니다.",
-    ja: "実行ゲート: 標準。エージェントはメモリとレコードを読み、レコードを追加し、メモリを提案できます。それ以外の変更は自分で行います。",
+    en: "Execution gate: standard. An agent may read records, propose memory and ask for changes. Memory pages and each change need your yes.",
+    ko: "실행 게이트: 표준. 에이전트는 기록을 읽고, 메모리를 제안하고, 변경을 요청할 수 있습니다. 메모리 페이지를 읽거나 무언가를 바꾸려면 승인이 필요합니다.",
+    ja: "実行ゲート: 標準。エージェントはレコードを読み、メモリを提案し、変更を頼めます。メモリのページを読むことと、それぞれの変更には許可が必要です。",
   },
 
   "kept.captures.forever": { en: "Captures: kept until you delete them.", ko: "캡처: 직접 지울 때까지 보관합니다.", ja: "キャプチャ: 自分で消すまで保持します。" },
@@ -413,6 +431,7 @@ export interface PrivacySummaryInput {
 }
 
 const PROVIDER_KEYS: Record<string, PrivacyTextKey> = { claude: "leaves.provider.claude", codex: "leaves.provider.codex", grok: "leaves.provider.grok", agy: "leaves.provider.agy",
+  "cursor-agent": "leaves.provider.cursor-agent", opencode: "leaves.provider.opencode",
   "openai-api": "leaves.provider.openai-api", "anthropic-api": "leaves.provider.anthropic-api", "xai-api": "leaves.provider.xai-api", "gemini-api": "leaves.provider.gemini-api" };
 const MESSENGER_KEYS: Record<string, PrivacyTextKey> = {
   imessage: "leaves.messenger.imessage", telegram: "leaves.messenger.telegram", slack: "leaves.messenger.slack", whatsapp: "leaves.messenger.whatsapp",
@@ -465,23 +484,23 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   });
 
   // Can leave this computer when the user asks a model or a tool, or to a backup folder they chose.
-  // Quota picks a program by itself, and so would a mode that this does not know yet.
-  const routing = settings.models.routingMode === "manual" ? "manual" : "quota";
+  // Auto, Quota and both together pick a model by themselves, and so would a mode that this does not know yet.
+  const ollama = (OLLAMA_STATES as readonly string[]).includes(input.models.ollama) ? input.models.ollama : "absent", ollamaLeaves = ollama === "another-computer" || ollama === "ollama-cloud";
+  const { privacy, models: { routingMode, defaultProvider } } = settings, localOnly = privacy.homeLocalOnly === true || (privacy.privateMode === true && privacy.privateLocalOnly === true);
+  const here = !defaultProvider || defaultProvider === "solum-local" || (needsNoAccount(defaultProvider) && !ollamaLeaves);
+  const routing = localOnly ? "local-only" : routingMode !== "manual" ? "quota" : here ? "here" : "manual";
   add({
-    id: "can-leave.routing", group: "can-leave", tag: routing === "quota" ? "leaves" : "optional",
-    key: `leaves.routing.${routing}`, setting: "models.routingMode", screen: "models",
+    id: "can-leave.routing", group: "can-leave", tag: ({ "local-only": "local", here: "optional", manual: "leaves", quota: "leaves" } as const)[routing], key: `leaves.routing.${routing}`,
+    setting: routing === "quota" ? "models.routingMode" : !localOnly ? "models.defaultProvider" : privacy.homeLocalOnly === true ? "privacy.homeLocalOnly" : "privacy.privateLocalOnly", screen: localOnly ? "privacy" : "models",
   });
   const providers = new Map<string, { available: boolean; used: number }>();
   for (const provider of Array.isArray(input.models.providers) ? input.models.providers : []) {
     if (!Object.hasOwn(PROVIDER_KEYS, provider?.id) || providers.has(provider.id)) continue;
     providers.set(provider.id, { available: provider.available === true, used: whole(provider.usedLast30Days, 1_000_000_000) });
   }
-  for (const [id, key] of Object.entries(PROVIDER_KEYS)) {
-    const provider = providers.get(id);
-    if (!provider || (!provider.available && provider.used === 0)) continue;
-    add({ id: `can-leave.provider.${id}`, group: "can-leave", tag: "leaves", key, params: { used: provider.used }, setting: "models.defaultProvider", screen: "models" });
-  }
-  const ollama = (OLLAMA_STATES as readonly string[]).includes(input.models.ollama) ? input.models.ollama : "absent";
+  const elsewhere = Object.entries(PROVIDER_KEYS).filter(([id]) => providers.get(id)?.available || providers.get(id)?.used);
+  if (!localOnly && (elsewhere.length || ollamaLeaves)) add({ id: "can-leave.model-gets", group: "can-leave", tag: "leaves", key: "leaves.model-gets", screen: "whatLeaves" });
+  for (const [id, key] of elsewhere) add({ id: `can-leave.provider.${id}`, group: "can-leave", tag: "leaves", key, params: { used: providers.get(id)!.used }, setting: "models.defaultProvider", screen: "models" });
   if (ollama === "this-computer") add({ id: "can-leave.ollama", group: "can-leave", tag: "local", key: "leaves.ollama.local", screen: "models" });
   else if (ollama === "another-computer") add({ id: "can-leave.ollama", group: "can-leave", tag: "leaves", key: "leaves.ollama.other", screen: "models" });
   else if (ollama === "ollama-cloud") add({ id: "can-leave.ollama", group: "can-leave", tag: "leaves", key: "leaves.ollama.cloud", screen: "models" });
@@ -524,8 +543,9 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   if (settings.general.voiceElsewhere === true) add({ id: "can-leave.voice", group: "can-leave", tag: "leaves", key: "leaves.voice", setting: "general.voiceElsewhere" });
   if (input.sync?.on === true) add({ id: "can-leave.sync", group: "can-leave", tag: "leaves", key: "leaves.sync", screen: "storage" });
   if (settings.general.quickWrite === true) add({ id: "can-leave.quick-write", group: "can-leave", tag: "optional", key: "leaves.quick-write", setting: "general.quickWrite" });
-  add({ id: "can-leave.web-search", group: "can-leave", tag: "optional", key: "leaves.web-search", screen: "models" });
-  const strict = settings.privacy.gateStrictness === "strict";
+  const web = privacy.homeWebSearch !== false && !localOnly;
+  add({ id: "can-leave.web-search", group: "can-leave", tag: web ? "leaves" : "optional", key: web ? "leaves.web-search.on" : "leaves.web-search.off", setting: "privacy.homeWebSearch", screen: "privacy" });
+  const strict = privacy.gateStrictness === "strict";
   add({ id: "can-leave.gate", group: "can-leave", tag: "local", key: strict ? "leaves.gate.strict" : "leaves.gate.standard", setting: "privacy.gateStrictness", screen: "privacy" });
 
   // Kept for. Each line names the setting that changes it.

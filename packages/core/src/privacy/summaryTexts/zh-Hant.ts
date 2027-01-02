@@ -6,8 +6,8 @@ const PLAIN_HERE = "新備份不加密，只靠檔案權限保護；在加密開
 const PLAIN_ELSEWHERE = "新備份不加密：能打開這個資料夾的人都能讀取；在加密開啟時做的備份仍以當時設定的密碼片語加密。";
 const ENCRYPTED = "新備份會用你設定的密碼片語加密；每個加密備份都需要製作它時的密碼片語，在開啟加密之前做的備份沒有加密。";
 const backups = (where: string, encryption: string) => `${where}依設定要為這個工作區保留 {kept} 個排程備份；超出這個數量的較舊排程備份，只有在排程備份工作執行並成功後才會移除。損壞的備份、最新的完整備份和你自己做的備份都會留下，所以實際數量可能比 {kept} 個少，也可能更多。${encryption}每個備份都是當時內容的副本，包括資料庫（含已傳送內容的清單，以及當時保留的請求原文）、其中列出的 uploads 和 recordings 裡的檔案，以及工作區裡的記憶資料夾；磁碟上缺少的檔案、屬於連結的檔案和工作區以外的記憶資料夾不包括在內，備份不完整時會註明。你之後刪除的內容仍留在舊備份裡，保留期限也不會刪除它們。`;
-const provider = (runs: string, search = "") => `${runs}，使用這部電腦上已登入的帳號。選擇它時，它的供應商會收到你的訊息、這個對話先前的訊息和回答、工作區筆記（記憶摘錄和附加檔案摘錄）、你詢問紀錄時的紀錄摘錄、你允許使用工具時所提供的工具及其回傳內容，以及你的長期規則${search}。最近 30 天使用了 {used} 次。`;
-const SEARCH = "；使用網頁搜尋時還包括搜尋結果";
+const provider = (name: string) => `${name} 用已登入的帳號回答。最近 30 天的請求：{used} 次。`;
+const withKey = (company: string) => `${company} 的模型用你自己的 API 金鑰回答，費用由該公司向你收取。金鑰保存在這部電腦的安全儲存空間中。最近 30 天的請求：{used} 次。`;
 const messenger = (connected: string) => `${connected}它會讀取你選擇的對話，並把你的回答傳送到那裡。`;
 const NIGHTLY = "Nightly Memory Maintenance 工作執行並成功後（排程和這個工作都必須開啟）";
 
@@ -40,12 +40,21 @@ export const zhHant: SummaryTexts = {
   "backups.elsewhere.not-encrypted": backups(ELSEWHERE, PLAIN_ELSEWHERE),
   "backups.elsewhere.encrypted": backups(ELSEWHERE, ENCRYPTED),
   "local.exclusions": "儲存之前就排除：{apps} 個排除的 App、{notificationApps} 個排除的通知 App 和 {notificationKeywords} 個排除的通知關鍵字。",
-  "leaves.routing.manual": "只有當你在對話或工作中選擇模型時，模型才會執行。",
-  "leaves.routing.quota": "使用 Quota 時，Solum 會替你選擇一個已連接的程式。標記為留在這部電腦上的任務仍使用 Solum Local。",
-  "leaves.provider.claude": provider("Claude 以指令的方式執行", SEARCH),
-  "leaves.provider.codex": provider("Codex 以指令的方式執行", SEARCH),
-  "leaves.provider.grok": provider("Grok 以指令的方式執行"),
-  "leaves.provider.agy": provider("Gemini 以 agy 指令的方式執行"),
+  "leaves.routing.local-only": "首頁的對話留在這部電腦上，不會詢問別處的模型。",
+  "leaves.routing.here": "首頁的訊息會在這部電腦上回答，直到你在對話中選擇別處的模型。",
+  "leaves.routing.manual": "首頁的訊息會傳給你的預設模型，直到你在對話中選擇其他模型。",
+  "leaves.routing.quota": "如果你在對話中沒有選擇模型，Solum 會從已連接的程式中選一個。",
+  "leaves.model-gets": "在別處回答的模型會收到你的訊息、這個對話先前的內容、記憶、檔案和紀錄中相關的部分、你的規則，以及工具回傳的內容。",
+  "leaves.provider.claude": provider("Claude Code"),
+  "leaves.provider.codex": provider("Codex"),
+  "leaves.provider.grok": provider("Grok CLI"),
+  "leaves.provider.agy": provider("Antigravity CLI"),
+  "leaves.provider.cursor-agent": provider("Grok Build"),
+  "leaves.provider.opencode": "OpenCode 不需要帳號即可回答。最近 30 天的請求：{used} 次。",
+  "leaves.provider.openai-api": withKey("OpenAI"),
+  "leaves.provider.anthropic-api": withKey("Anthropic"),
+  "leaves.provider.xai-api": withKey("xAI"),
+  "leaves.provider.gemini-api": withKey("Google (Gemini)"),
   "leaves.ollama.local": "Ollama 在這部電腦上執行模型。傳給它們的請求留在這裡。",
   "leaves.apple": "Apple Intelligence 在這部 Mac 上回答。傳給它的請求留在這裡。",
   "leaves.ollama.other": "Ollama 設定為在另一部電腦上執行，所以你傳給它的內容會離開這部電腦。",
@@ -63,9 +72,10 @@ export const zhHant: SummaryTexts = {
   "leaves.messenger.telegram": messenger("Telegram 已連接。"),
   "leaves.messenger.slack": messenger("Slack 已連接。"),
   "leaves.messenger.whatsapp": messenger("WhatsApp 已連接。"),
-  "leaves.web-search": "網頁搜尋會離開這部電腦。只有當你在與 Claude 或 Codex 的對話中要求時，Solum 才會搜尋網頁。",
-  "leaves.gate.strict": "執行關卡：嚴格。代理程式只能讀取記憶和提出提案；其他一切都需要你來做。",
-  "leaves.gate.standard": "執行關卡：標準。代理程式可以讀取記憶和紀錄、新增紀錄並提出記憶提案；其他變更需要你來做。",
+  "leaves.web-search.on": "當首頁的訊息需要時，Claude Code 和 Codex 會自行搜尋網頁。搜尋用的字詞會離開這部電腦。在會議中，只有你在那裡開啟時才會搜尋。",
+  "leaves.web-search.off": "首頁不會搜尋網頁。在會議中，只有你在那裡開啟時才會搜尋。",
+  "leaves.gate.strict": "執行關卡：嚴格。代理程式只能讀取紀錄和提出記憶提案，不能請求變更。讀取記憶頁面需要你的同意。",
+  "leaves.gate.standard": "執行關卡：標準。代理程式可以讀取紀錄、提出記憶提案並請求變更。讀取記憶頁面和每次變更都需要你的同意。",
   "kept.captures.forever": "擷取畫面：一直保留，直到你刪除。",
   "kept.captures.days": `超過 {days} 天的擷取畫面會在 ${NIGHTLY}移除，你也可以自己在設定中移除。加了書籤或正在使用的擷取畫面會保留，無法移除的檔案也會留下。`,
   "kept.sound.forever": "會議錄音：一直保留，直到你刪除。",

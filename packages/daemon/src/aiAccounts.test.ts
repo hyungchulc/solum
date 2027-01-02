@@ -130,14 +130,14 @@ describe("the accounts of AI programs", () => {
     expect(first.data).toMatchObject({ modelUsed: "claude" });
     await call("POST", "/api/ai-accounts/choice", { account: work });
     const second = await say("What is she called?");
-    expect(second.data).toMatchObject({ modelUsed: work, routing: { reason: expect.stringContaining("Account: claude (Work).") } });
+    expect(second.data).toMatchObject({ modelUsed: work, routing: { reason: expect.stringContaining("Account: Claude Code (Work).") } });
     expect(second.data.reply).toContain("From work@example.com");
     expect(second.data.reply).toContain("Miso");
     expect((await call("GET", "/api/home/conversation")).data.turns.map((turn: { modelUsed: string }) => turn.modelUsed)).toEqual(["claude", work]);
     expect([...new Set(starts().filter(({ args }) => args.includes("-p")).map((start) => start.home))]).toEqual([join(home, ".claude"), accountHome(work)]);
     // The menu of Home has the names, and no more about them.
     const models = (await call("GET", "/api/home/models")).data.models as { id: string; name: string; account?: object }[];
-    expect(models.filter(({ account }) => account)).toEqual([expect.objectContaining({ id: "claude@login", account: { program: "claude", account: "login" } }), expect.objectContaining({ id: work, name: "Claude (Work)" })]);
+    expect(models.filter(({ account }) => account)).toEqual([expect.objectContaining({ id: "claude@login", account: { program: "claude", account: "login" } }), expect.objectContaining({ id: work, name: "Claude Code (Work)" })]);
     ctx.db.sqlite.exec("UPDATE conversation_turns SET on_device = 1");
     await call("POST", "/api/ai-accounts/choice", { account: "claude@login" });
     expect((await say("And now?")).data.reply).not.toContain("Miso");
@@ -149,7 +149,7 @@ describe("the accounts of AI programs", () => {
     const answer = await call("POST", "/api/chat", { message: "Hi", modelId: "claude" });
     expect(answer.data).toMatchObject({ modelUsed: work });
     expect(new UsageLog(ctx.db).list()[0]).toMatchObject({ model: work });
-    expect(new SentLog(ctx.db).list().entries[0]).toMatchObject({ name: work, place: { name: "Claude (Work)" } });
+    expect(new SentLog(ctx.db).list().entries[0]).toMatchObject({ name: work, place: { name: "Claude Code (Work)" } });
     const { data } = await call("GET", "/api/usage");
     expect(data.limits).toMatchObject([{ model: work, usedPct: 10 }]);
   });
@@ -159,10 +159,10 @@ describe("the accounts of AI programs", () => {
     updateSettings(ctx.db, { models: { providerPriority: ["claude"], tokenLimits: { claude: 1 } } });
     new UsageLog(ctx.db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
     const recipients = async () => (await taskRecipients(ctx.db, await aiHere(ctx.db))).map(({ destination }) => destination);
-    expect((await recipients())[0]).toEqual({ model: "claude", place: { at: "provider", name: "Claude" } });
+    expect((await recipients())[0]).toEqual({ model: "claude", place: { at: "provider", name: "Claude Code" } });
     await call("POST", "/api/ai-accounts/choice", { account: work });
     const all = await recipients(), [to] = all;
-    expect(to).toEqual({ model: work, place: { at: "provider", name: "Claude (Work)" } });
+    expect(to).toEqual({ model: work, place: { at: "provider", name: "Claude Code (Work)" } });
     expect(all.map(({ model }) => model)).toContain(`${work}/opus`);
     const admit = (submissionId: string, destination: Destination) => {
       const request = "Synthetic direct task", ref = { kind: "direct_request" as const, id: submissionId };
@@ -170,12 +170,12 @@ describe("the accounts of AI programs", () => {
       return tasks.admit({ submissionId, title: "Task", request, plan: { main: route, workers: [{ id: "0", role: "fixture", instruction: "Synthetic", dependsOn: [], deadlineMs: 15_000, ...route }], maxConcurrent: 1, localOnly: false } });
     };
     const start = async (id: string) => { tasks.start(id); await vi.waitFor(() => expect(tasks.inspect(id).start).toBe("finished"), { timeout: 10_000 }); return tasks.inspect(id); };
-    const run = admit("one", to!), other = admit("two", { model: "claude", place: { at: "provider", name: "Claude" } });
+    const run = admit("one", to!), other = admit("two", { model: "claude", place: { at: "provider", name: "Claude Code" } });
     // The limit of the user for the login of this computer is not one for this account, and the other way round.
     expect((await start(run.id)).dispatch.workers).toMatchObject([{ state: "succeeded", result: "From work@example.com" }]);
     expect(() => tasks.start(other.id)).toThrow("Claude: Your limit for Auto of 1 tokens a month for it is reached.");
     updateSettings(ctx.db, { models: { tokenLimits: { claude: 0 } } });
-    const late = admit("three", { model: "claude", place: { at: "provider", name: "Claude" } }), before = starts().length;
+    const late = admit("three", { model: "claude", place: { at: "provider", name: "Claude Code" } }), before = starts().length;
     expect((await start(late.id)).dispatch.workers[0]!.state).not.toBe("succeeded");
     expect(starts().slice(before).filter(({ args }) => args.includes("-p"))).toEqual([]);
   });

@@ -29,6 +29,16 @@ const rows=()=>within(screen.getAllByRole('list')[0]!).getAllByRole('listitem').
 afterEach(()=>{cleanup();vi.useRealTimers();initializeI18n().setPreference('en')})
 
 describe('the card of a Task',()=>{
+  it.each([['stays in view with its parts when the chat was at its end',440,1120],['leaves somebody who reads further up where they are',100,100]])('%s',async(_,from,to)=>{
+    // Without a layout: each of its lines is 40 high, and below 1000 of other messages.
+    const log=document.body.appendChild(document.createElement('div')),tall=()=>40*(log.querySelectorAll('.task-receipt, .task-parts > li').length)
+    log.setAttribute('role','log');log.scrollTop=from
+    Object.defineProperties(log,{clientHeight:{value:600},scrollHeight:{get:()=>1000+tall()}})
+    const height=vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockImplementation(tall),api=apiFixture(state('running',[{state:'sending'},{state:'sending'}]))
+    render(<WorkspaceApi value={api as unknown as Api}><TaskReceipt proposal={proposal}/></WorkspaceApi>,{container:log})
+    await waitFor(()=>expect(rows()).toHaveLength(2));expect(log.scrollTop).toBe(to)
+    height.mockRestore();log.remove()
+  })
   it('shows who does which part, how far they are and the time, and can be stopped',async()=>{
     vi.useFakeTimers();vi.setSystemTime('2027-01-02T10:00:24Z')
     const sentAt=Date.parse('2027-01-02T10:00:02Z'),api=apiFixture(state('running',[{state:'succeeded',sentAt,finishedAt:sentAt+11_000,result:'**7.9 kg**'},{state:'sending',sentAt}],{startedAt:'2027-01-02T10:00:00Z'}))
@@ -50,10 +60,11 @@ describe('the card of a Task',()=>{
   })
   it('says in words who got what, only behind Details',async()=>{
     const ended=state('finished',[{state:'succeeded'},{state:'succeeded'}],{limits:{privateMode:true,projects:['Garden'],programs:['claude']}})
+    ended.run.plan!.workers[1]!.tried=[claude]
     setup(apiFixture(ended),{modelName:id=>id==='codex'?'GPT':'Sonnet'})
     const details=(await screen.findByText('Details')).closest('details')!
     expect(details.open).toBe(false)
-    for(const words of ['Each one got your message and its own part of the work.','Weight Sonnet','Look up Price','Sonnet puts the results together into one answer.','This Task runs in private mode.','Set in the project Garden: only Claude may work on it.'])expect(details.textContent).toContain(words)
+    for(const words of ['Each one got your message and its own part of the work.','Weight Sonnet','Look up Price','Sonnet had it first and returned nothing.','Sonnet puts the results together into one answer.','This Task runs in private mode.','Set in the project Garden: only Claude may work on it.'])expect(details.textContent).toContain(words)
   })
   it('writes in the language of the message that ordered it',async()=>{
     setup(apiFixture(state('running',[{state:'sending',sentAt:Date.now()},{state:'queued'}],{startedAt:new Date().toISOString()})),{message:'자전거 두 대를 비교해 줘'})
@@ -67,7 +78,7 @@ describe('the card of a Task',()=>{
     expect(screen.getByRole('status').textContent).toBe('Putting the results together…');expect(buttons()).toEqual(['Cancel'])
     api.taskRun.mockResolvedValue(state('finished',both,{answer:{state:'model'}}))
     await act(async()=>{await vi.advanceTimersByTimeAsync(1600)})
-    expect(screen.getByRole('status').textContent).toBe('Done');expect(buttons()).toEqual(['Open task in One DB'])
+    expect(screen.getByRole('status').textContent).toBe('Done');expect(buttons()).toEqual(['Open the task'])
   })
   it('only leads to Home from elsewhere, and asks solumd nothing there',()=>{
     const api=apiFixture(state('running')),review=vi.fn()
@@ -91,8 +102,8 @@ describe('the card of a Task',()=>{
     const ended=state('finished',[{state:'succeeded',result:'Line\n\n'.repeat(40)+'The end'}]);ended.run.ownTask=true;ended.run.conversationId=undefined;ended.run.plan!.workers.length=1
     const {container}=setup(apiFixture(ended))
     const more=await screen.findByRole('button',{name:'Show all of it'});expect(container.querySelector('.task-result-short')).toBeTruthy()
-    // A task of One DB has one who does it, and the result stands below it.
-    expect(rows()).toEqual(['ClaudeDone'])
+    // A task of One DB has one who does it, so this is said once, and the result stands below it.
+    expect(screen.getByRole('region',{name:'Task'}).querySelector('header')!.textContent).toBe('Compare two bikesClaude · Done');expect(container.querySelector('.task-parts')).toBeNull()
     fireEvent.click(more);expect(container.querySelector('.task-result-short')).toBeNull();expect(button('Show less')).toBeTruthy()
   })
 })
@@ -127,7 +138,8 @@ describe('a run that did not go to its end',()=>{
     ['Interrupted',{interrupted:true},'held','interrupted','Interrupted',''],['Partly done',{},'failed','no_answer','Failed',''],
     ['Partly done',{},'failed','lease_expired','Failed','It took too long.'],['Partly done',{},'held','dependency_failed','Did not run','It needs another part that did not come.'],
   ] as const)('is %s, says what came of each part, and runs again on a press',async(said,more,how,reason,word,why)=>{
-    const api=apiFixture(state('finished',[{state:'succeeded'},{state:how,reason}],{again:true,...more}));setup(api)
+    // Solum found the one that was cut off an hour later, which is not how long it worked.
+    const api=apiFixture(state('finished',[{state:'succeeded'},{state:how,reason,...('interrupted' in more&&{sentAt:0,finishedAt:3_600_000})}],{again:true,...more}));setup(api)
     const press=await screen.findByRole('button',{name:'Run again'});expect(screen.getByRole('status').textContent).toBe(said)
     expect(rows()).toEqual(['Weight ClaudeDone','Price Codex'+word+why])
     api.taskRun.mockResolvedValue(state('running',[{state:'succeeded'},{state:'sending'}]))

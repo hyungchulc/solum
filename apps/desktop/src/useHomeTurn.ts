@@ -1,11 +1,13 @@
 import {localWidgetPlan} from '../../../packages/core/src/widgets/local'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {useApi} from './workspace'
-import type {Api,Effort,HomeActive,HomeLive,HomeNext} from './api'
+import {isUsedUp} from '../../../packages/core/src/models/limits'
+import type {Api,Bootstrap,Effort,HomeActive,HomeLive,HomeNext} from './api'
 import {homeDecision,isAlways,type Decision} from './components/ChatTools'
 import {turnCount,type HomeSnapshot,type SharedHomeDraft,type useCanonicalHome} from './useCanonicalHome'
 import {useI18n,type MessageKey} from './i18n'
 import {homeError} from './homeError'
+import {anotherThan} from './limits'
 
 /** What Home, Timeline and Quick Ask do in the same way: send, also while an answer is made, show it while it is written, and
  * handle the messages that wait. */
@@ -69,12 +71,12 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
     if(document.activeElement===document.body)field.current.focus()
     field.current=undefined
   },[sending])
-  async function send(text=draft.value) {
+  async function send(text=draft.value,attachmentIds=draft.attachmentIds) {
     const message=text.trim()
     if(going.current||canonical.composing.current)return
-    if(why||!canAnswer(message)){if(message||draft.attachmentIds.length)tell();return}
+    if(why||!canAnswer(message)){if(message||attachmentIds.length)tell();return}
     if(!message)return
-    const mine:{revision?:number}={},files=JSON.stringify(draft.attachmentIds)
+    const mine:{revision?:number}={},files=JSON.stringify(attachmentIds)
     const scope=workspace.current,request=++attempt.current
     const here=()=>alive.current&&workspace.current===scope
     going.current=mine;refused.current=undefined
@@ -84,7 +86,7 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
     try{
       // Flush this draft through its exact revision before the sole canonical
       // Ask route claims it. Never construct a conversation or send on a read.
-      editDraft({value:text,onDevice,modelId,effort})
+      editDraft({value:text,attachmentIds,onDevice,modelId,effort})
       const accepted=await flush()
       if(!accepted||!here()||going.current!==mine)return
       // Another window may have edited the draft meanwhile. Never send a model, a message or files that differ from what
@@ -113,6 +115,18 @@ export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,availab
     }finally{clearTimeout(soon);finish(mine)}
   }
   return {send,sending,why,tried,error,setError}
+}
+
+/** For a message that got no answer because its program is at its limit: another one that can answer it. It is the choice of the chat
+ * from then on, as if the user had picked it and sent the message again, which is back in the field. */
+export function useAnotherProgram({snapshot,draft,editDraft}:Canonical,data:Bootstrap,model:string,send:()=>unknown):{name:string;ask:()=>void}|undefined {
+  const [chosen,setChosen]=useState<string>(),active=snapshot?.active
+  // What goes along depends on the model, so it is sent with the first picture that has the new one, and never later.
+  useEffect(()=>{if(!chosen)return;setChosen(undefined);if(chosen===model)void send()},[chosen])
+  if(active?.phase!=='interrupted'||!active.problem||!isUsedUp(active.problem)||draft.onDevice||data.settings.privacy.homeLocalOnly)return
+  if(draft.value.trim()!==[active.message,...(active.additions??[]).map(item=>item.message)].join('\n\n').trim())return
+  const other=anotherThan(active.modelId??'',data)
+  return other&&{name:other.name,ask:()=>{editDraft({modelId:other.id,effort:undefined});setChosen(other.id)}}
 }
 
 /** solumd answers as often as there is a new word, and this is as often as the text is drawn. */

@@ -19,6 +19,8 @@ import { openedAsk } from '../openedAsk'
 import { openedConnection } from '../openedConnection'
 
 const EVERY = 60_000
+/** How long a new one stays over the page. After that it is behind the bell. */
+const POPUP_FOR = 12_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Capture'|'Storage'|'Stop'|'Log'|'Dashboard'
@@ -27,7 +29,16 @@ const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_su
 const waitsForYes = (notice:Notice) => notice.kind==='proposal'||notice.kind==='forest_ask'||notice.kind==='task_waiting'||notice.kind==='job_done'&&!!notice.waits||notice.kind==='agent_change'&&!notice.expired&&!notice.unclear
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Capture:'Open the settings for it',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
+/** Where it leads, with the record or the run of a job that it is about. What is about several of them leads to the page that has them all. */
+export function placeOf(notice:Notice):[page:NoticePage,id?:string,jobId?:string] {
+  const page = pageOf(notice)
+  if (notice.kind==='due') return notice.records.length===1 ? [page,notice.records[0]!.id] : [page]
+  if (notice.kind==='meeting_summary'||notice.kind==='task_ended'||notice.kind==='task_waiting') return [page,notice.recordId]
+  if (notice.kind==='job_done'&&notice.taskId) return [page,notice.taskId]
+  if (notice.kind==='jobs_late') return notice.jobs.length===1 ? [page,notice.jobs[0].run,notice.jobs[0].id] : [page]
+  return 'run' in notice&&!('others' in notice&&notice.others?.length) ? [page,notice.run,notice.job.id] : [page]
+}
+const actions = {'One DB':'Open the record',Meetings:'Open',Scheduler:'Open',Memory:'Open',Usage:'Open',Security:'Open',Models:'Look at them',Connections:'Open',Capture:'Open the settings for it',Storage:'Open the settings for it',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
 
 type Due = Extract<Notice,{kind:'due'}>
 /** What is due is told as it comes, and not when a window opens long after: then it is only behind the bell. */
@@ -38,6 +49,7 @@ const DUE = {
   now:{task:'A task is due',event:'An event begins now',day:'An event is today',many:'{count} tasks and events are due'},
   late:{task:'A task came due while you were away',event:'An event has begun',day:'An event is today',many:'{count} tasks and events came due while you were away'},
 } as const satisfies Record<Due['when'],{task:MessageKey;event:MessageKey;day?:MessageKey;many:MessageKey}>
+const TASK_ENDED = {done:'A task is finished',partly:'A task is partly done',failed:'A task did not succeed',interrupted:'A task was cut off'} as const satisfies Record<Extract<Notice,{kind:'task_ended'}>['outcome'],MessageKey>
 const dueTime = (due:string,locale:SupportedLocale) => due.length===10?shortDate(due,locale):formatMoment(locale,due)
 
 /** Bring the Solum window forward, such as after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
@@ -70,7 +82,7 @@ function useWords(memory:MemorySystemKind) {
         // How many first, because a long name is cut off.
         return left.length ? {title:t('A meeting has something to follow up'),detail:[...left,notice.title].join(' · ')} : {title:t('Meeting summary saved on this computer'),detail:notice.title}
       }
-      case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
+      case 'task_ended': return {title:t(TASK_ENDED[notice.outcome]),
         detail:notice.title+(notice.outcome==='interrupted'?' · '+t('Solum stopped while it ran. Open it to run it again.'):'')}
       case 'task_waiting': return {title:t('A task waits for you to start it'),detail:notice.title+' · '+t('Nothing of it has begun. Open it to start or cancel it.')}
       case 'job_failed': {
@@ -140,8 +152,8 @@ export function pointAt(notice:Notice) {
   if (notice.kind==='connection_stopped') openedConnection.set({source:notice.source,account:notice.account})
 }
 
-/** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
-export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string,jobId?:string)=>void}) {
+/** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again, and `ended` when work in the background has ended. */
+export function NoticeCenter({fresh,ended,popups,memory,go}:{fresh:unknown; ended?:string; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(...place:ReturnType<typeof placeOf>)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const words = useWords(memory)
@@ -149,6 +161,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const [unchecked,setUnchecked] = useState<NoticeList['unchecked']>([])
   const [open,setOpen] = useState(false)
   const [popup,setPopup] = useState<string[]>([])
+  /** The pointer or the keyboard is on it, so it stays. */
+  const [held,setHeld] = useState(false)
   const [error,setError] = useState('')
   /** The keychain is asked once more, and the person may have to answer it. */
   const [asking,setAsking] = useState(false)
@@ -247,16 +261,24 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
+  const newest = popup[0]
+  useEffect(()=>{
+    if (!newest) { setHeld(false); return }
+    if (held) return
+    const leave = setTimeout(()=>setPopup([]),POPUP_FOR)
+    return ()=>clearTimeout(leave)
+  },[newest,held])
   // The system notification says nothing of the notice, but this window knows which ones it was shown for. One that is still
   // there is opened at once. For several, or one that is over or of another workspace, the list is.
   const tapped = useRef<(about:readonly string[])=>void>(undefined)
   tapped.current = about => {
     const notice = about.length===1 ? notices.find(({id})=>id===about[0]) : undefined
-    if (notice) follow(notice); else { setOpen(true); setPopup([]) }
+    // What somebody has open stays there, with all that is written in it.
+    if (notice&&!document.querySelector('dialog[open]')) follow(notice); else { setOpen(true); setPopup([]) }
     void showWindow()
   }
   useEffect(()=>nativeNotices.onTap(about=>tapped.current?.(about)),[])
-  useEffect(()=>{ void load() },[fresh])
+  useEffect(()=>{ void load() },[fresh,ended])
   useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current; clearTimeout(timer.current) } },[])
   // When the connection comes back after a failed look, try again at once instead of waiting out the backoff.
   useEffect(()=>{
@@ -296,25 +318,20 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     if (notice.kind==='passwords_locked') { setOpen(true); setPopup([]); return }
     pointAt(notice)
     // Several that came together are in the list, each with a way to its record.
-    if (notice.kind==='due'&&!recordId) {
-      if (notice.records.length!==1) { setPopup([]);setOpen(true);return }
-      recordId=notice.records[0]!.id
-    }
-    setOpen(false); setPopup([]); if(recordId)go(pages[notice.kind],recordId)
-    else if(notice.kind==='meeting_summary'||notice.kind==='task_ended'||notice.kind==='task_waiting')go(pages[notice.kind],notice.recordId)
-    else if(notice.kind==='job_done'&&notice.taskId)go('One DB',notice.taskId)
-    // One run is what the notice is about. Several are in the list of the Scheduler.
-    else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
-    else if('run' in notice&&!('others' in notice&&notice.others?.length))go('Scheduler',notice.run,notice.job.id)
-    else go(pageOf(notice))
+    if (notice.kind==='due'&&notice.records.length!==1&&!recordId) { setPopup([]);setOpen(true);return }
+    setOpen(false); setPopup([])
+    if (recordId) go(pageOf(notice),recordId); else go(...placeOf(notice))
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
     // Before the settings are drawn, which look for it then.
     if (notice.kind==='new_models') openedModels.set()
   }
 
-  const action = (notice:Notice) => notice.kind==='passwords_locked' ? <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
-    : <button className="btn" onClick={()=>follow(notice)}>{t(notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)])}</button>
+  const action = (notice:Notice) => {
+    if (notice.kind==='passwords_locked') return <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
+    const name = notice.kind==='due'&&notice.records.length!==1?'Show them':actions[pageOf(notice)]
+    return <button className="btn" aria-label={name==='Open'?t('Open: {title}',{title:words(notice).title}):undefined} onClick={()=>follow(notice)}>{t(name)}</button>
+  }
   const unseen = notices.filter(notice=>!notice.seen)
   const asks = notices.filter(waitsForYes), news = notices.filter(notice=>!waitsForYes(notice))
   const list = (shown:Notice[]) => <ul>{shown.map(notice=>{
@@ -327,7 +344,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
         {!several && action(notice)}</div>
     </li>
   })}</ul>
-  const first = popups&&!open ? notices.find(notice=>notice.id===popup[0]) : undefined
+  const first = popups&&!open ? notices.find(notice=>notice.id===newest) : undefined
   return <div className="notices" ref={root}>
     <button className="icon" aria-expanded={open} title={t('Notices')} aria-label={unseen.length?t('Notices, {count} new',{count:unseen.length}):t('Notices')} onClick={()=>{setOpen(!open);setPopup([])}}>
       <Bell/>{!!unseen.length && <span className="notice-count" aria-hidden="true">{unseen.length>99?'99+':unseen.length}</span>}</button>
@@ -341,7 +358,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       {asks.length>0 && <><h3>{t('Waits for your yes')}</h3>{list(asks)}{news.length>0 && <h3>{t('News')}</h3>}</>}
       {notices.length ? news.length>0&&list(news) : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>, document.body)}
-    {createPortal(<div role="status">{first && <div className="notice-popup">
+    {createPortal(<div role="status">{first && <div className="notice-popup" onMouseEnter={()=>setHeld(true)} onMouseLeave={()=>setHeld(false)} onFocus={()=>setHeld(true)} onBlur={()=>setHeld(false)}>
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>
         {popup.length>1 && <p className="muted">{t('And {count} more',{count:popup.length-1})}</p>}</div>
       {action(first)}
@@ -352,4 +369,3 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
 
 /** For the first screen, which shows the latest of them. */
 export { useWords }
-export const noticePage = (notice:Notice):NoticePage => notice.kind==='job_done'&&notice.taskId ? 'One DB' : pages[notice.kind]

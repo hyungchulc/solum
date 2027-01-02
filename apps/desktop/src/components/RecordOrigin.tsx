@@ -20,7 +20,7 @@ const sentenceOf=(origin:RecordOrigin,t:(key:MessageKey,params?:Record<string,st
     case 'agent': return origin.name?t('From {name}',{name:origin.name}):t('From an agent')
     case 'device': return origin.name?t('From {name}',{name:origin.name}):t('From your phone or another device')
     case 'job': return origin.name?t('From the job {name}',{name:origin.name}):t('From the job')
-    case 'task': return t('Proposed in Home')
+    case 'task': return t('From the Home chat')
     case 'screen': return origin.name?t('From the screen, {app}',{app:origin.name}):t('From the screen')
     case 'import': return origin.name?t('From an import, {name}',{name:origin.name}):t('From an import')
     case 'example': return t('From an example')

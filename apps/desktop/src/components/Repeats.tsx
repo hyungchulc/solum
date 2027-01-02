@@ -7,6 +7,8 @@ import { dateOf, dayKey, Disclosure, shortDate } from './ui'
 
 type T=ReturnType<typeof useI18n>['t']
 export const zoneHere=()=>Intl.DateTimeFormat().resolvedOptions().timeZone
+/** All that can be chosen. One that is chosen already is among them, also when this system does not know it. */
+export const timeZones=(chosen:string)=>[...new Set([...(chosen?[chosen]:[]),...Intl.supportedValuesOf('timeZone')])]
 const EVERY={day:['Every day','Every {count} days'],week:['Every week','Every {count} weeks'],month:['Every month','Every {count} months'],year:['Every year','Every {count} years']} as const satisfies Record<RepeatPlan['unit'],[MessageKey,MessageKey]>
 const HOW_MANY={day:'Every how many days',week:'Every how many weeks',month:'Every how many months',year:'Every how many years'} as const satisfies Record<RepeatPlan['unit'],MessageKey>
 const PLACES:Record<number,MessageKey>={1:'The first {weekday}',2:'The second {weekday}',3:'The third {weekday}',4:'The fourth {weekday}',[-1]:'The last {weekday}'}
@@ -76,30 +78,29 @@ export function RepeatFields({record,records,due,draft,change,busy,blocked,skip,
   const rule=plan&&ruleOf(plan,fromDone), series=at&&rule?touched||!repeat?{rule,at,fromDone:fromDone||undefined}:repeat:undefined
   const dates=series&&comingUp(series,3,now,zone).map(date=>dayText(date,locale))
   const nth=at&&weekdayPlace(at), on=plan?.on==='last'?'last':plan?.on&&'nth' in plan.on?'weekday':'day', end=plan?.until?'day':plan?.count?'count':'never'
-  return <div className="space-y-3">
-    <div className="grid grid-cols-2 gap-4">
-      <label>{t('Repeats')}<select className="field" disabled={!at} value={at&&plan?plan.unit:''} onChange={e=>change({fromDone,plan:e.target.value?planFrom(e.target.value as RepeatPlan['unit'],at!):undefined,touched:true})}>
-        <option value="">{t('Does not repeat')}</option>{REPEAT_UNITS.map(unit=><option key={unit} value={unit}>{t(EVERY[unit][0])}</option>)}</select></label>
-      {at&&plan&&<>
-        <label>{t(HOW_MANY[plan.unit])}<input type="number" className="field" min={1} max={999} step={1} required value={plan.every} onChange={e=>set({every:whole(e.target.value)})}/></label>
-        <label>{t('Counts from')}<select className="field" value={fromDone?'done':'date'} onChange={e=>{
-          const done=e.target.value==='done', {unit,every,until,count}=plan
-          change({fromDone:done,touched:true,plan:done?{unit,every,...(until&&{until}),...(count&&{count})}:{...planFrom(unit,at),every,...(until&&{until}),...(count&&{count})}})
-        }}><option value="date">{t('The due date')}</option><option value="done">{t('The day it was done')}</option></select></label>
-        {plan.unit==='month'&&!fromDone&&nth&&<label>{t('Which day')}<select className="field" value={on} onChange={e=>set({on:e.target.value==='last'?'last':e.target.value==='weekday'?nth:{day:Number(at.slice(8,10))}})}>
-          <option value="day">{onText(plan.on&&plan.on!=='last'&&'day' in plan.on?plan.on:{day:Number(at.slice(8,10))},t,locale)}</option><option value="last">{t('The last day')}</option>
-          <option value="weekday">{onText(plan.on&&plan.on!=='last'&&'nth' in plan.on?plan.on:nth,t,locale)}</option></select></label>}
-        <label>{t('Ends')}<select className="field" value={end} onChange={e=>set({until:e.target.value==='day'?at.slice(0,10):undefined,count:e.target.value==='count'?10:undefined})}>
-          <option value="never">{t('Never')}</option><option value="day">{t('On a day')}</option><option value="count">{t('After a number of times')}</option></select></label>
-        {end==='day'&&<label>{t('Last day')}<input type="date" className="field" required min={at.slice(0,10)} value={plan.until} onChange={e=>{if(e.target.value) set({until:e.target.value})}}/></label>}
-        {end==='count'&&<label>{t('How many times, with this one')}<input type="number" className="field" min={1} max={999} step={1} required value={plan.count} onChange={e=>set({count:whole(e.target.value)})}/></label>}
-      </>}
-    </div>
-    {!at&&<p className="muted">{t('Choose a due date first. A task that repeats counts from there.')}</p>}
-    {at&&plan?.days&&!fromDone&&<fieldset className="flex flex-wrap gap-3"><legend className="mb-1">{t('On these days')}</legend>{inWeek([0,1,2,3,4,5,6]).map(day=><label key={day} className="flex items-center gap-1">
-      <input type="checkbox" checked={plan.days!.includes(day)} onChange={e=>set({days:e.target.checked?[...plan.days!,day]:plan.days!.filter(other=>other!==day)})}/><span>{weekday(locale,day,'short')}</span></label>)}</fieldset>}
-    {at&&plan&&<p role="status" className="muted">{!rule?t('Choose at least one day of the week.'):!dates?.length?t('This is the last time.'):t(fromDone?'Next, if each is done on its day: {dates}':'Next: {dates}',{dates:dates.join(' · ')})}
-      {repeat&&touched&&rule?' '+t('A change of how it repeats counts from this one on.'):''}</p>}
+  // It counts from a date, so without one there is nothing to choose.
+  if(!at) return <>{history}</>
+  return <>
+    <label>{t('Repeats')}<select className="field" value={plan?plan.unit:''} onChange={e=>change({fromDone,plan:e.target.value?planFrom(e.target.value as RepeatPlan['unit'],at):undefined,touched:true})}>
+      <option value="">{t('Does not repeat')}</option>{REPEAT_UNITS.map(unit=><option key={unit} value={unit}>{t(EVERY[unit][0])}</option>)}</select></label>
+    {plan&&<>
+      <label>{t(HOW_MANY[plan.unit])}<input type="number" className="field" min={1} max={999} step={1} required value={plan.every} onChange={e=>set({every:whole(e.target.value)})}/></label>
+      <label>{t('Counts from')}<select className="field" value={fromDone?'done':'date'} onChange={e=>{
+        const done=e.target.value==='done', {unit,every,until,count}=plan
+        change({fromDone:done,touched:true,plan:done?{unit,every,...(until&&{until}),...(count&&{count})}:{...planFrom(unit,at),every,...(until&&{until}),...(count&&{count})}})
+      }}><option value="date">{t('The due date')}</option><option value="done">{t('The day it was done')}</option></select></label>
+      {plan.unit==='month'&&!fromDone&&nth&&<label>{t('Which day')}<select className="field" value={on} onChange={e=>set({on:e.target.value==='last'?'last':e.target.value==='weekday'?nth:{day:Number(at.slice(8,10))}})}>
+        <option value="day">{onText(plan.on&&plan.on!=='last'&&'day' in plan.on?plan.on:{day:Number(at.slice(8,10))},t,locale)}</option><option value="last">{t('The last day')}</option>
+        <option value="weekday">{onText(plan.on&&plan.on!=='last'&&'nth' in plan.on?plan.on:nth,t,locale)}</option></select></label>}
+      {plan.days&&!fromDone&&<div className="record-row" role="group" aria-label={t('On these days')}><span className="record-own">{t('On these days')}</span><div className="record-days">{inWeek([0,1,2,3,4,5,6]).map(day=><label key={day} className="flex items-center gap-1">
+        <input type="checkbox" checked={plan.days!.includes(day)} onChange={e=>set({days:e.target.checked?[...plan.days!,day]:plan.days!.filter(other=>other!==day)})}/><span>{weekday(locale,day,'short')}</span></label>)}</div></div>}
+      <label>{t('Ends')}<select className="field" value={end} onChange={e=>set({until:e.target.value==='day'?at.slice(0,10):undefined,count:e.target.value==='count'?10:undefined})}>
+        <option value="never">{t('Never')}</option><option value="day">{t('On a day')}</option><option value="count">{t('After a number of times')}</option></select></label>
+      {end==='day'&&<label>{t('Last day')}<input type="date" className="field" required min={at.slice(0,10)} value={plan.until} onChange={e=>{if(e.target.value) set({until:e.target.value})}}/></label>}
+      {end==='count'&&<label>{t('How many times, with this one')}<input type="number" className="field" min={1} max={999} step={1} required value={plan.count} onChange={e=>set({count:whole(e.target.value)})}/></label>}
+      <p role="status" className="muted">{!rule?t('Choose at least one day of the week.'):!dates?.length?t('This is the last time.'):t(fromDone?'Next, if each is done on its day: {dates}':'Next: {dates}',{dates:dates.join(' · ')})}
+        {repeat&&touched&&rule?' '+t('A change of how it repeats counts from this one on.'):''}</p>
+    </>}
     {actions}{history}
-  </div>
+  </>
 }

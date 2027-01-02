@@ -419,7 +419,7 @@ it("asks first about a picture going to Claude Code, then sends it as its stream
   expect(asked.status, JSON.stringify(asked.data)).toBe(200);
   expect(asked.data.waiting).toMatchObject({
     tool: "picture_consent",
-    picture: { model: "claude", to: { kind: "company", name: "Claude" }, attachmentId: picture.id, attachmentName: picture.name },
+    picture: { model: "claude", to: { kind: "company", name: "Claude Code" }, attachmentId: picture.id, attachmentName: picture.name },
   });
   expect(claude.runs()).toEqual([]);
   const done = await answer(asked.data.waiting.id, "this_time");
@@ -555,7 +555,7 @@ it("shows the whole screen beside the marked part on the consent card, and sends
     expect(stub.pictures()).toHaveLength(1);
     const user = stub.pictures()[0]!.messages![1]!;
     expect(user.images).toEqual([jpeg.toString("base64"), wholeJpeg.toString("base64")]);
-    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second.");
+    expect(user.content).toContain("The pictures of the marked part and of the whole screen are attached to this message: the marked part is first and the whole screen second, with the lines that the user drew on it.");
     // The whole screen is given to the question alone: closed, nothing more is shown.
     await call("DELETE", `home/calls/${asked.data.waiting.id}`);
     expect((await call("GET", `home/calls/${asked.data.waiting.id}/picture`)).status).toBe(404);

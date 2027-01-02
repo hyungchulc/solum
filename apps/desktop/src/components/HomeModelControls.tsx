@@ -32,9 +32,9 @@ function useRoomFor(names: string) {
       for (const compact of ['no', 'one', 'mark']) {
         node.dataset.compact = compact
         node.setAttribute('data-measure', '')
-        const needed = (node.lastElementChild?.getBoundingClientRect().right ?? 0) - node.getBoundingClientRect().left
+        const end = node.lastElementChild?.getBoundingClientRect().right ?? 0, fits = end <= node.getBoundingClientRect().right
         node.removeAttribute('data-measure')
-        if (needed <= node.clientWidth) return
+        if (fits) return
       }
     }
     fit()

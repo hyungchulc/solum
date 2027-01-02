@@ -7,6 +7,18 @@ export { GROK_COMPATIBILITY_NOTES };
  * them up in the one list for a field that only Solum writes. `{name}` stands for what the code puts in.
  */
 
+/** What earlier versions, in which Auto could answer in the chat, have stored with an answer. It is still shown with that one. */
+export const OLD_PICK_TEXTS = [
+  "First available in your list for {task}.",
+  "The others in your list come first for this kind of task.",
+  "First available in your list for {task} with a {tier}.",
+  "You asked for a quick answer, so Auto looks for a {tier}.",
+  "You asked for care, so Auto looks for a {tier}.",
+  "It is long or comes with files or findings, so Auto looks for a {tier}.",
+  "It looks like {task}, so Auto looks for a {tier}.",
+  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
+] as const;
+
 /** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
 export const PICK_TEXTS = [
   "Chosen by you.",
@@ -24,15 +36,7 @@ export const PICK_TEXTS = [
   "It ran in Manual this time, because something from an earlier private message was taken out of it.",
   "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
   "It ran in Manual this time, because what you had allowed does not fit the installed program now. Look at it in Security.",
-  // Stored by versions in which Auto could answer in the chat.
-  "First available in your list for {task}.",
-  "The others in your list come first for this kind of task.",
-  "First available in your list for {task} with a {tier}.",
-  "You asked for a quick answer, so Auto looks for a {tier}.",
-  "You asked for care, so Auto looks for a {tier}.",
-  "It is long or comes with files or findings, so Auto looks for a {tier}.",
-  "It looks like {task}, so Auto looks for a {tier}.",
-  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
+  ...OLD_PICK_TEXTS,
 ] as const;
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
@@ -385,7 +389,7 @@ export const ERROR_TEXTS = [
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
   "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.",
-  "It has not said lately how much of its plan is left, so those that have come before it.",
+  "It has not said lately how much of its plan is left, so it comes after those that have.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
   "Only the {reserve}% that you keep is left.",
@@ -411,6 +415,7 @@ export const ERROR_TEXTS = [
   "Stale call: it is over, or it was decided already.",
   "The picture of the marked part cannot be used.",
   "The picture of the whole screen cannot be used.",
+  "Something on this screen is left out by your privacy rules, so nothing was sent.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
@@ -644,7 +649,7 @@ export const ERROR_TEXTS = [
   "This is the shortcut of Quick note. Choose another one.",
   "This is the shortcut of recording a meeting. Choose another one.",
   "This is the shortcut of the captions. Choose another one.",
-  "This is the shortcut of freezing the screen. Choose another one.",
+  "This is the shortcut of Draw and ask. Choose another one.",
   "This is the shortcut of speaking in the chat. Choose another one.",
   "Solum Local cannot translate. Choose another model.",
   "Solum Local cannot answer this. Choose another model.",
@@ -1433,6 +1438,9 @@ export function withText<E extends Error>(error: E, text: SolumText): E {
   return error;
 }
 
+/** The same error in other words. */
+export const reword = <E extends Error>(error: E, text: SolumText): E => withText(Object.assign(error, { message: inEnglish(text) }), text);
+
 /** An error whose message is one of the texts, in English. */
 export const told = <E extends Error, R extends unknown[]>(
   Kind: new (message: string, ...rest: R) => E, key: SolumText["key"], params?: SolumText["params"], ...rest: R
@@ -1446,3 +1454,9 @@ export const textOf = (error: unknown): SolumText | undefined => error instanceo
 
 /** An error as a part of another one. */
 export const reasonOf = (error: Error): string | SolumText => texts.get(error) ?? error.message;
+
+/** The same without the name of the program that said it, where who was asked is named already. */
+export function bareReasonOf(error: Error): string | SolumText {
+  const reason = reasonOf(error), own = typeof reason === "object" && reason.key === "{name}: {reason}" ? reason.params?.reason : undefined;
+  return typeof own === "string" || typeof own === "object" && !Array.isArray(own) ? own : reason;
+}

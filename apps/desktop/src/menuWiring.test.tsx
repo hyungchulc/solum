@@ -61,7 +61,7 @@ describe('the menu of a meeting', () => {
   const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
   const show = async () => {
     const data = { records: [meeting('1')], models, settings: DEFAULT_SOLUM_SETTINGS } as unknown as Bootstrap
-    render(<WorkspaceApi value={api as unknown as Api}><ContextMenuLayer/><MeetingsView data={data} visible defaultModel="claude" refresh={refresh} open={open} start={start}/></WorkspaceApi>)
+    render(<WorkspaceApi value={api as unknown as Api}><ContextMenuLayer/><MeetingsView data={data} visible defaultModel="claude" refresh={refresh} open={open} start={start} openRecord={() => {}}/></WorkspaceApi>)
     await act(async () => {})
   }
 

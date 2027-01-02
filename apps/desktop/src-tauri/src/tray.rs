@@ -23,6 +23,8 @@ const TRAY: &str = "solum";
 const STATUS: &str = "tray-status";
 const OPEN: &str = "tray-open";
 const TIMELINE: &str = "tray-timeline";
+#[cfg(target_os = "macos")]
+const DRAW: &str = "tray-draw";
 const CAPTURE: &str = "tray-capture";
 const INCOGNITO: &str = "tray-incognito";
 const END_RECORDING: &str = "tray-end-recording";
@@ -50,6 +52,7 @@ pub struct TrayLabels {
     pub status_offline: String,
     pub open: String,
     pub timeline: String,
+    pub draw: String,
     pub note: String,
     pub pause: String,
     pub resume: String,
@@ -201,6 +204,7 @@ pub struct TrayLabelInput {
     status_offline: String,
     open: String,
     timeline: String,
+    draw: String,
     note: String,
     pause: String,
     resume: String,
@@ -392,6 +396,18 @@ impl TrayLabels {
                 "Zeitleiste öffnen",
                 "Öppna Tidslinje",
             ]),
+            draw: text([
+                "Draw and ask",
+                "그려서 묻기",
+                "描いて質問",
+                "圈画提问",
+                "圈畫提問",
+                "Dibujar y preguntar",
+                "Desenhar e perguntar",
+                "Dessiner et demander",
+                "Zeichnen und fragen",
+                "Rita och fråga",
+            ]),
             note: text([
                 "Write a note or a task",
                 "메모나 할 일 쓰기",
@@ -516,6 +532,7 @@ impl TrayLabels {
             status_offline: input.status_offline,
             open: input.open,
             timeline: input.timeline,
+            draw: input.draw,
             note: input.note,
             pause: input.pause,
             resume: input.resume,
@@ -538,6 +555,7 @@ impl TrayLabels {
             &labels.status_offline,
             &labels.open,
             &labels.timeline,
+            &labels.draw,
             &labels.note,
             &labels.pause,
             &labels.resume,
@@ -860,6 +878,8 @@ struct TrayMenu {
     status: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     timeline: MenuItem<tauri::Wry>,
+    #[cfg(target_os = "macos")]
+    draw: MenuItem<tauri::Wry>,
     #[cfg(not(target_os = "macos"))]
     note: MenuItem<tauri::Wry>,
     capture: MenuItem<tauri::Wry>,
@@ -934,10 +954,13 @@ fn build_menu(
         .map_err(|error| error.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
+    let draw = MenuItem::with_id(app, DRAW, &labels.draw, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
     let menu = Menu::with_items(
         app,
         &[
-            &status, &end_recording, &separator, &open, &timeline, &capture, &incognito, &separator, &updates, &quit,
+            &status, &end_recording, &separator, &open, &timeline, &draw, &capture, &incognito, &separator, &updates, &quit,
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -959,6 +982,8 @@ fn build_menu(
             status,
             open,
             timeline,
+            #[cfg(target_os = "macos")]
+            draw,
             #[cfg(not(target_os = "macos"))]
             note,
             capture,
@@ -974,6 +999,8 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.status.set_text(labels.status_text(snapshot));
     let _ = menu.open.set_text(&labels.open);
     let _ = menu.timeline.set_text(&labels.timeline);
+    #[cfg(target_os = "macos")]
+    let _ = menu.draw.set_text(&labels.draw);
     #[cfg(not(target_os = "macos"))]
     let _ = menu.note.set_text(&labels.note);
     let _ = menu.capture.set_text(labels.capture_text(snapshot));
@@ -1189,6 +1216,13 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             show_main(app);
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-timeline'))");
+            }
+        }
+        // The menu itself is a window of Solum and so never in the picture.
+        #[cfg(target_os = "macos")]
+        DRAW => {
+            if tauri::is_dev() || crate::native_timeline::show_freeze(app).is_err() {
+                eprintln!("Draw and ask unavailable");
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -1538,6 +1572,7 @@ mod tests {
         assert_eq!(TrayLabels::fallback("es").quit, "Salir de Solum");
         assert_eq!(TrayLabels::fallback("pt-BR").quit, "Encerrar o Solum");
         assert_eq!(TrayLabels::fallback("fr").timeline, "Ouvrir la chronologie");
+        assert_eq!(TrayLabels::fallback("ko").draw, "그려서 묻기");
         assert_eq!(TrayLabels::fallback("ko").updates, "업데이트 확인");
         assert_eq!(TrayLabels::fallback("de").pause, "Aufnahme pausieren");
         assert_eq!(TrayLabels::fallback("sv").timeline, "Öppna Tidslinje");
@@ -1584,6 +1619,7 @@ mod tests {
             status_offline: "Not connected".into(),
             open: "Open Solum".into(),
             timeline: "Open Timeline".into(),
+            draw: "Draw and ask".into(),
             note: "Write a note or a task".into(),
             pause: "Pause capture".into(),
             resume: "Resume capture".into(),

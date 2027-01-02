@@ -1,9 +1,15 @@
+import { withoutAccount } from '../../../packages/core/src/models/accountIds'
+import { byQuota } from '../../../packages/core/src/models/choice'
 import type { HitLimit } from '../../../packages/core/src/models/limits'
-import { LIMIT_NAMES } from '../../../packages/core/src/models/limits'
+import { countsFor, LIMIT_NAMES } from '../../../packages/core/src/models/limits'
 import type { Routing } from '../../../packages/core/src/models/routing'
+import type { SolumText } from '../../../packages/core/src/texts'
+import { DEFAULT_RESERVE } from '../../../packages/core/src/settings/settings'
 import type { Bootstrap } from './api'
+import { isLanguageModel } from './modelChoice'
 import { formatMoment, formatNumber, intlLocale, translate, type SupportedLocale } from './i18n'
 import { quotaPercent } from './quotaPresentation'
+import { inLocale } from './i18n/said'
 
 export const windowName = (locale: SupportedLocale, window: keyof typeof LIMIT_NAMES) => translate(locale, '{window} limit', { window: translate(locale, LIMIT_NAMES[window]) })
 
@@ -26,17 +32,28 @@ export function roomText(locale: SupportedLocale, { state, left, resetsAt }: Non
   return Date.parse(resetsAt) > now ? translate(locale, 'Limit reached until {time}', { time: untilText(locale, resetsAt, now) }) : undefined
 }
 
-const STANDS_IN = ['Solum could not reach the service, so a model on this computer answered, as you chose in Settings.', 'Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.'] as const
+/** Reasons for who answered that nobody would expect, so they stand with the answer and not only in its details. */
+const UNEXPECTED: readonly SolumText['key'][] = ['Solum could not reach the service, so a model on this computer answered, as you chose in Settings.', 'Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.',
+  'Every program is at its limit. This one was asked all the same, because its limit ends first.', 'No other can be asked before it, so it uses the {reserve}% that you keep.']
 
-/** One line for an answer that came from another model because of a limit or a missing connection. Undefined when neither had a part in it. */
+/** One line for an answer where a limit or a missing connection had a part in who gave it. Undefined when neither had. */
 export function insteadText(locale: SupportedLocale, routing: Routing | undefined, answered: string, name: (model: string) => string): string | undefined {
-  const standsIn = STANDS_IN.find(text => routing?.why?.some(({ key }) => key === text))
-  if (standsIn) return translate(locale, standsIn)
+  const unexpected = routing?.why?.find(({ key }) => UNEXPECTED.includes(key))
+  if (unexpected) return inLocale(unexpected, locale)
   const limited = routing?.skipped.flatMap(({ model, limit }) => limit ? [`${name(model)}: ${hitText(locale, limit)}`] : [])
   if (!limited?.length) return undefined
   // A limit can be for one model of a program alone.
   const own = routing!.skipped.some(({ model, limit }) => limit && model === answered)
   return [...limited, translate(locale, own ? 'another model of {model} answered' : '{model} answered instead', { model: name(answered) })].join(' · ')
+}
+
+/** Who can answer in place of a program that is at its limit: the one that Quota would take, and a model on this computer when there is no other. */
+export function anotherThan(asked: string, { models, limits = [], settings }: Pick<Bootstrap, 'models' | 'limits' | 'settings'>, now = new Date()): Bootstrap['models'][number] | undefined {
+  const programOf = (id: string) => withoutAccount(id).split('/')[0]
+  const others = models.filter(model => model.available && model.signedIn !== false && !model.learns && !model.account && isLanguageModel(model) && programOf(model.id) !== programOf(asked))
+  const programs = others.filter(({ id, kind }) => kind === 'cli' && !limits.some(({ model, reached, window }) => model === id && reached && countsFor(window)))
+  const [best] = byQuota(programs, { limits, reserve: id => settings.models.reserves[id] ?? DEFAULT_RESERVE, turns: false, busy: new Map(), now }).filter(({ room }) => room.state !== 'used')
+  return best ?? others.find(({ kind }) => kind === 'local')
 }
 
 export const requestsText = (locale: SupportedLocale, calls: number, failures: number) =>

@@ -5,6 +5,7 @@ import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { formatBytes } from './StoragePanel'
+import { PathField } from './PathField'
 import { errorMessage, memoryNames, useAction } from './ui'
 
 /** Where another panel leads to. */
@@ -73,7 +74,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
     void run('start',async()=>{try{setWork(await api.startExport(request))}finally{setRecheck(value=>value+1)}})
   }
 
-  return <form className="space-y-3 p-3" onKeyDown={event=>{if(event.key==="Enter"&&isImeEvent(event))event.preventDefault()}} onSubmit={event=>{ event.preventDefault(); start() }}>
+  return <form className="space-y-3 p-4" onKeyDown={event=>{if(event.key==="Enter"&&isImeEvent(event))event.preventDefault()}} onSubmit={event=>{ event.preventDefault(); start() }}>
     <p className="muted">{t('Everything that you have in Solum, to read without it or to take elsewhere: notes, chats, memory pages and meetings as Markdown, all records, settings, rules, jobs, usage and logs as JSON, and your files and recordings as they are.')}</p>
     <p>{t('The export is not encrypted. Anyone who can open the folder can read all of it. Passwords, tokens and keys of messengers and tool servers are not in it. What you have written yourself is, also a password in a note.')}</p>
     {plan && <p>{t('About {size}. Records: {records}. Captures: {captures}. In the trash: {trash}. Chats: {chats}. Meetings: {meetings}. Files: {files}.',
@@ -83,9 +84,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
       {plan.elsewhere.map(item=><label key={key(item)} className="flex items-center gap-2 wrap-anywhere"><input type="checkbox" checked={chosen.includes(key(item))}
         onChange={event=>setChosen(event.target.checked?[...chosen,key(item)]:chosen.filter(one=>one!==key(item)))}/>{memoryNames[item.system as keyof typeof memoryNames]}: {item.dir}{item.leadsTo && ` (${t('It is a link to {path}.',{path:item.leadsTo})})`}</label>)}
     </fieldset>}
-    <label className="block space-y-1"><span>{t('Folder that gets the export')}</span>
-      <input id={EXPORT_FIELD} className="field" value={folder} disabled={running||!!busy} spellCheck={false} placeholder={t('The whole path of a folder that exists')} aria-describedby="export-place" onChange={event=>setFolder(event.target.value)}/></label>
-    <p id="export-place" className="muted">{t('Solum makes a new folder in it and never writes over anything.')}</p>
+    <PathField id={EXPORT_FIELD} label={t('Folder that gets the export')} hint={t('Solum makes a new folder in it and never writes over anything.')} value={folder} change={setFolder} disabled={running||!!busy}/>
     <div className="actions"><button className="btn primary" disabled={!canStart}>{t(running||busy==='start'?'Exporting…':'Export everything')}</button></div>
     {(error||lost||(!running&&unplanned)) && <p role="alert">{error||lost||unplanned}</p>}
     {work && <div className="space-y-2">

@@ -64,7 +64,7 @@ export function TelemetryPanel({ shareSetting, changed }: { shareSetting?: boole
   }
   const resetId = () => void apply(() => api.resetTelemetryInstallId(), { note: t('A new install ID was made.') })
 
-  return <div className="space-y-3 p-3">
+  return <div className="space-y-3 p-4">
     {error && <p role="alert">{error}</p>}
     {!preview ? !error && <p>{t('Loading…')}</p> : <>
       <p className="flex flex-wrap items-center gap-2">

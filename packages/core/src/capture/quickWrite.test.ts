@@ -40,7 +40,7 @@ describe("what Quick write asks for", () => {
   it("goes out as data next to one order, and the log says of what it was", async () => {
     const memory = vi.fn(async (words: string): Promise<MemorySearchHit[]> => words.includes("말투") ? [{ path: "02-ltm/tone.md", title: "How I write", excerpt: "Short and friendly" } as MemorySearchHit] : [{ path: "03-mtm/ana.md", title: "Ana", excerpt: "Ana leads the harbour team" } as MemorySearchHit]);
     const written = await quickWrite(db, given({ draft: "Hi Ana,", window: "Ana: Does Thursday work?\n\n  Ana: Or Friday?  " }), { memory });
-    expect(written).toEqual({ text: "Thursday works for me.", modelUsed: "claude", place: { at: "provider", name: "Claude" },
+    expect(written).toEqual({ text: "Thursday works for me.", modelUsed: "claude", place: { at: "provider", name: "Claude Code" },
       used: { selection: 0, draft: 7, window: "Ana: Does Thursday work?\nAna: Or Friday?", memory: [{ title: "Ana", path: "03-mtm/ana.md" }, { title: "How I write", path: "02-ltm/tone.md" }], leftOut: 0 } });
     expect(parts().data).toEqual({ app: "Mail", draft: "Hi Ana,", window: "Ana: Does Thursday work?\nAna: Or Friday?", notes: [{ title: "Ana", text: "Ana leads the harbour team" }, { title: "How I write", text: "Short and friendly" }] });
     expect(parts().order).toMatch(/^What to write: the next message of the user in the conversation/);

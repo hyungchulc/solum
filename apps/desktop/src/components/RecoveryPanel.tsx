@@ -27,7 +27,7 @@ export function RecoveryPanel({changed}:{changed?:()=>Promise<void>}) {
     return ()=>{ here = false }
   },[api])
   useEffect(()=>{ if (state&&recoveryPlace.wanted) { recoveryPlace.wanted = false;root.current?.scrollIntoView?.({block:'center'});root.current?.focus() } },[state])
-  if (!state) return <div className="p-3">{failed?<p role="alert">{failed}</p>:<p className="muted">{t('Loading…')}</p>}</div>
+  if (!state) return <div className="p-4">{failed?<p role="alert">{failed}</p>:<p className="muted">{t('Loading…')}</p>}</div>
   const {safeMode,restartRequired,crashes,errors} = state, empty = !crashes.length&&!errors.length
   const entries = [...crashes.map(item=>({at:item.stoppedAt??item.at,what:t('Solum stopped unexpectedly'),why:item.reason,count:1})),
     ...errors.filter(item=>!item.fatal).map(item=>({at:item.at,what:t(item.from?'Error in the window':'Error in the background'),why:item as ErrorPlace|undefined,count:item.count}))].sort((a,b)=>b.at.localeCompare(a.at))
@@ -38,7 +38,7 @@ export function RecoveryPanel({changed}:{changed?:()=>Promise<void>}) {
         onClick={()=>void run('safe',async()=>{ setState((await api.setSafeMode(!safeMode.on)).recovery);await changed?.() })}><span/></button>
     </Row>
     {restartRequired && <p className="settings-hint" role="status">{t('A plugin has already run since Solum was opened. Quit Solum and open it again, so that nothing of it runs any more.')}</p>}
-    <section className="p-3 space-y-2" aria-label={t('Crash log')}>
+    <section className="p-4 space-y-2" aria-label={t('Crash log')}>
       <h4>{t('Crash log')}</h4>
       <p className="muted">{t('Only times, kinds of errors and places in the code, never texts or names. It stays on this computer.')}</p>
       {empty ? <p>{t('No crash and no error is noted.')}</p> : <>

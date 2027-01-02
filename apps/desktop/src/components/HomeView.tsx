@@ -33,7 +33,7 @@ import type {SourceDoor} from './ContextSources'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 import { triedModel } from '../triedModel'
 import { turnCount, useCanonicalHome, type HomeSnapshot } from '../useCanonicalHome'
-import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, homeTurns, type Why } from '../useHomeTurn'
+import { isRunning, newestAsked, useAnotherProgram, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, homeTurns, type Why } from '../useHomeTurn'
 import { useChatScroll } from '../useChatScroll'
 import { useForChat } from '../widgets'
 import { PrivateModeButton, PrivateModeNote, privateNow } from './PrivateModeChoice'
@@ -126,7 +126,8 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,localCards:!widget.changing,uploading:!!uploads.pending,
     more:accepted=>({...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),...(widget.changing&&{widget:widget.changing.id}),...(eligible&&{taskAccess})}),
     before:()=>{widget.goes();canonical.newest()},
-    failed:()=>{widget.failed();if(tools)mine.look()},
+    // Also what is left of its limits can be different now.
+    failed:()=>{widget.failed();if(tools)mine.look();void refresh()},
     after:async result=>{
       if('next' in result)return
       if(eligible&&'taskProposal' in result&&result.taskProposal?.start==='not_started')setConsent(undefined)
@@ -137,6 +138,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       }
       await refresh()
     }})
+  const another=useAnotherProgram(canonical,data,model,send)
   // "Try in this chat" at a new model in the settings. A chat that stays here goes on staying here.
   const wantedModel=useSyncExternalStore(triedModel.watch,triedModel.get)
   useEffect(()=>{
@@ -247,7 +249,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             {older&&<OlderChatsWindow data={data} incognito={false} close={()=>setOlder(false)}/>}
           </section>}
           {active&&<HomeTurn active={active} live={live} several={!!next.items.length||turns.length>1} identity={identity} nameOf={nameOf} model={nameOf(active.modelId??'quota')} deciding={decision.deciding(active)} decide={chosen=>void decision.decide(active,chosen)} cancel={()=>void cancel(active)} stop={t('Cancel')}
-            steps={active.tools?.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} messageMenu={messageMenu}/>}
+            steps={active.tools?.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} another={another} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} messageMenu={messageMenu}/>}
           <NextMessages next={next} nameOf={nameOf}/>
         </div>
       </div>}

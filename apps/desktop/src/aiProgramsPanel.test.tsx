@@ -59,7 +59,7 @@ it('offers the installer the device supports, then a separate sign-in and a chec
   expect(login).toHaveBeenCalledExactlyOnceWith('codex',undefined)
   expect(passive).not.toHaveBeenCalled()
   expect(versions).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByText('Which program answers'))
+  fireEvent.click(screen.getByText('Details'))
   await waitFor(() => expect(versions).toHaveBeenCalledOnce())
 })
 

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
 import { EVERY_MODEL, Harness } from "./harness.js";
-import { answerChat, classifyTask, runRouted, type ChatRequest } from "./routing.js";
+import { answerChat, classifyTask, runRouted, sameDestination, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
@@ -129,7 +129,7 @@ describe("Quota", () => {
     claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
     const first = await chat();
     expect(first).toMatchObject({ reply: "From Codex", modelUsed: "codex" });
-    expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Claude: You've hit your session limit · resets 3pm", limit: { window: "five_hour" }, asked: true }]);
+    expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Its 5-hour limit is used up.", limit: { window: "five_hour" }, asked: true }]);
 
     claude({ result: "From Claude" });
     for (const minutes of [1, 59]) expect((await chat({}, later(minutes))).modelUsed).toBe("codex");
@@ -137,14 +137,14 @@ describe("Quota", () => {
 
     install("claude", "process.exitCode = 1;");
     install("codex", "process.exitCode = 1;");
-    await expect(chat({}, later(62))).rejects.toThrow(/No program could answer\..*codex: .*claude: /s);
+    await expect(chat({}, later(62))).rejects.toThrow(/No program could answer\..*Codex: .*Claude Code: /s);
   });
 
   it("stays with the limited model when the user turned the fallback off", async () => {
     allow("claude", "codex");
     updateSettings(db, { models: { autoFallbackOnRateLimit: false } });
     claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
-    await expect(chat()).rejects.toThrow("session limit");
+    await expect(chat()).rejects.toThrow("5-hour limit is used up");
     claude({ result: "From Claude" });
     expect((await chat({}, later(1))).modelUsed).toBe("claude");
   });
@@ -210,7 +210,7 @@ describe("Quota", () => {
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("ollama/small");
     expect(routing!.skipped).toEqual([
-      { model: "claude", reason: expect.stringContaining("session limit"), limit: { window: "five_hour" }, asked: true },
+      { model: "claude", reason: expect.stringContaining("5-hour limit is used up"), limit: { window: "five_hour" }, asked: true },
       { model: "codex", reason: "Your limit of 100 tokens a month for it is reached." },
     ]);
   });
@@ -295,7 +295,7 @@ describe("Quota", () => {
     allow("claude", "codex");
     install("claude", "setInterval(() => {}, 1000);");
     const request = { message: "Hi", modelId: "quota", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
-    await expect(answerChat(db, request, { signal: AbortSignal.timeout(300) })).rejects.toThrow("Claude was stopped");
+    await expect(answerChat(db, request, { signal: AbortSignal.timeout(300) })).rejects.toThrow("Claude Code was stopped");
     const log = new UsageLog(db);
     expect(log.list()).toMatchObject([{ model: "claude", status: "stopped", usageSource: "unknown" }]);
     expect(log.totals(new Date(0))).toMatchObject([{ calls: 1, failures: 0, estimatedCalls: 0, unknownCalls: 1 }]);
@@ -405,6 +405,13 @@ describe("local-only final dispatch", () => {
     expect(check).toHaveBeenCalledExactlyOnceWith({model:"ollama/small",place:{at:"provider",name:"Ollama"}});
     expect(posts).toBe(1);
   });
+});
+
+it("knows a place again by the name that an earlier version has stored for it", () => {
+  const to = (name: string, model = "claude") => ({ model, place: { at: "provider" as const, name } });
+  for (const account of ["", " (Work)"]) expect(sameDestination(to("Claude" + account), to("Claude Code" + account))).toBe(true);
+  expect(sameDestination(to("Claude (Work)"), to("Claude Code"))).toBe(false);
+  expect(sameDestination(to("Claude"), to("Claude Code", "claude/opus"))).toBe(false);
 });
 
 describe("explicit named models and Fast",()=>{

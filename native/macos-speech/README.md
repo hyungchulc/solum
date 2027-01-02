@@ -172,6 +172,44 @@ within half a second of its offset, has the length 0. What is no request gets no
 answer and exit code 1. The caller owns the movie, a private copy without
 encryption, and removes it once the program has ended.
 
+## What is in an attached file
+
+The same executable also reads files that somebody has attached to a message, for
+the same reason. It does so only with exactly one argument, `read-file`, and shares
+nothing else with speech (`Sources/SolumFileReading`). `solumd` starts a process of
+its own for every file (`fileHelper.ts`) and ends it when it takes too long. It needs
+no permission of macOS.
+
+The request on stdin is one line with a JSON tuple of at most 16 KiB and behind it the
+bytes of the file, at most 256 MiB. A sound and a film are named by their path instead,
+because macOS reads them only from a file.
+
+```json
+[1,"readFile","picture",2000,1500000,true]
+[1,"readFile","pdf",500,50]
+[1,"readFile","pages",2000,1500000,[1,3]]
+[1,"readFile","document"]
+[1,"readFile","sound","/absolute/owned.m4a",14400]
+[1,"readFile","film","/absolute/owned.mp4",1000,400000,[0.5,7]]
+```
+
+- `picture`: any picture that macOS can read as a JPEG of at most so many pixels on its
+  longer side and so many bytes, upright, in sRGB, on white and without anything that the
+  file says about it, such as where it was taken. With `true` also the words in it.
+- `pdf`: the text of each of the first pages, with what was filled in and noted there. At
+  most so many pages without a text of their own are looked at instead (`"looked":true`).
+- `pages`: a JPEG of each of these pages.
+- `document`: the text of a `.doc` or `.rtf`, with its tables as lines with tabs.
+- `sound`: how long it is, whether it is a film, and its first seconds as 16 kHz, one
+  channel, 16 bits, as speech recognition wants it.
+- `film`: a JPEG of each of these seconds.
+
+The answer comes in parts: one letter for what it is, its length as four bytes, the lowest
+first, and the part. `F` is a JSON object, `J` a JPEG (empty where there is none) and `S`
+samples. The last one is `{"end":"done"}`, or `unreadable`, `locked`, `tooLarge` or `silent`
+with the reason, never with words of the system. Without it the answer was cut off. What is
+no request gets no answer and exit code 1.
+
 ## HEVC archive movies
 
 `Sources/SolumFrameArchive` is a standalone SwiftPM library (with

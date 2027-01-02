@@ -38,7 +38,7 @@ import type {
 } from '../../../packages/core/src/types'
 import type { WidgetSpec, PictureOutsideChoice } from '../../../packages/core/src/types'
 import type { PictureConsentAnswer } from '../../../packages/core/src/capture/annotationCropDelivery'
-import type { FreezeAnswer as FreezeScreenAnswer } from '../../../packages/core/src/capture/screenFreeze'
+import type { FreezeAnswer, ScreenPoint } from '../../../packages/core/src/capture/screenFreeze'
 import type { WidgetMatch } from '../../../packages/core/src/widgets/match'
 import type { WidgetValues } from '../../../packages/core/src/widgets/values'
 import type { WidgetAddition } from '../../../packages/core/src/widgets/adds'
@@ -415,7 +415,7 @@ export interface Bootstrap {
 }
 
 interface Reply {
-  /** Only when Auto picked the model. */
+  /** Only when Solum picked the model. */
   routing?:Routing
   reply:string
   modelUsed:string
@@ -922,7 +922,7 @@ export const api = {
     if(!validSlice(found))throw new Error('Unexpected workspace record response')
     return found
   },
-  timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string;pictureOutside:PictureOutsideChoice;/** The narrow voice fields of the frozen screen (#954). */voice:{language:SolumSettings['general']['voiceLanguage'];elsewhere:boolean;privateMode:boolean;speaksHere:boolean;incognito:boolean}}>('timeline/context','GET',undefined,signal),
+  timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string;pictureOutside:PictureOutsideChoice;/** What speaking a question about the screen needs (#954), and nothing else of the settings. */voice:{language:SolumSettings['general']['voiceLanguage'];elsewhere:boolean;sendOnRelease:boolean;privateMode:boolean;speaksHere:boolean;incognito:boolean}}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;defaultEffort?:Effort|'auto';models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
@@ -952,9 +952,9 @@ export const api = {
   /** `where` belongs to a question about where the user is, or about a picture of the screen going to a model elsewhere (#520). */
   decideHomeCall: (call:string,approved:boolean,always?:AlwaysAllow,where?:{position:Position;text:string}|{nowhere:Nowhere}|{pictureChoice:PictureConsentAnswer}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always}),...where},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
-  /** One picture of the screen now for a mark to draw on, also while recording is off (#954). Nothing is stored; the id names it in memory. */
-  freezeScreen: (ask:boolean) => request<{freeze:FreezeScreenAnswer}>('capture/freeze','POST',{ask},undefined,ASKED),
-  /** Forgets a frozen screen at once when the overlay closed without a question. */
+  /** One picture of the screen as it is, to draw on, also while recording is off (#954). `at` is a point on the display that is meant. Nothing is stored; the id names it in memory. */
+  freezeScreen: (ask:boolean,at?:ScreenPoint) => request<{freeze:FreezeAnswer}>('capture/freeze','POST',{ask,...(at&&{at})},undefined,ASKED),
+  /** Forgets it at once when it was closed without a question. */
   releaseFreeze: (frozenId:string) => request<{released:boolean}>('capture/freeze/'+id(frozenId),'DELETE',undefined,undefined,ASKED),
   /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too, with the whole screen beside it when it could be cut out (#954). */
   homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta;whole?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
@@ -1176,9 +1176,8 @@ export const api = {
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput,scope?:RepeatScope) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen}),...(scope&&{scope})}),
   /** Leaves this one time of a task out. `next` is the one after it, when there is one. */
   skipTask: (key:string) => post<{record:OneDbRecord;next:OneDbRecord|null}>('records/'+id(key)+'/skip'),
-  /** `part` is or is no longer part of `whole`. */
-  taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
   saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,
+  /** `part` is or is no longer part of `whole`. */
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
   /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
   timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {

@@ -27,8 +27,8 @@
  *
  * Coordinates are fractions of the thing the drawing stands on, 0 to 1, with (0, 0) at the top left —
  * the same convention as the annotation selection (`annotation.ts`). `place` says what that is:
- * `"picture"` draws the shapes on the marked picture itself ("this part here is the lens"), `"card"` draws
- * them in a card of their own. An unknown place is read as `"card"`.
+ * `"picture"` draws the shapes on the picture of the whole screen ("this part here is the lens"), `"card"`
+ * draws them in a card of their own. An unknown place is read as `"card"`.
  *
  * The desktop app imports this file too, so nothing here may need Node at run time.
  */
@@ -101,7 +101,7 @@ export interface ParsedDrawnAnswer {
  * What a model is told about a drawn answer. One paragraph, short enough to stay inside the annotation
  * context's character budget, and static: nothing from the screen or the user is ever put in it.
  */
-export const ANSWER_DRAWING_INSTRUCTION = `When a small drawing would make the explanation clearer, add after the sentences one fenced code block beginning with \`\`\`solum-drawing and ending with \`\`\`, holding only JSON: {"place":"card","shapes":[...]}. "place" is "picture" to draw on the marked picture at the same positions, or "card" for a drawing of its own. Shapes: {"kind":"line","from":{"x":0.1,"y":0.2},"to":{"x":0.5,"y":0.2}}; {"kind":"arrow","from":{...},"to":{...}}; {"kind":"box","x":0.1,"y":0.1,"width":0.3,"height":0.2}; {"kind":"circle","x":0.5,"y":0.5,"r":0.2} (x and y are the centre); {"kind":"label","x":0.2,"y":0.3,"text":"lens"} (x and y are the left end of the text); {"kind":"curve","points":[{"x":0.1,"y":0.1},{"x":0.2,"y":0.3}]}. Coordinates are 0 to 1 from the top left. At most 32 shapes, a few plain words per label; no links, addresses, code, HTML or scripts and no other kind.`;
+export const ANSWER_DRAWING_INSTRUCTION = `When a small drawing would make the explanation clearer, add after the sentences one fenced code block beginning with \`\`\`solum-drawing and ending with \`\`\`, holding only JSON: {"place":"card","shapes":[...]}. "place" is "picture" to draw on the screen itself, at positions in the whole screen as in "region", or "card" for a drawing of its own. Shapes: {"kind":"line","from":{"x":0.1,"y":0.2},"to":{"x":0.5,"y":0.2}}; {"kind":"arrow","from":{...},"to":{...}}; {"kind":"box","x":0.1,"y":0.1,"width":0.3,"height":0.2}; {"kind":"circle","x":0.5,"y":0.5,"r":0.2} (x and y are the centre); {"kind":"label","x":0.2,"y":0.3,"text":"lens"} (x and y are the left end of the text); {"kind":"curve","points":[{"x":0.1,"y":0.1},{"x":0.2,"y":0.3}]}. Coordinates are 0 to 1 from the top left. At most 32 shapes, a few plain words per label; no links, addresses, code, HTML or scripts and no other kind.`;
 
 /** Floating point may put a corner a hair past 1 after a calculation; anything further is outside. */
 const EDGE_SLACK = 1e-6;

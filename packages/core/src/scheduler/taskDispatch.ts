@@ -2,15 +2,17 @@ import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { isIncognito } from "../incognito/session.js";
+import { sameDestination } from "../models/routing.js";
 import type { Destination } from "../models/providers.js";
-import { TaskAdmissions, type TaskPermission, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
+import { TaskAdmissions, type RunningTask, type TaskPermission, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
 import { planQueue, type QueueTaskState, type QueueWait } from "./queuePlan.js";
 import { placesOf, programsAtOnce, roomFreed, taskLane, taskPlaces, untilRoom } from "./lanes.js";
+import { canTakePart, taskDeadline } from "./taskWorkerRoute.js";
 import type { LiveWait } from "../activity/liveActivity.js";
 import { afterWorking, sinceStart, type Sleep, type WorkTime } from "./workTime.js";
 
-/** One attempt per worker, until the person wants it run again. Claimed-before-launch survives a crash. Only what certainly went to
- * nobody because the computer was asleep is asked for a second time by itself, see `complete`. */
+/** One attempt for each one who can do a part, until the person wants it run again. Claimed-before-launch survives a crash. Only what
+ * certainly went to nobody because the computer was asleep is asked of the same one a second time by itself, see `complete`. */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS task_dispatch_workers (
   run_id TEXT NOT NULL,
@@ -35,6 +37,8 @@ CREATE TABLE IF NOT EXISTS task_dispatch_workers (
   result TEXT,
   late INTEGER NOT NULL DEFAULT 0,
   asleep_from INTEGER, asleep_to INTEGER, asked_again INTEGER NOT NULL DEFAULT 0,
+  -- 1: a task of the user of which the worker says that nothing is left for them.
+  complete INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(run_id,worker_id)
 );
 CREATE INDEX IF NOT EXISTS task_dispatch_run_state ON task_dispatch_workers(run_id,state);
@@ -71,29 +75,27 @@ export interface DispatchTimes {
   /** Stopping a program takes up to five seconds, and it can have answered by then. */
   graceMs?: number;
 }
-export interface WorkerResult { text: string; status: "succeeded" | "failed"; usage?: WorkerUsage }
+export interface WorkerResult { text: string; status: "succeeded" | "failed"; /** Of a task of the user: nothing is left for them. */ complete?: boolean; usage?: WorkerUsage }
 /** Trusted adapter must invoke check exactly once immediately before its actual call, with the positively verified
  * destination from the transport (e.g. the #353 local guard). It must honour cancellation/deadline. This is not a tool API. */
 export interface WorkerAdapter {
   run(worker: TaskWorkerPlan, options: { signal: AbortSignal; check: (actual: Destination) => void }): Promise<WorkerResult>;
 }
-/** Minimal durable status projection; never expose worker result payloads to a live dashboard. */
-export interface TaskWorkerActivity {
-  workerId:string;state:WorkerState;reason?:string;leaseUntil?:number;sentAt?:number;finishedAt?:number;
-}
 export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
 const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
-const same = (a: Destination,b: Destination) => a.model===b.model && a.place.at===b.place.at && ("name" in a.place ? a.place.name : undefined)===("name" in b.place ? b.place.name : undefined);
 const live = (state: unknown) => state === "claimed" || state === "sending";
 /** A worker only returns text, so one whose end Solum has not seen did nothing that could matter. It was interrupted. */
 const reasonOf = ({ state, reason, uncertain }: Record<string, unknown>) => (state === "held" && uncertain === 1 ? "interrupted" : reason) as string | null;
+/** A part that somebody begins anew. */
+const ANEW = `state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,finished_at=NULL,receipt_at=NULL,reserved_tokens=0,reserved_cost_micros=0,
+  usage_tokens=NULL,usage_cost_micros=NULL,over_budget=0,uncertain=0,result=NULL,late=0,asleep_from=NULL,asleep_to=NULL,asked_again=0,complete=0`;
 /** What is beyond it of a result is not kept. */
 const RESULT_MAX = 100_000;
 const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 function resultOf(value: WorkerResult): WorkerResult {
   if (!value || (value.status !== "succeeded" && value.status !== "failed") || typeof value.text !== "string" || value.text.includes("\0")) throw new TypeError("Invalid worker receipt.");
   if (value.usage !== undefined && (!value.usage || (value.usage.tokens===undefined&&value.usage.costMicros===undefined) || (value.usage.tokens!==undefined&&!integer(value.usage.tokens)) || (value.usage.costMicros!==undefined&&!integer(value.usage.costMicros)))) throw new TypeError("Invalid worker usage.");
-  return { text: value.text.slice(0, RESULT_MAX), status: value.status, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
+  return { text: value.text.slice(0, RESULT_MAX), status: value.status, complete: value.complete === true, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
 }
 function receipt(row: Record<string, unknown>,destination?:Destination): WorkerReceipt {
   return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(reasonOf(row) !== null && { reason: reasonOf(row)! }),
@@ -119,7 +121,7 @@ export class TaskDispatch {
     this.admissions=new TaskAdmissions(db,()=>new Date(now())); db.sqlite.exec(SCHEMA);
     db.transaction(()=>{
       const there=new Set(db.sqlite.prepare("PRAGMA table_info(task_dispatch_workers)").all().map(({name})=>name));
-      for(const [name,type] of [["asleep_from","INTEGER"],["asleep_to","INTEGER"],["asked_again","INTEGER NOT NULL DEFAULT 0"]] as const)
+      for(const [name,type] of [["asleep_from","INTEGER"],["asleep_to","INTEGER"],["asked_again","INTEGER NOT NULL DEFAULT 0"],["complete","INTEGER NOT NULL DEFAULT 0"]] as const)
         if(!there.has(name))db.sqlite.exec(`ALTER TABLE task_dispatch_workers ADD COLUMN ${name} ${type}`);
     });
   }
@@ -149,22 +151,30 @@ export class TaskDispatch {
   private expire(runId:string,workerId:string,reason:"lease_expired"|"interrupted",now:number) {
     this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason=?,lease_until=NULL,finished_at=? WHERE run_id=? AND worker_id=? AND state IN ('claimed','sending')").run(reason,now,runId,workerId);
   }
+  private queued(runId:string) {return new Set(this.rows(runId).flatMap(({worker_id,state})=>state==="queued"?[worker_id]:[]));}
+  private replan(runId:string,plan:TaskPlan) {this.db.sqlite.prepare("UPDATE task_admissions SET plan=? WHERE id=?").run(JSON.stringify(plan),runId);}
+  /** The part goes to the next one who can do it now, and how much that one thinks is up to the settings. `false` when there is nobody. */
+  private passOn({id,recordId,plan}:RunningTask,workerId:string,tried:boolean):boolean {
+    const worker=plan.workers.find(worker=>worker.id===workerId)!,next=worker.fallback.find(to=>canTakePart(this.db,recordId,to));
+    if(!next)return false;
+    const others=worker.fallback.filter(to=>to!==next),had=worker.destination;
+    Object.assign(worker,{destination:next,thinking:undefined,deadlineMs:taskDeadline(next),...(tried?{fallback:others,tried:[...worker.tried??[],had]}:{fallback:[...others,had]})});
+    this.replan(id,plan);
+    return true;
+  }
   private get programs() {return this.times.programs??programsAtOnce();}
   private queue(runId:string,{workers,maxConcurrent}:TaskPlan) {
     const rows=new Map(this.rows(runId).map(row=>[row.worker_id as string,row]));
     return planQueue(workers.map(({id,destination,dependsOn})=>({id,lane:taskLane(destination.model),dependsOn,state:queueState(rows.get(id)!.state as WorkerState)})),
       taskPlaces(this.db,runId,workers.map(({destination})=>destination.model),maxConcurrent,{programs:this.programs,now:this.now(),chats:this.times.chats?.()}));
   }
-  /** Why a queued worker of a run that goes on has not begun. */
-  waitOf(runId:string,workerId:string):LiveWait|undefined {
+  /** What a whole Task waits for while nobody is at work on it, which is a free place. */
+  waitOf(runId:string):LiveWait|undefined {
     return this.db.transaction(()=>{
-      const run=this.db.sqlite.prepare("SELECT plan FROM task_admissions WHERE id=?").get(runId),rows=this.rows(runId);
-      if(typeof run?.plan!=="string"||!rows.length)return;
-      const plan=JSON.parse(run.plan) as TaskPlan,wait=this.queue(runId,plan).waiting.find(({id})=>id===workerId),model=plan.workers.find(({id})=>id===workerId)?.destination.model;
-      if(!wait||!model)return;
-      if("waitingFor" in wait)return {why:"after",names:wait.waitingFor.map(other=>plan.workers.find(({id})=>id===other)?.role??other)};
-      const running=rows.filter(({state})=>live(state)).length;
-      return {why:"room",most:wait.reason==="lane_capacity"?placesOf(taskLane(model)):running>=plan.maxConcurrent?plan.maxConcurrent:this.programs};
+      const plan=this.admissions.peek(runId)?.plan,rows=this.rows(runId);
+      if(!plan||!rows.length||rows.some(({state})=>live(state)))return;
+      const wait=this.queue(runId,plan).waiting.find(({reason})=>reason==="lane_capacity"||reason==="global_capacity"),worker=wait&&plan.workers.find(({id})=>id===wait.id);
+      return worker&&{why:"room" as const,most:wait!.reason==="lane_capacity"?placesOf(taskLane(worker.destination.model)):this.programs};
     });
   }
   /** Whether nothing but a place is missing for one of its workers. */
@@ -181,6 +191,8 @@ export class TaskDispatch {
     if(isIncognito(this.db)) return [];
     const claims=this.admissions.withCurrent(runId,permitted,run=>{
       this.initialize(runId,run.plan.workers);this.settle(runId);
+      const queued=this.queued(runId);
+      for(const {id,destination,fallback} of run.plan.workers)if(queued.has(id)&&fallback.length&&!canTakePart(this.db,run.recordId,destination))this.passOn(run,id,false);
       return this.queue(runId,run.plan).candidates.map((workerId):Claim=>{
         const worker=run.plan.workers.find(worker=>worker.id===workerId)!;
         const claimId=randomUUID(), leaseUntil=this.now()+worker.deadlineMs;
@@ -196,14 +208,14 @@ export class TaskDispatch {
   /** Called synchronously by a trusted transport immediately before sending. The durable sending marker is committed
    * first. With a different/unknown destination, a lease that is over, a cancellation or a setting against it nothing is sent. */
   private beforeSend(claim:Claim,permitted:TaskPermission,actual:Destination) {
-    if(!same(claim.worker.destination,actual)) throw new Error("Task destination changed.");
+    if(!sameDestination(claim.worker.destination,actual)) throw new Error("Task destination changed.");
     // Asked right before the send: a worker claimed before the session began sends nothing into an incognito one. It is
     // recorded as refused before dispatch, never as sent, and never replayed afterwards.
     if(isIncognito(this.db)) throw new Error("Solum is incognito, so no Task is dispatched.");
     const allowed=this.admissions.withCurrent(claim.runId,permitted,run=>{
       this.settle(claim.runId);
       const worker=run.plan.workers.find(worker=>worker.id===claim.worker.id),row=this.row(claim);
-      if(!worker||!same(worker.destination,actual)||!row||row.state!=="claimed"||!((this.active.get(claim.claimId)?.time.left()??0)>0)) return false;
+      if(!worker||!sameDestination(worker.destination,actual)||!row||row.state!=="claimed"||!((this.active.get(claim.claimId)?.time.left()??0)>0)) return false;
       return this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='sending',sent_at=? WHERE claim_id=? AND state='claimed'").run(this.now(),claim.claimId).changes===1;
     });
     if(!allowed){this.db.transaction(()=>this.settle(claim.runId));throw new Error("Task permission or claim changed.");}
@@ -213,7 +225,7 @@ export class TaskDispatch {
     this.db.transaction(()=>{
       this.settle(claim.runId);
       const row=this.row(claim);if(!row)return;
-      const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(claim.runId);
+      const run=this.admissions.peek(claim.runId);
       // The connection was gone after the sleep, and the adapter proves that nobody got the request. So it is asked for again, once.
       if(unsent&&slept&&live(row.state)&&row.asked_again===0&&run?.state==="admitted"&&!isIncognito(this.db)){
         this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,asked_again=1
@@ -228,9 +240,14 @@ export class TaskDispatch {
       const refused=rejectedBeforeSend&&!checked&&answer===undefined;
       const usage=valid?answer?.usage:undefined;
       const state=valid?answer!.status:unsent||refused?"held":"failed";
+      // A worker only returns text, so it does no harm when two had the same part.
+      if(state!=="succeeded"&&!late&&run?.state==="admitted"&&run.plan&&!isIncognito(this.db)&&this.passOn({...run,plan:run.plan},claim.worker.id,true)){
+        this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET ${ANEW} WHERE claim_id=?`).run(claim.claimId);
+        return;
+      }
       const reason=valid?(answer!.status==="failed"?"worker_failed":null):unsent?"unsent":refused?"pre_dispatch_refused":"no_answer";
-      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,result=?,usage_tokens=?,usage_cost_micros=?,late=?,lease_until=NULL,finished_at=?,receipt_at=?
-        WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
+      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,result=?,complete=?,usage_tokens=?,usage_cost_micros=?,late=?,lease_until=NULL,finished_at=?,receipt_at=?
+        WHERE claim_id=? AND owner_id=?`).run(state,reason,valid?answer!.text:null,Number(valid&&answer!.complete===true),usage?.tokens??null,usage?.costMicros??null,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
     });
   }
   private async runClaim(claim:Claim, permitted:TaskPermission,adapter:WorkerAdapter) {
@@ -326,24 +343,21 @@ export class TaskDispatch {
     this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='interrupted',lease_until=NULL,finished_at=? WHERE run_id=? AND state IN ('queued','claimed','sending')").run(this.now(),runId);
     this.abort(runId);
   }
-  /** In the transaction that runs it again. Who has returned a result keeps it, and every other one begins anew. */
+  /** In the transaction that runs it again. Who has returned a result keeps it. Every other part begins anew, and those who had it before can have it again. */
   again(runId:string):void {
-    this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='queued',reason=NULL,claim_id=NULL,owner_id=NULL,lease_until=NULL,sent_at=NULL,finished_at=NULL,receipt_at=NULL,
-      reserved_tokens=0,reserved_cost_micros=0,usage_tokens=NULL,usage_cost_micros=NULL,over_budget=0,uncertain=0,result=NULL,late=0,asleep_from=NULL,asleep_to=NULL,asked_again=0
-      WHERE run_id=? AND state<>'succeeded'`).run(runId);
+    this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET ${ANEW} WHERE run_id=? AND state<>'succeeded'`).run(runId);
+    const plan=this.admissions.peek(runId)?.plan,anew=this.queued(runId);
+    if(!plan)return;
+    for(const worker of plan.workers)if(worker.tried&&anew.has(worker.id)){worker.fallback.push(...worker.tried);delete worker.tried;}
+    this.replan(runId,plan);
   }
   private abort(runId:string) {
     for(const active of this.active.values())if(active.runId===runId)active.controller.abort();
     roomFreed();
   }
-  /** Read-only activity observation; expiry and owner identity are interpreted by the lifecycle owner.
-   * This does not settle a row or read the worker result. */
-  activity(runId:string):TaskWorkerActivity[]{
-    return this.db.sqlite.prepare("SELECT worker_id,state,reason,uncertain,lease_until,sent_at,finished_at FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({
-      workerId:row.worker_id as string,state:row.state as WorkerState,...(reasonOf(row)!==null&&{reason:reasonOf(row)!}),
-      ...(typeof row.lease_until==="number"&&{leaseUntil:row.lease_until}),...(typeof row.sent_at==="number"&&{sentAt:row.sent_at}),
-      ...(typeof row.finished_at==="number"&&{finishedAt:row.finished_at}),
-    }));
+  /** How each part stands, without what it returned. Unlike a snapshot it settles nothing. */
+  activity(runId:string):Pick<WorkerReceipt,"state"|"reason">[] {
+    return this.db.sqlite.prepare("SELECT state,reason,uncertain FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({state:row.state as WorkerState,reason:reasonOf(row)??undefined}));
   }
   snapshot(runId:string):DispatchSnapshot {
     return this.db.transaction(()=>{

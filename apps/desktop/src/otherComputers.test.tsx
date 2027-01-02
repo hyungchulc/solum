@@ -16,7 +16,7 @@ import { helpTopics } from './help'
 import { homeSnapshot } from './homeTestFixture'
 import { initializeI18n, translate } from './i18n'
 import { en, type MessageKey } from './i18n/locales/en'
-import { nativeCapturePreference, nativeFreezePreference, nativeTimelinePreference } from './nativeQuickCapture'
+import { nativeCapturePreference, nativeTimelinePreference } from './nativeQuickCapture'
 import { ariaKeys, shortcuts, shownKeys, type ShortcutId } from './shortcuts'
 import { initializeTheme } from './theme'
 
@@ -63,7 +63,7 @@ describe('what only a Mac has', () => {
     'desktop/components/AppleConnections.tsx': 'Connections shows it only where Apple apps are', 'desktop/components/AppleContacts.tsx': 'the same', 'desktop/components/AppleLocation.tsx': 'the same', 'desktop/components/AppleMail.tsx': 'the same', 'desktop/components/AppleNotes.tsx': 'the same',
     'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/calendar/macServer.ts': 'refuses with “only the Solum app on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three', 'core/models/appleModel.ts': 'only with the helper of the Mac app, and no such model is listed without it',
     'desktop/desktopFiles.ts': 'an error that is not shown, after a link that only a Mac follows', 'desktop/macSpeech.ts': 'only with the helper of the Mac app', 'desktop/components/voiceParts.tsx': 'only after a problem of that helper', 'desktop/components/MeetingSpeech.tsx': 'only where solumd has that helper',
-    'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/ShortcutSettings.tsx': 'the same', 'desktop/components/MeetingSettings.tsx': 'Settings shows it only there', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/Captions.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RecordingBar.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/VoiceSettings.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/ScreenRecording.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/ScreenFreeze.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
+    'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/ShortcutSettings.tsx': 'the same', 'desktop/components/MeetingSettings.tsx': 'Settings shows it only there', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/Captions.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RecordingBar.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/VoiceSettings.tsx': 'the microphone settings link is shown only on a Mac', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/ScreenRecording.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/DrawAndAsk.tsx': 'only the packaged Mac app opens this window', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
   }
   it('is named only where it is known that this is a Mac', () => {
     const found: string[] = []
@@ -129,8 +129,6 @@ const native = (invoke = vi.fn(async (_command: string, args?: Record<string, un
 }
 const settle = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setTimeout(resolve, 8)) })
 const switches = ['globalShortcut', 'quickCaptureShortcut', 'captionsShortcut', 'answerShortcut'].map(setting => `settings-general-${setting}-anywhere`)
-/** The frozen screen is only in the Mac app (#954). */
-const macSwitches = [...switches, 'settings-general-freezeShortcut-anywhere']
 const there = (...found: string[]) => found.filter(id => document.getElementById(id))
 
 describe('Solum on a computer that is no Mac', () => {
@@ -155,7 +153,7 @@ describe('Solum on a computer that is no Mac', () => {
       if (locale === 'en') expect(ONLY_THERE.exec(all)?.[0], name).toBeUndefined()
       expect(macTexts.map(t).filter(text => all.includes(text)), name + locale).toEqual([])
       for (const promise of ['No captures yet', 'Set up screen recording', 'Record the screen', 'Only the Mac app can record the screen.', 'Permission of macOS', 'Capture interval (sec)', 'Apple device connections',
-        'Skip capture while a password field is active', 'Shrink old capture pictures (days)', 'Pictures and text of the whole screen in use, while recording is on.', 'Transcript and summary after a recording', 'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.', 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.'] as const)
+        'Skip capture while a password field is active', 'Shrink old capture pictures (days)', 'Pictures and text of the whole screen in use, while recording is on.', 'Transcript and summary after a recording', 'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.', 'The recording of the screen and of meetings, jobs, Tasks, messengers, calendars, the inbox for agents, changes by agents, imports, and your tools.'] as const)
         expect(all.includes(t(promise)), `${name} ${locale}: ${promise}`).toBe(false)
       cleanup(); await settle()
     }
@@ -167,7 +165,8 @@ describe('Solum on a computer that is no Mac', () => {
   it('looks as before on a Mac', async () => {
     computer = mac; native(); await open(); await settle()
     fireEvent.click(document.querySelector('.settings-entry')!); fireEvent.click(document.getElementById('settings-tab-shortcuts')!)
-    expect(there(...macSwitches)).toEqual(macSwitches)
+    // Draw and ask is only in the Mac app (#954).
+    expect(there(...switches, 'settings-general-freezeShortcut')).toEqual([...switches, 'settings-general-freezeShortcut'])
     screen.getByText(/Command\+Shift\+C no longer works in Finder/)
     fireEvent.click(document.getElementById('settings-tab-advanced')!)
     expect(there('settings-advanced-shrinkCapturePicturesDays')).toHaveLength(1)
@@ -215,7 +214,7 @@ describe('Solum on a computer that is no Mac', () => {
 describe('a key for every app', () => {
   it('is promised by no switch under Wayland and asked for from no system, whatever was switched on before', async () => {
     const invoke = native()
-    for (const { setEnabled } of [nativeCapturePreference, nativeTimelinePreference, captionsDevice.preference, nativeFreezePreference]) setEnabled(true)
+    for (const { setEnabled } of [nativeCapturePreference, nativeTimelinePreference, captionsDevice.preference]) setEnabled(true)
     await open(); await settle()
     for (const command of ['set_quick_capture_shortcut', 'set_timeline_shortcut', 'set_captions_shortcut', 'set_answer_shortcut', 'set_freeze_shortcut'])
       expect(invoke.mock.calls.filter(([name]) => name === command).map(([, args]) => args!.shortcut).filter(Boolean), command).toEqual([])

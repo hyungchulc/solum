@@ -71,7 +71,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   const checked = ({name,encrypted,complete,leftOut}:BackupSummary) => !encrypted ? t(leftOut?.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name})
     : t('Every encrypted file of {name} is there and unchanged. Whether a passphrase opens it shows only when you restore it.',{name})+(complete?'':' '+t('It was not complete when it was made.'))
 
-  return <div className="space-y-3 p-3">
+  return <div className="space-y-3 p-4">
     <p className="muted">{t('A backup is a folder with your records, chats, files, settings and the memory in the workspace. Memory folders elsewhere and passwords of messengers are not in it.')}</p>
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {restore && !restore.done && <div role="group" aria-label={t('Restore')} className="card space-y-2">
@@ -97,7 +97,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(restore.id); return '' })}>{t('Got it')}</button></div>
     </div>}
     {found && folder && <BackupEncryption found={found} busy={busy} act={act}/>}
-    {!folder ? <p>{t('Choose a folder for backups above. Best on another disk.')}</p> : <>
+    {!folder ? <p>{t('Choose a folder above to make a backup.')}</p> : <>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className="btn primary" disabled={!!busy||!found} onClick={()=>void act('create',async()=>{
           const {backup} = await api.createBackup(found!.encryption)

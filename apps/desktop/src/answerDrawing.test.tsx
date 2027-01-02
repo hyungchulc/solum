@@ -201,8 +201,24 @@ describe('a drawing placed on the picture itself (place: picture)', () => {
     expect(container.textContent).not.toMatch(/example\.com|alert|foreignObject/)
     expect(container.querySelectorAll('script, img, image, a, iframe, foreignObject')).toHaveLength(0)
     expect(container.querySelector('[href], [src]')).toBeNull()
-    expect(container.querySelectorAll('line')).toHaveLength(1)
+    expect(container.querySelectorAll('line[marker-end]')).toHaveLength(1)
     expect(container.querySelector('text')?.textContent).toBe('lens')
+  })
+
+  it('has an edge under every shape, as a picture can have any colour, and moves a label to where it is read whole', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+    Object.defineProperty(SVGElement.prototype, 'getComputedTextLength', { configurable: true, value: () => 200 })
+    try {
+      const all: AnswerDrawingShape[] = [...shapes(), { kind: 'label', x: 0.95, y: 0.9, text: 'at the right edge' }]
+      const { container, rerender } = render(<PictureAnswerDrawing drawing={{ place: 'picture', shapes: all }}/>)
+      const drawn = [...container.querySelectorAll('svg > :not(defs)')]
+      expect(drawn.map(shape => shape.tagName)).toEqual(['line', 'line', 'rect', 'circle', 'path', 'line', 'line', 'rect', 'circle', 'text', 'path', 'text'])
+      expect(drawn.map(shape => shape.getAttribute('style')!.includes('--accent-contrast'))).toEqual([true, true, true, true, true, false, false, false, false, true, false, true])
+      const places = () => [...container.querySelectorAll('text')].map(text => Number(text.getAttribute('x')))
+      expect(places()).toEqual([200, 1000 - 200 - 7.5])
+      rerender(<AnswerDrawing drawing={{ place: 'card', shapes: all }}/>)
+      expect(places()).toEqual([120, 600 - 200 - 10.5])
+    } finally { Reflect.deleteProperty(SVGElement.prototype, 'getComputedTextLength') }
   })
 })
 

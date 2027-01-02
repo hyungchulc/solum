@@ -2,7 +2,8 @@ import { useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import type { Bootstrap, Effort, SettingsPatch, SolumSettings, Tier } from '../api'
 import { programIn } from '../../../../packages/core/src/models/accountIds'
-import { connectedPrograms } from '../../../../packages/core/src/models/programOrder'
+import { needsNoAccount } from '../../../../packages/core/src/models/modelsHere'
+import { connectedPrograms, programOrder } from '../../../../packages/core/src/models/programOrder'
 import { PROGRAMS } from '../../../../packages/core/src/models/programNames'
 import { DEFAULT_RESERVE, KNOWN_TIERS, SETTING_RANGES, TIERS } from '../../../../packages/core/src/settings/settings'
 import { counted, countedName, EFFORT_NAMES, effortsToSet, isLanguageModel, modelName, orderedName, ROLES, TIER_NAMES } from '../modelChoice'
@@ -31,15 +32,18 @@ function moved(list: readonly string[], id: string, to: string): string[] {
 }
 
 /** By buttons or by dragging. The same model is never in it twice. */
-function OrderList({ label, order, models, move, end }: {
+function OrderList({ label, order, models, move, isLast, end }: {
   label: string; order: readonly string[]; models: Bootstrap['models']
   /** By its name, because the order can change in another window meanwhile. */
   move: (id: string, to: string) => void
+  /** Those stand after all others, wherever they are moved. */
+  isLast?: (id: string) => boolean
   /** What stands after the two arrows. `gone` keeps the focus in the list when that takes its own row away. */
   end: (id: string, gone: () => void) => ReactNode
 }) {
   const { t, locale } = useI18n(), list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
-  const { held, over, hold } = useRowDrag(list, label, (id, at) => { if (id !== at.id && order.includes(at.id)) move(id, at.id) })
+  const passes = (id: string, other?: string) => other !== undefined && order.includes(other) && isLast?.(other) === isLast?.(id)
+  const { held, over, hold } = useRowDrag(list, label, (id, at) => { if (id !== at.id && passes(id, at.id)) move(id, at.id) })
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
   const pressed = (id: string, index: number, button: number) => focusOn(() => {
     const rows = [...list.current?.children ?? []] as HTMLElement[], row = rows.find(({ dataset }) => dataset.id === id) ?? rows[Math.min(index, rows.length - 1)]
@@ -55,7 +59,7 @@ function OrderList({ label, order, models, move, end }: {
     {order.map((id, index) => <li key={id} data-id={id} className="touch-none select-none" data-dragged={held === id || undefined}
       data-dragging={over?.id === id && held !== id || undefined} onPointerDown={event => hold(event, id)}>
       <MarkOfModel id={id} name={modelName(models, id, t)}/><span>{id === 'solum-local' ? t('No model') : orderedName(models, id, t)}<small>{notes(id)}</small></span>
-      {([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={!order[index + direction]}
+      {([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={!passes(id, order[index + direction])}
         aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: orderedName(models, id, t) })} onClick={() => { pressed(id, index, direction === -1 ? 0 : 1); move(id, order[index + direction]!) }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
       {end(id, () => pressed(id, index, 2))}</li>)}
   </ol>
@@ -75,13 +79,13 @@ export function Programs({ models, settings, save, busy, pick }: Props) {
   const { t } = useI18n(), { providerPriority: saved, providersOff: off, reserves } = settings
   const connected = connectedPrograms(models), order = [...saved, ...connected.filter(program => !saved.some(id => programIn(id) === program))]
   // One that is not there now keeps its place, and is not shown.
-  const shown = order.filter(id => !isProgram(id) || connected.includes(id))
+  const shown = programOrder({ providerPriority: saved, providersOff: [] }, connected)
   // What is off is written down with every change, because a list without that is read as one of an earlier version, where it said both.
   const store = (providerPriority: string[], providersOff = off) => void save({ providerPriority, providersOff })
   const label = t('Programs that Solum may choose')
   const plans = [...new Set([...counted(models).filter(({ id, available, kind, room }) => available && kind === 'cli' && !id.includes('/') && room && room.state !== 'unknown').map(({ id }) => id), ...Object.keys(reserves)])]
   return <Group title={label} hint={t('Solum takes the one with the most left until its reset. The order counts between equals, and it is the order of the menu in the chat.')}>
-    <div className="settings-list"><OrderList label={label} order={shown} models={models} move={(id, to) => store(moved(order, id, to))} end={(id, gone) => isProgram(id)
+    <div className="settings-list"><OrderList label={label} order={shown} models={models} isLast={needsNoAccount} move={(id, to) => store(moved(order, id, to))} end={(id, gone) => isProgram(id)
       ? <button type="button" role="switch" className="mac-switch" aria-label={t('Solum may choose {name}', { name: modelName(models, id, t) })} aria-checked={!off.includes(id)} onClick={() => store(order, off.includes(id) ? off.filter(other => other !== id) : [...off, id])}><span/></button>
       : <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: orderedName(models, id, t), label })} onClick={() => { gone(); store(order.filter(other => other !== id)) }}><X/></button>}/></div>
     <Disclosure title={t('Details')}>

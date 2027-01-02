@@ -195,17 +195,18 @@ describe("an outage", () => {
         .run(run, job, JSON.stringify({ kind: "prompt", prompt: { name: job } }), JSON.stringify({ key: "No model in your Auto list could answer. {reasons}", params: { reasons: [{ key: "{name}: {reason}", params: { name: "claude", reason } }] } }));
       return run;
     };
-    const direct = (job: string, n: number) => {
+    // An earlier version called it by another name.
+    const direct = (job: string, n: number, name = "Claude Code") => {
       const run = fails(job, n);
       db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state, summary, problem) VALUES (?, 0, ?, 'prompt', '{}', 'error', ?, ?)")
-        .run(run, job, signedOut(n), JSON.stringify({ key: "{name}: {reason}", params: { name: "Claude", reason: `Not logged in · Please run /login ${n}` } }));
+        .run(run, job, signedOut(n), JSON.stringify({ key: "{name}: {reason}", params: { name, reason: `Not logged in · Please run /login ${n}` } }));
       return run;
     };
-    const id = `run:${direct("a", 0)}`;
+    const id = `run:${direct("a", 0, "Claude")}`;
     auto("b", 1, { key: "{name}: {reason}", params: { name: "Claude", reason: "Invalid API key · Please run /login" } });
     await notices.markSeen([id]);
     auto("b", 2, { key: "It is not signed in." }); direct("c", 3);
-    expect(await failed()).toEqual([expect.objectContaining({ id, seen: true, since: hour(0), runs: 4, job: { id: "c", type: "own", name: "c" }, others: [{ id: "b", type: "own", name: "b" }, { id: "a", type: "own", name: "a" }], signIn: ["Claude"] })]);
+    expect(await failed()).toEqual([expect.objectContaining({ id, seen: true, since: hour(0), runs: 4, job: { id: "c", type: "own", name: "c" }, others: [{ id: "b", type: "own", name: "b" }, { id: "a", type: "own", name: "a" }], signIn: ["Claude Code"] })]);
     // The one that failed first works again. It is still the same outage for the others.
     works("a", 4);
     expect(await failed()).toMatchObject([{ id, seen: true, since: hour(1), runs: 3, others: [{ id: "b" }] }]);
@@ -423,14 +424,14 @@ describe("Tasks", () => {
     expect(await tasks()).toEqual([]);
     new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
     const good = ended("good", "finished", ["succeeded", "succeeded"]);
-    ended("bad", "finished", ["succeeded", "failed"]);
+    ended("bad", "finished", ["failed", "failed"]); ended("half", "finished", ["succeeded", "failed"]);
     ended("cut", "finished", ["succeeded", "held"]);
     db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id = 'run-cut'");
     ended("going", "running", ["sending"], null);
     ended("cancelled", "finished", ["succeeded", "cancelled"], undefined, "cancelled");
     // As an older version left them: one that it had not seen the end of, and one that the user had cancelled.
     ended("old", "uncertain", ["succeeded", "sending"]); ended("old cancelled", "uncertain", ["cancelled"], undefined, "cancelled");
-    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["good", "done"], ["old", "interrupted"]]);
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["good", "done"], ["half", "partly"], ["old", "interrupted"]]);
     expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
     await notices.markSeen(["task:run-good"], now);
     expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
@@ -438,7 +439,7 @@ describe("Tasks", () => {
     db.sqlite.exec("UPDATE task_api_starts SET again = 1, cut_off = 0 WHERE run_id = 'run-good'");
     expect((await list(now)).find((notice) => notice.kind === "task_ended" && notice.recordId === good)).toMatchObject({ id: "task:run-good:1", seen: false, outcome: "done" });
     db.deleteRecord(good);
-    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["old", "interrupted"]]);
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "interrupted"], ["half", "partly"], ["old", "interrupted"]]);
     expect(await tasks(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
   });
 

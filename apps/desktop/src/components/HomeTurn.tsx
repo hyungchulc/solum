@@ -25,7 +25,7 @@ export function AskedOn({device}:{device?:string}) {
 type Live={partial?:string;doing?:HomeLive['doing']}
 const isOn=({phase}:HomeActive)=>phase==='running'||phase==='cancelling'
 /** What goes on now, in words. */
-const nowText=(phase:HomeActive['phase'],{partial,doing}:Live,t:ReturnType<typeof useI18n>['t'])=>phase==='waiting'?t('Waiting for your approval'):phase==='interrupted'?t('Interrupted'):phase==='cancelling'?t('Stopping…')
+const nowText=({phase,end}:HomeActive,{partial,doing}:Live,t:ReturnType<typeof useI18n>['t'])=>phase==='waiting'?t('Waiting for your approval'):phase==='interrupted'?t(end==='stopped'?'Stopped':'Interrupted'):phase==='cancelling'?t('Stopping…')
   :doing?.kind==='web'?t('Searching the web…')
   :doing?.kind==='tool'?doing.name?t('Using {name}…',{name:doing.name}):t('Using a tool…')
   :doing?.kind==='reading'?doing.count?t('Reading sources ({count})…',{count:doing.count}):doing.name?t('Reading {name}…',{name:doing.name}):t('Reading…')
@@ -35,7 +35,10 @@ interface TurnProps {
   identity?:Identity;nameOf:(id:string)=>string
   /** Who asks to use a tool, when the turn does not say it. */
   model:string;deciding:boolean;decide:(decision:Decision)=>void
-  visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onOpenModelSettings?:()=>void;onReviewHome?:()=>void|Promise<void>
+  visible?:boolean
+  /** Who can answer instead, when the program that was asked is at its limit. */
+  another?:{name:string;ask:()=>void}
+  onOpenRecord?:(id:string)=>void|Promise<unknown>;onOpenModelSettings?:()=>void;onReviewHome?:()=>void|Promise<void>
 }
 /** What there is of an answer up to now, and the question that it has for the user. */
 function TurnAnswer({turn,partial,steps=turn.tools,identity,nameOf,model,deciding,decide,visible,onOpenRecord,onOpenModelSettings,onReviewHome}:TurnProps&{turn:HomeActive;partial?:string;steps?:HomeActive['tools']}) {
@@ -72,8 +75,8 @@ export function HomeTurn({active,live,several,steps,stopping=false,cancel,stop,m
     </>}
     <TurnAnswer turn={active} partial={partial} steps={steps} {...answer}/>
     <div className="muted flex flex-wrap gap-2 items-center">{running&&<LoaderCircle className="animate-spin" aria-hidden="true"/>}
-      <span role="status">{nowText(phase,live,t)}{phase==='interrupted'&&partial&&<> · {t('This answer is not complete.')}</>}{problem&&<> · {problem}</>}</span>
-      {problem&&<WhereToChange {...answer}/>}
+      <span role="status">{nowText(active,live,t)}{phase==='interrupted'&&active.end!=='stopped'&&partial&&<> · {t('This answer is not complete.')}</>}{problem&&<> · {problem}</>}</span>
+      {problem&&(answer.another?<button type="button" className="btn" onClick={event=>{toField(event.currentTarget);answer.another!.ask()}}>{t('Ask {model} instead',{model:answer.another.name})}</button>:<WhereToChange {...answer}/>)}
       {phase!=='interrupted'&&<button type="button" className="btn" disabled={stopping||phase==='cancelling'} onClick={cancel}>{stop}{several&&<>: <span dir="auto">{short(active.message)}</span></>}</button>}</div>
   </>
 }
@@ -106,7 +109,7 @@ function BesideTurn({turn,decision,stop,stopping=false,next,...answer}:BesidePro
   // What it asks the user is in view without a press, each time anew.
   const [chosen,choose]=useState<{call?:string;open:boolean}>(),shown=chosen&&chosen.call===call?.id?chosen.open:!!call
   const failed=phase==='interrupted',problem=failed&&homeReason(turn.problem,locale),elapsed=useElapsed(turn.startedAt,phase==='running')
-  const now=[nowText(phase,{partial,doing},t),problem,elapsed].filter(Boolean).join(' · ')
+  const now=[nowText(turn,{partial,doing},t),problem,elapsed].filter(Boolean).join(' · ')
   const leave=(does:()=>unknown)=>(event:{currentTarget:Element})=>{const from=event.currentTarget;toField(from);void does()}
   return <li>
     <div className="beside-line">

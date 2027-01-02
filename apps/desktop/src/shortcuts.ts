@@ -9,7 +9,7 @@ type General = SolumSettings['general']
 /** Where the keys work, in the order of the list. */
 export const shortcutPlaces = {
   app: 'Everywhere in Solum', anywhere: 'In any app, with Quick write on in the Mac app', chat: 'In a message', palette: 'In the command palette', capture: 'In Quick note', timeline: 'In the timeline',
-  notes: 'In the notes of a record', page: 'In the editor of a memory page', captions: 'On the handle of the live captions',
+  record: 'In the window of a record', notes: 'In the notes of a record', page: 'In the editor of a memory page', captions: 'On the handle of the live captions',
 } as const satisfies Record<string, MessageKey>
 
 interface Shortcut {
@@ -41,7 +41,7 @@ export const shortcuts = {
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
   captions: { place: 'app', does: 'Show or hide the live captions', setting: 'captionsShortcut' },
   answer: { place: 'app', does: 'Look for an answer to what was said last', setting: 'answerShortcut' },
-  freeze: { place: 'app', does: 'Freeze the screen now, draw on it, and ask about a part of it.', setting: 'freezeShortcut' },
+  freeze: { place: 'app', does: 'Draw around something on the screen and ask about it. It works in every app.', setting: 'freezeShortcut' },
   quickWriteDictate: { place: 'anywhere', does: 'Dictate: hold it and speak', setting: 'quickWriteDictateShortcut', native: true },
   quickWriteAsk: { place: 'anywhere', does: 'Write for me: hold it and say what you want, or press it', setting: 'quickWriteAskShortcut', native: true },
   quickWriteType: { place: 'anywhere', does: 'Type what you want written', setting: 'quickWriteTypeShortcut', native: true },
@@ -74,7 +74,10 @@ export const shortcuts = {
   moveBox: { place: 'timeline', does: 'Move the box while you draw on a picture', keys: ['Left', 'Right', 'Up', 'Down'] },
   sizeBox: { place: 'timeline', does: 'Change the size of the box', keys: ['Shift+Left', 'Shift+Right', 'Shift+Up', 'Shift+Down'] },
   useMarked: { place: 'timeline', does: 'Ask about the marked part', keys: ['Enter'] },
-  undoMark: { place: 'timeline', does: 'Undo the last mark on the frozen screen', keys: ['CommandOrControl+Z'] },
+  undoMark: { place: 'timeline', does: 'Undo the last line that you drew on the screen', keys: ['CommandOrControl+Z'] },
+  saveRecord: { place: 'record', does: 'Save changes', keys: ['CommandOrControl+Enter'], either: true },
+  previousRecord: { place: 'record', does: 'Previous record', keys: ['Alt+Up'] },
+  nextRecord: { place: 'record', does: 'Next record', keys: ['Alt+Down'] },
   bold: { place: 'notes', does: 'Bold', keys: ['CommandOrControl+B'], either: true },
   italic: { place: 'notes', does: 'Italic', keys: ['CommandOrControl+I'], either: true },
   code: { place: 'notes', does: 'Code', keys: ['CommandOrControl+E'], either: true },
@@ -102,10 +105,10 @@ export const letGo = (event: KeyboardEvent, shortcut: string, mac = isApplePlatf
 
 function keysNow(id: ShortcutId, general: General, mac: boolean): readonly string[] {
   const { keys, setting } = row(id, mac)
-  return setting ? [general[setting]] : keys!
+  return setting ? [general[setting]].filter(Boolean) : keys!
 }
 
-/** The keys as this computer writes them. */
+/** The keys as this computer writes them. None when the user has switched them off. */
 export const shownKeys = (id: ShortcutId, general: General, mac = isApplePlatform()): string[] => keysNow(id, general, mac).map(key => formatShortcut(key, mac))
 /** The same keys for `aria-keyshortcuts`. */
 export const ariaKeys = (id: ShortcutId, general: General, mac = isApplePlatform()): string => keysNow(id, general, mac).map(key => ariaShortcut(key, mac)).join(' ')

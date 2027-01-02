@@ -16,7 +16,7 @@ import { runEvalCases, type AskLikeHome } from "../models/answerEvalCases.js";
 import { generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf, type Destination } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted, type Routing } from "../models/routing.js";
-import { accountLabel } from "../models/aiAccounts.js";
+import { modelLabel } from "../models/aiAccounts.js";
 import { homePolicy } from "../models/homePolicy.js";
 import type { SentPart, SentUse } from "../models/sentLog.js";
 import { budgetStatus } from "../models/usage.js";
@@ -642,11 +642,11 @@ export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: P
 }
 
 /** The models that Solum came to first and that failed or were at a limit, each with the reason. Not those that were not asked for another reason. */
-export const switched = (routing: Routing | undefined): string[] => (routing?.skipped ?? []).filter(({ asked, limit }) => asked || limit).map(({ model, reason }) => `Another model was asked instead of ${accountLabel(model)}: ${reason.replace(/\s+/g, " ")}` satisfies string);
+export const switched = (routing: Routing | undefined): string[] => (routing?.skipped ?? []).filter(({ asked, limit }) => asked || limit).map(({ model, reason }) => `Another model was asked instead of ${modelLabel(model)}: ${reason.replace(/\s+/g, " ")}` satisfies string);
 
 /** Nothing but the prompt goes out, not even the user's rules. */
 async function ask(call: StepCall): Promise<StepResult> {
   if (call.own) return call.own(call);
   const { reply, modelUsed, routing } = await askAlone(call.db, call.prompt!, { system: PROMPT_RULES, prompt: call.prompt!.prompt, about: [{ kind: "message" }] }, call.signal);
-  return { summary: lines(`${accountLabel(modelUsed)} answered with ${reply.length} characters.`, ...switched(routing)), metrics: { answerCharacters: reply.length }, log: reply };
+  return { summary: lines(`${modelLabel(modelUsed)} answered with ${reply.length} characters.`, ...switched(routing)), metrics: { answerCharacters: reply.length }, log: reply };
 }

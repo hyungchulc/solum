@@ -37,7 +37,7 @@ it("gives the last step its deadline in working time: a sleep does not use it up
   writeFileSync(join(root, "go"), "");
   expect((await answer).reply).toBe("Together");
   rmSync(join(root, "go"));
-  await expect(ask()).rejects.toThrow("Claude was stopped.");
+  await expect(ask()).rejects.toThrow("Claude Code was stopped.");
 });
 
 it("has the model of the chat first, and then each one that has given a result", () => {
