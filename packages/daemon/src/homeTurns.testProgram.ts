@@ -9,8 +9,11 @@ import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
+/** The last one is there only when its program has written all of it. */
+const linesOf = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1) : []);
+
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
-export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
+export interface Part { when: string; /** Only when it is told this too, such as a line of the work list. */ sees?: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; /** The plan of a Task, when the planner is asked for one. */ task?: object; /** The service is out of reach, and with `true` it is certain that nobody got it. */ refused?: true | string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
 
 /**
  * A workspace with a real solumd and a slow program in the place of Claude. It writes piece by piece as Claude does, writes down what
@@ -48,7 +51,7 @@ if (judged) {
   process.exit(0);
 }
 fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: ${JSON.stringify(name)}, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown: args.includes("--include-partial-messages") }) + "\\n");
-const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when)) ?? { say: ["Fine."] };
+const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when) && (!one.sees || system.includes(one.sees))) ?? { say: ["Fine."] };
 if (plans && JSON.parse(input).offer?.tool === "plan_task") { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(part.task ?? { done: true }), usage: { input_tokens: 5, output_tokens: 2 } })); process.exit(0); }
 const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
 (async () => {
@@ -58,7 +61,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   const pieces = raw ? [raw] : coded ? say.map((text, index) => (index ? "" : '{"answer":"') + JSON.stringify(text).slice(1, -1) + (index === say.length - 1 ? '"}' : "")) : say;
   if (args.includes("--include-partial-messages")) line({ type: "stream_event", event: { type: "message_start" } });
   for (const [index, text] of pieces.entries()) {
-    if (part.holdAt === index) { fs.appendFileSync(dir + "/held", part.when + "\\n"); while (!fs.existsSync(dir + "/go")) { if (!fs.existsSync(dir + "/play.json")) process.exit(0); await wait(10); } }
+    if (part.holdAt === index) { fs.appendFileSync(dir + "/held", part.when + "\\n"); while (!fs.existsSync(dir + "/go") && !fs.existsSync(dir + "/go." + encodeURIComponent(part.when))) { if (!fs.existsSync(dir + "/play.json")) process.exit(0); await wait(10); } }
     if (args.includes("--include-partial-messages")) line({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
   }
   if (part.dies) process.exit(3);
@@ -68,17 +71,17 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   }
 
   play(parts: Part[]) { writeFileSync(path.join(this.dir, "play.json"), JSON.stringify(parts)); }
-  /** Lets everything that waits go on, now and from now on. */
-  go() { writeFileSync(path.join(this.dir, "go"), ""); }
+  /** Lets everything that waits go on, now and from now on, or only the part with these words. */
+  go(when?: string) { writeFileSync(path.join(this.dir, when === undefined ? "go" : "go." + encodeURIComponent(when)), ""); }
   hold() { rmSync(path.join(this.dir, "go"), { force: true }); }
   runs() {
     const file = path.join(this.dir, "runs.jsonl");
-    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { program: string; pid: number; plans: boolean; asked: string; input: string; system: string; locked: boolean; shown: boolean }) : [];
+    return linesOf(file).map((line) => JSON.parse(line) as { program: string; pid: number; plans: boolean; asked: string; input: string; system: string; locked: boolean; shown: boolean });
   }
   /** What was asked about messages that wait. */
   judged() {
     const file = path.join(this.dir, "judged.jsonl");
-    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { earlier: { number: number; message: string }[]; last: string }) : [];
+    return linesOf(file).map((line) => JSON.parse(line) as { earlier: { number: number; message: string }[]; last: string });
   }
   /** Which messages a program has got to answer. */
   asked() { return this.runs().map(({ asked }) => asked); }

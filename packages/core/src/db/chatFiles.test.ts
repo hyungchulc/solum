@@ -55,14 +55,15 @@ describe("the files of a chat", () => {
 describe("files that were never sent", () => {
   it("go when nothing has named them for long, and never before", () => {
     installHomeConversationSchema(db);
-    const { files, list } = folder("a.txt"), sent = put("sent.txt"), loose = put("loose.txt"), draft = put("draft.txt"), cut = put("cut.txt"), half = put("half-of-a-folder.txt");
+    const { files, list } = folder("a.txt"), sent = put("sent.txt"), loose = put("loose.txt"), draft = put("draft.txt"), cut = put("cut.txt"), beside = put("beside.txt"), half = put("half-of-a-folder.txt");
     const record = db.createRecord({ type: "note", title: "N", provenance: "user_direct" }), ofRecord = put("record.txt", "a", record.id);
     chats.add(undefined, say(sent, list));
     db.sqlite.prepare("UPDATE home_conversation SET draft_files = ?, active_files = ?").run(JSON.stringify([draft.id]), JSON.stringify([cut.id]));
+    db.sqlite.prepare("INSERT INTO home_aside (active_id, active_message, active_phase, active_started, active_files) VALUES ('a', 'What is in it?', 'running', '2026-01-01T00:00:00.000Z', ?)").run(JSON.stringify([beside.id]));
     expect(tidyChatFiles(db, later(UNSENT_FILE_DAYS - 1))).toBe(0);
     expect(tidyChatFiles(db, later(UNSENT_FILE_DAYS + 1))).toBe(2);
     expect(there(loose, half)).toEqual([false, false]);
-    expect(there(list, ...files, sent, draft, cut, ofRecord)).toEqual(Array(6).fill(true));
+    expect(there(list, ...files, sent, draft, cut, beside, ofRecord)).toEqual(Array(7).fill(true));
     expect(tidyChatFiles(db, later(UNSENT_FILE_DAYS + 1))).toBe(0);
   });
 

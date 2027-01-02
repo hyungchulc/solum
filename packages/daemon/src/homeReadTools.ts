@@ -3,7 +3,7 @@ import {
   type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, SentLog, type SentPart, personalTouchesRule, updateSettings, getSettings, outgoingCover, privateMode,
 } from "@solum/core";
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
-import { homeWorksPrompt, worksInDb } from "./homeWorks.js";
+import { homeWorksPrompt, RUNNING_RULES, runningCall, worksInDb, type RunningTurns } from "./homeWorks.js";
 import { CHANGE_RULES,MAX_NOTE,plannedChange,wordsFrom,type HomeChange } from "./homeChanges.js";
 import { DIRECT_TASK_RULES,HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { CONSIDER_JOB_RULE,HOME_JOB_RULES,type HomeJobOffer } from "./homeJobPlanner.js";
@@ -124,7 +124,7 @@ export interface HomeReadResult {
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
  * tools. No MCP connector receives search results, a connected service or a memory plugin is asked only when the user has allowed that one, and only what may go to this chat is taken. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;/** Facts of this moment in the main conversation (#952): the last message here and what was finished since. */moment?:string;/** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952). */quick?:boolean;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;widgetOffer?:()=>HomeWidgetOffer|undefined;live?:AnswerLive;/** The IANA time zone of the phone that asked, when it named one. */timeZone?:string;/** When the question was written, when it waited for its turn. */writtenAt?:string},signal:AbortSignal,
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;/** Facts of this moment in the main conversation (#952): the last message here and what was finished since. */moment?:string;/** Asked from the small Quick Ask window: its answer gets no short line of Solum's own (#952). */quick?:boolean;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** What came with the message that nobody here can look into. The question that is searched with has none of it. */unseen?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;/** Only for a turn of the Home conversation. */connected?:HomeConnected;/** The turns that are answered beside this one. */running?:RunningTurns;widgetOffer?:()=>HomeWidgetOffer|undefined;live?:AnswerLive;/** The IANA time zone of the phone that asked, when it named one. */timeZone?:string;/** When the question was written, when it waited for its turn. */writtenAt?:string},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
@@ -317,6 +317,8 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const earlierText=question.directReply?earlier.map(x=>x.text):[...(summary?[summary.text]:[]),...earlier.map(x=>x.text)];
   const seen=new Set<string>();
   let directReply:HomeReadResult["directReply"],where:WhereGiven|undefined;
+  /** The answers made beside this one when it was first told of them. Each keeps its number until this one is done. */
+  let numbered:string[]|undefined;
   for(let turn=0;turn<MAX_CALLS&&modelId!==LOCAL_MODEL;turn++){
     assert();
     await revalidate();
@@ -341,7 +343,10 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     // What Home is running, waiting and just ended, as a short list for a model of a turn of the Home conversation (#906). A request that stays on this computer keeps its prompt lean: a local model has a small window.
     // The values are taken out of each whole message before its title is cut, with the cover that then goes on the request, so the placeholders are shared and come back in the answer. The list is about now, not the clock of a question that waited (#925).
     const worksHere=!!question.continuity&&!question.onDevice,cover=worksHere&&!privateMode(db).localOnly?outgoingCover(db):undefined;
-    const works=worksHere?worksInDb(db,{now:Date.now(),modelId:question.modelId,cover}):undefined,workNote=works?`\n\n${homeWorksPrompt(works)}`:"",workTitles=works?.map(({title})=>title)??[];
+    const works=worksHere?worksInDb(db,{now:Date.now(),modelId:question.modelId,cover,except:question.running?.own,nowOf:question.running?.nowOf}):undefined;
+    const mayTouch=!!question.running&&turn===0&&!snippets.length&&!webRequested&&!!works?.some(({answering})=>answering);
+    if(mayTouch)numbered??=works!.flatMap(({id,answering})=>answering?[id]:[]);
+    const workNote=works?`\n\n${homeWorksPrompt(works,{numbered:mayTouch?numbered:undefined})}${mayTouch?`\n${RUNNING_RULES}`:""}`:"",workTitles=works?.map(({title})=>title)??[];
     let entry:string|undefined,tail="",sentCharacters=rules.length+facts.length+prompt.length+workNote.length;
     const planned=await runRouted(db,{usedFor:question.usedFor??(question.situation?"channel":question.directReply?"chat":"tool_choice"),about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),...(connected?.sources.length?["search_connected",...(connected.held.length?["read_connected"]:[])]:[]),...(question.situation?[]:["create_dashboard"]),...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note","consider_change"]:[]),...(mayAskWhere?["current_location"]:[])]},...(where?.about?[where.about]:[]),{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))},...(connected?.held.length?[{kind:"connected" as const,names:connected.names}]:[])],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,...(cover&&{cover,coveredTail:()=>tail}),textLength:()=>sentCharacters,bare:!question.directReply,hide:where?.place?.hide,
       run:async(id,standing,send)=>{
@@ -362,6 +367,17 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       }});
     modelId=planned.modelUsed;initialRouting??=planned.routing;
     assert();
+    const touched=mayTouch?runningCall(planned.reply,works!,numbered!):undefined;
+    if(touched){
+      if(entry)new SentLog(db).onlyChose(entry);
+      const {work,does}=touched;
+      if(does==="add"){question.running!.add(work.id);assert();break;}
+      const stopped=question.running!.stop(work.id);
+      steps.push({server:"Solum",tool:"stop_work",input:{title:work.title},outcome:stopped?"answered":"unused",text:stopped?"It was stopped. What there was of its answer is in the conversation.":"It was over already."});
+      // The rest of the message is looked at as if this had not been in it.
+      if(!seen.has(planned.reply)){seen.add(planned.reply);turn--;}
+      continue;
+    }
     if(allowsDirect&&modelId!==LOCAL_MODEL){
       const answer=parseHomeAnswer(planned.reply);
       if(answer!==undefined&&question.answerApart?.(modelId))break;

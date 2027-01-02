@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { addColumn } from "../db/addColumn.js";
 import { messageFor, replyFor, type EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
@@ -16,6 +17,8 @@ const TABLE=`CREATE TABLE IF NOT EXISTS home_conversation_summaries(
   source_digest TEXT NOT NULL,
   summary TEXT NOT NULL,
   model TEXT NOT NULL,
+  -- The same for as long as it is only extended. One that is made after a turn in it changed has another. An earlier Solum writes none.
+  generation TEXT,
   PRIMARY KEY(conversation_id,scope)
 );
 CREATE TRIGGER IF NOT EXISTS home_summary_turn_removed AFTER DELETE ON conversation_turns
@@ -23,9 +26,9 @@ BEGIN DELETE FROM home_conversation_summaries WHERE conversation_id=OLD.conversa
 CREATE TRIGGER IF NOT EXISTS home_summary_turn_changed AFTER UPDATE OF message,reply,on_device,imported,model_used,created_at,conversation_id ON conversation_turns
 BEGIN DELETE FROM home_conversation_summaries WHERE conversation_id IN (OLD.conversation_id,NEW.conversation_id); END;`;
 /** Idempotent schema only, without reading or sending any conversation. */
-export function installHomeContinuitySchema(db:OneDb):void {db.sqlite.exec(TABLE);}
+export function installHomeContinuitySchema(db:OneDb):void {db.sqlite.exec(TABLE);addColumn(db,"home_conversation_summaries","generation","TEXT");}
 type Row={id:number;message:string;reply:string;model_used:string;created_at:string;imported:number;on_device:number;unfinished?:string|null};
-type Cached={first_id:number;through_id:number;covered_count:number;source_digest:string;summary:string;model:string};
+type Cached={first_id:number;through_id:number;covered_count:number;source_digest:string;summary:string;model:string;generation:string|null};
 const clipped=(value:string,limit:number)=>{
   if(limit<=0)return "";
   if(value.length<=limit)return value;
@@ -119,7 +122,7 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
   if(cached&&(!Number.isSafeInteger(cached.through_id)||cached.first_id!==first||count(cached.through_id-1,cached.through_id+1)!==1||cached.covered_count!==count(0,cached.through_id+1)||!/^[0-9a-f]{64}$/.test(cached.source_digest)||typeof cached.summary!=="string"||cached.summary.length>SUMMARY_CHARS)){
     db.sqlite.prepare("DELETE FROM home_conversation_summaries WHERE conversation_id=? AND scope=?").run(id,scope);cached=undefined;
   }
-  let expected=cached?.source_digest,saved=false;
+  let saved=false;
   const after=cached?.through_id??0;
   const pending=count(after,bottom);
   // When a turn is about to fall out, those behind it that go along for now are put in too, except for the newer half. Else each message
@@ -129,7 +132,9 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
   const older=pending?rows(db,id,localOnly,after,until,true):[],olderVersion=digest(older),source=packOlder(older,budget),sourceIds=source.map(row=>row.id);
   const current=()=>!!db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(id)&&
     // A Task that ends meanwhile adds its results behind these. That changes nothing of what went along.
-    digest(rows(db,id,localOnly,0,(all[0]?.id??0)+1))===version&&digest(pending?rows(db,id,localOnly,after,until,true):[])===olderVersion&&cachedRow()?.source_digest===expected;
+    digest(rows(db,id,localOnly,0,(all[0]?.id??0)+1))===version&&digest(pending?rows(db,id,localOnly,after,until,true):[])===olderVersion&&
+    // Another turn that runs beside this one can have extended the synopsis. Only a change of a turn that it covers takes it away.
+    (!cached||cachedRow()?.generation===cached.generation);
   const key=JSON.stringify([id,scope]),known=failures.get(db)??new Map<string,Failed>(),before=known.get(key),same=before?.after===after?before:undefined;
   failures.set(db,known);
   const waits=!!same&&same.times>=MOST_FAILURES&&same.bottom===bottom;
@@ -143,13 +148,14 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
       if(isIncognito(db)||saved||!source.length||!summary||!model||model.length>200)return;
       return db.transaction(()=>{
         if(!current())return;
-        const first=cached?.first_id??sourceIds[0]!,through=sourceIds.at(-1)!,covered=(cached?.covered_count??0)+sourceIds.length;
-        const chain=digest([cached?.source_digest??null,source]);
-        db.sqlite.prepare(`INSERT INTO home_conversation_summaries(conversation_id,scope,first_id,through_id,covered_count,source_digest,summary,model)
-          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(conversation_id,scope) DO UPDATE SET first_id=excluded.first_id,through_id=excluded.through_id,covered_count=excluded.covered_count,source_digest=excluded.source_digest,summary=excluded.summary,model=excluded.model`)
-          .run(id,scope,first,through,covered,chain,summary,model);
-        expected=chain;saved=true;known.delete(key);
-        return earlier(summary,covered,count(through,bottom));
+        const first=cached?.first_id??sourceIds[0]!,through=sourceIds.at(-1)!,covered=(cached?.covered_count??0)+sourceIds.length,made=earlier(summary,covered,count(through,bottom));
+        saved=true;known.delete(key);
+        // One that was extended meanwhile stays as it is, and this one serves its own turn only.
+        if(cachedRow()?.source_digest!==cached?.source_digest)return made;
+        db.sqlite.prepare(`INSERT INTO home_conversation_summaries(conversation_id,scope,first_id,through_id,covered_count,source_digest,summary,model,generation)
+          VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(conversation_id,scope) DO UPDATE SET first_id=excluded.first_id,through_id=excluded.through_id,covered_count=excluded.covered_count,source_digest=excluded.source_digest,summary=excluded.summary,model=excluded.model`)
+          .run(id,scope,first,through,covered,digest([cached?.source_digest??null,source]),summary,model,randomUUID());
+        return made;
       });
     }};
 }

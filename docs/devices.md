@@ -139,8 +139,8 @@ POST /v1/records/<id>        {"version": "<from the answer before>", "change": {
               -> {"state": "changed", "record": {…}}
 GET  /v1/chat?after=<at>&since=<number>
               -> {"at": "…", "conversation": "<id>", "who": {"id": "claude", "name": "Claude", "available": true}, "questions": {"left": 49, "most": 50},
-                  "now": {"id", "state", "text", "answer", "who", "at", "from", "doing"}, "next": [{"id", "state", "text", "at", "from", "reason"}],
-                  "asks": [{"id", "kind", "title", "turn"}], "more": false,
+                  "now": {"id", "state", "text", "answer", "who", "at", "from", "doing"}, "beside": [{…as now}],
+                  "next": [{"id", "state", "text", "at", "from", "reason"}], "asks": [{"id", "kind", "title", "turn", "question"}], "more": false,
                   "turns": [{"number", "text", "answer", "who", "at", "state", "from", "files", "sources"}]}
 GET  /v1/chat?before=<number>       the turns before that one
 POST /v1/chat    {"text": "What is due this week?", "key": "<one for each question>", "to": "<who.id, as it was shown>", "timeZone": "America/New_York"}
@@ -253,7 +253,7 @@ Everywhere else, and when something of it does not work, the line stays. **Nothi
 
 ## The chat
 
-There is one Home chat. What a phone asks is in it on the computer, with "Asked on" and the name of the device, and what is asked on the computer is on the phone. A question from a phone waits with the messages that you send during an answer, goes out in its turn, and knows what was said before. Which model answers, and how long it thinks, is what is chosen in Home at that moment.
+There is one Home chat. What a phone asks is in it on the computer, with "Asked on" and the name of the device, and what is asked on the computer is on the phone. A question from a phone is answered at once, also while the computer is still at something long. It waits only when as much is being answered as the computer can do at one time, and it knows what was said before. Which model answers, and how long it thinks, is what is chosen in Home at that moment.
 
 - **Two requests.** `POST /v1/chat` gives a number at once. The answer is written on the computer, whether the phone is there or not. So the app can be closed, or the phone can move to another network.
 - **The phone's clock.** `timeZone` in `POST /v1/chat` is the IANA zone of the phone, such as `America/New_York`. "Now", "today" and "tomorrow" in the question are read on that clock, at the moment the question was written, and a question that waits keeps that moment and zone. When the phone is in another zone than the computer, the model is told both clocks and names both in the answer ("15:00 in New York (21:00 at home)"). Without `timeZone` the computer's clock is used as before. A zone that Solum does not know is refused with 400, and nothing is asked. The app on the phone sends its own zone with each question. A place that the question names wins for its time: "15:00 Berlin time" is read on the clock of `Europe/Berlin`, not the phone's. A place whose time zone Solum does not know, or that could mean more than one time zone, is not guessed: the time is read on the phone's clock and the answer says by which clock it went.
@@ -261,7 +261,8 @@ There is one Home chat. What a phone asks is in it on the computer, with "Asked 
 - **Who answers** is in `who`. Show it before the first message, and send its `id` as `to`. When somebody else would answer by then, nothing is asked, and `why` is `who`. With Auto, `may` has the names of those who can be asked. Each answer has its own `who`.
 - **Something new.** With `after`, the request waits until something is different, for 20 seconds at most and for 1 second at least. Send the `at` of the last answer. Then ask again with the new one. A device has one such request at a time; the next one ends it. Without `after` the answer comes at once. `since` is the number of the last turn that the phone has, and leaves out all before it. When `conversation` is another one, what the phone has is gone here.
 - **While it is written,** `answer` has what is there, always from its beginning. `doing` says what goes on before the next word: `web`, `tool`, `reading` or `thinking`.
-- **`busy`** in place of `now` means that something else is being answered that stays on this computer. A question waits for it.
+- **Several at once.** `now` is the newest question that has no answer yet. `beside` has the earlier ones that still go on, each with its own state, and each can be stopped by itself. When one of them is done, it is the newest of the `turns`.
+- **`busy`** in place of `now` means that something is being answered that stays on this computer.
 
 | `state` | What is true of a question |
 | --- | --- |
@@ -273,7 +274,7 @@ There is one Home chat. What a phone asks is in it on the computer, with "Asked 
 | `done` | The answer is complete |
 | `gone` | It is not there any more: taken back, cleared with the chat, or put together with another one that waits again |
 
-**What Solum asks.** `asks` has what waits for a yes: a tool of the user (`tool`), where the computer is (`place`) and a Task (`task`). `GET /v1/chat/asks/<id>` has all that the computer shows of it: the exact call, or every text of the Task with who gets it and what it can cost. Show all of it. `shown` stands for exactly that, and a yes needs it. The phone can allow it **once** or say no. The first answer counts, wherever it comes from. After it the question is gone on the other side within two seconds, and a second answer gets 409.
+**What Solum asks.** `asks` has what waits for a yes, each with the `question` that it is for, or the `turn` when that is answered already: a tool of the user (`tool`), where the computer is (`place`) and a Task (`task`). `GET /v1/chat/asks/<id>` has all that the computer shows of it: the exact call, or every text of the Task with who gets it and what it can cost. Show all of it. `shown` stands for exactly that, and a yes needs it. The phone can allow it **once** or say no. The first answer counts, wherever it comes from. After it the question is gone on the other side within two seconds, and a second answer gets 409.
 
 **Only on the computer:** always allow a tool, allow where the computer is (the phone can say no), save a job at set times (`onComputer` is there in its turn), new rights, connections and settings. A command-line program that you let do more than Manual runs in Manual for a question from a phone, because that yes was for messages that you send in the app. So such a question is never put into an answer that was asked for on the computer.
 

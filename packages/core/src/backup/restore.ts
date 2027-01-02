@@ -649,14 +649,15 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     // A restored thread keeps its source turns, never a derived summary from a previous generation.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_conversation_summaries'").get()) sqlite.exec("DELETE FROM home_conversation_summaries");
-    // The Home thread comes back with what the user wrote. The turn that was running when the backup was made is over, and a draft keeps
+    // The Home thread comes back with what the user wrote. The turns that were running when the backup was made are over, and a draft keeps
     // no model of the backup, so that a choice of then cannot undo the settings after the restore, and nothing goes out by itself.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'home_conversation'").get()) sqlite.exec(
       "UPDATE home_conversation SET draft_model = NULL, draft_effort = NULL, active_id = NULL, active_message = NULL, active_private = NULL, active_files = NULL,"
       + " active_model = NULL, active_effort = NULL, active_phase = NULL, active_started = NULL, active_call = NULL, active_owner = NULL, active_workspace = NULL,"
       + " active_clear_revision = NULL, active_turn_count = NULL");
     // A backup from before Solum kept a partial answer has none of these.
-    for (const column of ["active_partial", "active_end", "active_restored", "active_additions"]) if (sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name = ?").get(column)) sqlite.exec(`UPDATE home_conversation SET ${column} = NULL`);
+    for (const column of ["active_partial", "active_end", "active_restored", "active_additions", "active_answer"]) if (sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name = ?").get(column)) sqlite.exec(`UPDATE home_conversation SET ${column} = NULL`);
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'home_aside'").get()) sqlite.exec("DELETE FROM home_aside");
     // What a meeting's completion has done comes back. A claim of the backup is over, and its lane counts from a new generation.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion'").get()) sqlite.exec("UPDATE meeting_completion SET claim = NULL, claim_at = NULL, claim_expires_at = NULL WHERE claim IS NOT NULL");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion_policy'").get()) sqlite.exec("UPDATE meeting_completion_policy SET generation = generation + 1 WHERE lane = 1");

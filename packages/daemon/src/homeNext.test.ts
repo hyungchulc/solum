@@ -1,6 +1,6 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Conversations, HOME_WIDGET_TEXTS, updateSettings } from "@solum/core";
+import { Conversations, HOME_WIDGET_TEXTS, programsAtOnce, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
 import { HomeDesk, until } from "./homeTurns.testProgram.js";
@@ -10,14 +10,25 @@ let desk: HomeDesk;
 beforeEach(() => { desk = new HomeDesk(); vi.stubEnv("PATH", desk.env.PATH); vi.stubEnv("OLLAMA_HOST", desk.env.OLLAMA_HOST); });
 afterEach(async () => { await desk.close(); vi.unstubAllEnvs(); });
 
+/** With room for one answer, so that what is sent during it waits. */
+async function open() {
+  await desk.open();
+  homeConversation(desk.ctx!).store.most = 1;
+}
 const SLOW = { when: "open tasks", say: ["You have ", "three."], holdAt: 1 };
-const written = (text: string) => until(async () => { const { active } = await desk.state(); return active?.partial === text && active; });
+const written = (text: string, message = "") => until(async () => { const { active } = await desk.state(); return active?.partial === text && active.message.includes(message) && active; });
 const idle = () => until(async () => { const state = await desk.state(); return !state.active && !state.next && state; });
 const turns = async () => (await desk.state()).turns.map(({ message, reply, unfinished }) => [message, reply, ...(unfinished ? [unfinished] : [])]);
 /** Asks one that is slow, and waits until its first words are there. */
 async function slow(message = "List my open tasks", more: Parameters<HomeDesk["ask"]>[1] = {}) {
   const { reply } = await desk.ask(message, more);
-  return { reply, id: (await written("You have ")).id };
+  return { reply, id: (await written("You have ", message)).id };
+}
+/** Slow ones until there is no room for another answer, and the last of them. */
+async function full() {
+  let last: Awaited<ReturnType<typeof slow>> | undefined;
+  for (let number = 1; number <= programsAtOnce(); number++) last = await slow(`List my open tasks ${number}`);
+  return last!;
 }
 async function next(message: string, more: Parameters<HomeDesk["ask"]>[1] = {}): Promise<string> {
   const { status, data } = await (await desk.ask(message, more)).reply;
@@ -27,7 +38,7 @@ async function next(message: string, more: Parameters<HomeDesk["ask"]>[1] = {}):
 
 describe("a message that is sent during an answer", () => {
   it("waits to preview a local card until its own turn, without asking a model to join it", async () => {
-    await desk.open();
+    await open();
     desk.play([SLOW]);
     const { reply } = await slow(), request = "Show usage by model on my dashboard";
     await next(request);
@@ -41,7 +52,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("is there at once and is answered in its order, without another press", async () => {
-    await desk.open();
+    await open();
     desk.play([SLOW]);
     const { reply } = await slow(), id = await next("What is a heron?"), later = await next("And a stork?", { effort: "high" });
     const { next: waiting, draft, active } = await desk.state();
@@ -61,7 +72,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("reaches the running answer when the model says that it adds to it", async () => {
-    await desk.open();
+    await open();
     desk.play([{ when: "this week", say: ["One this week."], addsTo: 1 }, SLOW]);
     const { reply, id } = await slow(), added = await next("Only the ones from this week");
     expect(added).not.toBe(id);
@@ -73,7 +84,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("shows what was added under the running message, and stops both together", async () => {
-    await desk.open();
+    await open();
     desk.play([{ when: "this week", say: ["One ", "this week."], holdAt: 1, addsTo: 1 }, SLOW]);
     const { reply, id } = await slow(), added = await next("Only the ones from this week"), active = await written("One ");
     expect(active).toMatchObject({ id, message: "List my open tasks", additions: [{ id: added, message: "Only the ones from this week" }] });
@@ -87,7 +98,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("goes along with a message that waits itself", async () => {
-    await desk.open();
+    await open();
     desk.play([{ when: "Not the grey", addsTo: 2 }, SLOW]);
     const { reply } = await slow();
     await next("Which herons are there?");
@@ -101,7 +112,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("is changed or taken back before it goes out, and its old words are never sent", async () => {
-    await desk.open();
+    await open();
     desk.play([SLOW]);
     const { reply } = await slow(), first = await next("Old words"), second = await next("Not this");
     expect((await desk.send("PUT", `/api/home/next/${first}`, { message: "New words", expectedRevision: 7 })).status).toBe(409);
@@ -118,7 +129,7 @@ describe("a message that is sent during an answer", () => {
   it("gives edited words a new moment, so that what they say about tomorrow counts from when they were written", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T09:00:00Z") });
     try {
-      await desk.open();
+      await open();
       desk.play([SLOW]);
       const { reply } = await slow(), id = await next("Old words");
       vi.setSystemTime(new Date("2026-12-31T09:00:00Z"));
@@ -134,7 +145,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("goes on when the user stops the one before it, which keeps its place and what there was of it", async () => {
-    await desk.open();
+    await open();
     desk.play([SLOW]);
     const { reply, id } = await slow();
     await next("What is a heron?");
@@ -145,37 +156,47 @@ describe("a message that is sent during an answer", () => {
     expect(desk.asked()).toEqual(["List my open tasks", "What is a heron?"]);
   });
 
-  it("is held with the reason when the one before it got no answer, and goes when the user says so", async () => {
-    await desk.open();
-    desk.play([{ ...SLOW, error: "Overloaded" }]);
-    const { reply } = await slow(), id = await next("What is a heron?");
+  it("is held with the reason when the one that it belongs to got no answer, and goes when the user says so", async () => {
+    await open();
+    desk.play([{ when: "this week", addsTo: 1 }, { ...SLOW, error: "Overloaded" }]);
+    const { reply, id: first } = await slow();
+    // It cannot be asked again any more, so what belongs to it goes out after it.
+    homeConversation(desk.ctx!).attempts.get(first)!.live.acts();
+    const id = await next("Only the ones from this week"), other = await next("What is a heron?");
+    await until(() => desk.judged().length === 2);
     desk.go();
     expect((await reply).status).toBe(502);
-    const { next: held, active } = await desk.state();
+    // What has nothing to do with it goes on.
+    await until(async () => (await turns()).length);
+    const { next: held, active, beside } = await desk.state();
     expect(held).toMatchObject([{ id, state: "held", reason: { key: "The message before it got no answer, so Solum did not send this one by itself." } }]);
-    expect(active).toMatchObject({ phase: "interrupted", message: "List my open tasks" });
+    expect([active, beside]).toMatchObject([undefined, [{ phase: "interrupted", message: "List my open tasks" }]]);
     expect((await desk.send("POST", `/api/home/next/${id}/send`, {})).status).toBe(200);
     await idle();
+    expect(await turns()).toEqual([["What is a heron?", "Fine."], ["Only the ones from this week", "Fine."]]);
     // Nothing of what the user wrote is lost.
-    expect(await turns()).toEqual([["List my open tasks", "", "interrupted"], ["What is a heron?", "Fine."]]);
+    await (await desk.ask("And now?")).reply;
+    expect(await turns()).toEqual([["What is a heron?", "Fine."], ["Only the ones from this week", "Fine."], ["List my open tasks", "", "interrupted"], ["And now?", "Fine."]]);
+    expect(other).not.toBe(id);
   });
 
   it("waits again with the reason when it went out by itself and failed, and is not repeated", async () => {
-    await desk.open();
+    await open();
     desk.play([SLOW, { when: "heron", error: "Overloaded" }]);
-    const { reply } = await slow(), id = await next("What is a heron?"), behind = await next("And a stork?");
+    const { reply } = await slow(), id = await next("What is a heron?");
+    await next("And a stork?");
     desk.go();
     await reply;
-    const held = await until(async () => { const state = await desk.state(); return !state.active && state.next?.every(({ state }) => state === "held") && state.next; });
-    expect(held).toMatchObject([{ id, message: "What is a heron?", revision: 2 }, { id: behind }]);
+    const held = await until(async () => { const state = await desk.state(); return !state.active && state.next?.length === 1 && state.next; });
+    expect(held).toMatchObject([{ id, message: "What is a heron?", revision: 2, state: "held" }]);
     expect(JSON.stringify(held[0]!.reason)).toContain("Overloaded");
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(desk.asked()).toEqual(["List my open tasks", "What is a heron?"]);
-    expect(await turns()).toEqual([["List my open tasks", "You have three."]]);
+    expect(desk.asked()).toEqual(["List my open tasks", "What is a heron?", "And a stork?"]);
+    expect(await turns()).toEqual([["List my open tasks", "You have three."], ["And a stork?", "Fine."]]);
   });
 
   it("is sent once by two windows, and both see the same order", async () => {
-    await desk.open();
+    await open();
     desk.play([SLOW]);
     const { reply } = await slow(), { draft } = await desk.state();
     const saved = (await desk.send("PATCH", "/api/home/draft", { value: "What is a heron?", onDevice: false, modelId: "claude", attachmentIds: [], expectedRevision: draft.revision })).data.draft;
@@ -192,7 +213,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("is never put together with one that goes elsewhere, and nobody is even asked about it", async () => {
-    await desk.open();
+    await open();
     desk.play([{ when: "this week", addsTo: 1 }, SLOW]);
     const { reply } = await slow();
     await next("PRIVATE only the ones from this week", { onDevice: true, modelId: "solum-local" });
@@ -208,7 +229,7 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("stays out of a request to a service also when the one before it stays here", async () => {
-    await desk.open();
+    await open();
     // Something that stays here, and is running.
     const { store } = homeConversation(desk.ctx!);
     await desk.state();
@@ -223,11 +244,11 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("is held when its settings no longer hold: privacy, the model, a file", async () => {
-    await desk.open();
+    await open();
     // The first change is one that the running message does not survive either.
     const { db } = desk.ctx!, file = db.addAttachment({ name: "herons.txt", mimeType: "text/plain", bytes: Buffer.from("Grey.") });
     for (const [change, reason, more] of [
-      [() => updateSettings(db, { privacy: { homeWebSearch: false } }), "The message before it got no answer", {}],
+      [() => updateSettings(db, { privacy: { homeWebSearch: false } }), "Your privacy settings have changed", {}],
       [() => updateSettings(db, { privacy: { privateMode: true } }), "Your privacy settings have changed", {}],
       [() => db.sqlite.exec("UPDATE home_next SET chosen = 'codex'"), "Another model would get this now", {}],
       [() => db.sqlite.prepare("DELETE FROM attachments WHERE id = ?").run(file.id), "A file of this message cannot be read", { attachmentIds: [file.id] }],
@@ -247,21 +268,21 @@ describe("a message that is sent during an answer", () => {
   });
 
   it("does not repeat a turn whose program can have done something", async () => {
-    await desk.open();
+    await open();
     desk.play([{ when: "this week", addsTo: 1 }, SLOW]);
-    const { reply } = await slow();
-    homeConversation(desk.ctx!).attempt!.live.acts();
+    const { reply, id } = await slow();
+    homeConversation(desk.ctx!).attempts.get(id)!.live.acts();
     await next("Only the ones from this week");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(desk.judged()).toEqual([]);
+    await until(() => homeConversation(desk.ctx!).store.next.list()[0]?.addsTo);
     desk.go();
     await reply;
     await idle();
+    expect(desk.asked()).toEqual(["List my open tasks", "Only the ones from this week"]);
     expect(await turns()).toEqual([["List my open tasks", "You have three."], ["Only the ones from this week", "Fine."]]);
   });
 
   it("waits for the end of an incognito session, and then for the user", async () => {
-    await desk.open();
+    await open();
     desk.play([SLOW]);
     const { reply } = await slow();
     await next("What is a heron?");
@@ -277,18 +298,18 @@ describe("a message that is sent during an answer", () => {
   it("is still there after solumd was killed, and goes out once", async () => {
     desk.play([SLOW]);
     await desk.start();
-    await slow();
-    const id = await next("What is a heron?");
+    await full();
+    const before = desk.asked(), id = await next("What is a heron?");
     await desk.kill();
     desk.go();
     await desk.start();
-    const { next: held, active } = await desk.state();
+    const { next: held, active, beside } = await desk.state();
     expect(held).toMatchObject([{ id, message: "What is a heron?", state: "held", reason: { key: "Solum was closed before this went out, so it does not send it by itself." } }]);
-    expect(active).toMatchObject({ phase: "interrupted", message: "List my open tasks" });
-    expect(desk.asked()).toEqual(["List my open tasks"]);
+    expect([...beside ?? [], active]).toMatchObject(before.map((message) => ({ phase: "interrupted", message })));
+    expect(desk.asked()).toEqual(before);
     await Promise.all([1, 2, 3].map(() => desk.send("POST", `/api/home/next/${id}/send`, {})));
     await idle();
-    expect(desk.asked()).toEqual(["List my open tasks", "What is a heron?"]);
+    expect(desk.asked()).toEqual([...before, "What is a heron?"]);
     expect((await turns()).at(-1)).toEqual(["What is a heron?", "Fine."]);
   });
 
@@ -296,14 +317,13 @@ describe("a message that is sent during an answer", () => {
   it.each([["while it is answered", false], ["and its number belongs to another program by then", true]])("is not sent again when solumd is killed %s", async (_when, reused) => {
     await desk.start();
     desk.play([SLOW, { when: "heron", say: ["Herons ", "are grey."], holdAt: 1 }]);
-    const { id } = await slow();
-    const waiting = await next("What is a heron?");
+    const { id } = await full(), before = desk.asked(), waiting = await next("What is a heron?");
     await desk.send("POST", "/api/home/cancel", { id });
     expect((await written("Herons ")).id).toBe(waiting);
     await desk.kill();
     if (reused) {
       const db = new DatabaseSync(path.join(desk.workspace, "solum.db"));
-      db.prepare("UPDATE home_conversation SET active_owner = ?").run(process.pid);
+      for (const table of ["home_conversation", "home_aside"]) db.prepare(`UPDATE ${table} SET active_owner = ?`).run(process.pid);
       db.close();
     }
     desk.go();
@@ -312,12 +332,12 @@ describe("a message that is sent during an answer", () => {
     expect(left).toBeUndefined();
     expect(active).toMatchObject({ id: waiting, phase: "interrupted", message: "What is a heron?" });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(desk.asked()).toEqual(["List my open tasks", "What is a heron?"]);
+    expect(desk.asked()).toEqual([...before, "What is a heron?"]);
   });
 });
 
 it("keeps the files of a message that waits, and gives them back with it", async () => {
-  await desk.open();
+  await open();
   const { db } = desk.ctx!, file = db.addAttachment({ name: "herons.txt", mimeType: "text/plain", bytes: Buffer.from("Grey herons.") });
   desk.play([SLOW]);
   const { reply } = await slow(), id = await next("What is in it?", { attachmentIds: [file.id] });
@@ -334,12 +354,13 @@ it("keeps the files of a message that waits, and gives them back with it", async
 });
 
 it("clears what waits with the conversation, and says how many there are", async () => {
-  await desk.open();
-  desk.play([{ ...SLOW, error: "Overloaded" }]);
+  await open();
+  desk.play([SLOW, { when: "heron", error: "Overloaded" }]);
   const { reply } = await slow();
   await next("What is a heron?");
   desk.go();
   await reply;
+  await until(async () => (await desk.state()).next?.[0]?.state === "held");
   const { data } = await desk.send("POST", "/api/home/reset", {});
   expect(data.queued).toBe(1);
   expect((await desk.send("POST", "/api/home/reset", { confirmToken: data.token })).data.state.next).toBeUndefined();

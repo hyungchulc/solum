@@ -8,7 +8,7 @@ export interface Turn { number: number; text: string; answer: string; who: Who; 
 export interface Running { id: string; state: string; text: string; answer: string; who: Who; at: string; from?: string; doing?: string }
 /** A question that the computer has and that has not gone out yet. */
 export interface Next { id: string; state: "waiting" | "held"; text: string; at: string; from?: string; reason?: string }
-export interface Asks { id: string; kind: "tool" | "place" | "task"; title: string; turn?: number }
+export interface Asks { id: string; kind: "tool" | "place" | "task"; title: string; turn?: number; /** The one that is being answered and waits for this. */ question?: string }
 interface Part { role?: string; who: Who; place: string; system: string; prompt: string; tokens: number; usd: number }
 /** What Solum asks, as the computer shows it. A yes counts for exactly this. */
 export interface Whole extends Asks { shown: string; who?: Who; server?: string; tool?: string; description?: string; readOnly?: boolean; outside?: boolean; input?: unknown; onlyNo?: boolean; web?: boolean; exact?: boolean; workers?: Part[]; last?: Part; tokens?: number; usd?: number }
@@ -21,7 +21,7 @@ export interface ChatState {
   /** There was an answer of the computer since it was opened. */
   known: boolean;
   who?: Who; questions?: { left: number; most: number };
-  turns: Turn[]; now?: Running; busy: boolean; next: Next[]; asks: Asks[];
+  turns: Turn[]; now?: Running; /** What goes on while something newer is answered. */ beside: Running[]; busy: boolean; next: Next[]; asks: Asks[];
   /** Whether there are turns before the first one here. */
   more: boolean;
   /** Why there is nothing newer. */
@@ -34,7 +34,7 @@ export interface ChatState {
 
 /** After this a question may have lost its sense. */
 const OLD = 3 * 3_600_000;
-const EMPTY: Omit<ChatState, "mine"> = { known: false, turns: [], busy: false, next: [], asks: [], more: false };
+const EMPTY: Omit<ChatState, "mine"> = { known: false, turns: [], beside: [], busy: false, next: [], asks: [], more: false };
 
 /** What of the phone it uses: one way to the computer, with one token and one waiting time. */
 export interface Line { keep: Keep; now(): number; key(): string; computer(): Computer | undefined; request(method: "GET" | "POST" | "DELETE", path: string, more?: { body?: object; waitMs?: number }): Promise<Answer | Trouble> }
@@ -94,12 +94,12 @@ export class Chat {
 
   /** False when it does not go with what is here, and then all of it is asked for again. */
   private take(data: Record<string, unknown>, adds: boolean): boolean {
-    const { conversation, who, questions, now, busy, next, asks, turns, more } = data as Partial<ChatState> & { conversation?: string | null };
+    const { conversation, who, questions, now, beside, busy, next, asks, turns, more } = data as Partial<ChatState> & { conversation?: string | null };
     const fresh = Array.isArray(turns) ? turns : [];
     // Another conversation, or more was said meanwhile than one answer has.
     if (adds && (conversation !== this.conversation || more)) { this.show({ turns: [], more: false }); return false; }
     this.conversation = conversation;
-    this.show({ known: true, who, questions, now, busy: !!busy, next: next ?? [], asks: asks ?? [], trouble: undefined, ...(adds ? { turns: [...this.state.turns, ...fresh] } : { turns: fresh, more: !!more }) });
+    this.show({ known: true, who, questions, now, beside: beside ?? [], busy: !!busy, next: next ?? [], asks: asks ?? [], trouble: undefined, ...(adds ? { turns: [...this.state.turns, ...fresh] } : { turns: fresh, more: !!more }) });
     if (this.state.mine.some(({ why }) => !why)) void this.send();
     return true;
   }

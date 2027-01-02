@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPlainSync, READ_NOW } from "../openPlain.js";
+import { HOME_TURN_TABLES } from "./homeConversationSchema.js";
 import type { OneDb } from "./oneDb.js";
 
 /**
@@ -11,7 +12,6 @@ import type { OneDb } from "./oneDb.js";
 const NAMED = `SELECT json_extract(value, '$.id') AS id FROM conversation_turns, json_each(files)
   UNION SELECT json_extract(value, '$.id') FROM chat_queue, json_each(files)
   UNION SELECT json_extract(value, '$.id') FROM home_next, json_each(files)`;
-const NAMED_BY_HOME = "SELECT value AS id FROM home_conversation, json_each(draft_files) UNION SELECT value FROM home_conversation, json_each(active_files)";
 /** A list of a hundred thousand files is smaller than this. */
 const LIST_BYTES = 32 * 1024 * 1024;
 /** How long a file that nothing names stays after it came. A window may still have it in its field without having saved that. */
@@ -37,8 +37,8 @@ function filesIn(db: OneDb, relativePath: string): string[] | null {
 
 /** Everything that is named, also through a folder. `sure` is false when the list of such a folder cannot be read. */
 function named(db: OneDb): { ids: Set<string>; sure: boolean } {
-  const hasHome = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_conversation'").get();
-  const ids = new Set(db.sqlite.prepare(hasHome ? `${NAMED} UNION ${NAMED_BY_HOME}` : NAMED).all().map(({ id }) => id as string));
+  const home = HOME_TURN_TABLES.filter((table) => db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table));
+  const ids = new Set(db.sqlite.prepare([NAMED, ...home.map((table) => `SELECT value FROM ${table}, json_each(active_files)`), ...(home.length ? ["SELECT value FROM home_conversation, json_each(draft_files)"] : [])].join(" UNION ")).all().map(({ id }) => id as string));
   let sure = true;
   for (const folder of db.sqlite.prepare("SELECT id, relative_path FROM attachments WHERE kind = 'folder' AND record_id IS NULL").all()) {
     if (!ids.has(folder.id as string)) continue;

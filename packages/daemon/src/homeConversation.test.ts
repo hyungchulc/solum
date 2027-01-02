@@ -40,7 +40,8 @@ describe("canonical home conversation",()=>{
   expect(second.state(queue).legacyHistory).toBe(true);
   const draft=first.saveDraft("private fixture",true,[],0,{modelId:"local"}),claim=first.claim("private fixture",true,[],draft.revision,"local","local");
   expect(claim.conversationId).toBe(old.id);expect(second.state(queue).active?.modelId).toBe("local");
-  expect(()=>second.claim("private fixture",true,[],draft.revision,"another")).toThrow(/active turn/);
+  first.most=second.most=1;
+  expect(()=>second.claim("private fixture",true,[],draft.revision,"another")).toThrow(/as much as it can/);
   expect(conv.add(claim.conversationId,turn("Local-only private",true),undefined,()=>first.canCommit(claim.id))).not.toBeNull();
   first.finish(claim.id,true);
   const next=second.saveDraft("external question",false,[],first.state(queue).draft.revision,{modelId:"claude"});
@@ -55,7 +56,7 @@ describe("canonical home conversation",()=>{
  it("gives a window only the end of a conversation that has gone on for years, and says what is before it",()=>{
   const conv=new Conversations(db);let id:string|undefined;
   for(let i=0;i<200;i++)id=conv.add(id,turn("Q"+i,i===3))!.id;
-  const store=new HomeConversationStore(db,"workspace"),end=store.state(queue,undefined,undefined,undefined,{last:50});
+  const store=new HomeConversationStore(db,"workspace"),end=store.state(queue,undefined,{last:50});
   expect([end.turns.length,end.turns[0]!.message,end.earlier]).toEqual([50,"Q150",{count:150,here:true}]);
   const all=store.state(queue);expect([all.turns.length,all.earlier]).toEqual([200,undefined]);
  });

@@ -27,7 +27,7 @@ export interface HomeActive {
 }
 /** What is going on before the next word, from a real event only. */
 export interface HomeDoing {kind:"web"|"tool"|"reading"|"thinking";name?:string;count?:number}
-/** A message that was sent while an answer was being made. `joining` goes into the running answer. `held` did not go out by itself, and waits for the person. */
+/** A message that could not go out at once. `joining` goes into a running answer. `held` did not go out by itself, and waits for the person. */
 export interface HomeNext {
  id:string;message:string;onDevice:boolean;modelId?:string;effort?:Effort;files:{id:string;name:string}[];createdAt:string;revision:number;privateMode?:true;
  /** Offline: the service of its model was not reached, and it goes out once when that can be. */
@@ -41,8 +41,10 @@ export interface HomeConversationState {
  /** Private mode is on without a word of the draft: in the settings, or else for all of the conversation. */
  privateMode?:"settings"|"conversation";
  workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">;/** The paired device that asked it, by its name. */device?:string})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
+ /** Turns that began before `active` and go on beside it, or ended without an answer. In the order in which they began. */
+ beside?:HomeActive[];
  /** Only the end of the conversation was asked for: how many turns there are before `turns`, and whether one of them stays on this computer. */
  earlier?:{count:number;here?:true};
- /** Messages that were sent while an answer was being made, in their order. */
+ /** Messages that wait to go out, in their order. */
  next?:HomeNext[]
 }
