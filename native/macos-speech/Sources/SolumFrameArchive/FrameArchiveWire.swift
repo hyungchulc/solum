@@ -55,6 +55,7 @@ extension FrameArchive {
     /// Reads the request a helper gets on stdin: strict fields, or nil (no answer, exit 1).
     static func parse(_ data: Data) -> Request? {
         guard !data.isEmpty, let text = String(data: data, encoding: .utf8), text.utf8.count <= maximumRequestBytes,
+              !hasTrailingComma(text),
               let root = try? JSONSerialization.jsonObject(with: data, options: []),
               let object = root as? [String: Any] else { return nil }
         guard let version = integer(object["v"]), version == wireVersion, let op = object["op"] as? String else { return nil }
@@ -131,6 +132,30 @@ extension FrameArchive {
         } catch {
             return answerObject(["v": wireVersion, "ok": false, "error": errorText(error)])
         }
+    }
+
+    /// JSONSerialization on this system accepts a trailing comma before `}` or `]`, while
+    /// JavaScript's `JSON.parse` (which the contract's parser uses) does not; refuse it here.
+    private static func hasTrailingComma(_ text: String) -> Bool {
+        var inString = false, escaped = false, afterComma = false
+        for character in text {
+            if inString {
+                if escaped { escaped = false }
+                else if character == "\\" { escaped = true }
+                else if character == "\"" { inString = false }
+                continue
+            }
+            switch character {
+            case "\"": inString = true
+            case " ", "\n", "\r", "\t": continue
+            case ",": afterComma = true
+            case "}", "]":
+                if afterComma { return true }
+                afterComma = false
+            default: afterComma = false
+            }
+        }
+        return false
     }
 
     private static func isValidPath(_ value: String) -> Bool {

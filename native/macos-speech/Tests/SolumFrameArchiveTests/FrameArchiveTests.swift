@@ -290,19 +290,32 @@ final class FrameArchiveTests: XCTestCase {
     private func samples(of movie: URL) async throws -> (subtype: FourCharCode?, times: [Double]) {
         let asset = AVURLAsset(url: movie)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { return (nil, []) }
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-        guard reader.canAdd(output) else { return (nil, []) }
-        reader.add(output)
-        guard reader.startReading() else { return (nil, []) }
-        defer { reader.cancelReading() }
+        // The compressed pass-through carries the codec, but also segment markers with no time.
         var subtype: FourCharCode?
+        let codecReader = try AVAssetReader(asset: asset)
+        let codecOutput = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        if codecReader.canAdd(codecOutput) {
+            codecReader.add(codecOutput)
+            if codecReader.startReading() {
+                while let sample = codecOutput.copyNextSampleBuffer() {
+                    guard let description = CMSampleBufferGetFormatDescription(sample) else { continue }
+                    subtype = CMFormatDescriptionGetMediaSubType(description)
+                    break
+                }
+            }
+            codecReader.cancelReading()
+        }
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        guard reader.canAdd(output) else { return (subtype, []) }
+        reader.add(output)
+        guard reader.startReading() else { return (subtype, []) }
+        defer { reader.cancelReading() }
         var times: [Double] = []
         while let sample = output.copyNextSampleBuffer() {
-            if subtype == nil, let description = CMSampleBufferGetFormatDescription(sample) {
-                subtype = CMFormatDescriptionGetMediaSubType(description)
-            }
-            times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+            let time = CMSampleBufferGetPresentationTimeStamp(sample)
+            guard CMSampleBufferGetImageBuffer(sample) != nil, time.isNumeric else { continue }
+            times.append(time.seconds)
         }
         return (subtype, times)
     }
