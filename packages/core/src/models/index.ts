@@ -26,6 +26,7 @@ export * from "./limitWatch.js";
 export * from "./choice.js";
 export * from "./difficulty.js";
 export * from "./routing.js";
+export * from "./screenChoice.js";
 export * from "./learnOnce.js";
 export { hasLearnConsent, OPENCODE_TERMS_VERSION } from "./openCodeTerms.js";
 export * from "./recordAnswers.js";

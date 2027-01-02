@@ -22,6 +22,8 @@ export const OLD_PICK_TEXTS = [
 /** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
 export const PICK_TEXTS = [
   "Chosen by you.",
+  "For a question about the screen, Solum asks the model that answers soonest. You can change that in Settings → Models.",
+  "Quota took it, because it can look at the picture.",
   "Chosen by you. It waited until the service could be reached, as you chose in Settings.",
   "Solum could not reach the service, so a model on this computer answered, as you chose in Settings.",
   "Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.",

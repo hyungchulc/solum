@@ -223,6 +223,18 @@ export function arrange(drawing: AnswerDrawing, area: Area, size: number, outsid
     const reach = of.round ? of.width / 2 : Math.min(dx ? of.width / 2 * far / Math.abs(dx) : Infinity, dy ? of.height / 2 * far / Math.abs(dy) : Infinity)
     return [x + dx / far * (reach + TIP), y + dy / far * (reach + TIP)]
   }
+  /** From middle to middle, or to a place of the other part beside its middle when there are words in the way. */
+  const across = (a: Solid, b: Solid): Point[] => {
+    const plain = [edge(a, middle(b)), edge(b, middle(a))], isFree = ([p, q]: Point[]) => !written.some(words => crosses(p!, q!, grown(words, 4)))
+    if (b.outline || isFree(plain)) return plain
+    const [from, [x, y]] = [middle(a), middle(b)], far = Math.hypot(x - from[0], y - from[1]) || 1, turn: Point = [(from[1] - y) / far, (x - from[0]) / far]
+    const half = Math.min(...([[b.width, turn[0]], [b.height, turn[1]]] as const).map(([size, part]) => part ? size / 2 / Math.abs(part) : Infinity)), { x: left, y: top, width, height } = grown(b, TIP)
+    const ring: Point[] = b.round ? Array.from({ length: 49 }, (_, at): Point => [x + Math.cos(at * Math.PI / 24) * width / 2, y + Math.sin(at * Math.PI / 24) * width / 2]) : [[left, top], [left + width, top], [left + width, top + height], [left, top + height], [left, top]]
+    return [0.35, -0.35, 0.6, -0.6, 0.8, -0.8].map((by): Point[] => {
+      const aim: Point = [x + turn[0] * half * by, y + turn[1] * half * by]
+      return [edge(a, aim), met(ring, aim, from) ?? plain[1]!]
+    }).find(isFree) ?? plain
+  }
   /** A free end that is meant for a part is at it: where it nearly is, or where its line goes in. */
   const snapped = (point: Point, towards: Point): { at: Point; of?: Solid } => {
     const inside = (rect: Rect, [x, y]: Point) => x > rect.x && x < right(rect) && y > rect.y && y < bottom(rect)
@@ -257,7 +269,7 @@ export function arrange(drawing: AnswerDrawing, area: Area, size: number, outsid
       const free = [0, 12, -12, 24, -24, 36, -36].map(by => best + by).filter(at => at >= least + inset && at <= most - inset).map(ends).find(([p, q]) => !written.some(words => crosses(p!, q!, grown(words, 2))))
       return free ?? ends(best)
     }
-    return [edge(a, middle(b)), edge(b, middle(a))]
+    return across(a, b)
   }
   /** Around what stands between two parts, over it or under it. */
   const around = (a: Solid, b: Solid, over: readonly Solid[], at: Point): Point[] | undefined => {

@@ -43,6 +43,7 @@ import { makeChange, type HomeChange } from "./homeChanges.js";
 import { homeWidgetOffer, localWidgetAnswer, localWidgetPlan, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
 import { attachedFiles, type AttachedFiles, type SeenFile } from "./attachedText.js";
+import { answerMark, SEES, SOONEST, whoSees } from "./markAnswer.js";
 import { addMeeting } from "./addedMeeting.js";
 import { ComingFiles } from "./comingFiles.js";
 import { FileReading, type AttachedFile, type Waits } from "./fileReading.js";
@@ -57,7 +58,7 @@ import { mayKeepProjects } from "./homeProjects.js";
 import { changeProjectRules,placeInProject,projectRulesAsFile,projectView,readProjectRules } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
-import { computerAbilities, SCRUB_WAITS, type KeepAwake, type ScreenPoint, type WorkspaceFilesystem } from "@solum/core";
+import { computerAbilities, SCRUB_WAITS, screenChoice, type KeepAwake, type ScreenPoint, type WorkspaceFilesystem } from "@solum/core";
 import { purgeTelemetryFiles, removeCutOff, unknownUnfinished, type MacProgram } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
 import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
@@ -1644,7 +1645,7 @@ const fromEarlier = async (ctx: SolumContext, files: readonly AttachedFile[], si
 const toldIn = (live: AnswerLive | undefined): Waits | undefined => live && ((file) => live.doing(file && { kind: file.heard ? "hearing" : "reading", name: file.name }));
 
 /** What the files of a message give the model, and the picture of a marked part of a Timeline frame when it goes along (#520). */
-interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop?: { destination: "local" | "cloud" }; pictureOnce?: true; /** A part of the screen was marked. */ mark?: true }
+interface PictureSnippets { attached?: AttachedFiles; images: ModelImage[]; crop?: { destination: "local" | "cloud" }; pictureOnce?: true; /** A part of the screen was marked. */ mark?: true; /** Whom Quota asks about it, because that one sees the picture. */ sees?: string }
 
 /**
  * Whether a model can be given pictures, whether it is one of this computer, and who would get it if not (#520).
@@ -1676,6 +1677,10 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
   const pair = annotationCropPair(items);
   // Only the text that `homeMoment` wrote is the text of a mark; another pair of files is left as it is.
   if (!pair || !seen.find(({ meta }) => meta === pair.text)?.text.includes(ANNOTATION_CROP_MARKER)) return { attached: attachedOf(ctx, seen, staysHere), images };
+  // The picture goes to the one that the user is asked about, so who that is has to be certain before.
+  const sees = modelId && isChoosing(modelId) ? await whoSees(ctx.db, connectedPrograms(modelChoices(ctx.db, await recentModels(ctx))), staysHere, async (id) => (await pictureSupportOf(ctx, id, staysHere)).seesPictures) : undefined;
+  modelId = modelId && screenChoice(ctx.db, sees ?? modelId).modelId;
+  const marks = { mark: true as const, ...(sees && { sees }) };
   const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
   // The whole screen beside the marked part, when the app sent it along (#954): its own file, read and checked the same
   // way. It goes only together with the marked part, under the same decision and to the same place.
@@ -1724,9 +1729,9 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], mo
     images.push({ mimeType: "image/jpeg", dataBase64: bytes!.toString("base64") });
     // The whole screen goes second, under the same decision; the note above says which is which (#954).
     if (wholeItem && jpegOk(wholeBytes)) images.push({ mimeType: "image/jpeg", dataBase64: wholeBytes!.toString("base64") });
-    return { attached: attachedOf(ctx, files, staysHere, images.length), images, mark: true, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
+    return { attached: attachedOf(ctx, files, staysHere, images.length), images, ...marks, crop: { destination: delivery.destination }, ...(oneTime && { pictureOnce: true as const }) };
   }
-  return { attached: attachedOf(ctx, files, staysHere), images, mark: true };
+  return { attached: attachedOf(ctx, files, staysHere), images, ...marks };
 }
 
 export interface Question {
@@ -1886,6 +1891,28 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
   const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
+  const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
+    total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
+  };
+  if(mark&&canonicalHome&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!web){
+    const choice=screenChoice(ctx.db,chosen,effort,modelInventory.get(ctx)?.models.find(({id})=>id===withoutAccount(chosen))?.efforts);
+    const other=choice.modelId!==chosen||choice.pinnedName!==undefined;
+    const soon=await answerMark(ctx.db,{
+      choice,message,history:continuity?.recent??priorHistory,...(attached&&{attached:(id:string)=>attached.to(id)}),pictures:!!images?.length,...(images?.length&&{images,...(pictureOnce&&{pictureOnce:true as const})}),
+      onDevice,recordStats,situation,because:other?SOONEST:because,
+      about:[{kind:"files",names:files.map(({name})=>name)},...(crop?[{kind:"crop" as const,includesImage:true,destination:crop.destination}]:[])],
+    },{signal,live,check:to=>{
+      requireCurrent();
+      if(!isChoosing(choice.modelId)&&to.model!==atAccount(choice.modelId))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
+      check?.([message],to);
+    }}).catch(error=>{
+      // A limit can be that of this model alone, and the one of the chat still has room.
+      if(other&&error instanceof ModelError&&error.kind==="limit")return undefined;
+      throw error;
+    });
+    requireCurrent();
+    if(soon)return {...soon.answer,contextSnippets:soon.texts.map(startOfFile),recordStats};
+  }
   const before=canonicalHome&&conversationId&&chosen!==LOCAL_MODEL?await earlierFiles(ctx,new Conversations(ctx.db).attached(conversationId,!!onDevice&&!standsIn,EARLIER_TURNS),files):[];
   // The next question is likely about the picture of the last one.
   const pictures=attached?.pictures||!!images?.length||before.some(({meta,ago})=>meta.kind==="image"&&ago<LAST_TURNS);
@@ -1908,9 +1935,6 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const contextSnippets=run?.snippets??hits.map(excerptOf).filter(Boolean);
   // What the last one that was asked has got of the files.
   let fromFiles:string[]=[];
-  const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
-    total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
-  };
   // A successful model decision is not the local write yet; finishChat commits the Task and receipt together.
   if(run?.taskProposal)return {reply:"",modelUsed:run.modelId,routing:run.routing,contextSnippets:[],recordStats,taskProposal:run.taskProposal,...(run.project&&{project:run.project})};
   // Not saved yet either.
@@ -2065,7 +2089,8 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const live = canonicalToken ? homeConversation(ctx).attempts.get(canonicalToken)?.live : undefined;
   /** What is sent once the files of the message, and the picture of a marked part when it goes along (#520), are known. */
   const continueWith = async (snippets: PictureSnippets) => {
-    const question: ChatQuestion = { ...base, ...snippets, ...(canonicalToken && { live }) };
+    const { sees, ...given } = snippets;
+    const question: ChatQuestion = { ...base, ...given, ...(sees && { modelId: sees, chosen: sees, because: SEES }), ...(canonicalToken && { live }) };
     requireHomePolicy(ctx.db,home);
     // A complete card request can be answered here, before a model, an external tool or the offline queue sees it.
     if (asked && canonicalToken && conversationId && !fromDevice && !ctx.recoveryOnly &&

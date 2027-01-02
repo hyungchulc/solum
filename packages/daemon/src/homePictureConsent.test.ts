@@ -356,24 +356,28 @@ it("counts Ollama on another computer as outside: asks, names that computer, and
 });
 
 it("looks again at the tag at the address that gets the body: a tag that was local and is a cloud one at the call is refused", async () => {
-  // One of this computer while the message is built and the model is chosen; after the first /api/tags that follows the
-  // model's first answer (the tool choice), Ollama lists the same tag as its cloud model: the call's own probe sees that.
-  let stub: Awaited<ReturnType<typeof ollamaStub>>;
-  let tagsAfterChat = 0;
-  stub = await ollamaStub({ tags: () => {
-    if (stub.chats().length === 0) return LOCAL;
-    tagsAfterChat += 1;
-    return tagsAfterChat <= 1 ? LOCAL : CLOUD;
-  } });
+  // Ollama is asked several times what this tag is, until right before the body goes out. Whenever it turns into the cloud model of the
+  // same name in between, that one gets no picture that was meant for this computer.
+  let looks = 0, from = Infinity;
+  const stub = await ollamaStub({ tags: () => (++looks < from ? LOCAL : CLOUD) });
   try {
     stub.use();
     const { ids } = await moment();
-    const asked = await ask("ollama/seer:1b", ids);
-    expect(stub.asked.some(({ path }) => path === "/api/chat"), JSON.stringify(asked.data)).toBe(true);
-    // The turn had decided on the picture while the tag was local; at the call the tag was a cloud one, so nothing carried it.
-    expect(asked.status, JSON.stringify(asked.data)).toBe(502);
-    expect(asked.data.error).toContain("This model cannot take the picture, so nothing was sent.");
-    expect(stub.pictures()).toHaveLength(0);
+    expect((await ask("ollama/seer:1b", ids)).status).toBe(200);
+    looks = 0;
+    expect((await ask("ollama/seer:1b", ids)).status).toBe(200);
+    expect(stub.pictures()).toHaveLength(2);
+    const errors: string[] = [], before = stub.asked.slice(0, stub.asked.findLastIndex(({ path }) => path === "/api/chat")).filter(({ path }) => path === "/api/tags").length
+      - stub.asked.slice(0, stub.asked.findIndex(({ path }) => path === "/api/chat")).filter(({ path }) => path === "/api/tags").length;
+    expect(before).toBeGreaterThan(2);
+    for (from = 1; from <= before; from++) {
+      looks = 0;
+      const { status, data } = await ask("ollama/seer:1b", ids);
+      if (data.waiting) await call("DELETE", `home/calls/${data.waiting.id}`);
+      else { expect(status, `${from}: ${JSON.stringify(data)}`).toBe(502); errors.push(data.error); }
+      expect(stub.pictures(), `${from}`).toHaveLength(2);
+    }
+    expect(errors).toContainEqual(expect.stringContaining("This model cannot take the picture, so nothing was sent."));
     expect(getSettings(ctx.db).privacy.pictureOutside).toBe("");
   } finally { await stub.close(); }
 });
