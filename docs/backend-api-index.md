@@ -155,7 +155,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/telemetry/install-id/reset` | yes | write | — | #170 | Replaces the random install ID while consent is on; does nothing while it is off. Nothing is sent |
 | GET | `/api/settings` | — | read | — | — | `{ settings }` |
 | PATCH | `/api/settings` | — | write | — | — | Changes settings (typed patch) |
-| POST | `/api/settings/reset` | — | write | — | — | Restores default settings |
+| POST | `/api/settings/reset` | — | write | — | — | Restores default settings: all, one `section`, or only the `keys` of it that a page of Settings shows |
 | GET | `/api/security` | — | read | — | — | Security status (exclusions, gate state) |
 | PUT | `/api/security/exclusions` | — | write | — | — | Replaces the exclusion rules |
 | POST | `/api/security/test-gate` | — | pure | — | — | Tests the execution gate for a request without running it |

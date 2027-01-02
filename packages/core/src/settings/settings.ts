@@ -47,7 +47,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     updateCheck: false, updateInstall: false, updateChannel: "stable",
     dueReminders: true, dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
-    voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
+    voiceShortcut: "CommandOrControl+D", voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
     // An answer is private until the user wants everybody in the room to hear it.
     voiceAnswers: false, voiceAnswerVoice: "", voiceAnswerSpeed: "normal",
     // Nothing is heard, read or inserted in another app before the user turns it on, and no text of a model lands there unseen.
@@ -170,6 +170,7 @@ const SHORTCUTS = {
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
   "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },
   "general.freezeShortcut": { name: "freezeShortcut", taken: "This is the shortcut of freezing the screen. Choose another one." },
+  "general.voiceShortcut": { name: "voiceShortcut", taken: "This is the shortcut of speaking in the chat. Choose another one." },
   "general.quickWriteDictateShortcut": { name: "quickWriteDictateShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
   "general.quickWriteAskShortcut": { name: "quickWriteAskShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
   "general.quickWriteTypeShortcut": { name: "quickWriteTypeShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
@@ -505,12 +506,14 @@ export function putSettings(db: OneDb, raw: unknown): SolumSettings {
   return getSettings(db);
 }
 
-/** Puts one section, or everything, back to the defaults. That Setup is done is no choice on the General tab, so only everything takes it along. */
-export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettings {
+/** Puts one section, or everything, back to the defaults. That Setup is done is no choice on the General tab, so only everything takes it along.
+ * With `keys` it is only those of the section, because its settings can stand on more than one page. */
+export function resetSettings(db: OneDb, section?: SettingsSection, keys?: readonly string[]): SolumSettings {
   const sections = section ? [section] : SETTINGS_SECTIONS;
   const remove = db.sqlite.prepare("DELETE FROM settings WHERE key = ?");
   db.transaction(() => {
-    const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }));
+    const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }))
+      .filter((path) => !section || !keys || keys.some((key) => path === `${section}.${key}` || path.startsWith(`${section}.${key}.`)));
     for (const path of paths) {
       // A reset never changes the connected storage or asks for it again.
       if (path === "memory.activeSystem") continue;

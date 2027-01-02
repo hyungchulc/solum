@@ -44,6 +44,7 @@ const write = (value: string) => fireEvent.change(text(), { target: { value } })
 const button = (name: string) => within(panel()!).getByRole('button', { name })
 const openApp = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Home' }) }
 const openCapture = async () => { await openApp(); pressCapture() }
+const openShortcuts = () => { fireEvent.click(screen.getByRole('button', { name: /^Settings/ })); fireEvent.click(screen.getByRole('tab', { name: 'Shortcuts' })) }
 /** A save that is answered when the test says so. */
 const heldSave = () => {
   const answers: ((what: 'ok' | Error) => void)[] = []
@@ -242,11 +243,11 @@ describe('quick capture', () => {
 
   it('is over Settings, and Escape closes only it', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
+    openShortcuts()
     pressCapture()
     fireEvent.keyDown(text(), { key: 'Escape' })
     expect(panel()).toBeNull()
-    expect(screen.getByRole('button', { name: /^Quick note shortcut/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Quick note:/ })).toBeTruthy()
   })
 })
 
@@ -314,8 +315,8 @@ describe('the shortcut of the timeline', () => {
 
   it('is not the one of quick capture', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
-    const recorder = screen.getByRole('button', { name: /^Timeline shortcut/ })
+    openShortcuts()
+    const recorder = screen.getByRole('button', { name: /^Timeline:/ })
     fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
     expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of Quick note.')
     fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'y', code: 'KeyY', ctrlKey: true, altKey: true })
@@ -349,13 +350,35 @@ describe('the shortcut of a meeting', () => {
   })
 })
 
+describe('the key for speaking on a page without a chat', () => {
+  const speak = () => fireEvent.keyDown(document.activeElement!, { key: 'd', code: 'KeyD', ctrlKey: true })
+  const heading = (name: string) => screen.queryByRole('heading', { name })
+  const made: { start: ReturnType<typeof vi.fn> }[] = []
+  class Engine { lang = ''; processLocally = false; static available = async () => 'available'; start = vi.fn(); abort = vi.fn(); stop = vi.fn(); constructor() { made.push(this) } }
+  const listens = () => made.filter(({ start }) => start.mock.calls.length).length
+
+  it('opens the chat there, which then listens, and never through a window in front', async () => {
+    vi.stubGlobal('SpeechRecognition', Engine); await openApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Memory' })); await waitFor(() => expect(heading('Memory')).toBeTruthy())
+    openShortcuts(); speak(); fireEvent.keyDown(window, { key: 'Escape' }); expect([heading('Home'), listens()]).toEqual([null, 0])
+    speak(); await waitFor(() => expect(heading('Home')).toBeTruthy()); await waitFor(() => expect(listens()).toBe(1))
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+  })
+
+  it('does not leave the page where nothing can listen', async () => {
+    await openApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Memory' })); await waitFor(() => expect(heading('Memory')).toBeTruthy())
+    speak(); expect(heading('Memory')).toBeTruthy()
+  })
+})
+
 describe('the shortcut in Settings', () => {
-  const recorder = () => screen.getByRole('button', { name: /^Quick note shortcut/ })
+  const recorder = () => screen.getByRole('button', { name: /^Quick note:/ })
   const record = (init: KeyboardEventInit) => { fireEvent.click(recorder()); fireEvent.keyDown(recorder(), init) }
 
   it('is the next keys that are pressed, and works at once', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
+    openShortcuts()
     expect(recorder().textContent).toBe('Ctrl+Shift+C')
     // The shortcut of now does not open anything while a new one is asked for.
     record({ key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
@@ -370,7 +393,7 @@ describe('the shortcut in Settings', () => {
   })
 
   it('stays as it was after Escape, Tab, a lone key, and keys that are taken', async () => {
-    render(<SettingsModal data={fixture()} initialTab="general" close={vi.fn()} onSettings={vi.fn()}/>)
+    render(<SettingsModal data={fixture()} initialTab="shortcuts" close={vi.fn()} onSettings={vi.fn()}/>)
     record({ key: 'Escape' })
     expect(recorder().getAttribute('aria-pressed')).toBe('false')
     record({ key: 'Tab', code: 'Tab' })
@@ -418,7 +441,7 @@ describe('device-local native timeline', () => {
   const press = () => fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true })
   const nativeEvent = () => act(() => { window.dispatchEvent(new Event('solum:native-timeline-toggle')) })
   const timeline = () => screen.queryByRole('dialog', { name: 'Timeline' })
-  const settings = () => fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
+  const settings = openShortcuts
   const setupTimeline = () => {
     vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
     vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [] })
@@ -432,7 +455,7 @@ describe('device-local native timeline', () => {
     nativeEvent(); expect(timeline()).toBeNull()
     press(); expect(timeline()).toBeTruthy()
     press(); expect(timeline()).toBeNull()
-    settings(); expect(screen.queryByRole('switch',{name:'Global timeline on this device'})).toBeNull()
+    settings(); expect(screen.queryByRole('switch',{name:'Timeline in every app'})).toBeNull()
   })
 
   it('opts in on this device only, avoids two toggles and keeps unrelated bindings untouched', async () => {
@@ -445,7 +468,7 @@ describe('device-local native timeline', () => {
     expect(quick.mock.calls[0]?.[0]).toBeNull()
     nativeEvent(); expect(timeline()).toBeNull()
     settings()
-    const toggle=()=>screen.getByRole('switch',{name:'Global timeline on this device'})
+    const toggle=()=>screen.getByRole('switch',{name:'Timeline in every app'})
     expect(toggle().getAttribute('aria-checked')).toBe('false')
     fireEvent.click(toggle())
     await waitFor(()=>expect(register.mock.calls.at(-1)?.[0]).toBe(stored.general.globalShortcut))
@@ -478,7 +501,7 @@ describe('device-local native timeline', () => {
     await openApp()
     expect(quick.mock.calls[0]?.[0]).toBe(stored.general.quickCaptureShortcut)
     settings()
-    const recorder=screen.getByRole('button',{name:/^Timeline shortcut/})
+    const recorder=screen.getByRole('button',{name:/^Timeline:/})
     fireEvent.click(recorder)
     fireEvent.keyDown(recorder,{key:'y',code:'KeyY',ctrlKey:true,altKey:true})
     await waitFor(()=>expect(register.mock.calls.at(-1)?.[0]).toBe('CommandOrControl+Alt+Y'))

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Ke
 import { Mic } from 'lucide-react'
 import type { Bootstrap } from '../api'
 import { isImeEvent } from '../commandPalette'
+import { ariaShortcut, formatShortcut, matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
+import { isApplePlatform, letGo as endsPress, speakKeys } from '../shortcuts'
 import { useI18n } from '../i18n'
 import { whereNow, WHY_NOT } from '../macSpeech'
 import { microphone } from '../microphone'
@@ -16,6 +18,22 @@ import { elsewhereOf, macOf, spokenLanguage, useAlive, VoiceHelp, type ChatNow, 
 
 /** A press that is shorter goes on listening until the next one, for whoever cannot hold a button. */
 const TAP_MS = 350
+
+/** Somebody wants to speak in the chat where no microphone button heard of it: with the key, held since then, or with the command. */
+let waits: { at: number; since?: number } | undefined
+/** Looks whether somebody waits. Of the button that is in view. */
+let inView: (() => void) | undefined
+/** The button in view begins to listen, or the next one that comes into view. Nobody waits for it longer than the chat takes to open. */
+export function speakSoon(held?: { shortcut: string; since: number }) {
+  const mine: typeof waits = { at: Date.now(), ...(held && { since: held.since }) }
+  waits = mine
+  if (held) {
+    const up = (event: globalThis.KeyboardEvent) => { if (!endsPress(event, held.shortcut)) return; delete mine.since; window.removeEventListener('keyup', up) }
+    window.addEventListener('keyup', up)
+  }
+  inView?.()
+}
+const OPENS_MS = 2000
 
 export interface VoiceProps {
   data: Bootstrap; refresh: () => Promise<void>
@@ -81,6 +99,9 @@ export interface DictateButtonProps {
 /** The microphone button that puts what is said into the message field. It is not there where no speech can be recognized. */
 export const DictateButton = (props: DictateButtonProps) => props.host.speaksHere || voiceSpeech.supported() ? <Dictate {...props}/> : null
 
+/** With the pointer on the button, with the space bar there, or with the key that works everywhere in Solum. */
+type Press = 'pointer' | 'key' | 'shortcut'
+
 function Dictate(props: DictateButtonProps) {
   const { host, field, draft, visible, disabled, taken, control } = props
   const [own] = useState(() => props.voice ?? createVoice()), voice = own
@@ -90,7 +111,8 @@ function Dictate(props: DictateButtonProps) {
   const beside = useSyncExternalStore(microphone.watch, voiceSpeech.beside)
   const now = useRef(props); now.current = props
   const ownComposing = useRef(false), composing = props.composing ?? ownComposing
-  const held = useRef<{ by: 'pointer' | 'key'; at: number }>(undefined), pointed = useRef(false), clicks = useRef(false)
+  const held = useRef<{ by: Press; at: number }>(undefined), pointed = useRef(false), clicks = useRef(false)
+  const button = useRef<HTMLButtonElement>(null)
   const touched = useRef(false), caret = useRef<{ value: string; at: number; focus: boolean }>(undefined)
   /** The message when it was let go of. */
   const letGoWith = useRef('')
@@ -184,41 +206,73 @@ function Dictate(props: DictateButtonProps) {
   }
   const release = () => { if (voice.get().step === 'ending') return; letGoWith.current = draft; voice.release() }
   /** The first press begins, and the next one ends what a short press has begun. */
-  const press = (by?: 'pointer' | 'key') => {
-    pointed.current = by === 'pointer'
+  const press = (by?: Press, at = 0) => {
+    pointed.current = by === 'pointer' || by === 'shortcut'
     if (voice.get().step !== 'off') { held.current = undefined; release(); return }
-    if (by) held.current = { by, at: Date.now() }
+    if (by) held.current = { by, at }
     start()
   }
-  const letGo = (by: 'pointer' | 'key') => {
+  // By the time of the events themselves. A window that is busy hears of both late, and a short press would look like a long one.
+  const letGo = (by: Press, at: number) => {
     const mine = held.current
     if (mine?.by !== by) return
     held.current = undefined
-    if (Date.now() - mine.at >= TAP_MS) release()
+    if (at - mine.at >= TAP_MS) release()
   }
   const down = (event: PointerEvent<HTMLButtonElement>) => {
     if (event.button || event.ctrlKey) return
     // So that letting go counts wherever the pointer is by then.
     event.currentTarget.setPointerCapture?.(event.pointerId)
     clicks.current = true
-    press('pointer')
+    press('pointer', event.timeStamp)
   }
   const keyDown = (event: KeyboardEvent) => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault()
     if (event.key !== ' ') return
     event.preventDefault()
-    if (!event.repeat) press('key')
+    if (!event.repeat) press('key', event.timeStamp)
   }
-  const keyUp = (event: KeyboardEvent) => { if (event.key === ' ') { event.preventDefault(); letGo('key') } }
+  const keyUp = (event: KeyboardEvent) => { if (event.key === ' ') { event.preventDefault(); letGo('key', event.timeStamp) } }
   /** A pointer or the space bar has done it already. This is for Enter, and for the press of a screen reader. */
   const click = (detail: number) => { if (detail === 0 || !clicks.current) press(); clicks.current = false }
-  const lose = (by: 'pointer' | 'key') => { if (held.current?.by === by) { held.current = undefined; voice.end('away') } }
-  const how = t('Hold it and speak, or press it once to start and once more to stop. Escape cancels.')
+  const lose = (by: Press) => { if (held.current?.by === by) { held.current = undefined; voice.end('away') } }
+  const shortcut = speakKeys(host.settings.general), keys = useRef({ press, letGo }); keys.current = { press, letGo }
+  useEffect(() => {
+    if (!visible) return
+    const can = () => voice.get().step !== 'off' || !now.current.disabled && !now.current.taken
+    // A window in front of this one has the keys.
+    const inFront = () => { const top = [...document.querySelectorAll('dialog[open]')].at(-1); return !top || top.contains(button.current) }
+    const down = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || isImeEvent(event) || !shortcut || !matchesShortcut(event, shortcut, isApplePlatform()) || !inFront()) return
+      event.preventDefault()
+      if (!event.repeat && can()) keys.current.press('shortcut', event.timeStamp)
+    }
+    const up = (event: globalThis.KeyboardEvent) => { if (shortcut && endsPress(event, shortcut)) keys.current.letGo('shortcut', event.timeStamp) }
+    document.addEventListener('keydown', down); document.addEventListener('keyup', up)
+    const look = () => {
+      const asked = waits; waits = undefined
+      if (!asked || Date.now() - asked.at >= OPENS_MS || !can()) return
+      if (asked.since === undefined) keys.current.press(); else keys.current.press('shortcut', asked.since)
+    }
+    inView = look; look()
+    return () => {
+      if (inView === look) inView = undefined
+      document.removeEventListener('keydown', down); document.removeEventListener('keyup', up)
+    }
+  }, [visible, shortcut, voice])
+  // The field lost the cursor for what was said, and gets it back also when nothing was.
+  const spokeByKey = useRef(false)
+  useEffect(() => {
+    if (step !== 'off') { spokeByKey.current ||= held.current?.by === 'shortcut'; return }
+    if (spokeByKey.current) field.current?.focus()
+    spokeByKey.current = false
+  }, [step, field])
+  const how = t('Hold it and speak, or press it once to start and once more to stop. Escape cancels.') + (shortcut ? ` (${formatShortcut(shortcut, isApplePlatform())})` : '')
   // The helper of the Mac app gets the sound of the one microphone, so it opens none.
   const warning = beside && !(on ? onMac : host.speaksHere && !host.incognito?.session) && t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')
   return <>
-    <button type="button" className="btn !px-2" style={{ touchAction: 'none' }} aria-label={t('Speak')} title={warning ? how + ' ' + warning : how} aria-pressed={listens} disabled={(disabled || !!taken) && !on}
-      onPointerDown={down} onPointerUp={() => letGo('pointer')} onPointerCancel={() => lose('pointer')} onContextMenu={event => { if (held.current) event.preventDefault() }}
+    <button ref={button} type="button" className="btn !px-2" style={{ touchAction: 'none' }} aria-label={t('Speak')} aria-keyshortcuts={shortcut && ariaShortcut(shortcut, isApplePlatform())} title={warning ? how + ' ' + warning : how} aria-pressed={listens} disabled={(disabled || !!taken) && !on}
+      onPointerDown={down} onPointerUp={event => letGo('pointer', event.timeStamp)} onPointerCancel={() => lose('pointer')} onContextMenu={event => { if (held.current) event.preventDefault() }}
       onKeyDown={keyDown} onKeyUp={keyUp} onBlur={() => lose('key')} onClick={event => click(event.detail)}><Mic/></button>
     {/* In a row of its own below the buttons, so that none of them moves. */}
     <div className={on || note ? 'order-last w-full min-w-0 muted' : 'sr-only'}>

@@ -1,4 +1,4 @@
-import type { SettingsSection } from './api'
+import type { SettingsTab } from './components/SettingsModal'
 import type { Page } from './App'
 import type { MessageKey } from './i18n'
 
@@ -41,8 +41,10 @@ const views = {
 } as const satisfies Record<Page, MessageKey>
 
 const settings = {
-  general: { title: 'General', text: 'Choose the language, the view that opens first and how notices show up. Solum tells you when your tasks are due and before your events begin, once each, while it is open. To change a shortcut, click it and press the new keys. Shortcuts work while Solum is in front. Under Voice input are the language that you speak, whether letting go also sends, where the speech is recognized, a test of the microphone, and whether answers are read aloud. Quick write puts what you say, or what a model writes for you, into other apps. It is off until you turn it on.' },
+  general: { title: 'General', text: 'Choose the name and the language of your assistant, what opens first and how notices show up. Solum tells you when your tasks are due and before your events begin, once each, while it is open.' },
   appearance: { title: 'Appearance', text: 'Theme, accent color and density change at once. Whether the sidebar and the inspector are open counts from the next start of Solum. “Reduce motion” leaves animations out.' },
+  voice: { title: 'Voice & Dictation', text: 'Hold the key for speaking, or the microphone button below the message, and let go when you are done. Here are also the language that you speak, whether letting go sends the message, where the speech is recognized, and a test of the microphone. Solum can read the answers to spoken messages aloud. Quick write puts what you say, or what a model writes for you, into other apps. It is off until you turn it on.' },
+  shortcuts: { title: 'Shortcuts', text: 'To change a key, click it and press the new ones. A key works while Solum is in front. With “In every app” it also works while you use another app, and there it goes before the same keys of that app.' },
   models: { title: 'Models', text: 'Choose who answers in the chat: one model, or “Quota”, which takes the program with the most left of its plan. Workers and jobs choose for themselves, by the work and by what is left. You can pick a model for one kind of work, and switch off a program that Solum may not choose. “Check sign-in” asks an installed command whether it is signed in. When the monthly budget is used up, Solum chooses only among models on this computer. “When there is no connection” is about chat messages whose model cannot be reached: a model on this computer answers in its place, the message waits and goes out once later, or Solum only tells you. Under “Local models in Ollama”, get another one.' },
   memory: { title: 'Memory', text: 'Choose the memory in use and how its pages are found: by words, by meaning, by layer, or all combined. Finding by meaning needs an embedding model in Ollama on this computer.' },
   connections: { title: 'Connections', text: 'When the MCP server is off, no agent gets anything from Solum from its next request on. When only HTTP is off, agents that start the MCP program of Solum themselves still can. “What adds records by itself” lists what makes records without you, whether it is on, and where to switch it off.' },
@@ -50,10 +52,10 @@ const settings = {
   privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. The Mac app records the screen only once you switch it on here. What comes from an excluded app is not stored from then on, and what is stored already stays. Private mode takes the personal data that it recognizes out of what goes to models elsewhere. Keys and passwords that Solum recognizes are taken out of captured text. It cannot recognize everything. Anonymous usage stays off unless you opt in, and this version still sends nothing. Solum sends no diagnostics. “Privacy at a glance” sums up what is here, what can leave and how long it is kept, and you can copy it.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator. The monthly limit, when it warns you and the day it starts over are in Models.' },
   advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Run setup again” opens the Setup Wizard. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you. Sync brings records and chats to your other devices through a folder, encrypted. You can also export everything, and get a plan for removing Solum. A library from Reprise, the older app, is imported here too. Chats from before Home was one conversation, and those from ChatGPT or Claude, are under “Older chats”.' },
-  about: { title: 'About Solum', text: 'Every bundled font, Node.js and every library in the app, its Rust code and its local service, with its name, version, licence and text. The list is made from the lock files when Solum is built, and the page needs no network.' },
-} as const satisfies Record<SettingsSection | 'about', { title: MessageKey; text: MessageKey }>
+  about: { title: 'About Solum', text: 'The version of Solum, its updates, and every bundled font, Node.js and every library in the app, its Rust code and its local service, with its name, version, licence and text. The list is made from the lock files when Solum is built, and needs no network.' },
+} as const satisfies Record<SettingsTab, { title: MessageKey; text: MessageKey }>
 
-export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection | 'about'}`
+export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsTab}`
 /** What the Help window can show. */
 export type HelpPlace = HelpTopicId | 'shortcuts' | 'report'
 

@@ -1,5 +1,5 @@
 import type { SolumSettings } from '../../../packages/core/src/types'
-import { ariaShortcut, formatShortcut, matchesKeys, matchesShortcut, type ShortcutKeyboardEvent } from '../../../packages/core/src/shortcuts/shortcuts'
+import { ariaShortcut, endsShortcut, formatShortcut, matchesKeys, matchesShortcut, type ShortcutKeyboardEvent } from '../../../packages/core/src/shortcuts/shortcuts'
 import type { MessageKey } from './i18n'
 
 export const isApplePlatform = (platform = typeof navigator === 'undefined' ? '' : navigator.platform + ' ' + navigator.userAgent) => /Mac|iPhone|iPad/.test(platform)
@@ -37,6 +37,7 @@ export const shortcuts = {
   refresh: { place: 'app', does: 'Refresh', keys: ['CommandOrControl+R'] },
   quickCapture: { place: 'app', does: 'Write a note or a task', setting: 'quickCaptureShortcut' },
   timeline: { place: 'app', does: 'Open or close the timeline', setting: 'globalShortcut' },
+  speak: { place: 'app', does: 'Speak in the chat: hold it and speak', setting: 'voiceShortcut' },
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
   captions: { place: 'app', does: 'Show or hide the live captions', setting: 'captionsShortcut' },
   answer: { place: 'app', does: 'Look for an answer to what was said last', setting: 'answerShortcut' },
@@ -93,6 +94,11 @@ export function pressed(event: ShortcutKeyboardEvent | { nativeEvent: ShortcutKe
   if (setting) return !!general && matchesShortcut(native, general[setting], mac)
   return keys!.some(key => matchesKeys(native, key, mac) || !!either && matchesKeys(native, key, !mac))
 }
+
+/** The keys for speaking. Something else that the user had given them to, before there were any for speaking, keeps them. */
+export const speakKeys = (general: Partial<General>) => Object.entries(general).some(([setting, keys]) => setting !== 'voiceShortcut' && setting.endsWith('Shortcut') && keys === general.voiceShortcut) ? undefined : general.voiceShortcut
+/** Whether a key that the user chose is held no longer, once this one is let go of. */
+export const letGo = (event: KeyboardEvent, shortcut: string, mac = isApplePlatform()) => endsShortcut(event, shortcut, mac)
 
 function keysNow(id: ShortcutId, general: General, mac: boolean): readonly string[] {
   const { keys, setting } = row(id, mac)

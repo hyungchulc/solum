@@ -1903,6 +1903,12 @@ describe("settings", () => {
     const all=(await ok("POST","/api/settings/reset")).settings;
     expect(all.general.onboardingCompleted).toBe(false);
   });
+  it("resets only the settings of one page, when the app names them",async()=>{
+    await ok("PATCH","/api/settings",{general:{language:"ko",voiceSendOnRelease:true}});
+    expect((await ok("POST","/api/settings/reset",{section:"general",keys:["voiceSendOnRelease"]})).settings.general).toMatchObject({language:"ko",voiceSendOnRelease:false});
+    expect((await call("POST","/api/settings/reset",{section:"general",keys:"language"})).status).toBe(400);
+    await ok("POST","/api/settings/reset");
+  });
   it("saves changes that apply at once and after a restart", async () => {
     const { settings } = await ok("PATCH", "/api/settings", {
       appearance: { accent: "green" }, privacy: { excludeApps: ["Diary"] }, memory: { activeSystem: "llm-wiki" },

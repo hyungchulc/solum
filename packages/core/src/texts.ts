@@ -649,6 +649,7 @@ export const ERROR_TEXTS = [
   "This is the shortcut of recording a meeting. Choose another one.",
   "This is the shortcut of the captions. Choose another one.",
   "This is the shortcut of freezing the screen. Choose another one.",
+  "This is the shortcut of speaking in the chat. Choose another one.",
   "Solum Local cannot translate. Choose another model.",
   "Solum Local cannot answer this. Choose another model.",
   "What was said has words that you have excluded, so nothing was sent.",

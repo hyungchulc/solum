@@ -768,6 +768,8 @@ export interface SolumSettings {
     /** So many minutes before its time. 0 is at its time. */
     dueTaskLeadMin: number;
     dueEventLeadMin: number;
+    /** Held down, what is said comes into the message of the chat, from everywhere in Solum. A short press listens until the next one. */
+    voiceShortcut: string;
     /** What is spoken into the message field of a chat. Empty is the language of the captions, and without one that of the app. */
     voiceLanguage: "" | CaptionLanguage;
     /** Letting go of the microphone button of a chat also sends the message. */

@@ -2,10 +2,10 @@ import {Impact,memoryLocation,type Status} from './MemoryChoice'
 import {useAction} from './ui'
 import { onWindowFocus } from '../windowFocus'
 import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
-import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { BarChart3, CalendarClock, CircleHelp, Cpu, Info, Keyboard, Mic, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
-import { defaultModelOf, isChoosing, SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { DEFAULT_SOLUM_SETTINGS, defaultModelOf, isChoosing, SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
 import { VIEW_MODES } from '../../../../packages/core/src/db/recordViews'
 import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
@@ -26,7 +26,7 @@ import { PrivateModeTry } from './PrivateModeTry'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import type { DeviceShortcut } from '../captionsOverlay'
-import { ShortcutRecorder } from './ShortcutRecorder'
+import { ShortcutSettings, SpeakKey, type ChangeGeneral, type QuickAskKey } from './ShortcutSettings'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
 import { WhereVoiceRuns } from './VoiceInput'
 import { spokenLanguage } from './voiceParts'
@@ -74,11 +74,14 @@ import { RecordSources } from './RecordSources'
 import { UpdateSettings } from './Updates'
 import { AboutSolum } from './AboutSolum'
 
-export type SettingsTab = SettingsSection | 'about'
+/** Voice and the keys are settings of the section "general", on pages of their own. */
+export type SettingsTab = SettingsSection | 'voice' | 'shortcuts' | 'about'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
   { id: 'appearance', title: 'Appearance', description: 'A workspace that feels right for you.', icon: Palette },
+  { id: 'voice', title: 'Voice & Dictation', description: 'Speak instead of typing, and hear the answers.', icon: Mic },
+  { id: 'shortcuts', title: 'Shortcuts', description: 'Every key, and where it works.', icon: Keyboard },
   { id: 'models', title: 'Models', description: 'Choose how your models work together.', icon: Cpu },
   { id: 'memory', title: 'Memory', description: 'Keep your knowledge organized.', icon: Trees },
   { id: 'connections', title: 'Connections', description: 'Manage the services around your workspace.', icon: Plug },
@@ -86,13 +89,16 @@ export const settingsTabs = [
   { id: 'privacy', title: 'Privacy & Security', description: 'Control what enters your workspace.', icon: ShieldCheck },
   { id: 'usage', title: 'Usage', description: 'Stay aware of your model usage.', icon: BarChart3 },
   { id: 'advanced', title: 'Advanced', description: 'Fine-tune your local workspace.', icon: Wrench },
-  { id: 'about', title: 'About Solum', description: 'What Solum is made of, with the licence of every part.', icon: Info },
+  { id: 'about', title: 'About Solum', description: 'Updates, and the licence of every part.', icon: Info },
 ] as const
 
 export function settingsTabFromUrl(search = window.location.search): SettingsTab | undefined {
   const value = new URLSearchParams(search).get('settings')
-  return value === 'about' || SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsTab : undefined
+  return settingsTabs.some(({ id }) => id === value) ? value as SettingsTab : undefined
 }
+/** Whether a setting of the section "general" is on this page. The keys for speaking and writing are on two, and what is no choice of the user on none. */
+const isOn = (page: SettingsTab, key: string) => page === 'shortcuts' ? key.endsWith('Shortcut') : page === 'voice' ? /^(voice|quickWrite)/.test(key)
+  : !/^(voice|quickWrite|update)|Shortcut$|^(onboardingCompleted|memoryChoiceOffered)$/.test(key)
 export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general' | 'appearance'>) {
   initializeTheme().syncFromSettings(settings.appearance)
   initializeI18n().syncFromSettings(settings.general)
@@ -161,6 +167,7 @@ function NativeNoticeSetting() {
   if(!isNativeNoticeAvailable()) return null
   const label=t('System notifications on this device')
   return <Row label={label} id="native-notices" hint={t('Off by default. Only a generic message is shown, while Solum is open. Your operating system may block delivery.')}>
+    {appleConnectionClient.here()&&<DevicePermissionLink/>}
     <button id="native-notices" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={enabled} disabled={busy} onClick={async()=>{
       setBusy(true);setError(undefined)
       if(!enabled&&appleConnectionClient.here()){
@@ -177,7 +184,6 @@ function NativeNoticeSetting() {
       if(result==='unavailable') setError('System notifications could not be enabled or saved. They are off for this session.')
       setBusy(false)
     }}><span/></button>
-    {appleConnectionClient.here()&&<DevicePermissionLink/>}
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
@@ -201,7 +207,7 @@ function LoginItemSetting() {
   const unknown:MessageKey=mac?'Solum could not find out from macOS whether this is on.':'Solum could not find out from the system whether this is on.'
   const problem=found?.outcome==='refused'?refused:found?.status==='unknown'?unknown:undefined
   const unsupported:MessageKey=mac?'This needs macOS 13 or later and the installed app.':'This needs the installed app, in a folder without characters such as $ or " in its path.'
-  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?unsupported:mac?'Opens Solum when you log in to this Mac.':'Opens Solum when you log in to this computer.')}>
+  return <Row label={label} id="login-item" hint={t(found?.status==='unsupported'?unsupported:mac?'Opens Solum when you log in to this Mac.':'Opens Solum when you log in to this computer.')}>
     <button id="login-item" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={on} disabled={busy||!found||found.status==='unsupported'||found.status==='unknown'} onClick={async()=>{
       setBusy(true)
       const result=await login.setEnabled(!on)
@@ -210,24 +216,13 @@ function LoginItemSetting() {
     }}><span/></button>
     {found?.status==='requires-approval'&&<span role="status" className="muted">{t('macOS still waits for your permission. Allow Solum in System Settings, General, Login Items.')}</span>}
     {problem&&<span role="alert" className="muted">{t(problem)}</span>}
-  </Row></Group>
+  </Row>
 }
 type Option = { value: string; label: string; disabled?: boolean }
 
 
-/** The yes of this device to a shortcut that works in every app, and what the system said to it. */
-function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: string; label: string; hint: string; shortcut: DeviceShortcut; disabled?: boolean }) {
-  const { t } = useI18n()
-  return <Row label={label} id={id} hint={hint}>
-    <button id={id} type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={shortcut.enabled} disabled={disabled||shortcut.status==='checking'} onClick={()=>shortcut.toggle(!shortcut.enabled)}><span/></button>
-    {shortcut.failed&&<span role="alert" className="muted">{t('The device shortcut preference could not be saved.')}</span>}
-    {shortcut.status==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
-    {shortcut.status==='fallback'&&shortcut.enabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
-  </Row>
-}
-
 export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, freeze, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, tryModel, help = () => {} }: {
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; /** The freeze shortcut of this device (issue 954), only in the Mac app. */ freeze?:DeviceShortcut; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; /** The freeze shortcut of this device (issue 954), only in the Mac app. */ freeze?:DeviceShortcut; initialTab?: SettingsTab; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:QuickAskKey; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
@@ -253,7 +248,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [failedPendingSave,setFailedPendingSave]=useState(false)
-  const [reset, setReset] = useState<SettingsSection | 'all'>()
+  const [reset, setReset] = useState<Exclude<SettingsTab, 'about'> | 'all'>()
   /** A pick of a model whose terms say that what is sent to it may learn, waiting for its answer. */
   const [asking, setAsking] = useState<{ model: Bootstrap['models'][number]; apply: () => void }>()
   const [askError, setAskError] = useState('')
@@ -305,6 +300,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   function change<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, value: SolumSettings[K][F]) {
     return save({ [section]: { [key]: value } } as SettingsPatch)
   }
+  const changeGeneral: ChangeGeneral = (key, value) => change('general', key, value)
   /** Runs a change that picks a model: asks first when its terms say that what is sent to it may learn, and no yes for this model stands. */
   function pickModel(id: string, apply: () => void) {
     if (!needsLearnConsent(data.models, settings.models.learnsConsent, id)) { apply(); return }
@@ -323,7 +319,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     if (!reset || lock.current||!currentWorkspace()) return
     lock.current = true; setBusy(true); setError('')
     try {
-      const result = await api.resetSettings(reset === 'all' ? undefined : reset)
+      const section = reset === 'all' ? undefined : reset === 'voice' || reset === 'shortcuts' ? 'general' : reset
+      const result = await api.resetSettings(section, section === 'general' ? Object.keys(DEFAULT_SOLUM_SETTINGS.general).filter(key => isOn(reset as SettingsTab, key)) : undefined)
       if(!currentWorkspace())return
       settingsNow.current=result.settings;setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings); setReset(undefined)
     } catch (failure) { if(currentWorkspace())setError(errorMessage(failure)) }
@@ -331,13 +328,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   }
   const focusOn = useFocusOn()
   /** To the setting itself, or to its tab when that has no field of its own. */
-  function goTo(to: SettingsSection, id?: string) {
+  function goTo(to: SettingsTab, id?: string) {
     const find = () => (id && document.getElementById(id)) || document.getElementById(`settings-tab-${to}`)
     navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
   useEffect(()=>{
     // From the menu of the app, while another tab is open here.
-    const toUpdates=()=>goTo('general','check-for-updates')
+    const toUpdates=()=>goTo('about','check-for-updates')
     window.addEventListener('solum:check-updates',toUpdates)
     const toPermissions=()=>navigate(()=>{
       const find=()=>document.getElementById('device-permissions')
@@ -412,18 +409,21 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const pane = () => {
     switch (tab) {
       case 'general': return <>
-        <Group title={t('Personal assistant')}>
+        <Group title={t('Assistant and language')}>
           <div className="settings-assistant-identity"><AssistantIdentitySettings value={assistantIdentity(settings.general)} disabled={busy} onSave={identity=>save({general:identity})}/></div>
-        </Group>
-        <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
+          {field('general', 'personalTouches', 'Personal touches', undefined, 'Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.')}
+        </Group>
+        <Group title={t(can.staysAwake ? 'Start and sleep' : 'Startup')}>
+          <LoginItemSetting/>
           {field('general', 'defaultLandingView', 'Default landing view', options(['Dashboard', 'Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
+          {can.staysAwake && field('general', 'awakeForTasks', 'Keep this Mac awake while a Task works', undefined, 'Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.')}
+        </Group>
+        <Group title={t('Notices')}>
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
           {isNativeNoticeAvailable()&&field('general', 'noticeBadge', 'New notices on the app icon', undefined, 'The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.')}
-          {can.staysAwake && field('general', 'awakeForTasks', 'Keep this Mac awake while a Task works', undefined, 'Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.')}
-          {field('general', 'personalTouches', 'Personal touches', undefined, 'Solum may add one short line of its own at the end of an answer when a moment really calls for it. Most of the time it says nothing. It never does in text written for somebody else, in a file, in a notification or in a quick answer.')}
         </Group>
         <Group title={t('Tasks and events that are due')}>
           {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}
@@ -437,84 +437,27 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             {leadChoice('dueEventLeadMin', 'Remind me of an event')}
           </>}
         </Group>
+      </>
+      case 'voice': return <>
         <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button and the voice conversation below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
+          {hears && <SpeakKey general={settings.general} busy={busy} change={changeGeneral}/>}
           {hears && field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
           {hears && field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
           {hears && field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
           <div className="px-4 pb-3"><WhereVoiceRuns data={data} language={spokenLanguage(settings, locale)}/></div>
           <MicrophoneTest/>
+        </Group>
+        <Group title={t('Answers read aloud')}>
           {field('general', 'voiceAnswers', 'Read answers to spoken messages aloud', undefined, 'In a voice conversation, and after a message that you spoke. Everybody near this computer can hear it.')}
           {field('general', 'voiceAnswerVoice', 'Voice', voiceOptions, 'A voice only reads its own language. Answers in another one get a voice for that.')}
           {field('general', 'voiceAnswerSpeed', 'Speed of the voice', options([['slow', 'Slow'], ['normal', 'Normal speed'], ['fast', 'A little faster'], ['faster', 'Much faster']]))}
           <SpokenAnswerVoice language={spokenLanguage(settings, locale)} voice={settings.general.voiceAnswerVoice} speed={settings.general.voiceAnswerSpeed}/>
         </Group>
-        <LoginItemSetting/>
-        <UpdateSettings openBackups={()=>goTo('advanced','settings-advanced-backupDir')}
-          looks={field('general', 'updateCheck', 'Check for updates once a day', undefined, 'Off, Solum asks only when you press the button. The question says nothing about you or this computer.')}
-          installs={settings.general.updateCheck && field('general', 'updateInstall', 'Install updates by itself', undefined, 'It gets a new version, and puts it in place when nothing is running and you have not used the window for a while. With a backup first.')}
-          channel={field('general', 'updateChannel', 'Which versions', options([['stable', 'Finished versions'], ['beta', 'Beta versions, too']]), 'Beta versions come earlier and have more faults.')}/>
-        <Group title={t('Shortcuts')}>
-          {quickAsk&&<>
-            <Row label={t('Quick Ask shortcut')} id="quick-ask-shortcut" hint={t('A small window to ask your assistant or find a local app. The macOS Spotlight shortcut stays unchanged.')}>
-              <ShortcutRecorder id="quick-ask-shortcut" label={t('Quick Ask shortcut')} value={quickAsk.shortcut} disabled={busy||quickAsk.status==='checking'} onSave={quickAsk.changeShortcut}/>
-              <button type="button" className="btn" onClick={quickAsk.open}>{t('Open Quick Ask')}</button>
-            </Row>
-            <Row label={t('Global Quick Ask on this device')} id="native-quick-ask" hint={t('Off by default. Enabling this shortcut may override shortcuts in other apps.')}>
-              <button id="native-quick-ask" type="button" role="switch" className="mac-switch" aria-label={t('Global Quick Ask on this device')} aria-checked={quickAsk.enabled} disabled={quickAsk.status==='checking'} onClick={()=>quickAsk.toggle(!quickAsk.enabled)}><span/></button>
-              {quickAsk.error==='conflict'&&<span role="alert" className="muted">{t('This shortcut conflicts with another Solum or system shortcut.')}</span>}
-              {quickAsk.error==='storage'&&<span role="alert" className="muted">{t('The device shortcut preference could not be saved.')}</span>}
-              {quickAsk.status==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
-              {quickAsk.status==='fallback'&&quickAsk.enabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. You can still open Quick Ask from Settings.')}</span>}
-            </Row>
-          </>}
-          <Row label={t('Timeline shortcut')} id="settings-general-globalShortcut" hint={t(nativeTimelineStatus==='active'?'Brings Solum forward and opens or closes its timeline.':nativeTimelineStatus==='checking'?'Checking whether the global shortcut is available…':'Opens and closes the timeline of what was captured, while Solum is in front.')}>
-            <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
-              onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>
-          </Row>
-          {isNativeQuickCapture()&&onNativeTimelineEnabled&&can.globalKeys&&<Row label={t('Global timeline on this device')} id="native-timeline" hint={t('Off by default. This can override shortcuts in other apps and bring the timeline into view.')}>
-            <button id="native-timeline" type="button" role="switch" className="mac-switch" aria-label={t('Global timeline on this device')} aria-checked={nativeTimelineEnabled} disabled={nativeTimelineStatus==='checking'} onClick={()=>onNativeTimelineEnabled(!nativeTimelineEnabled)}><span/></button>
-            {nativeTimelinePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global timeline is off for this session.')}</span>}
-            {nativeTimelineStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
-            {nativeTimelineStatus==='fallback'&&nativeTimelineEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
-          </Row>}
-          {isNativeQuickCapture()&&can.system==='mac'&&freeze&&<>
-            <Row label={t('Freeze shortcut')} id="settings-general-freezeShortcut" hint={t(freeze.status==='active'?'Freezes the screen to draw on it and ask about a part of it, from any app.':freeze.status==='checking'?'Checking whether the global shortcut is available…':'Freezes the screen to draw on it and ask about a part of it, while Solum is in front.')}>
-              <ShortcutRecorder id="settings-general-freezeShortcut" label={t('Freeze shortcut')} value={settings.general.freezeShortcut} disabled={busy}
-                onSave={shortcut => change('general', 'freezeShortcut', shortcut)}/>
-            </Row>
-            <DeviceSwitch id="native-freeze" label={t('Global freeze on this device')} shortcut={freeze}
-              hint={t('Off by default. This can override shortcuts in other apps and freeze the screen from any app.')}/>
-          </>}
-          <Row label={t('Quick note shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens Quick note from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
-            <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick note shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
-              onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
-          </Row>
-          {isNativeQuickCapture()&&!can.globalKeys&&<Row label={t('Global Quick note on this device')} hint={t('This system has no key that works in every app. Choose “Write a note or a task” in the menu of the Solum icon in the tray instead.')}><StatusPill>{t('Not on this computer')}</StatusPill></Row>}
-          {isNativeQuickCapture()&&onNativeCaptureEnabled&&can.globalKeys&&<Row label={t('Global Quick note on this device')} id="native-quick-capture" hint={t(can.system==='mac'?'Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.':'Off by default. Enabling this shortcut can override shortcuts in other apps, including Ctrl+Shift+C, which copies in most terminals and opens the inspector in browsers.')}>
-            <button id="native-quick-capture" type="button" role="switch" className="mac-switch" aria-label={t('Global Quick note on this device')} aria-checked={nativeCaptureEnabled} disabled={nativeCaptureStatus==='checking'} onClick={()=>onNativeCaptureEnabled(!nativeCaptureEnabled)}><span/></button>
-            {nativeCapturePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global quick note is off for this session.')}</span>}
-            {nativeCaptureStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
-            {nativeCaptureStatus==='fallback'&&nativeCaptureEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
-          </Row>}
-          <Row label={t('Meeting shortcut')} id="settings-general-meetingShortcut" hint={t('Starts and ends the recording of a meeting, while Solum is in front.')}>
-            <ShortcutRecorder id="settings-general-meetingShortcut" label={t('Meeting shortcut')} value={settings.general.meetingShortcut} disabled={busy}
-              onSave={shortcut => change('general', 'meetingShortcut', shortcut)}/>
-          </Row>
-          <Row label={t('Captions shortcut')} id="settings-general-captionsShortcut" hint={t(overApps?.captions.status==='active'?'Shows and hides the live captions from any app.':overApps?.captions.status==='checking'?'Checking whether the global shortcut is available…':'Shows and hides the live captions, while Solum is in front.')}>
-            <ShortcutRecorder id="settings-general-captionsShortcut" label={t('Captions shortcut')} value={settings.general.captionsShortcut} disabled={busy}
-              onSave={shortcut => change('general', 'captionsShortcut', shortcut)}/>
-          </Row>
-          {isNativeQuickCapture()&&overApps&&can.globalKeys&&can.smallWindows&&<DeviceSwitch id="native-captions" label={t('Captions over other apps on this device')} shortcut={overApps.captions}
-            hint={t('Off by default. Open captions stay in a small window above the app that you use, and their shortcut works in every app, where it can override another one. Neither turns the microphone on by itself.')}/>}
-          <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t(overApps?.answer.status==='active'?'Opens the live captions and looks for an answer to what was said last, from any app.':overApps?.answer.status==='checking'?'Checking whether the global shortcut is available…':'Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
-            <ShortcutRecorder id="settings-general-answerShortcut" label={t('Answer shortcut')} value={settings.general.answerShortcut} disabled={busy}
-              onSave={shortcut => change('general', 'answerShortcut', shortcut)}/>
-          </Row>
-          {isNativeQuickCapture()&&overApps&&can.globalKeys&&can.smallWindows&&<DeviceSwitch id="native-answer" label={t('Global answer shortcut on this device')} shortcut={overApps.answer} disabled={!overApps.captions.enabled}
-            hint={t('Off by default. It needs the captions over other apps, which show the answer, and can override shortcuts in other apps.')}/>}
-        </Group>
-        <QuickWriteSettings settings={settings} busy={busy} status={quickWriteStatus} quickAskShortcut={quickAsk?.enabled?quickAsk.shortcut:undefined} change={(key,value)=>change('general',key,value)} openApps={()=>goTo('privacy','settings-privacy-excludeApps')}/>
+        <QuickWriteSettings settings={settings} busy={busy} status={quickWriteStatus} quickAskShortcut={quickAsk?.enabled?quickAsk.shortcut:undefined} change={changeGeneral} openApps={()=>goTo('privacy','settings-privacy-excludeApps')}/>
       </>
+      case 'shortcuts': return <ShortcutSettings general={settings.general} busy={busy} change={changeGeneral} hears={hears} quickAsk={quickAsk} quickWriteStatus={quickWriteStatus} overApps={overApps} freeze={freeze} showAll={()=>help('shortcuts')}
+        timeline={onNativeTimelineEnabled&&{enabled:nativeTimelineEnabled,status:nativeTimelineStatus,failed:nativeTimelinePreferenceFailed,toggle:onNativeTimelineEnabled}}
+        note={onNativeCaptureEnabled&&{enabled:nativeCaptureEnabled,status:nativeCaptureStatus,failed:nativeCapturePreferenceFailed,toggle:onNativeCaptureEnabled}}/>
       case 'appearance': return <>
         <Group title={t('Display')}>
           <Row label={t('Theme')}><SegmentedControl label={t('Theme')} value={settings.appearance.theme} options={options([['system','System'],['light','Light'],['dark','Dark']])} onChange={value => change('appearance','theme', value as SolumSettings['appearance']['theme'])}/></Row>
@@ -722,7 +665,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>
-      case 'about': return <AboutSolum/>
+      case 'about': return <>
+        <UpdateSettings openBackups={()=>goTo('advanced','settings-advanced-backupDir')}
+          looks={field('general', 'updateCheck', 'Check for updates once a day', undefined, 'Off, Solum asks only when you press the button. The question says nothing about you or this computer.')}
+          installs={settings.general.updateCheck && field('general', 'updateInstall', 'Install updates by itself', undefined, 'It gets a new version, and puts it in place when nothing is running and you have not used the window for a while. With a backup first.')}
+          channel={field('general', 'updateChannel', 'Which versions', options([['stable', 'Finished versions'], ['beta', 'Beta versions, too']]), 'Beta versions come earlier and have more faults.')}/>
+        <AboutSolum/>
+      </>
     }
   }
   return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); navigate(close) }}>
@@ -736,7 +685,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         else return
         event.preventDefault();navigate(()=>{setTab(settingsTabs[next].id);setReset(undefined);document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()})
       }}><Icon/><span>{t(title)}</span></button>)}
-    </div><p>{t('Most changes save automatically.')}</p></aside>
+    </div></aside>
     <div className="settings-content"><div className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
       <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(close)}><X/></button></div></div>
@@ -747,7 +696,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
         </section>}
       </div>
-      <footer className="settings-footer"><div role={error?'alert':'status'}>{tab === 'about' ? '' : error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}{tab !== 'about' && <button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button>}</div></footer>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{tab === 'about' && !busy && !error ? '' : error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}{tab !== 'about' && <button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button>}</div></footer>
     </div>
     {asking && <LearnConsentDialog model={asking.model} error={askError || undefined} onChoose={how => void answerLearn(how)} />}
   </dialog>

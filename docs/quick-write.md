@@ -2,7 +2,7 @@
 
 Quick write (빠른 작성, [#185](https://github.com/hyungchulc/solum/issues/185)) puts words at the cursor of another app: what you say, or what a model writes for you. It is a part of the Mac app. On Windows, on Linux and in the browser, Settings says that it is not there yet.
 
-It is off until you turn it on in **Settings → General → Quick write**, and off again after every restore of a backup.
+It is off until you turn it on in **Settings → Voice & Dictation → Quick write**, and off again after every restore of a backup.
 
 | Shortcut (you can change it) | Hold it | Press it |
 | --- | --- | --- |

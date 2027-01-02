@@ -23,6 +23,8 @@ import { diskText, WorkspaceFacts } from './components/WorkspaceFacts'
 import { LayoutDashboard, Maximize2, X } from 'lucide-react'
 import { FirstScreen } from './components/FirstScreen'
 import { HomeView } from './components/HomeView'
+import { speakSoon } from './components/VoiceInput'
+import { voiceSpeech } from './speech'
 import { CompactUsage } from './components/CompactUsage'
 import { SentView } from './components/SentView'
 import { SearchView, type SearchWords } from './components/SearchView'
@@ -44,7 +46,8 @@ import { triedModel } from './triedModel'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation, type SettingsTab } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
-import { ariaKeys, isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
+import { ariaKeys, isApplePlatform, pressed, shownKeys, speakKeys, type ShortcutId } from './shortcuts'
+import { formatShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 import { anyComputer, ComputerHere } from './computer'
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
@@ -240,6 +243,8 @@ export default function App() {
   const [kept,setKept] = useState('')
   /** The keyboard handler takes the newest one from here. */
   const toggleMeeting = useRef(()=>{})
+  /** The same for the key for speaking, where no microphone button is in view. */
+  const speakInChat = useRef((_since?:number)=>{})
   /** A click in the menu bar, and whether it said to go incognito or to leave. */
   const incognitoFromTray = useRef<(on:boolean)=>Promise<void>>(async()=>{})
   const incognitoTurn = useRef<Promise<unknown>>(Promise.resolve())
@@ -390,6 +395,13 @@ export default function App() {
       if (hit('timeline')) {
         event.preventDefault()
         if (!nativeTimelineActive.current && !event.repeat) toggleTimelineFromShortcut()
+        return
+      }
+      if (settingsRef.current && speakKeys(settingsRef.current.general) && hit('speak')) {
+        // The microphone button that is in view has taken it already.
+        const taken = event.defaultPrevented
+        event.preventDefault()
+        if (!taken && !event.repeat && !document.querySelector('dialog[open]')) speakInChat.current(event.timeStamp)
         return
       }
       if (hit('freeze')) {
@@ -787,6 +799,12 @@ export default function App() {
   const toComposer = () => { requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus()) }
   const focusComposer = () => { showView('Home'); toComposer() }
   const beside = page==='Dashboard'&&chatBeside
+  const hears = !!data.speaksHere || voiceSpeech.supported()
+  speakInChat.current = since => {
+    if (!hears) return
+    speakSoon(since===undefined?undefined:{shortcut:general.voiceShortcut,since})
+    if (page === 'Dashboard') setChatBeside(true); else showView('Home')
+  }
   const closeBeside = () => { setChatBeside(false); requestAnimationFrame(()=>chatButton.current?.focus()) }
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); showView(view as Page,true) },
@@ -802,6 +820,8 @@ export default function App() {
     openMoment: hit => showMoment(momentOf(hit)),
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
     quickCapture: openCapture,
+    ...(isNativeQuickAsk()&&{quickAsk:{open:openQuickAsk,...(quickAskEnabled&&quickAskValid&&{keys:formatShortcut(quickAskShortcut,isApplePlatform())})}}),
+    ...(hears&&{speak:()=>speakInChat.current()}),
     timeline: () => showTimeline(true),
     meeting: () => toggleMeeting.current(),
     captions: () => setCaptions(open=>!open),
@@ -927,7 +947,7 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="content-canvas" data-page={page} aria-label={displayPage}>
           <OfflineNotice/>
           {data.capture?.supported && data.capture.state !== 'off' && <CaptureNotice key={data.workspaceKey} first={data.capture} openSettings={openCaptureSettings}/>}
-          <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('general')}}/>
+          <UpdateNotice general={data.settings.general} openSettings={()=>{setSettingsPlace('check-for-updates');setSettingsTab('about')}}/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
           <DefaultsNotice data={data} refresh={refresh} openSettings={(tab, place)=>{ setSettingsPlace(place); setSettingsTab(tab) }}/>
           <AfterStop key={'stop '+data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{

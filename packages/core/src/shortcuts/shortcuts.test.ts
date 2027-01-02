@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ariaShortcut, formatShortcut, isValidShortcut, matchesKeys, matchesShortcut } from "./shortcuts.js";
+import { ariaShortcut, endsShortcut, formatShortcut, isValidShortcut, matchesKeys, matchesShortcut } from "./shortcuts.js";
 
 const press = (more: object) => ({ key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...more });
 
@@ -24,6 +24,14 @@ describe("the keys of the app itself", () => {
     }
     expect(matchesKeys(press({ key: "k", ctrlKey: true }), "CommandOrControl+K", false)).toBe(true);
     expect(matchesKeys(press({ key: "k", ctrlKey: true, isComposing: true }), "CommandOrControl+K", false)).toBe(false);
+  });
+
+  it("are held no longer once any of them is let go of, because a Mac says nothing of a letter under Command", () => {
+    const ends = (key: string, code: string, shortcut: string, mac: boolean) => endsShortcut({ key, code }, shortcut, mac);
+    for (const [key, code] of [["Meta", "MetaLeft"], ["Meta", "MetaRight"], ["d", "KeyD"], ["ㅇ", "KeyD"]] as const) expect(ends(key, code, "CommandOrControl+D", true), key).toBe(true);
+    for (const [key, code] of [["Control", "ControlLeft"], ["Shift", "ShiftLeft"], ["f", "KeyF"]] as const) expect(ends(key, code, "CommandOrControl+D", true), key).toBe(false);
+    expect([ends("Control", "ControlLeft", "CommandOrControl+D", false), ends("Meta", "MetaLeft", "CommandOrControl+D", false)]).toEqual([true, false]);
+    expect([ends("Shift", "ShiftLeft", "Control+Shift+Space", true), ends(" ", "Space", "Control+Shift+Space", true), ends("d", "KeyD", "no shortcut", true)]).toEqual([true, true, false]);
   });
 
   it("without a modifier only tell Shift apart", () => {

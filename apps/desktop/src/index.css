@@ -632,7 +632,6 @@
 .settings-sidebar [role="tab"] svg { inline-size: 16px; block-size: 16px; flex-shrink: 0; stroke-width: 1.75; }
 .settings-sidebar [role="tab"]:hover { background: var(--fill-subtle); }
 .settings-sidebar [role="tab"][aria-selected="true"] { background: var(--fill-active); color: var(--label-primary); font-weight: 550; }
-.settings-sidebar > p { font: var(--type-caption); color: var(--label-tertiary); margin: 24px 12px; }
 /* Selected navigation uses the same neutral fill as Home; a separate keyboard cue stays inside the row. */
 :is(.source-row, .settings-sidebar [role="tab"], .help-nav button, .memory-page-item, .meeting-row, .chat-open):focus-visible { outline-offset: -2px; }
 .settings-content { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
@@ -658,7 +657,7 @@
 .settings-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-block-size: var(--density-row); padding: var(--density-pad) 16px; }
 .settings-row + .settings-row, .settings-list + .settings-list { border-block-start: 1px solid var(--separator); }
 .settings-label { min-inline-size: 0; flex: 1; }
-.settings-label label { font: var(--type-body); }
+.settings-label label { font: var(--type-body); color: var(--label-primary); }
 .settings-label p, .settings-hint { font: var(--type-caption); color: var(--label-secondary); margin-block-start: 6px; }
 /* Under a card it begins where the text in the card begins. What stands alone in the card has the room of a row. */
 .settings-hint { padding-inline: 17px; line-height: 1.55; }
@@ -748,7 +747,7 @@
   .settings-window { inline-size: calc(100vw - 16px); block-size: calc(100dvh - 24px); }
   .settings-window[open] { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .settings-sidebar { padding: 8px; border-inline-end: 0; border-block-end: 1px solid var(--separator); }
-  .settings-sidebar h2, .settings-sidebar > p { display: none; }
+  .settings-sidebar h2 { display: none; }
   .settings-sidebar [role="tablist"] { flex-direction: row; overflow-x: auto; }
   .settings-sidebar [role="tab"] { flex-shrink: 0; padding: 8px 10px; }
   .settings-header { padding: 16px; }
@@ -955,6 +954,11 @@ dialog.quick-capture { width: 560px; margin: 12vh auto auto; padding: 0; }
 .quick-capture-body > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--separator); }
 .quick-capture-body > footer .btn.primary { margin-inline-start: auto; }
 .shortcut-recorder { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: end; }
+.shortcut-row + .shortcut-row, .shortcut-row + .settings-row, .settings-row + .shortcut-row { border-block-start: 1px solid var(--separator); }
+.shortcut-row .settings-control { column-gap: 16px; }
+.shortcut-row .shortcut-recorder { min-inline-size: 84px; }
+.shortcut-anywhere { display: inline-flex; align-items: center; gap: 8px; font: var(--type-callout); color: var(--label-secondary); }
+.shortcut-problem { padding: 0 16px var(--density-pad); font: var(--type-callout); }
 
 /* The native window is already a small sheet, so it does not need a second floating margin. */
 .native-quick-capture-window { height: 100%; min-height: 100dvh; overflow: auto; overscroll-behavior: none; background: var(--bg-elevated); }

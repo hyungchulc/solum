@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
+import { CommandPalette, type PaletteActions } from './components/CommandPalette'
 import { initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
 import {
@@ -518,6 +519,20 @@ describe('command palette in the app', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(await screen.findByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
     await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+  })
+
+  it('opens Quick Ask and begins to listen in the chat, each only where this computer can do it', async () => {
+    const named = (name: string) => screen.queryAllByRole('option').find(option => option.textContent?.startsWith(name))
+    const show = (more: Partial<PaletteActions>) => render(<CommandPalette data={fixture()} running={new Set()} mode="commands" dark={false} actions={more as PaletteActions} close={() => {}}/>)
+    show({}); expect([named('Quick Ask'), named('Speak in the chat')]).toEqual([undefined, undefined]); cleanup()
+    const open = vi.fn(), speak = vi.fn()
+    show({ quickAsk: { open, keys: '⌥ Space' }, speak })
+    expect([named('Quick Ask')!.textContent, named('Speak in the chat')!.textContent]).toEqual(['Quick Ask⌥ Space', 'Speak in the chat⌘D'])
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '빠른 질문' } })
+    await act(async () => { fireEvent.click(named('Quick Ask')!) })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'voice' } })
+    await act(async () => { fireEvent.click(named('Speak in the chat')!) })
+    expect([open.mock.calls.length, speak.mock.calls.length]).toEqual([1, 1])
   })
 
   it('runs an enabled scheduler job through the same route as the Scheduler view', async () => {
