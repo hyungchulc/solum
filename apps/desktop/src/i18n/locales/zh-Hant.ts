@@ -845,6 +845,8 @@ export const zhHant: LoadedTexts = {
   "Delete the view": "刪除檢視",
   "Save as a view": "儲存為檢視",
   "Filters: {count}": "篩選條件：{count}",
+  "Maybe the same as a record already here:": "已有紀錄中可能相同的紀錄：",
+  "Open: {title}": "開啟：{title}",
   "Filters": "篩選條件",
   "Name of the view": "檢視名稱",
   "Delete the view “{name}”? Its records stay.": "要刪除檢視「{name}」嗎？其中的紀錄會保留。",

@@ -769,6 +769,8 @@ export const ja = {
   "Delete the view": "表示を削除",
   "Save as a view": "表示として保存",
   "Filters: {count}": "フィルタ:{count} 個",
+  "Maybe the same as a record already here:": "すでにあるレコードのうち似ているもの:",
+  "Open: {title}": "開く: {title}",
   "Filters": "フィルタ",
   "Name of the view": "表示の名前",
   "Delete the view “{name}”? Its records stay.": "表示「{name}」を削除しますか?レコードは残ります。",

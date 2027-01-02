@@ -845,6 +845,8 @@ export const ptBR: LoadedTexts = {
   "Delete the view": "Apagar a visualização",
   "Save as a view": "Salvar como visualização",
   "Filters: {count}": "Filtros: {count}",
+  "Maybe the same as a record already here:": "Talvez seja o mesmo que um registro que já existe:",
+  "Open: {title}": "Abrir: {title}",
   "Filters": "Filtros",
   "Name of the view": "Nome da visualização",
   "Delete the view “{name}”? Its records stay.": "Apagar a visualização “{name}”? Os registros dela ficam.",

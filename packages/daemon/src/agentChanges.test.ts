@@ -432,3 +432,46 @@ it("changes nothing when the log cannot take the yes, and does not know how a jo
   ctx.db.sqlite.exec("DROP TRIGGER full");
   expect([await status("scheduler_run", wanted), (await unclear()).length]).toEqual(["unclear", 1]);
 });
+
+it("notes the records that look like the one an agent asks to add, still adds it, and returns the existing one to the agent (#903)", async () => {
+  const existing = ctx.db.createRecord({ type: "task", title: "Renew the passport", dueAt: "2030-02-20", provenance: "user_direct" });
+  const wanted = { type: "task", title: "Renew the passport", dueAt: "2030-02-20", agent: "codex" };
+  expect(await status("db_create_record", wanted)).toBe("waiting");
+  const [ask] = await asks();
+  // The question to the person shows what looks like it, with the id and why; nothing is merged or dropped.
+  expect(ask!.change).toMatchObject({ kind: "record", record: { title: "Renew the passport" } });
+  expect(ask!.similar?.candidates).toContainEqual({ recordId: existing.id, title: "Renew the passport", reasons: expect.arrayContaining(["same-title", "same-day"]) });
+  // Another record of the look changing does not change what the yes is for: the same yes still counts.
+  ctx.db.updateRecord(existing.id, { dueAt: "2030-02-21" });
+  expect((await answer(ask!, "once")).data.done).toBe(true);
+  expect(titled("Renew the passport")).toHaveLength(2);
+  const created = titled("Renew the passport").find(({ id }) => id !== existing.id)!;
+  // The agent hears that it was added, and gets the one that was there already back by id so that it changes that one instead.
+  const again = await tool("db_create_record", wanted);
+  expect(again.structuredContent).toMatchObject({ status: "done", record: { id: created.id } });
+  expect(again.structuredContent.similar.candidates).toContainEqual({ recordId: existing.id, title: "Renew the passport", reasons: expect.arrayContaining(["same-title"]) });
+  expect(again.structuredContent.similar.candidates.map(({ recordId }: { recordId: string }) => recordId)).not.toContain(created.id);
+});
+
+it("writes the record with no note when nothing looks like it, and keeps a record the user hides from agents out of what an agent hears (#903)", async () => {
+  const other = ctx.db.createRecord({ type: "task", title: "Call the dentist", dueAt: "2030-03-01", provenance: "user_direct" });
+  expect(await status("db_create_record", { type: "task", title: "Buy milk", dueAt: "2030-03-01", agent: "codex" })).toBe("waiting");
+  const [plain] = await asks();
+  // A shared day alone is not a sign of the same matter.
+  expect(plain!.similar).toBeUndefined();
+  await answer(plain!, "once");
+  expect((await tool("db_create_record", { type: "task", title: "Buy milk", dueAt: "2030-03-01", agent: "codex" })).structuredContent).not.toHaveProperty("similar");
+  // A record that the user keeps from agents is not even named to the agent.
+  const hidden = ctx.db.createRecord({ type: "task", title: "Renew the passport", dueAt: "2030-04-01", provenance: "user_direct" });
+  updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: ["passport"] } });
+  const wanted = { type: "task", title: "Renew the passport", dueAt: "2030-04-01", agent: "codex" };
+  await status("db_create_record", wanted);
+  const [ask] = (await asks()).filter((one) => one.change.kind === "record" && one.change.record.title === "Renew the passport");
+  // The person sees it on their own screen; the agent does not get it back.
+  expect(ask!.similar?.candidates).toContainEqual({ recordId: hidden.id, title: "Renew the passport", reasons: expect.any(Array) });
+  await answer(ask!, "once");
+  const again = await tool("db_create_record", wanted);
+  expect(again.structuredContent.record).toBeNull();
+  expect(JSON.stringify(again)).not.toContain(hidden.id);
+  expect(again.structuredContent).not.toHaveProperty("similar");
+});

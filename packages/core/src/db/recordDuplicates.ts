@@ -51,6 +51,15 @@ export interface DuplicateLookup {
   staysFinished: DuplicateCandidate[];
 }
 
+/**
+ * What a writer notes beside a new record about the records that look like it (#903): only ids, titles and why. It is a
+ * notice for the person or the agent to judge, never a reason to merge or drop anything.
+ */
+export interface DuplicateNotice {
+  candidates: { recordId: string; title: string; reasons: DuplicateReason[] }[];
+  staysFinished: { recordId: string; title: string; reasons: DuplicateReason[] }[];
+}
+
 export interface DuplicateOptions {
   /** How many days apart two dates may be and still count as near. Default: 1 for an event, 14 for a task. */
   nearDays?: number;
@@ -189,6 +198,18 @@ export function newDetailsOf(incoming: IncomingRecord, existing: OneDbRecord): N
 
 export const isFinishedRecord = (record: Pick<OneDbRecord, "status">): boolean =>
   record.status === "done" || record.status === "archived";
+
+/**
+ * The notice that a writer keeps beside a new record: the lookup's candidates and the finished records that came again,
+ * as ids, titles and why. A record that shares only a day or a near day with the new one is left out, as in Home: two
+ * appointments on one day stay two. Undefined when there is nothing to note. Nothing is merged or dropped because of it.
+ */
+export function duplicateNoticeOf(found: DuplicateLookup): DuplicateNotice | undefined {
+  const worth = ({ reasons }: { reasons: readonly DuplicateReason[] }) => reasons.some((reason) => reason !== "same-day" && reason !== "near-day");
+  const note = ({ recordId, title, reasons }: DuplicateCandidate) => ({ recordId, title, reasons });
+  const candidates = [...found.sameSource, ...found.candidates].filter(worth).map(note), staysFinished = found.staysFinished.filter(worth).map(note);
+  return candidates.length || staysFinished.length ? { candidates, staysFinished } : undefined;
+}
 
 /**
  * Looks through records for what is there already before a new one is made. `sameSource` is authoritative (the same

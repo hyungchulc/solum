@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { HOME_CHANGE_TEXTS } from '../../../packages/core/src/models/homeChanges'
-import { api, type ChangeState, type ToolStep } from './api'
+import { api, type ChangeState, type OneDbRecord, type ToolStep } from './api'
 import { ChatAnswer } from './components/ChatAnswer'
 import { initializeI18n } from './i18n'
 
@@ -53,4 +53,29 @@ it('shows the year and the time that were understood', async () => {
   cleanup()
   vi.spyOn(api, 'recordChange').mockResolvedValue({ state: 'current', made: 'create', title: 'Rent', after: { title: 'Rent', dueAt: '2027-02-01', repeat: { rule: 'FREQ=MONTHLY;BYMONTHDAY=1', at: '2027-02-01', series: 't1' } } })
   show(answer({ made: 'create' })); expect(await screen.findByText('Repeats: Every month: Day 1')).toBeTruthy()
+})
+
+it('shows the records that may be the same as the new one, reads them fresh by id and opens one (#903)', async () => {
+  vi.spyOn(api, 'recordChange').mockResolvedValue({ state: 'current', made: 'create', title: 'Report', after: { title: 'Report' } })
+  const look = vi.spyOn(api, 'recordsOf').mockResolvedValue({ records: [{ id: 't0', title: 'Old report' } as OneDbRecord, { id: 't1', title: 'Done report' } as OneDbRecord] })
+  const open = vi.fn()
+  show(answer({ made: 'create', similar: { candidates: [{ recordId: 't0', reasons: ['same-title'] }], staysFinished: [{ recordId: 't1', reasons: ['same-title'] }] } }), open)
+  expect(await screen.findByText('Old report')).toBeTruthy(); expect(screen.getByText('Done report')).toBeTruthy()
+  expect(screen.getByText('Maybe the same as a record already here:')).toBeTruthy()
+  expect(look).toHaveBeenCalledExactlyOnceWith(['t0', 't1'])
+  fireEvent.click(screen.getByRole('button', { name: 'Open: Old report' })); expect(open).toHaveBeenCalledExactlyOnceWith('t0')
+  fireEvent.click(screen.getByRole('button', { name: 'Open: Done report' })); expect(open).toHaveBeenLastCalledWith('t1')
+})
+
+it('shows nothing of a similar record that is gone, and asks for no record when there is none (#903)', async () => {
+  vi.spyOn(api, 'recordChange').mockResolvedValue({ state: 'current', made: 'create', title: 'Report', after: { title: 'Report' } })
+  const look = vi.spyOn(api, 'recordsOf').mockResolvedValue({ records: [] })
+  show(answer({ made: 'create', similar: { candidates: [{ recordId: 'gone', reasons: ['same-title'] }], staysFinished: [] } }))
+  await waitFor(() => expect(look).toHaveBeenCalledExactlyOnceWith(['gone']))
+  expect(screen.queryByText('Maybe the same as a record already here:')).toBeNull()
+  cleanup(); vi.restoreAllMocks()
+  vi.spyOn(api, 'recordChange').mockResolvedValue({ state: 'current', made: 'create', title: 'Report', after: { title: 'Report' } })
+  const none = vi.spyOn(api, 'recordsOf')
+  show(answer({ made: 'create' }))
+  expect(await screen.findByText('Report')).toBeTruthy(); expect(none).not.toHaveBeenCalled()
 })

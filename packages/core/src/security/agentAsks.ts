@@ -7,6 +7,7 @@ import { dayIn, nextSlot } from "../scheduler/cron.js";
 import { CONNECTION_ASK, type ConnectionWish } from "../connectors/connectionAsks.js";
 import { settingPaths } from "../settings/settings.js";
 import type { SchedulerJob, SettingsPatch, SolumSettings } from "../types.js";
+import type { DuplicateNotice } from "../db/recordDuplicates.js";
 import { scrubSecrets } from "./scrubSecrets.js";
 
 /**
@@ -106,6 +107,11 @@ export interface AgentAsk {
   agent?: string;
   known?: true;
   change: AgentChange;
+  /**
+   * #903: records that look like the one that it asks to add, shown beside the question to the person. A notice only:
+   * nothing is merged or dropped, and it is left out of the digest so that a change to another record does not undo a yes.
+   */
+  similar?: DuplicateNotice;
 }
 
 /** A job that the user has allowed, and that was cut off. It may have been done. */
