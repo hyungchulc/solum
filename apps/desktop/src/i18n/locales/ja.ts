@@ -5713,7 +5713,7 @@ export const ja = {
   "{percent}% left": "残り {percent}%",
   "Report is stale": "古い報告",
   "Last activity {ago}.": "最後の利用: {ago}。",
-  "{count} more services in Usage": "使用量で他の {count} サービスを表示",
+  "{count} more in Usage": "ほか {count} 件は使用量に表示",
   "Answer details": "回答の詳細",
   "From your records ({count})": "自分のレコードから（{count}）",
   "From your memory ({count})": "自分のメモリから（{count}）",

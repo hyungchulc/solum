@@ -5422,7 +5422,7 @@ export const de: LoadedTexts = {
   "{percent}% left": "{percent} % übrig",
   "Report is stale": "Die Meldung ist veraltet",
   "Last activity {ago}.": "Letzte Aktivität: {ago}.",
-  "{count} more services in Usage": "{count} weitere Dienste unter „Nutzung“",
+  "{count} more in Usage": "{count} weitere unter „Nutzung“",
   "Answer details": "Details zur Antwort",
   "From your records ({count})": "Aus deinen Einträgen ({count})",
   "From your memory ({count})": "Aus deinem Gedächtnis ({count})",

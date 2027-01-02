@@ -5713,7 +5713,7 @@ export const ko = {
   "{percent}% left": "{percent}% 남음",
   "Report is stale": "오래된 보고",
   "Last activity {ago}.": "마지막 활동: {ago}.",
-  "{count} more services in Usage": "사용량에서 서비스 {count}개 더 보기",
+  "{count} more in Usage": "사용량에서 {count}개 더 보기",
   "Answer details": "답변 세부 정보",
   "From your records ({count})": "내 기록에서 ({count})",
   "From your memory ({count})": "내 메모리에서 ({count})",

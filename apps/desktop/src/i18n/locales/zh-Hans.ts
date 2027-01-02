@@ -5423,7 +5423,7 @@ export const zhHans: LoadedTexts = {
   "{percent}% left": "剩余 {percent}%",
   "Report is stale": "报告已过时",
   "Last activity {ago}.": "上次活动：{ago}。",
-  "{count} more services in Usage": "“用量”中还有 {count} 项服务",
+  "{count} more in Usage": "“用量”中还有 {count} 项",
   "Answer details": "回答详情",
   "From your records ({count})": "来自你的记录（{count}）",
   "From your memory ({count})": "来自你的记忆（{count}）",

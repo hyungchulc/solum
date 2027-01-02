@@ -5423,7 +5423,7 @@ export const zhHant: LoadedTexts = {
   "{percent}% left": "剩餘 {percent}%",
   "Report is stale": "回報的數值已過時",
   "Last activity {ago}.": "上次活動：{ago}。",
-  "{count} more services in Usage": "「用量」中還有 {count} 項服務",
+  "{count} more in Usage": "「用量」中還有 {count} 項",
   "Answer details": "回答詳細資訊",
   "From your records ({count})": "來自你的紀錄（{count}）",
   "From your memory ({count})": "來自你的記憶（{count}）",

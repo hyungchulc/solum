@@ -5711,7 +5711,7 @@ export const en = {
   "{percent}% left": "{percent}% left",
   "Report is stale": "Report is stale",
   "Last activity {ago}.": "Last activity {ago}.",
-  "{count} more services in Usage": "{count} more services in Usage",
+  "{count} more in Usage": "{count} more in Usage",
   "Answer details": "Answer details",
   "From your records ({count})": "From your records ({count})",
   "From your memory ({count})": "From your memory ({count})",

@@ -5422,7 +5422,7 @@ export const ptBR: LoadedTexts = {
   "{percent}% left": "{percent}% restantes",
   "Report is stale": "Dados desatualizados",
   "Last activity {ago}.": "Última atividade {ago}.",
-  "{count} more services in Usage": "Outros serviços em Uso: {count}",
+  "{count} more in Usage": "Mais {count} em Uso",
   "Answer details": "Detalhes da resposta",
   "From your records ({count})": "Dos seus registros ({count})",
   "From your memory ({count})": "Da sua memória ({count})",

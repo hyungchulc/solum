@@ -51,12 +51,19 @@ function quotaProviders(data: Bootstrap, live?:QuotaStatus[]) {
 
 export function CompactUsage({ data, live, current, open }: { data: Bootstrap; live?:QuotaStatus[]; current: boolean; open: () => void }) {
   const { t, locale } = useI18n()
-  const dock = useQuotaPreview()
   const show = data.settings.usage.showCompactIndicator
   const all = show ? quotaProviders(data,live) : []
-  // Keep full window groups together and the footer small; any remaining services are available in Usage.
+  // Keep full window groups together and the footer small; what is left out is counted below them and available in Usage.
   let lines = 0
-  const providers = all.filter(({windows}) => (lines += Math.max(1, windows.length)) <= MAX_PREVIEW_LINES)
+  const listed = all.filter(({windows}) => (lines += Math.max(1, windows.length)) <= MAX_PREVIEW_LINES)
+  const [dock, fit] = useQuotaPreview(all.length > listed.length)
+  let room = fit, more = all.length - listed.length
+  const providers = listed.map(item => {
+    const groups = quotaGroups(item.windows), parts = Math.max(1, groups.length), shown = Math.min(parts, room)
+    room -= shown
+    more += shown ? parts - shown : 1
+    return { ...item, groups, shown }
+  })
   const [, tick] = useState(0)
   // Update local age/reset display even when no new answer has arrived. No polling of a provider or the daemon.
   useEffect(() => {
@@ -67,11 +74,11 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
   const now = Date.now()
   return <div className="usage-dock" ref={dock}><button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
     <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
-    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status }) => <span className="compact-quota-provider" key={model.id}>
+    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status, groups, shown }) => <span className="compact-quota-provider" key={model.id} data-left-out={!shown || undefined}>
       <span className="compact-quota-name">{countedName(data.models,model.id,t)}</span>
       {status?.failed && windows.length>0 && <small className="compact-quota-reset">{t('The check failed')} · {t('Reported {ago}.',{ago:ago(locale,status.at,now)})}</small>}
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
-      {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{groupLabel(group.name).short}</span>}{group.windows.map(limit => {
+      {groups.map((group,index)=><span className="compact-quota-group" key={group.name??''} data-left-out={index>=shown || undefined}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{groupLabel(group.name).short}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
         const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')
         const amount=state.kind==='remaining'?quotaPercent(locale,state.percent):undefined
@@ -86,7 +93,7 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
           {(state.kind === 'remaining' || state.kind === 'reached') && limit.resetsAt && <small className="compact-quota-reset">{t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})}</small>}
         </span>
       })}</span>)}
-    </span>)}{all.length > providers.length && <small>{t('{count} more services in Usage',{count:formatNumber(locale,all.length-providers.length)})}</small>}</span> : <small>{t('No quota reported')}</small>)}
+    </span>)}{more > 0 && <small className="compact-quota-more">{t('{count} more in Usage',{count:formatNumber(locale,more)})}</small>}</span> : <small>{t('No quota reported')}</small>)}
     <span className="sr-only">{t('Open usage dashboard')}</span>
   </button></div>
 }

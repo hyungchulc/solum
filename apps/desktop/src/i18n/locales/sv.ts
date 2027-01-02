@@ -5409,7 +5409,7 @@ export const sv: LoadedTexts = {
   "{percent}% left": "{percent} % kvar",
   "Report is stale": "Uppgiften är inaktuell",
   "Last activity {ago}.": "Senaste aktivitet {ago}.",
-  "{count} more services in Usage": "{count} tjänster till i Användning",
+  "{count} more in Usage": "{count} till i Användning",
   "Answer details": "Om svaret",
   "From your records ({count})": "Från dina poster ({count})",
   "From your memory ({count})": "Från ditt minne ({count})",

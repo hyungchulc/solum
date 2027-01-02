@@ -818,7 +818,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .compact-quota-provider + .compact-quota-provider { padding-block-start: 6px; border-block-start: 1px solid var(--separator); }
 .compact-quota-name { font: var(--type-headline); overflow-wrap: anywhere; }
 .compact-quota-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 6px; color: var(--label-secondary); font: var(--type-caption); }
-.compact-usage .compact-quota-reset { margin: 0; }
+.compact-usage .compact-quota-reset, .compact-usage .compact-quota-more { margin: 0; }
 .compact-quota-line strong { font-weight: 550; color: var(--label-primary); }
 .compact-usage progress { margin: 0; block-size: 4px; }
 .compact-usage progress::-webkit-progress-value { background: var(--label-secondary); }
@@ -1405,11 +1405,15 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .task-reconciliation-check span { min-inline-size:0;overflow-wrap:anywhere; }
 .task-reconciliation .btn,.task-reconciliation-detail .btn,.task-reconciliation-list .btn,.live-task-review { white-space:normal;overflow-wrap:anywhere;max-inline-size:100%;height:auto;min-height:28px;text-align:start; }
 .live-task-review { margin-block-start:5px; }
-.sidebar-footer .usage-dock { flex:1 0 calc(44px * var(--text-scale)); contain:size; display:flex; flex-direction:column; justify-content:flex-end; overflow:clip; }
+.sidebar-footer .usage-dock { flex:1 0 calc(24px + 33px * var(--text-scale)); contain:size; display:flex; flex-direction:column; justify-content:flex-end; overflow:clip; }
 .sidebar-footer .compact-usage { flex:none; background:none; padding:0; border:0; margin:0; }
 .sidebar-footer .compact-usage:focus-visible { outline-offset:-2px; }
 .sidebar-footer .compact-usage-heading { padding:8px 10px; }
-.sidebar-footer .compact-quota-list { overflow:clip; padding-inline:10px; margin-block-start:0; }
+.sidebar-footer .compact-quota-list { position:relative; padding:0 10px 8px; margin-block-start:0; font:var(--type-caption); }
+.sidebar-footer .compact-quota-provider { position:relative; }
+.sidebar-footer .compact-quota-list [data-left-out] { position:absolute; inset-inline:0; visibility:hidden; }
+.sidebar-footer .compact-quota-list > [data-left-out] { inset-inline:10px; }
+.sidebar-footer .compact-quota-more { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sidebar-footer .compact-usage > small { display:none; }
 .sidebar-footer .compact-quota-reset { display:none; }
 .usage-connections { padding:0; margin:8px 0 0; list-style:none; font-variant-numeric:tabular-nums; }

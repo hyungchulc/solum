@@ -58,7 +58,7 @@ beforeEach(() => {
   vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
   vi.spyOn(api,'subscriptionQuotas').mockResolvedValue([])
 })
-afterEach(()=>{cleanup();vi.restoreAllMocks()})
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks()})
 
 describe('Usage dashboard',()=>{
   const view=(data=fixture(),refresh=vi.fn(async()=>{}),openModelSettings=vi.fn())=>render(<UsageView data={data} refresh={refresh} openModelSettings={openModelSettings}/>)
@@ -556,7 +556,34 @@ describe('compact usage and chat routing',()=>{
     data.limits=['grok','claude','codex'].flatMap(model=>(['five_hour','seven_day','seven_day_sonnet'] as const).map(window=>({model,window,at,usedPct:20,reached:false,over:false,room:false})))
     const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()}/>)
     expect([...container.querySelectorAll('.compact-quota-name')].map(el=>el.textContent)).toEqual(['Grok','Claude'])
-    expect(container.querySelectorAll('progress')).toHaveLength(6);expect(screen.getByText('1 more services in Usage')).toBeTruthy()
+    expect(container.querySelectorAll('progress')).toHaveLength(6);expect(screen.getByText('1 more in Usage')).toBeTruthy()
+  })
+
+  it('shows in the sidebar only what has room as a whole, and counts the rest',()=>{
+    const data=fixture(), at=new Date().toISOString(), observers:(()=>void)[]=[]
+    // Heights as a browser would give them: 34 for the heading, 18 for a name, 20 for each line of a limit and 15 for the count.
+    let room=0
+    const height=(element:Element):number=>element.matches('.compact-quota-name')?18:element.matches('.compact-quota-window')?20:[...element.children].reduce((sum,child)=>sum+height(child),0)
+    vi.stubGlobal('ResizeObserver',class{constructor(look:()=>void){observers.push(look)} observe(){} disconnect(){}})
+    vi.spyOn(HTMLElement.prototype,'clientHeight','get').mockImplementation(()=>34+room)
+    vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(34)
+    vi.spyOn(Element.prototype,'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
+    vi.spyOn(Element.prototype,'getBoundingClientRect').mockImplementation(function(this:Element){return {height:height(this)} as DOMRect})
+    data.models.push({id:'agy',name:'Antigravity CLI',kind:'cli',available:true,note:''})
+    data.settings.models.providerPriority=['claude','agy']
+    data.limits=[...(['five_hour','seven_day'] as const).map(window=>({model:'claude',window})),...['First','Second'].map(group=>({model:'agy',window:'seven_day' as const,group}))].map(limit=>({...limit,at,usedPct:20,reached:false,over:false,room:false}))
+    const {container}=render(<footer className="sidebar-footer"><CompactUsage data={data} current={false} open={vi.fn()}/></footer>)
+    const list=container.querySelector<HTMLElement>('.compact-quota-list')!
+    list.style.lineHeight='15px'
+    const seen=(height:number)=>{
+      room=height; act(()=>observers.at(-1)!())
+      return [...list.querySelectorAll('.compact-quota-name, .compact-quota-group-name, .compact-quota-more')].filter(part=>!part.closest('[data-left-out]')).map(part=>part.textContent)
+    }
+    expect(seen(116)).toEqual(['Claude','Antigravity CLI','First','Second'])
+    expect(seen(115)).toEqual(['Claude','Antigravity CLI','First','1 more in Usage'])
+    expect(seen(110)).toEqual(['Claude','1 more in Usage'])
+    expect(seen(72)).toEqual(['2 more in Usage'])
+    expect(seen(116)).toHaveLength(4)
   })
 
   it('expires displayed quotas conservatively at reset or local freshness boundary',()=>{
