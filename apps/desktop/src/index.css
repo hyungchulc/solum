@@ -755,6 +755,9 @@
 .settings-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-inline-size: 58%; min-inline-size: 0; }
 .settings-control select, .settings-control input { max-inline-size: 100%; inline-size: 220px; min-block-size: 30px; font: var(--type-callout); }
 .settings-control input[type="number"] { inline-size: 100px; text-align: end; font-variant-numeric: tabular-nums; }
+/* Room for "No limit" in every language, and for its arrows beside it. */
+.settings-control input[type="number"][placeholder]:not([placeholder=""]) { inline-size: 136px; }
+.settings-control input[type="number"]::-webkit-inner-spin-button { margin-inline-start: 6px; }
 .settings-control .home-model-controls { justify-content: flex-end; }
 .settings-row.wide { flex-direction: column; align-items: stretch; gap: 8px; }
 .settings-row.wide > .settings-control { max-inline-size: none; }

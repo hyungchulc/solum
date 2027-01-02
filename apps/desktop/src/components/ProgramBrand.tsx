@@ -1,5 +1,5 @@
 import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
-import { PROGRAM_NAMES, programName } from '../../../../packages/core/src/models/programNames'
+import { nameOfProgram, PROGRAM_NAMES, programName } from '../../../../packages/core/src/models/programNames'
 import { API_VENDOR_IDS } from '../../../../packages/core/src/models/apiVendors'
 import { Mark } from './ui'
 import openaiLight from '../assets/program-logos/openai/OAI_OpenAI-Blossom_Black.svg'
@@ -121,8 +121,8 @@ export function brandOfModel(id: string, name?: string): BrandId | undefined {
   return undefined
 }
 
-/** The catalogue name for a program row, or the row's own name for something the catalogue does not know. */
-export const brandNameOf = (id: string, name?: string): string => {
+/** The catalogue name for a program row, or the row's own name for something the catalogue does not know. Without the row it is the program that Solum asks by this command. */
+export const brandNameOf = (id: string, name = nameOfProgram(id.split(/[/@]/)[0]!)): string => {
   const found = brandOfModel(id, name)
   return found ? brand(found).name : name ?? id
 }
