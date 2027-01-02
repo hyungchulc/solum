@@ -34,7 +34,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     assistantName: "", assistantIcon: "solum",
     defaultLandingView: "Dashboard", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
-    answerShortcut: "CommandOrControl+Shift+A", freezeShortcut: "CommandOrControl+Shift+F", answerPauseMs: 2500, language: "system", noticePopups: true, noticeBadge: true, personalTouches: true, awakeForTasks: false,
+    answerShortcut: "CommandOrControl+Shift+A", freezeShortcut: "Control+Shift+X", answerPauseMs: 2500, language: "system", noticePopups: true, noticeBadge: true, personalTouches: true, awakeForTasks: false,
     // Nobody is asked for a newer version, and none is put in place, before the user wants it.
     updateCheck: false, updateInstall: false, updateChannel: "stable",
     dueReminders: true, dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10,
@@ -163,11 +163,13 @@ const SHORTCUTS = {
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
   "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },
-  "general.freezeShortcut": { name: "freezeShortcut", taken: "This is the shortcut of freezing the screen. Choose another one." },
+  "general.freezeShortcut": { name: "freezeShortcut", taken: "This is the shortcut of Draw and ask. Choose another one." },
   "general.quickWriteDictateShortcut": { name: "quickWriteDictateShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
   "general.quickWriteAskShortcut": { name: "quickWriteAskShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
   "general.quickWriteTypeShortcut": { name: "quickWriteTypeShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
 } as const;
+/** Without keys it is off. The others have a switch of their own. */
+const CLEARABLE = new Set(["general.freezeShortcut"]);
 
 /** Budgets and the storage cap may be fractional; the rest are whole numbers. */
 const FRACTIONAL = new Set(["models.monthlyBudgetUsd", "advanced.captureStorageLimitGB"]);
@@ -308,7 +310,8 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     }
     // Only this window knows which voices there are.
     if (path === "general.voiceAnswerVoice" && (value.length > 300 || /\p{Cc}/u.test(value))) throw new TypeError(`${path} must be the address of a voice.`);
-    // An empty text is only an answer where the default is empty too.
+    // An empty text is only an answer where the default is empty too, or where it means off.
+    if (CLEARABLE.has(path) && !value.trim()) return "";
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     if (Object.hasOwn(SHORTCUTS, path)) {
       if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
