@@ -1,6 +1,10 @@
 [
   {"method": "GET", "path": "/api/timeline/context"},
   {"method": "GET", "path": "/api/timeline"},
+  {"method": "GET", "path": "/api/timeline?around=2026-12-30T05%3A00%3A00.000Z"},
+  {"method": "GET", "path": "/api/timeline?before=2026-12-30T05%3A00%3A00.000Z&id=12345678-1234-4234-8234-123456789abc"},
+  {"method": "GET", "path": "/api/timeline?after=2026-12-30T05%3A00%3A00.000Z&id=12345678-1234-4234-8234-123456789abc"},
+  {"method": "GET", "path": "/api/timeline/overview?around=2026-12-30T05%3A00%3A00.000Z&span=4400000"},
   {"method": "GET", "path": "/api/capture"},
   {"method": "PATCH", "path": "/api/capture", "confirmed": true, "body": "{\"on\":true}"},
   {"method": "POST", "path": "/api/capture/permission", "confirmed": true, "body": "{\"ask\":true}"},

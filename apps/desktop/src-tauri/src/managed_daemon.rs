@@ -1468,7 +1468,10 @@ fn timeline_request(request: &NativeRequest) -> bool {
     if request.workspace.is_none() {
         return false;
     }
-    if matches!(path, "/api/timeline" | "/api/timeline/lines") {
+    if matches!(
+        path,
+        "/api/timeline" | "/api/timeline/lines" | "/api/timeline/overview"
+    ) {
         return true;
     }
     // Which tools the user has switched on, for the grant that goes with a question.
@@ -3045,6 +3048,7 @@ mod timeline_scope_tests {
             "/api/timeline",
             "/api/timeline?around=2026-01-01",
             "/api/timeline/lines?at=2026-01-01",
+            "/api/timeline/overview?around=2026-01-01&span=4400000",
             "/api/timeline/picture/12345678-1234-4234-8234-123456789abc",
         ] {
             assert!(timeline_request(&read(path, true)), "{path}")
