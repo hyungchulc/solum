@@ -271,11 +271,11 @@ describe("a limit that only the event tells", () => {
   const reset = soon(2), reached = event({ status: "rejected", resetsAt: seconds(reset), rateLimitType: "five_hour" });
   const refused = (result: string) => ({ type: "result", is_error: true, result });
   const hit = { window: "five_hour", resetsAt: reset.toISOString() };
-  /** Notes each start. */
+  /** Notes each start, before its answer, since nobody waits for what it does after that. */
   const counting = (command: string, lines: object[], exit = 0, then = "") => {
     install(command, lines, exit);
-    const path = join(dir, command);
-    writeFileSync(path, `${readFileSync(path, "utf8")}\nfs.appendFileSync(${JSON.stringify(join(dir, `${command}.starts`))}, "x");${then}`);
+    const path = join(dir, command), note = `fs.appendFileSync(${JSON.stringify(join(dir, `${command}.starts`))}, "x"); `;
+    writeFileSync(path, readFileSync(path, "utf8").replace("console.log(", () => `${note}console.log(`) + then);
   };
   /** Quota would begin with somebody else after a limit or an answer. */
   const forget = () => { new LimitLog(db); new UsageLog(db); db.sqlite.exec("DELETE FROM model_limits; DELETE FROM model_usage"); };
